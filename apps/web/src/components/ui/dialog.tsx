@@ -1,0 +1,83 @@
+"use client";
+
+import { Dialog as RDialog } from "radix-ui";
+import { X } from "lucide-react";
+
+/** Centered modal dialog (Radix: focus trap, Esc, aria wiring). */
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  width = "max-w-md",
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: React.ReactNode;
+  children: React.ReactNode;
+  width?: string;
+}) {
+  return (
+    <RDialog.Root open={open} onOpenChange={onOpenChange}>
+      <RDialog.Portal>
+        <RDialog.Overlay className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] dark:bg-black/60" />
+        <RDialog.Content
+          className={`fixed top-1/2 left-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[calc(100vw-24px)] ${width} -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop focus:outline-none`}
+          aria-describedby={description ? undefined : undefined}
+        >
+          <div className="flex items-start justify-between gap-4 border-b border-line px-5 pt-4 pb-3">
+            <div>
+              <RDialog.Title className="text-base font-semibold">{title}</RDialog.Title>
+              {description ? (
+                <RDialog.Description className="mt-0.5 text-[13px] text-text-2">{description}</RDialog.Description>
+              ) : (
+                <RDialog.Description className="sr-only">{title}</RDialog.Description>
+              )}
+            </div>
+            <RDialog.Close
+              aria-label="Stäng"
+              className="-mt-0.5 -mr-2 inline-flex size-8 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text"
+            >
+              <X className="size-4" aria-hidden />
+            </RDialog.Close>
+          </div>
+          <div className="scroll-thin overflow-y-auto px-5 py-4">{children}</div>
+        </RDialog.Content>
+      </RDialog.Portal>
+    </RDialog.Root>
+  );
+}
+
+/** Side sheet used for the sidebar and details panel on small screens. */
+export function Sheet({
+  open,
+  onOpenChange,
+  side,
+  title,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  side: "left" | "right";
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <RDialog.Root open={open} onOpenChange={onOpenChange}>
+      <RDialog.Portal>
+        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30 dark:bg-black/60" />
+        <RDialog.Content
+          className={`fixed inset-y-0 z-40 flex w-[min(100vw,420px)] flex-col bg-surface shadow-pop focus:outline-none ${
+            side === "left" ? "left-0 w-[min(88vw,320px)] border-r border-line" : "right-0 border-l border-line"
+          }`}
+        >
+          <RDialog.Title className="sr-only">{title}</RDialog.Title>
+          <RDialog.Description className="sr-only">{title}</RDialog.Description>
+          {children}
+        </RDialog.Content>
+      </RDialog.Portal>
+    </RDialog.Root>
+  );
+}

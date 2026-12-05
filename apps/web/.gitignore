@@ -1,0 +1,6 @@
+.next/
+.next-e2e/
+next-env.d.ts
+tsconfig.tsbuildinfo
+test-results/
+playwright-report/

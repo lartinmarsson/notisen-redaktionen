@@ -1,0 +1,139 @@
+import type {
+  ActionCategory,
+  ActivityEventType,
+  ApprovalStatus,
+  BotStatus,
+  RunStatus,
+  ToolCallOutcome,
+  ToolRule,
+} from "@redaktionen/shared";
+
+/** Swedish names for the built-in tools. Unknown tools fall back to their technical name. */
+const TOOL_NAMES: Record<string, string> = {
+  remember: "Kom ihåg",
+  forget: "Glöm",
+  get_current_time: "Klockan",
+  web_fetch: "Hämta webbsida",
+  list_files: "Lista filer",
+  read_file: "Läs fil",
+  write_file: "Skriv fil",
+  delete_file: "Radera fil",
+  send_email: "Skicka e-post",
+};
+
+export function toolName(tool: string): string {
+  return TOOL_NAMES[tool] ?? tool;
+}
+
+/** Labels for argument keys shown on approval cards and tool rows. */
+const ARG_LABELS: Record<string, string> = {
+  to: "Till",
+  subject: "Ämne",
+  body: "Text",
+  path: "Fil",
+  content: "Innehåll",
+  url: "Adress",
+  text: "Text",
+  scope: "Gäller",
+  noteId: "Anteckning",
+  replaces: "Ersätter",
+};
+
+export function argLabel(key: string): string {
+  return ARG_LABELS[key] ?? key;
+}
+
+export const CATEGORY_LABELS: Record<ActionCategory, string> = {
+  send_external: "Skickar något utanför Redaktionen",
+  pay_or_book: "Betalar eller bokför",
+  sign: "Signerar",
+  delete: "Raderar",
+  move_money: "Flyttar pengar",
+  change_security: "Ändrar lösenord eller säkerhet",
+  trade_securities: "Handlar med värdepapper",
+};
+
+export const RULE_LABELS: Record<ToolRule, string> = {
+  allow: "Tillåt alltid",
+  ask: "Fråga varje gång",
+  ask_once_per_run: "Fråga en gång per uppdrag",
+  block: "Blockera",
+};
+
+export const RULE_ORDER: ToolRule[] = ["allow", "ask", "ask_once_per_run", "block"];
+
+export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
+  pending: "Väntar på dig",
+  allowed_once: "Tillåten en gång",
+  allowed_always: "Tillåten alltid",
+  denied: "Nekad",
+  expired: "Utgången",
+  cancelled: "Stängd",
+};
+
+export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+  queued: "I kö",
+  running: "Arbetar",
+  waiting_approval: "Väntar på godkännande",
+  completed: "Klar",
+  failed: "Misslyckades",
+  stopped: "Stoppad",
+};
+
+export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
+  idle: "Ledig",
+  working: "Arbetar",
+  waiting: "Väntar på dig",
+  error: "Fel",
+};
+
+export const OUTCOME_LABELS: Record<ToolCallOutcome, string> = {
+  running: "Pågår",
+  pending_approval: "Väntar på godkännande",
+  ok: "Klar",
+  error: "Fel",
+  denied: "Nekad",
+  refused: "Spärrad",
+  aborted: "Avbruten",
+};
+
+const EVENT_LABELS: Record<ActivityEventType, string> = {
+  "auth.login": "Inloggning",
+  "auth.logout": "Utloggning",
+  "bot.created": "Boten skapades",
+  "bot.updated": "Inställningar ändrades",
+  "bot.model_changed": "Modellen byttes",
+  "bot.paused": "Pausades",
+  "bot.resumed": "Återupptogs",
+  "bot.archived": "Arkiverades",
+  "bot.unarchived": "Togs fram ur arkivet",
+  "bot.deleted": "Raderades",
+  "run.started": "Uppdrag startade",
+  "run.finished": "Uppdrag avslutades",
+  "tool.called": "Verktyg anropades",
+  "approval.created": "Godkännande begärdes",
+  "approval.decided": "Godkännande besvarades",
+  "approval.expired": "Godkännande gick ut",
+  "approval.closed": "Godkännande stängdes",
+  "memory.created": "Minnesanteckning skapades",
+  "memory.replaced": "Minnesanteckning ersattes",
+  "memory.updated": "Minnesanteckning ändrades",
+  "memory.deleted": "Minnesanteckning raderades",
+  "budget.reached": "Dagsbudgeten nåddes",
+  "emergency_stop.activated": "Nödstopp aktiverades",
+  "emergency_stop.cleared": "Nödstopp avaktiverades",
+  "settings.updated": "Inställningar ändrades",
+  "provider.created": "Leverantör lades till",
+  "provider.updated": "Leverantör ändrades",
+  "provider.deleted": "Leverantör togs bort",
+  "provider.models_synced": "Modeller hämtades",
+  "model.created": "Modell lades till",
+  "model.updated": "Modell ändrades",
+  "model.deleted": "Modell togs bort",
+};
+
+export function eventLabel(type: string): string {
+  return (EVENT_LABELS as Record<string, string>)[type] ?? type;
+}
+
+export const ACTOR_LABELS = { user: "Person", bot: "Bot", system: "Systemet" } as const;

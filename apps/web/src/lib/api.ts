@@ -1,0 +1,189 @@
+import type {
+  ActivityResponse,
+  ApprovalResponse,
+  ApprovalsResponse,
+  ApprovalStatus,
+  BotPublicResponse,
+  BotResponse,
+  BotsResponse,
+  BotToolResponse,
+  BotToolsResponse,
+  ColleagueBotsResponse,
+  CreateBotRequest,
+  CreateModelRequest,
+  CreateProviderRequest,
+  DecideApprovalRequest,
+  DevUsersResponse,
+  ErrorBody,
+  FeedbackRequest,
+  FeedbackResponse,
+  MemoryNoteResponse,
+  MemoryResponse,
+  MemoryScope,
+  MeResponse,
+  MessagesResponse,
+  ModelResponse,
+  ModelsResponse,
+  OkResponse,
+  OutboxResponse,
+  ProviderResponse,
+  ProvidersResponse,
+  RunDetailResponse,
+  RunsResponse,
+  SearchMessagesResponse,
+  SendMessageRequest,
+  SendMessageResponse,
+  SettingsResponse,
+  StopRunResponse,
+  SyncModelsResponse,
+  UpdateBotRequest,
+  UpdateModelRequest,
+  UpdateProviderRequest,
+  UpdateSettingsRequest,
+  UpdateToolRuleRequest,
+  UsersResponse,
+} from "@redaktionen/shared";
+
+/**
+ * All REST calls go to `/api/*` on the app's own origin; Next.js proxies them to the hub
+ * (next.config.ts). The browser therefore only ever holds a first-party cookie for this host.
+ */
+const BASE = "/api";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+function isErrorBody(value: unknown): value is ErrorBody {
+  if (typeof value !== "object" || value === null || !("error" in value)) return false;
+  const err = (value as { error: unknown }).error;
+  return typeof err === "object" && err !== null && "message" in err && "code" in err;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "network", "Kunde inte nå Hubben. Kontrollera nätverket och att Hubben är igång.");
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message);
+    if (res.status >= 500) {
+      throw new ApiError(res.status, "unreachable", "Hubben svarar inte just nu. Försök igen om en stund.");
+    }
+    throw new ApiError(res.status, "unknown", `Något gick fel (HTTP ${res.status}).`);
+  }
+  return data as T;
+}
+
+const get = <T>(path: string) => request<T>("GET", path);
+const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
+const patch = <T>(path: string, body: unknown) => request<T>("PATCH", path, body);
+const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
+const del = <T>(path: string, body?: unknown) => request<T>("DELETE", path, body);
+
+function qs(params: Record<string, string | number | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") sp.set(k, String(v));
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+export const api = {
+  // auth & system
+  devUsers: () => get<DevUsersResponse>("/auth/dev-users"),
+  devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
+  me: () => get<MeResponse>("/auth/me"),
+  logout: () => post<OkResponse>("/auth/logout"),
+  users: () => get<UsersResponse>("/users"),
+  settings: () => get<SettingsResponse>("/settings"),
+  models: () => get<ModelsResponse>("/models"),
+  outbox: () => get<OutboxResponse>("/dev/outbox"),
+
+  // bots
+  bots: () => get<BotsResponse>("/bots"),
+  colleagueBots: () => get<ColleagueBotsResponse>("/bots/colleagues"),
+  bot: (id: string) => get<BotResponse | BotPublicResponse>(`/bots/${id}`),
+  createBot: (body: CreateBotRequest) => post<BotResponse>("/bots", body),
+  updateBot: (id: string, body: UpdateBotRequest) => patch<BotResponse>(`/bots/${id}`, body),
+  pauseBot: (id: string) => post<OkResponse>(`/bots/${id}/pause`),
+  resumeBot: (id: string) => post<OkResponse>(`/bots/${id}/resume`),
+  archiveBot: (id: string) => post<BotResponse>(`/bots/${id}/archive`),
+  unarchiveBot: (id: string) => post<BotResponse>(`/bots/${id}/unarchive`),
+  deleteBot: (id: string, confirmName: string) => del<OkResponse>(`/bots/${id}`, { confirmName }),
+  markRead: (id: string) => post<OkResponse>(`/bots/${id}/read`),
+  tools: (id: string) => get<BotToolsResponse>(`/bots/${id}/tools`),
+  updateTool: (id: string, tool: string, body: UpdateToolRuleRequest) =>
+    put<BotToolResponse>(`/bots/${id}/tools/${encodeURIComponent(tool)}`, body),
+
+  // thread
+  messages: (botId: string, before?: string) =>
+    get<MessagesResponse>(`/bots/${botId}/messages${qs({ before, limit: 50 })}`),
+  searchMessages: (botId: string, q: string) =>
+    get<SearchMessagesResponse>(`/bots/${botId}/messages/search${qs({ q, limit: 30 })}`),
+  sendMessage: (botId: string, body: SendMessageRequest) =>
+    post<SendMessageResponse>(`/bots/${botId}/messages`, body),
+  feedback: (messageId: string, body: FeedbackRequest) =>
+    post<FeedbackResponse>(`/messages/${messageId}/feedback`, body),
+
+  // runs & activity
+  runs: (botId: string) => get<RunsResponse>(`/bots/${botId}/runs${qs({ limit: 30 })}`),
+  run: (runId: string) => get<RunDetailResponse>(`/runs/${runId}`),
+  stopRun: (runId: string) => post<StopRunResponse>(`/runs/${runId}/stop`),
+  botEvents: (botId: string, before?: string) =>
+    get<ActivityResponse>(`/bots/${botId}/events${qs({ before, limit: 50 })}`),
+
+  // approvals
+  approvals: (params: { status?: ApprovalStatus; botId?: string }) =>
+    get<ApprovalsResponse>(`/approvals${qs(params)}`),
+  decide: (id: string, body: DecideApprovalRequest) => post<ApprovalResponse>(`/approvals/${id}/decision`, body),
+
+  // memory
+  memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
+  updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
+  deleteMemory: (id: string) => del<OkResponse>(`/memory/${id}`),
+
+  // admin
+  admin: {
+    settings: () => get<SettingsResponse>("/admin/settings"),
+    updateSettings: (body: UpdateSettingsRequest) => patch<SettingsResponse>("/admin/settings", body),
+    emergencyStop: (active: boolean) => post<SettingsResponse>("/admin/emergency-stop", { active }),
+    providers: () => get<ProvidersResponse>("/admin/providers"),
+    createProvider: (body: CreateProviderRequest) => post<ProviderResponse>("/admin/providers", body),
+    updateProvider: (id: string, body: UpdateProviderRequest) =>
+      patch<ProviderResponse>(`/admin/providers/${id}`, body),
+    deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
+    syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
+    models: () => get<ModelsResponse>("/admin/models"),
+    createModel: (body: CreateModelRequest) => post<ModelResponse>("/admin/models", body),
+    updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
+    deleteModel: (id: string) => del<OkResponse>(`/admin/models/${id}`),
+  },
+};
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.message;
+  return "Något gick fel. Försök igen.";
+}
