@@ -1,0 +1,125 @@
+"use client";
+
+import type { Bot, BotPublic } from "@redaktionen/shared";
+import { Pause, Star } from "lucide-react";
+import Link from "next/link";
+import { BOT_STATUS_LABELS } from "@/lib/labels";
+import { BotAvatar } from "../ui/avatar";
+import { BotContextMenu, BotDropdown } from "./bot-menu";
+
+function StatusDot({ status }: { status: Bot["status"] }) {
+  if (status === "working") {
+    return <span className="pulse-dot absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface bg-accent" aria-hidden />;
+  }
+  if (status === "error") {
+    return <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface bg-danger" aria-hidden />;
+  }
+  return null;
+}
+
+/** One of your own bots in the sidebar. */
+export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean; onNavigate?: () => void }) {
+  const unread = bot.unreadCount ?? 0;
+  const needsYou = bot.status === "waiting";
+  const stateText = [
+    bot.isPrimary ? "huvudbot" : null,
+    needsYou ? "behöver dig" : bot.status === "working" ? "arbetar" : bot.status === "error" ? "fel" : null,
+    bot.paused ? "pausad" : null,
+    unread > 0 ? `${unread} olästa` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <BotContextMenu bot={bot}>
+      <li
+        className={`group relative flex items-center rounded-lg ${active ? "bg-surface-3" : "hover:bg-surface-2"}`}
+        data-testid="bot-row"
+        data-bot-name={bot.name}
+      >
+        <Link
+          href={`/bot/${bot.id}`}
+          onClick={onNavigate}
+          aria-current={active ? "page" : undefined}
+          aria-label={stateText ? `${bot.name} (${stateText})` : bot.name}
+          data-bot-link
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-1 pl-2"
+        >
+          <span className="relative">
+            <BotAvatar avatar={bot.avatar} size={28} />
+            <StatusDot status={bot.status} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1">
+              <span className={`truncate text-[13.5px] ${unread > 0 ? "font-semibold text-text" : "font-medium text-text"}`}>
+                {bot.name}
+              </span>
+              {bot.isPrimary && <Star className="size-3 shrink-0 fill-current text-text-3" aria-hidden />}
+              {bot.paused && <Pause className="size-3 shrink-0 text-text-3" aria-hidden />}
+            </span>
+            {needsYou ? (
+              <span className="flex items-center gap-1 text-xs font-semibold text-attention" data-testid="needs-you">
+                <span className="size-1.5 rounded-full bg-attention" aria-hidden />
+                Behöver dig
+              </span>
+            ) : bot.status === "error" ? (
+              <span className="block truncate text-xs text-danger">Något gick fel</span>
+            ) : (
+              bot.label && <span className="block truncate text-xs text-text-3">{bot.label}</span>
+            )}
+          </span>
+          {unread > 0 && (
+            <span
+              className="tabular min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[11px] leading-5 font-semibold text-on-accent"
+              aria-hidden
+              data-testid="unread-count"
+            >
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
+        </Link>
+        <BotDropdown
+          bot={bot}
+          triggerClassName="mr-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
+        />
+      </li>
+    </BotContextMenu>
+  );
+}
+
+/** A colleague's bot: public profile only. */
+export function ColleagueBotRow({
+  bot,
+  active,
+  onNavigate,
+}: {
+  bot: BotPublic;
+  active: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <li data-testid="colleague-bot-row" data-bot-name={bot.name}>
+      <Link
+        href={`/bot/${bot.id}`}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        data-bot-link
+        title={bot.area ?? undefined}
+        className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 ${active ? "bg-surface-3" : "hover:bg-surface-2"}`}
+      >
+        <span className="relative">
+          <BotAvatar avatar={bot.avatar} size={24} />
+          <StatusDot status={bot.status} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] text-text">{bot.name}</span>
+          <span className="block truncate text-[11.5px] text-text-3">
+            {bot.ownerName}
+            {bot.label ? ` · ${bot.label}` : ""}
+          </span>
+        </span>
+        <span className="sr-only">Status: {BOT_STATUS_LABELS[bot.status]}</span>
+      </Link>
+    </li>
+  );
+}

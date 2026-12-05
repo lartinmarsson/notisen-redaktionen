@@ -4,3 +4,4 @@ next-env.d.ts
 tsconfig.tsbuildinfo
 test-results/
 playwright-report/
+.e2e-data/

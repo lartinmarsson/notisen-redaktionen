@@ -1,0 +1,80 @@
+"use client";
+
+import { Dialog as RDialog } from "radix-ui";
+import { X } from "lucide-react";
+import { useDevMode } from "@/lib/queries";
+import { type SettingsSection, useShell } from "../shell/shell-context";
+import { AboutYouSection } from "./about-you-section";
+import { AdminSection } from "./admin-section";
+import { GeneralSection } from "./general-section";
+import { OutboxSection } from "./outbox-section";
+
+const TITLES: Record<SettingsSection, string> = {
+  general: "Allmänt",
+  about: "Om dig",
+  admin: "Admin",
+  outbox: "Utkorg (utvecklingsläge)",
+};
+
+export function SettingsDialog({
+  section,
+  onSectionChange,
+}: {
+  section: SettingsSection | null;
+  onSectionChange: (s: SettingsSection | null) => void;
+}) {
+  const { me } = useShell();
+  const devMode = useDevMode();
+  const sections: SettingsSection[] = ["general", "about"];
+  if (me.role === "admin") sections.push("admin");
+  if (devMode) sections.push("outbox");
+  const current = section && sections.includes(section) ? section : "general";
+
+  return (
+    <RDialog.Root open={section !== null} onOpenChange={(o) => !o && onSectionChange(null)}>
+      <RDialog.Portal>
+        <RDialog.Overlay className="fixed inset-0 z-50 bg-black/30 dark:bg-black/60" />
+        <RDialog.Content
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-[min(88dvh,720px)] sm:w-[min(calc(100vw-32px),920px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:border-line sm:shadow-pop"
+          data-testid="settings-dialog"
+        >
+          <RDialog.Description className="sr-only">Inställningar för ditt konto och Redaktionen</RDialog.Description>
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
+            <RDialog.Title className="text-base font-semibold">Inställningar</RDialog.Title>
+            <RDialog.Close aria-label="Stäng" className="inline-flex size-8 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2">
+              <X className="size-4" aria-hidden />
+            </RDialog.Close>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+            <nav
+              aria-label="Inställningar"
+              className="flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 sm:w-52 sm:flex-col sm:border-r sm:border-b-0"
+            >
+              {sections.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-current={s === current ? "page" : undefined}
+                  onClick={() => onSectionChange(s)}
+                  className={`shrink-0 rounded-lg px-3 py-1.5 text-left text-[13.5px] whitespace-nowrap ${
+                    s === current ? "bg-surface-3 font-medium" : "text-text-2 hover:bg-surface-2"
+                  }`}
+                  data-testid={`settings-nav-${s}`}
+                >
+                  {TITLES[s]}
+                </button>
+              ))}
+            </nav>
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+              <h2 className="mb-4 text-[17px] font-semibold">{TITLES[current]}</h2>
+              {current === "general" && <GeneralSection />}
+              {current === "about" && <AboutYouSection />}
+              {current === "admin" && <AdminSection />}
+              {current === "outbox" && <OutboxSection />}
+            </div>
+          </div>
+        </RDialog.Content>
+      </RDialog.Portal>
+    </RDialog.Root>
+  );
+}

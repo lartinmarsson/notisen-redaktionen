@@ -1,0 +1,69 @@
+# web
+
+The Redaktionen app: Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind 4.
+It talks only to the hub's API and uses the types in `@redaktionen/shared`. All UI text is Swedish.
+
+## Run
+
+```bash
+pnpm dev          # from the repo root: hub (:4000) and app (:3000) together
+pnpm dev:web      # only the app; the hub must be running (pnpm dev:hub)
+```
+
+Open **http://localhost:3000** — `localhost`, not `127.0.0.1` (see below).
+
+| Env (optional) | Default | Used for |
+|---|---|---|
+| `HUB_URL` | `http://127.0.0.1:4000` | Where `/api/*` and `/api/ws` are proxied (read at `next dev` start / `next build`). |
+| `NEXT_PUBLIC_WS_URL` | – | Only if the WebSocket must bypass the proxy. |
+| `NEXT_DIST_DIR` | `.next` | Output dir (the e2e build uses `.next-e2e`). |
+
+`next dev` and `next build` run with `--webpack`: `@redaktionen/shared` is TypeScript source with
+NodeNext-style `./x.js` imports, which webpack maps to `.ts` (`experimental.extensionAlias`);
+Turbopack in Next 16.5 cannot.
+
+## Cookies and origins
+
+The browser talks to **one origin only**: `http://localhost:3000`.
+
+- REST: the app calls `/api/...`; a Next.js rewrite (`next.config.ts`) proxies it to the hub.
+  The hub's `redaktionen_session` cookie (httpOnly, `SameSite=Lax`, no `Domain`) therefore becomes
+  a first-party cookie of `localhost`. No CORS is involved at all.
+- WebSocket: `ws://localhost:3000/api/ws`, proxied by the same rewrite to the hub's `/ws`
+  (Next.js forwards the upgrade, in both `next dev` and `next start`). The browser sends the
+  session cookie and `Origin: http://localhost:3000`, which equals the hub's `WEB_ORIGIN`, so the
+  coming origin check passes.
+- Opening the app on `127.0.0.1:3000` gives a different site: you can sign in, but the socket's
+  `Origin` would not match `WEB_ORIGIN`. Use `localhost`, or set `WEB_ORIGIN` to match.
+
+Verified in Chromium: sign-in → REST → WebSocket events (every e2e test depends on it), and
+reconnect after the hub restarts.
+
+## Structure
+
+- `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
+  colleague's bot → public profile), `/vantar` (Väntar på dig).
+- `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
+  Swedish message.
+- `src/lib/queries.ts` — the data layer: TanStack Query hooks and cache keys for all server state.
+- `src/lib/realtime.ts` + `realtime-cache.ts` — one WebSocket, backoff 1 s → 30 s, every query
+  refetched after a reconnect; each event is written into the same query cache the UI reads.
+- `src/components` — `shell/` (layout, banners), `sidebar/`, `chat/` (transcript, approval card,
+  composer), `details/` (the four tabs), `settings/`, `dialogs/`, `approvals/`, `ui/` (primitives on
+  Radix).
+
+The transcript merges three sources by time: messages (paged), tool calls (`GET /runs/:id` for the
+runs referenced by loaded messages) and approvals (`GET /approvals?botId=`).
+
+## Tests
+
+```bash
+pnpm test:e2e                 # from the repo root or apps/web
+E2E_SKIP_BUILD=1 pnpm test:e2e   # reuse the last build
+SHOTS_DIR=/tmp/shots pnpm --filter web exec playwright test zz-screenshots   # design screenshots
+```
+
+Only PostgreSQL must be running. The run starts its own hub on `:4100` against a freshly created
+database `redaktionen_e2e` (`e2e/start-hub.sh`) and a production build of the app on
+`http://localhost:3100` (`e2e/start-web.sh`), so a dev setup on 3000/4000 is not touched.
+Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

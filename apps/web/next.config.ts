@@ -15,7 +15,13 @@ const config: NextConfig = {
   // Separate output dir for the e2e build so it never collides with a running dev server.
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   agentRules: false,
-  experimental: { agentUpgrade: false },
+  devIndicators: false,
+  experimental: {
+    agentUpgrade: false,
+    // @redaktionen/shared is TypeScript source with NodeNext-style "./x.js" imports.
+    // Webpack maps them to the .ts files; Turbopack cannot yet, so dev and build use --webpack.
+    extensionAlias: { ".js": [".ts", ".tsx", ".js"] },
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${hubUrl}/:path*` }];
   },

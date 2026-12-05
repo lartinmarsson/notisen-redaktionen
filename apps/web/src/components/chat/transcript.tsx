@@ -1,0 +1,194 @@
+"use client";
+
+import type { Bot, Message } from "@redaktionen/shared";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
+import { formatDay, sameDay } from "@/lib/format";
+import { Spinner } from "../ui/spinner";
+import { ApprovalCard } from "./approval-card";
+import { EmptyThreadHint } from "./empty-thread-hint";
+import { MessageItem } from "./message-item";
+import { ToolRow } from "./tool-row";
+import type { TimelineItem } from "./use-timeline";
+
+export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrollToBottom: () => void };
+
+type Props = {
+  bot: Bot;
+  items: TimelineItem[];
+  messages: Message[];
+  loading: boolean;
+  error: string | null;
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
+  highlightId: string | null;
+  onReply: (m: Message) => void;
+  onJump: (id: string) => void;
+};
+
+const NEAR_BOTTOM_PX = 120;
+
+/**
+ * Scroll behaviour: stays pinned to the bottom while you are there (so a streaming reply
+ * grows without the view jumping), keeps your place when older pages are prepended, and
+ * loads older messages when you reach the top.
+ */
+export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcript(
+  { bot, items, messages, loading, error, hasOlder, loadingOlder, onLoadOlder, highlightId, onReply, onJump },
+  ref,
+) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const topSentinel = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const prevFirst = useRef<string | null>(null);
+  const prevHeight = useRef(0);
+
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    atBottom.current = true;
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToMessage: (id: string) => {
+        const node = document.getElementById(`msg-${id}`);
+        if (!node) return false;
+        atBottom.current = false;
+        node.scrollIntoView({ block: "center" });
+        return true;
+      },
+      scrollToBottom,
+    }),
+    [scrollToBottom],
+  );
+
+  // Before paint: keep position when older items were prepended, else follow the bottom.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const first = items[0]?.id ?? null;
+    if (prevFirst.current && first !== prevFirst.current && el.scrollHeight > prevHeight.current && !atBottom.current) {
+      el.scrollTop += el.scrollHeight - prevHeight.current;
+    } else if (atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    prevFirst.current = first;
+    prevHeight.current = el.scrollHeight;
+  }, [items]);
+
+  // Content can also grow without new items (images, markdown reflow, cards expanding).
+  useEffect(() => {
+    const el = scroller.current;
+    const content = el?.firstElementChild;
+    if (!el || !content) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+      prevHeight.current = el.scrollHeight;
+    });
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = scroller.current;
+    const sentinel = topSentinel.current;
+    if (!el || !sentinel || !hasOlder) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !loadingOlder && el.scrollHeight > el.clientHeight) onLoadOlder();
+      },
+      { root: el, rootMargin: "300px 0px 0px 0px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [hasOlder, loadingOlder, onLoadOlder]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+  };
+
+  return (
+    <div
+      ref={scroller}
+      onScroll={onScroll}
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      data-testid="transcript"
+      role="log"
+      aria-label={`Samtal med ${bot.name}`}
+      aria-busy={loading}
+    >
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-6 sm:px-6">
+        <div ref={topSentinel} />
+        {hasOlder && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={onLoadOlder}
+              disabled={loadingOlder}
+              className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-text-3 hover:text-text-2"
+            >
+              {loadingOlder && <Spinner className="size-3" />}
+              {loadingOlder ? "Hämtar äldre meddelanden …" : "Visa äldre meddelanden"}
+            </button>
+          </div>
+        )}
+        {loading && (
+          <div className="flex justify-center py-10 text-text-3">
+            <Spinner className="size-5" label="Laddar samtalet" />
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="py-6 text-center text-sm text-danger">
+            {error}
+          </p>
+        )}
+        {!loading && !error && items.length === 0 && <EmptyThreadHint bot={bot} />}
+        {items.map((item, i) => {
+          const prev = items[i - 1];
+          const newDay = !prev || !sameDay(prev.at, item.at);
+          const continued =
+            !newDay &&
+            item.kind === "message" &&
+            item.message.senderType === "bot" &&
+            prev?.kind === "message" &&
+            prev.message.senderType === "bot";
+          return (
+            <div key={item.id} className="flex flex-col gap-3">
+              {newDay && (
+                <div className="flex items-center gap-3 py-1 text-[11.5px] font-medium text-text-3" role="separator">
+                  <span className="h-px flex-1 bg-line" />
+                  {formatDay(item.at)}
+                  <span className="h-px flex-1 bg-line" />
+                </div>
+              )}
+              {item.kind === "message" ? (
+                <MessageItem
+                  message={item.message}
+                  bot={bot}
+                  steered={item.steered}
+                  replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
+                  highlighted={highlightId === item.message.id}
+                  continued={continued}
+                  onReply={onReply}
+                  onJump={onJump}
+                />
+              ) : item.kind === "tool" ? (
+                <ToolRow toolCall={item.toolCall} />
+              ) : (
+                <div className="sm:pl-9">
+                  <ApprovalCard approval={item.approval} toolCall={item.toolCall} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});

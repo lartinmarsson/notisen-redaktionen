@@ -108,6 +108,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         old ? { settings: { ...old.settings, emergencyStop: event.active } } : old,
       );
       void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.admin.settings });
       return;
   }
 }

@@ -1,3 +1,4 @@
+import { cn } from "@/lib/cn";
 import { forwardRef } from "react";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -29,7 +30,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       type={type}
-      className={`inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+      className={cn("inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50", VARIANTS[variant], SIZES[size], className)}
       {...rest}
     />
   );
@@ -45,9 +46,11 @@ export const IconButton = forwardRef<
       type={type}
       aria-label={label}
       title={label}
-      className={`inline-flex shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-40 ${
-        size === "sm" ? "size-7" : "size-9"
-      } ${className}`}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-40",
+        size === "sm" ? "size-7" : "size-9",
+        className,
+      )}
       {...rest}
     >
       {children}

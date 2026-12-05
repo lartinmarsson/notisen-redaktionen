@@ -16,7 +16,7 @@ import {
   type Run,
   type UpdateBotRequest,
 } from "@redaktionen/shared";
-import { api, ApiError } from "./api";
+import { api } from "./api";
 
 /**
  * The single data layer: TanStack Query for every piece of server state. Realtime events
@@ -27,7 +27,6 @@ export const qk = {
   devUsers: ["devUsers"] as const,
   settings: ["settings"] as const,
   models: ["models"] as const,
-  users: ["users"] as const,
   bots: ["bots"] as const,
   colleagues: ["colleagues"] as const,
   publicBot: (id: string) => ["publicBot", id] as const,
@@ -75,10 +74,6 @@ export function useBots() {
   return useQuery({ queryKey: qk.bots, queryFn: api.bots, select: (d) => d.bots });
 }
 
-export function useBot(botId: string | null): Bot | undefined {
-  const { data } = useBots();
-  return botId ? data?.find((b) => b.id === botId) : undefined;
-}
 
 export function useColleagueBots() {
   return useQuery({ queryKey: qk.colleagues, queryFn: api.colleagueBots, select: (d) => d.bots });
@@ -232,6 +227,3 @@ export function useBotAction() {
   });
 }
 
-export function isNotFound(err: unknown): boolean {
-  return err instanceof ApiError && (err.status === 404 || err.status === 403);
-}

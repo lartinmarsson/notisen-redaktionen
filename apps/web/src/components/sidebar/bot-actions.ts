@@ -1,0 +1,52 @@
+"use client";
+
+import type { Bot } from "@redaktionen/shared";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { qk, upsertBot } from "@/lib/queries";
+import { useShell } from "../shell/shell-context";
+import { useToast } from "../ui/toast";
+
+export type BotAction = { key: string; label: string; onSelect: () => void; danger?: boolean; separatorBefore?: boolean };
+
+/** The bot menu (right-click and "…"), shared by the sidebar rows and the chat header. */
+export function useBotActions(bot: Bot): BotAction[] {
+  const shell = useShell();
+  const qc = useQueryClient();
+  const toast = useToast();
+
+  const run = (fn: () => Promise<unknown>, done?: string) => {
+    fn()
+      .then(() => {
+        if (done) toast.info(done);
+      })
+      .catch((err: unknown) => toast.error(err))
+      .finally(() => void qc.invalidateQueries({ queryKey: qk.bots }));
+  };
+  const patch = (body: Parameters<typeof api.updateBot>[1]) =>
+    run(async () => upsertBot(qc, (await api.updateBot(bot.id, body)).bot));
+
+  const actions: BotAction[] = [
+    { key: "rename", label: "Byt namn", onSelect: () => shell.openRename(bot) },
+    { key: "pin", label: bot.pinned ? "Lossa" : "Fäst", onSelect: () => patch({ pinned: !bot.pinned }) },
+    { key: "hide", label: bot.hidden ? "Visa" : "Dölj", onSelect: () => patch({ hidden: !bot.hidden }) },
+  ];
+  if (!bot.isPrimary) {
+    actions.push({ key: "primary", label: "Gör till huvudbot", onSelect: () => patch({ isPrimary: true }) });
+  }
+  actions.push({
+    key: "pause",
+    label: bot.paused ? "Återuppta" : "Pausa",
+    separatorBefore: true,
+    onSelect: () =>
+      run(() => (bot.paused ? api.resumeBot(bot.id) : api.pauseBot(bot.id)), bot.paused ? `${bot.name} är igång igen.` : `${bot.name} är pausad.`),
+  });
+  actions.push({
+    key: "archive",
+    label: bot.archived ? "Ta fram ur arkivet" : "Arkivera",
+    onSelect: () =>
+      run(async () => upsertBot(qc, (await (bot.archived ? api.unarchiveBot(bot.id) : api.archiveBot(bot.id))).bot)),
+  });
+  actions.push({ key: "delete", label: "Radera …", danger: true, onSelect: () => shell.openDelete(bot) });
+  return actions;
+}

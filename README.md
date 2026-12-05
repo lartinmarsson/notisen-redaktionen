@@ -61,6 +61,10 @@ pnpm dev:hub      # hubben på http://127.0.0.1:4000
 
 Kontrollera: `curl http://127.0.0.1:4000/health`.
 
+**Appen:** `pnpm dev` startar hubben och appen tillsammans (eller `pnpm dev:web` om hubben redan
+kör). Öppna **http://localhost:3000** – just `localhost`, inte `127.0.0.1`, eftersom hubbens
+`WEB_ORIGIN` är `http://localhost:3000`. Se `apps/web/README.md`.
+
 Utvecklingsinloggningen (`AUTH_MODE=dev`) låter vem som helst logga in som vem som helst.
 Därför vägrar hubben starta om `HOST` inte är en loopback-adress (`127.0.0.1`, `::1`,
 `localhost`). Vill du ändå nå den från nätverket måste du uttryckligen sätta
@@ -146,8 +150,11 @@ falsk OpenAI-server – inga nycklar eller nätverk behövs. Annan testdatabas:
 
 | Skript | Gör |
 |---|---|
+| `pnpm dev` | Hubben och appen tillsammans |
 | `pnpm dev:hub` | Startar hubben med omladdning |
+| `pnpm dev:web` | Startar appen på http://localhost:3000 |
 | `pnpm db:migrate` | Kör migreringarna i `apps/hub/drizzle` |
 | `pnpm db:seed` | Användare, demomodell och `providers.local.json` |
 | `pnpm test` | Alla tester |
 | `pnpm typecheck` | Typkontroll av alla paket |
+| `pnpm test:e2e` | Playwright-tester av appen mot en egen hubb och databas (`redaktionen_e2e`) |

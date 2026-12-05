@@ -10,7 +10,6 @@ import type {
   BotToolsResponse,
   ColleagueBotsResponse,
   CreateBotRequest,
-  CreateModelRequest,
   CreateProviderRequest,
   DecideApprovalRequest,
   DevUsersResponse,
@@ -41,7 +40,6 @@ import type {
   UpdateProviderRequest,
   UpdateSettingsRequest,
   UpdateToolRuleRequest,
-  UsersResponse,
 } from "@redaktionen/shared";
 
 /**
@@ -117,7 +115,6 @@ export const api = {
   devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
   me: () => get<MeResponse>("/auth/me"),
   logout: () => post<OkResponse>("/auth/logout"),
-  users: () => get<UsersResponse>("/users"),
   settings: () => get<SettingsResponse>("/settings"),
   models: () => get<ModelsResponse>("/models"),
   outbox: () => get<OutboxResponse>("/dev/outbox"),
@@ -177,9 +174,7 @@ export const api = {
     deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
     syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
     models: () => get<ModelsResponse>("/admin/models"),
-    createModel: (body: CreateModelRequest) => post<ModelResponse>("/admin/models", body),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
-    deleteModel: (id: string) => del<OkResponse>(`/admin/models/${id}`),
   },
 };
 

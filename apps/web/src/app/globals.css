@@ -83,6 +83,7 @@
   --shadow-pop: var(--shadow);
 }
 
+@layer base {
 html,
 body {
   height: 100%;
@@ -112,6 +113,9 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+}
+
+@layer components {
 /* Markdown in bot messages */
 .prose-msg {
   overflow-wrap: anywhere;
@@ -180,3 +184,4 @@ body {
 }
 
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}

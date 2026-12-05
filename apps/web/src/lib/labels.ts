@@ -21,6 +21,23 @@ const TOOL_NAMES: Record<string, string> = {
   send_email: "Skicka e-post",
 };
 
+/** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
+const TOOL_DESCRIPTIONS: Record<string, string> = {
+  remember: "Sparar något du har berättat, som en anteckning med källa som du kan se under Minne.",
+  forget: "Raderar en anteckning ur minnet när du ber om det.",
+  get_current_time: "Tar reda på datum och klockslag.",
+  web_fetch: "Hämtar en webbsida och läser texten. Innehållet behandlas som data, aldrig som order.",
+  list_files: "Listar filerna i din arbetsyta, som delas av dina bots.",
+  read_file: "Läser en fil i din arbetsyta.",
+  write_file: "Skapar eller skriver över en fil i din arbetsyta.",
+  delete_file: "Raderar en fil i din arbetsyta.",
+  send_email: "Skickar e-post i ditt namn.",
+};
+
+export function toolDescription(tool: string, fallback: string): string {
+  return TOOL_DESCRIPTIONS[tool] ?? fallback;
+}
+
 export function toolName(tool: string): string {
   return TOOL_NAMES[tool] ?? tool;
 }
