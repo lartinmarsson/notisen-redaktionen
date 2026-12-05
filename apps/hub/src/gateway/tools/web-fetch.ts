@@ -153,6 +153,7 @@ export const webFetchTool = defineTool({
   schema: z.object({ url: z.string().min(1).max(2000).describe("Fullständig adress, t.ex. https://exempel.se") }),
   toolClass: "read",
   categories: [],
+  returnsExternalContent: true,
   statusLine: (a) => {
     try {
       return `Hämtar sidan ${new URL(a.url).host} …`;

@@ -22,10 +22,19 @@ export interface ToolDefinition<S extends ArgsSchema> {
   schema: S;
   toolClass: ToolClass;
   categories: ActionCategory[];
+  /**
+   * True if the tool returns content from outside the system (web pages, files, mail …).
+   * Once such a tool has returned in a run, the run is tainted (see writesMemory).
+   */
+  returnsExternalContent?: boolean;
+  /** True for tools that change memory. In a tainted run they always need the owner's approval. */
+  writesMemory?: boolean;
   /** Short Swedish status line while the tool runs, e.g. "Hämtar sidan …". */
   statusLine(args: z.infer<S>): string;
   /** Swedish, human-readable summary of exactly what will happen (approval card). */
   summarize(args: z.infer<S>): string;
+  /** Optional richer approval text that may look things up (e.g. the note to be forgotten). */
+  describeForApproval?(args: z.infer<S>, ctx: ToolContext): Promise<string>;
   /** Returns the text given back to the model. Throw ToolError / ToolRefusal to fail. */
   execute(args: z.infer<S>, ctx: ToolContext): Promise<string>;
 }
@@ -37,8 +46,11 @@ export interface RegisteredTool {
   schema: ArgsSchema;
   toolClass: ToolClass;
   categories: ActionCategory[];
+  returnsExternalContent: boolean;
+  writesMemory: boolean;
   statusLine(args: Record<string, unknown>): string;
   summarize(args: Record<string, unknown>): string;
+  describeForApproval(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
   execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
 }
 
@@ -50,8 +62,12 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     schema: def.schema,
     toolClass: def.toolClass,
     categories: def.categories,
+    returnsExternalContent: def.returnsExternalContent ?? false,
+    writesMemory: def.writesMemory ?? false,
     statusLine: (args) => def.statusLine(args as z.infer<S>),
     summarize: (args) => def.summarize(args as z.infer<S>),
+    describeForApproval: (args, ctx) =>
+      def.describeForApproval ? def.describeForApproval(args as z.infer<S>, ctx) : Promise.resolve(def.summarize(args as z.infer<S>)),
     execute: (args, ctx) => def.execute(args as z.infer<S>, ctx),
   };
 }

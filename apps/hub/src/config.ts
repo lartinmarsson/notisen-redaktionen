@@ -30,6 +30,7 @@ const EnvSchema = z.object({
   APPROVAL_TTL_HOURS: z.coerce.number().positive().default(24),
   CONTEXT_HISTORY_TOKENS: z.coerce.number().int().positive().default(8000),
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
+  DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
 });
 
@@ -49,7 +50,14 @@ export interface Config {
   approvalTtlMs: number;
   contextHistoryTokens: number;
   webFetchAllowLoopback: boolean;
+  devAuthAllowRemote: boolean;
   logLevel: string;
+}
+
+/** True for addresses that only accept connections from this machine. */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h) || h === "::ffff:127.0.0.1";
 }
 
 /** Loads the repo-root .env (if present) into process.env without overriding set values. */
@@ -65,6 +73,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Ogiltig konfiguration:\n${lines.join("\n")}`);
   }
   const e = parsed.data;
+  // AUTH_MODE=dev lets anyone log in as anyone: never expose it to the network by accident.
+  if (e.AUTH_MODE === "dev" && !isLoopbackHost(e.HOST) && !e.DEV_AUTH_ALLOW_REMOTE) {
+    throw new Error(
+      `Ogiltig konfiguration: AUTH_MODE=dev låter vem som helst logga in som vem som helst, ` +
+        `men HOST=${e.HOST} gör hubben nåbar från nätverket. Använd HOST=127.0.0.1 (eller ::1/localhost), ` +
+        `eller sätt DEV_AUTH_ALLOW_REMOTE=true om du verkligen vill exponera utvecklingsinloggningen.`,
+    );
+  }
   return {
     nodeEnv: e.NODE_ENV,
     host: e.HOST,
@@ -81,6 +97,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     approvalTtlMs: e.APPROVAL_TTL_HOURS * 3600 * 1000,
     contextHistoryTokens: e.CONTEXT_HISTORY_TOKENS,
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
+    devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
   };
 }

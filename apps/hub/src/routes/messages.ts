@@ -15,7 +15,7 @@ import type { AppContext } from "../context.js";
 import { messageFeedback } from "../db/schema.js";
 import { badRequest, forbidden } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
-import { loadBot, loadOwnedBot, privateThreadId } from "../services/bots.js";
+import { loadBot, loadOwnedBot, markThreadRead, privateThreadId, publishBot } from "../services/bots.js";
 import {
   insertMessageRow,
   listMessages,
@@ -54,7 +54,10 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
         throw badRequest("Meddelandet du svarar på finns inte i den här tråden.");
       }
     }
+    // Writing in the thread means the owner has seen everything in it so far.
+    await markThreadRead(db, await privateThreadId(db, bot.id), user.id);
     const result = await ctx.engine.handleUserMessage(user, bot, input);
+    await publishBot(ctx, bot.id);
     reply.code(201);
     return { message: toMessage(result.message), runId: result.runId, steered: result.steered };
   });

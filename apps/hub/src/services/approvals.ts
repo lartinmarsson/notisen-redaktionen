@@ -48,14 +48,24 @@ export async function decideApproval(
 
   const status: ApprovalStatus =
     req.decision === "allow_once" ? "allowed_once" : req.decision === "allow_always" ? "allowed_always" : "denied";
+  // A memory write after outside content is always asked: "allow always" covers this call only.
+  const storesRule = req.decision === "allow_always" && approval.reason === "rule";
   const [updated] = await ctx.db
     .update(approvals)
-    .set({ status, editedArguments: edited, decidedBy: user.id, decidedAt: new Date() })
+    .set({
+      status,
+      editedArguments: edited,
+      decidedBy: user.id,
+      decidedAt: new Date(),
+      ...(req.decision === "allow_always" && !storesRule
+        ? { resolutionNote: "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid." }
+        : {}),
+    })
     .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
     .returning();
   if (!updated) throw conflict("Godkännandet är redan avgjort.");
 
-  if (req.decision === "allow_always") {
+  if (storesRule) {
     await ctx.gateway.setRule(updated.botId, updated.tool, { rule: "allow" });
   }
   await logActivity(ctx.db, {
@@ -66,7 +76,14 @@ export async function decideApproval(
     objectId: updated.id,
     botId: updated.botId,
     ownerId: updated.ownerId,
-    payload: { tool: updated.tool, decision: req.decision, edited: edited !== null, runId: updated.runId },
+    payload: {
+      tool: updated.tool,
+      decision: req.decision,
+      edited: edited !== null,
+      runId: updated.runId,
+      reason: updated.reason,
+      ruleStored: storesRule,
+    },
   });
   ctx.realtime.toUser(user.id, { type: "approval.resolved", botId: updated.botId, approval: toApproval(updated) });
   ctx.engine.resume(updated.runId, updated.botId);

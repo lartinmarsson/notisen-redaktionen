@@ -15,6 +15,7 @@ import {
 import type {
   ActionCategory,
   ActorType,
+  ApprovalReason,
   ApprovalStatus,
   Avatar,
   BotStatus,
@@ -153,6 +154,21 @@ export const threadParticipants = pgTable(
   ],
 );
 
+/** Per thread and user: everything up to lastReadAt has been read. */
+export const threadReads = pgTable(
+  "thread_reads",
+  {
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: ts("last_read_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.threadId, t.userId] })],
+);
+
 export const runs = pgTable(
   "runs",
   {
@@ -264,6 +280,8 @@ export const approvals = pgTable(
     tool: text("tool").notNull(),
     categories: jsonb("categories").$type<ActionCategory[]>().notNull(),
     summary: text("summary").notNull(),
+    /** rule: the bot's rule asked; external_content: memory write in a run that read outside content. */
+    reason: text("reason").$type<ApprovalReason>().notNull().default("rule"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),

@@ -28,7 +28,7 @@ export type EventRow = typeof s.events.$inferSelect;
 
 export const toUser = (u: UserRow): User => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 
-export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: number }): Bot {
+export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: number; unreadCount: number }): Bot {
   return {
     id: b.id,
     ownerId: b.ownerId,
@@ -50,6 +50,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     dailyBudgetUsd: b.dailyBudgetUsd,
     spentTodayUsd: extra.spentTodayUsd,
     threadId: extra.threadId,
+    unreadCount: extra.unreadCount,
     createdAt: iso(b.createdAt),
     updatedAt: iso(b.updatedAt),
   };
@@ -139,6 +140,7 @@ export function toApproval(a: ApprovalRow): Approval {
     tool: a.tool,
     categories: a.categories,
     summary: a.summary,
+    reason: a.reason,
     arguments: a.arguments,
     editedArguments: a.editedArguments,
     status: a.status,

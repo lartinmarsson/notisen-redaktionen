@@ -88,6 +88,7 @@ export const readFileTool = defineTool({
   schema: z.object({ path: PathSchema }),
   toolClass: "read",
   categories: [],
+  returnsExternalContent: true,
   statusLine: (a) => `Läser ${a.path} …`,
   summarize: (a) => `Läsa filen ${a.path}`,
   async execute(args, ctx) {

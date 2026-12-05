@@ -93,6 +93,7 @@ describe("memory", () => {
       signal: new AbortController().signal,
       humanSourceMessageId: null,
       approvedOnceTools: [],
+      tainted: false,
     });
     expect(out.kind).toBe("result");
     if (out.kind === "result") expect(out.content).toContain("Minne får bara sparas i ett uppdrag som en person har startat");

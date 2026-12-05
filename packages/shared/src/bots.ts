@@ -52,6 +52,8 @@ export const BotSchema = z.object({
   /** Cost so far today (Europe/Stockholm calendar day). */
   spentTodayUsd: z.number(),
   threadId: IdSchema,
+  /** Bot and system messages in the thread after the owner's read marker. */
+  unreadCount: z.number().int().min(0),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -97,7 +99,11 @@ export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
 export const DeleteBotRequestSchema = z.object({ confirmName: z.string() });
 export type DeleteBotRequest = z.infer<typeof DeleteBotRequestSchema>;
 
-/** GET /bots/:id — owner gets `bot`, others get `publicBot`. */
+/**
+ * GET /bots/:id — owner gets `bot`, others get `publicBot`.
+ * Also the response of POST /bots, PATCH /bots/:id, archive/unarchive and
+ * POST /bots/:id/read (marks the thread read up to now, so unreadCount is 0).
+ */
 export const BotResponseSchema = z.object({ bot: BotSchema });
 export type BotResponse = z.infer<typeof BotResponseSchema>;
 export const BotPublicResponseSchema = z.object({ publicBot: BotPublicSchema });

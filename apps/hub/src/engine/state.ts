@@ -25,6 +25,11 @@ export interface RunState {
   humanSourceMessageId: string | null;
   /** Tools approved under ask_once_per_run in this run. */
   approvedOnceTools: string[];
+  /**
+   * True once a tool returning outside content (web page, file, …) has returned in this run.
+   * From then on memory writes always need the owner's approval.
+   */
+  tainted: boolean;
   pending: PendingToolBatch | null;
 }
 
@@ -36,6 +41,7 @@ export function emptyRunState(): RunState {
     injectedMessageIds: [],
     humanSourceMessageId: null,
     approvedOnceTools: [],
+    tainted: false,
     pending: null,
   };
 }

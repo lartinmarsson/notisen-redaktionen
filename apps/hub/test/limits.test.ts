@@ -67,6 +67,25 @@ describe("bot cap", () => {
     expect(over.body.error.message).toMatch(/taket/);
     await martin.patch("/admin/settings", { botCapPerUser: 1000 });
   });
+
+  it("counts non-archived bots; unarchiving checks the cap", async () => {
+    const extra = (await kristoffer.post("/bots", { name: "Arkivbot" })).body.bot;
+    await kristoffer.post(`/bots/${extra.id}/archive`);
+    const active = (await kristoffer.get("/bots")).body.bots.filter((b: { archived: boolean }) => !b.archived).length;
+    await martin.patch("/admin/settings", { botCapPerUser: active + 1 });
+    // The archived bot does not count, so one more fits …
+    const fits = await kristoffer.post("/bots", { name: "Får plats" });
+    expect(fits.status).toBe(201);
+    // … but now the archived one cannot come back.
+    const back = await kristoffer.post(`/bots/${extra.id}/unarchive`);
+    expect(back.status).toBe(409);
+    expect(back.body.error).toMatchObject({ code: "bot_limit_reached" });
+    expect(back.body.error.message).toMatch(/Arkivbot kan inte återställas.*taket/);
+    expect((await kristoffer.get(`/bots/${extra.id}`)).body.bot.archived).toBe(true);
+    await kristoffer.post(`/bots/${fits.body.bot.id}/archive`);
+    expect((await kristoffer.post(`/bots/${extra.id}/unarchive`)).status).toBe(200);
+    await martin.patch("/admin/settings", { botCapPerUser: 1000 });
+  });
 });
 
 describe("emergency stop", () => {

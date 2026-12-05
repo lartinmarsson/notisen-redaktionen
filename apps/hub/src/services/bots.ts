@@ -1,8 +1,18 @@
 import type { Avatar, Bot, BotStatus, CreateBotRequest } from "@redaktionen/shared";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, models, providers, runs, threadParticipants, threads, users } from "../db/schema.js";
+import {
+  bots,
+  messages,
+  models,
+  providers,
+  runs,
+  threadParticipants,
+  threadReads,
+  threads,
+  users,
+} from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
 import { logActivity } from "./activity.js";
 import { type BotRow, toBot, toBotPublic, type UserRow } from "./serialize.js";
@@ -47,9 +57,38 @@ export async function privateThreadId(db: DbOrTx, botId: string): Promise<string
   return row.id;
 }
 
+/** Bot and system messages after the user's read marker (all of them if never read). */
+export async function unreadCount(db: DbOrTx, threadId: string, userId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.threadId, threadId),
+        inArray(messages.senderType, ["bot", "system"]),
+        sql`${messages.createdAt} > coalesce((select ${threadReads.lastReadAt} from ${threadReads}
+          where ${threadReads.threadId} = ${threadId} and ${threadReads.userId} = ${userId}), '-infinity')`,
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+/** Marks everything in the thread up to now as read by the user. */
+export async function markThreadRead(db: DbOrTx, threadId: string, userId: string): Promise<void> {
+  await db
+    .insert(threadReads)
+    .values({ threadId, userId, lastReadAt: sql`now()` })
+    .onConflictDoUpdate({
+      target: [threadReads.threadId, threadReads.userId],
+      set: { lastReadAt: sql`greatest(${threadReads.lastReadAt}, now())` },
+    });
+}
+
+/** The owner's view of a bot (unreadCount is the owner's). */
 export async function toBotView(db: DbOrTx, bot: BotRow): Promise<Bot> {
-  const [threadId, spent] = await Promise.all([privateThreadId(db, bot.id), spentTodayUsd(db, bot.id)]);
-  return toBot(bot, { threadId, spentTodayUsd: spent });
+  const threadId = await privateThreadId(db, bot.id);
+  const [spent, unread] = await Promise.all([spentTodayUsd(db, bot.id), unreadCount(db, threadId, bot.ownerId)]);
+  return toBot(bot, { threadId, spentTodayUsd: spent, unreadCount: unread });
 }
 
 export async function findBot(db: DbOrTx, botId: string): Promise<BotRow | undefined> {
@@ -98,6 +137,15 @@ export async function setBotStatus(
   await publishBot(ctx, botId);
 }
 
+/** The bot cap counts non-archived bots. */
+export async function activeBotCount(db: DbOrTx, ownerId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(bots)
+    .where(and(eq(bots.ownerId, ownerId), eq(bots.archived, false)));
+  return row?.n ?? 0;
+}
+
 /** Validates that a model exists and is usable (enabled, on an enabled provider). */
 export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<void> {
   const [row] = await db
@@ -136,15 +184,12 @@ export async function createBot(
   actor: { type: "user" | "system"; id: string | null } = { type: "user", id: owner.id },
 ): Promise<BotRow> {
   const settings = await getSettings(ctx.db);
-  const [{ n } = { n: 0 }] = await ctx.db
-    .select({ n: count() })
-    .from(bots)
-    .where(eq(bots.ownerId, owner.id));
+  const n = await activeBotCount(ctx.db, owner.id);
   if (n >= settings.botCapPerUser) {
     throw new AppError(
       409,
       "bot_limit_reached",
-      `Du har redan ${n} bots, vilket är taket (${settings.botCapPerUser}). Radera en bot eller be en admin höja taket.`,
+      `Du har redan ${n} aktiva bots, vilket är taket (${settings.botCapPerUser}). Arkivera eller radera en bot, eller be en admin höja taket.`,
     );
   }
   const modelId = input.modelId ?? (await defaultModelId(ctx.db));

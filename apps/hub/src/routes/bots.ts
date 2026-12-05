@@ -16,18 +16,22 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import { bots, threadParticipants, threads, users } from "../db/schema.js";
-import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import {
+  activeBotCount,
   assertUsableModel,
   createBot,
   isUniqueViolation,
   loadBot,
   loadOwnedBot,
+  markThreadRead,
+  privateThreadId,
   publishBot,
   toBotView,
 } from "../services/bots.js";
+import { getSettings } from "../services/settings.js";
 import { type BotRow, toBotPublic, type UserRow } from "../services/serialize.js";
 
 export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -135,6 +139,17 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   async function setArchived(user: UserRow, botId: string, archived: boolean): Promise<BotResponse> {
     const bot = await loadOwnedBot(db, botId, user);
+    if (!archived && bot.archived) {
+      const { botCapPerUser } = await getSettings(db);
+      const active = await activeBotCount(db, user.id);
+      if (active >= botCapPerUser) {
+        throw new AppError(
+          409,
+          "bot_limit_reached",
+          `${bot.name} kan inte återställas: du har redan ${active} aktiva bots, vilket är taket (${botCapPerUser}). Arkivera eller radera en annan bot först.`,
+        );
+      }
+    }
     if (archived) await ctx.engine.stopBotRuns(bot.id, "user");
     const [row] = await db
       .update(bots)
@@ -148,6 +163,15 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   app.post("/bots/:id/archive", async (req) => setArchived(requireUser(req), paramId(req.params, "Boten"), true));
   app.post("/bots/:id/unarchive", async (req) => setArchived(requireUser(req), paramId(req.params, "Boten"), false));
+
+  /** Marks the bot's thread read up to now (sidebar unread count). */
+  app.post("/bots/:id/read", async (req): Promise<BotResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    await markThreadRead(db, await privateThreadId(db, bot.id), user.id);
+    await publishBot(ctx, bot.id);
+    return { bot: await toBotView(db, bot) };
+  });
 
   /** Deletes the bot, its thread, memory and rules. The activity log keeps its entries. */
   app.delete("/bots/:id", async (req): Promise<OkResponse> => {

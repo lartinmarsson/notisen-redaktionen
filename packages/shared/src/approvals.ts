@@ -13,6 +13,14 @@ export const ApprovalStatusSchema = z.enum([
 ]);
 export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
 
+/**
+ * Why the approval was asked for. rule: the bot's rule for the tool says ask.
+ * external_content: the run has read content from outside (web page, file) and wants to
+ * write memory — always asked, whatever the rule, and "allow always" stores no rule.
+ */
+export const ApprovalReasonSchema = z.enum(["rule", "external_content"]);
+export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
+
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
 
@@ -25,6 +33,7 @@ export const ApprovalSchema = z.object({
   categories: z.array(ActionCategorySchema),
   /** Swedish, human-readable: exactly what will happen. */
   summary: z.string(),
+  reason: ApprovalReasonSchema,
   /** The exact arguments the bot asked to run the tool with. */
   arguments: JsonObjectSchema,
   /** The arguments the owner edited before allowing, if any. These are what executed. */

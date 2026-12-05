@@ -61,6 +61,11 @@ pnpm dev:hub      # hubben på http://127.0.0.1:4000
 
 Kontrollera: `curl http://127.0.0.1:4000/health`.
 
+Utvecklingsinloggningen (`AUTH_MODE=dev`) låter vem som helst logga in som vem som helst.
+Därför vägrar hubben starta om `HOST` inte är en loopback-adress (`127.0.0.1`, `::1`,
+`localhost`). Vill du ändå nå den från nätverket måste du uttryckligen sätta
+`DEV_AUTH_ALLOW_REMOTE=true` i `.env`.
+
 ### 4. Prova med curl
 
 ```bash

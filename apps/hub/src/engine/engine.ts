@@ -536,6 +536,7 @@ export class RunEngine implements AgentEngine {
         signal: rc.signal,
         humanSourceMessageId: rc.state.humanSourceMessageId,
         approvedOnceTools: rc.state.approvedOnceTools,
+        tainted: rc.state.tainted,
       });
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
@@ -548,6 +549,7 @@ export class RunEngine implements AgentEngine {
         return true;
       }
       rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
+      if (out.externalContent) rc.state.tainted = true;
       if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
         rc.state.approvedOnceTools.push(out.approvedOnceTool);
       }
@@ -574,8 +576,10 @@ export class RunEngine implements AgentEngine {
       signal: rc.signal,
       humanSourceMessageId: rc.state.humanSourceMessageId,
       approvedOnceTools: rc.state.approvedOnceTools,
+      tainted: rc.state.tainted,
     });
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
+    if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
     await this.saveState(rc);

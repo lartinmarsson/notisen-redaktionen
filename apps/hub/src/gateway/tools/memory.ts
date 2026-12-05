@@ -20,8 +20,17 @@ export const rememberTool = defineTool({
   }),
   toolClass: "write",
   categories: [],
+  writesMemory: true,
   statusLine: () => "Sparar i minnet …",
   summarize: (a) => `Spara i minnet (${a.scope === "user" ? "om dig" : "botens eget"}): ${a.text}`,
+  async describeForApproval(a, ctx) {
+    const lines = [`Spara i minnet (${a.scope === "user" ? "om dig, delas av alla dina bots" : "botens eget"}):`, `"${a.text}"`];
+    if (a.replaces) {
+      const old = await findActiveNote(ctx.app.db, a.replaces);
+      if (old && botCanSee(old, ctx.ownerId, ctx.botId)) lines.push("", `Ersätter: "${old.text}"`);
+    }
+    return lines.join("\n");
+  },
   async execute(args, ctx) {
     // M-04: memory is only written from what a person wrote, and that message is the source.
     if (!ctx.humanSourceMessageId) {
@@ -78,8 +87,15 @@ export const forgetTool = defineTool({
   schema: z.object({ noteId: z.uuid().describe("Id för anteckningen som ska glömmas.") }),
   toolClass: "write",
   categories: [],
+  writesMemory: true,
   statusLine: () => "Glömmer …",
   summarize: (a) => `Glöm anteckningen ${a.noteId}`,
+  async describeForApproval(a, ctx) {
+    const note = await findActiveNote(ctx.app.db, a.noteId);
+    return note && botCanSee(note, ctx.ownerId, ctx.botId)
+      ? `Glömma (radera) anteckningen:\n"${note.text}"`
+      : `Glömma anteckningen ${a.noteId} (den finns inte eller är inte botens).`;
+  },
   async execute(args, ctx) {
     const db = ctx.app.db;
     const note = await findActiveNote(db, args.noteId);

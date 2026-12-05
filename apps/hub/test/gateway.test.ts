@@ -85,6 +85,7 @@ describe("tool gateway", () => {
         tool: "transfer_money",
         categories: ["move_money"],
         summary: "x",
+        reason: "rule",
         arguments: { amount: 5, to: "SE1" },
         editedArguments: null,
         status: "allowed_always",
@@ -102,6 +103,7 @@ describe("tool gateway", () => {
         signal: new AbortController().signal,
         humanSourceMessageId: null,
         approvedOnceTools: [],
+      tainted: false,
       },
     );
     expect(out.kind === "result" && out.content).toContain("spärrad och utförs aldrig");

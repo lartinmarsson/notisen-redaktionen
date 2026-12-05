@@ -1,4 +1,4 @@
-import type { BotTool, ToolCallOutcome, ToolRule } from "@redaktionen/shared";
+import type { ApprovalReason, BotTool, ToolCallOutcome, ToolRule } from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { approvals, toolCalls, toolRules } from "../db/schema.js";
@@ -21,6 +21,8 @@ export interface Invocation {
   humanSourceMessageId: string | null;
   /** Tools already approved in this run under ask_once_per_run. */
   approvedOnceTools: readonly string[];
+  /** The run has received content from outside (a tool with returnsExternalContent). */
+  tainted: boolean;
 }
 
 export type GatewayOutcome =
@@ -30,6 +32,8 @@ export type GatewayOutcome =
       content: string;
       /** Set when an approval under ask_once_per_run now covers the rest of the run. */
       approvedOnceTool?: string;
+      /** The tool returned content from outside: the run is now tainted. */
+      externalContent?: boolean;
     }
   | { kind: "approval_required"; approvalId: string; toolCallId: string };
 
@@ -41,6 +45,11 @@ interface EffectiveRule {
 
 export const DENIED_RESULT =
   "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
+/** Shown on the approval card for memory writes in a tainted run (M-04, G-07). */
+export const EXTERNAL_CONTENT_NOTE =
+  "Uppdraget har läst innehåll utifrån (till exempel en webbsida eller en fil) innan boten ville ändra minnet. " +
+  "Innehåll utifrån får aldrig bli minne utan ditt godkännande, så jag frågar först – oavsett regel.";
+
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
 
@@ -156,12 +165,15 @@ export class ToolGateway {
     }
     const args = parsed.data;
 
+    // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
+    if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
+
     const needsApproval =
       eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
-    if (needsApproval) return this.park(inv, tool, args);
+    if (needsApproval) return this.park(inv, tool, args, "rule");
 
-    const content = await this.execute(inv, tool, args, null);
-    return { kind: "result", content };
+    const out = await this.execute(inv, tool, args, null);
+    return { kind: "result", content: out.content, ...(out.external ? { externalContent: true } : {}) };
   }
 
   /** Continues a parked call after the owner's decision. */
@@ -181,19 +193,29 @@ export class ToolGateway {
         await this.app.db.update(toolCalls).set({ arguments: row.arguments }).where(eq(toolCalls.id, row.id));
       }
       const eff = await this.effectiveRule(inv.botId, tool);
-      const content = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
+      const out = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
       return {
         kind: "result",
-        content,
-        ...(eff.rule === "ask_once_per_run" ? { approvedOnceTool: tool.name } : {}),
+        content: out.content,
+        ...(approval.reason === "rule" && eff.rule === "ask_once_per_run" ? { approvedOnceTool: tool.name } : {}),
+        ...(out.external ? { externalContent: true } : {}),
       };
     }
     await this.finish(row, "denied", null, null, inv);
     return result(tool.name, DENIED_RESULT);
   }
 
-  private async park(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>): Promise<GatewayOutcome> {
+  private async park(
+    inv: Invocation,
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    reason: ApprovalReason,
+  ): Promise<GatewayOutcome> {
     const { db, config, realtime } = this.app;
+    const summary =
+      reason === "external_content"
+        ? `${EXTERNAL_CONTENT_NOTE}\n\n${await tool.describeForApproval(args, this.toolContext(inv))}`
+        : tool.summarize(args);
     const { row, approval } = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(toolCalls)
@@ -218,7 +240,8 @@ export class ToolGateway {
           toolCallId: row!.id,
           tool: tool.name,
           categories: tool.categories,
-          summary: tool.summarize(args),
+          summary,
+          reason,
           arguments: args,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })
@@ -233,7 +256,7 @@ export class ToolGateway {
         objectId: approval!.id,
         botId: inv.botId,
         ownerId: inv.ownerId,
-        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories },
+        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories, reason },
       });
       return { row: row!, approval: approval! };
     });
@@ -242,13 +265,28 @@ export class ToolGateway {
     return { kind: "approval_required", approvalId: approval.id, toolCallId: row.id };
   }
 
-  /** Runs the tool, records outcome and duration, and returns the wrapped result. */
+  private toolContext(inv: Omit<Invocation, "call">): ToolContext {
+    return {
+      app: this.app,
+      botId: inv.botId,
+      ownerId: inv.ownerId,
+      runId: inv.runId,
+      threadId: inv.threadId,
+      humanSourceMessageId: inv.humanSourceMessageId,
+      signal: inv.signal,
+    };
+  }
+
+  /**
+   * Runs the tool, records outcome and duration, and returns the wrapped result.
+   * `external` is true when a tool that returns outside content succeeded.
+   */
   private async execute(
     inv: Invocation,
     tool: RegisteredTool,
     args: Record<string, unknown>,
     existing: ToolCallRow | null,
-  ): Promise<string> {
+  ): Promise<{ content: string; external: boolean }> {
     const { db, realtime } = this.app;
     let row: ToolCallRow | undefined = existing ?? undefined;
     if (!row) {
@@ -269,21 +307,13 @@ export class ToolGateway {
     } else {
       await db.update(toolCalls).set({ outcome: "running" }).where(eq(toolCalls.id, row.id));
     }
-    const ctx: ToolContext = {
-      app: this.app,
-      botId: inv.botId,
-      ownerId: inv.ownerId,
-      runId: inv.runId,
-      threadId: inv.threadId,
-      humanSourceMessageId: inv.humanSourceMessageId,
-      signal: inv.signal,
-    };
+    const ctx = this.toolContext(inv);
     const started = Date.now();
     try {
       inv.signal.throwIfAborted();
       const out = await tool.execute(args, ctx);
       await this.finish(row!, "ok", null, Date.now() - started, inv);
-      return wrapToolResult(tool.name, out);
+      return { content: wrapToolResult(tool.name, out), external: tool.returnsExternalContent };
     } catch (err) {
       const duration = Date.now() - started;
       if (inv.signal.aborted) {
@@ -292,12 +322,12 @@ export class ToolGateway {
       }
       if (err instanceof ToolRefusal) {
         await this.finish(row!, "refused", err.message, duration, inv);
-        return wrapToolResult(tool.name, `Fel: ${err.message}`);
+        return { content: wrapToolResult(tool.name, `Fel: ${err.message}`), external: false };
       }
       const message =
         err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
       await this.finish(row!, "error", message, duration, inv);
-      return wrapToolResult(tool.name, `Fel: ${message}`);
+      return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false };
     }
   }
 

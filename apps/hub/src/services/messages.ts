@@ -4,6 +4,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { messageFeedback, messages } from "../db/schema.js";
 import { badRequest, notFound } from "../lib/errors.js";
+import { publishBot } from "./bots.js";
 import { type BotRow, type MessageRow, toMessage } from "./serialize.js";
 
 export const THUMBS_DOWN_FOLLOW_UP =
@@ -39,6 +40,10 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
 
 export function publishMessageCreated(ctx: AppContext, bot: Pick<BotRow, "id" | "ownerId">, row: MessageRow) {
   ctx.realtime.toUser(bot.ownerId, { type: "message.created", botId: bot.id, message: toMessage(row) });
+  // A new bot or system message changes the owner's unread count.
+  if (row.senderType !== "user") {
+    publishBot(ctx, bot.id).catch((err) => console.error("publishBot failed", err));
+  }
 }
 
 export function publishMessageCompleted(ctx: AppContext, bot: Pick<BotRow, "id" | "ownerId">, row: MessageRow) {
