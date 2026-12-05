@@ -67,6 +67,7 @@ export function toBotPublic(b: BotRow, ownerName: string): BotPublic {
     area: b.area,
     avatar: b.avatar,
     status: b.status,
+    archived: b.archived,
   };
 }
 
@@ -84,6 +85,7 @@ export function toMessage(
     replyToId: m.replyToId,
     runId: m.runId,
     status: m.status,
+    steered: m.steered,
     feedback,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
@@ -110,6 +112,7 @@ export function toRun(r: RunRow): Run {
     startedAt: isoOrNull(r.startedAt),
     endedAt: isoOrNull(r.endedAt),
     createdAt: iso(r.createdAt),
+    updatedAt: iso(r.updatedAt),
   };
 }
 

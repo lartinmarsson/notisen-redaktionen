@@ -58,11 +58,22 @@ export const ActivityEventSchema = z.object({
 });
 export type ActivityEvent = z.infer<typeof ActivityEventSchema>;
 
-/** GET /bots/:id/events and GET /admin/events?botId=&before=&limit= — newest first. */
+/**
+ * GET /bots/:id/events and GET /admin/events?botId=&cursor=&limit= — newest first.
+ * Page with `cursor` (opaque, from `nextCursor`): paging is by (createdAt, id), so events
+ * sharing a timestamp at a page boundary are neither skipped nor repeated.
+ * `before=<timestamp>` still works (events strictly older than that time) but cannot page
+ * reliably through events that share a timestamp; it is ignored when `cursor` is given.
+ */
 export const ActivityQuerySchema = z.object({
   botId: IdSchema.optional(),
   before: TimestampSchema.optional(),
+  cursor: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-export const ActivityResponseSchema = z.object({ events: z.array(ActivityEventSchema) });
+export const ActivityResponseSchema = z.object({
+  events: z.array(ActivityEventSchema),
+  /** Pass as `cursor` to fetch the next (older) page; null when there are no more events. */
+  nextCursor: z.string().nullable(),
+});
 export type ActivityResponse = z.infer<typeof ActivityResponseSchema>;

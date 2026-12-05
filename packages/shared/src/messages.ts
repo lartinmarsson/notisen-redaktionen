@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { IdSchema, TimestampSchema } from "./common.js";
+import { ApprovalSchema } from "./approvals.js";
+import { RunSchema, ToolCallSchema } from "./runs.js";
 
 export const SenderTypeSchema = z.enum(["user", "bot", "system"]);
 export type SenderType = z.infer<typeof SenderTypeSchema>;
@@ -24,6 +26,11 @@ export const MessageSchema = z.object({
   replyToId: IdSchema.nullable(),
   runId: IdSchema.nullable(),
   status: MessageStatusSchema,
+  /**
+   * True for a user message that was handed to a run that was already active (steering),
+   * rather than starting a new run. Persisted, so every tab and a reload see it.
+   */
+  steered: z.boolean(),
   /** The requesting user's own feedback on this message, if any. */
   feedback: z
     .object({ rating: FeedbackRatingSchema, comment: z.string().nullable() })
@@ -52,9 +59,19 @@ export const SendMessageResponseSchema = z.object({
 });
 export type SendMessageResponse = z.infer<typeof SendMessageResponseSchema>;
 
-/** GET /bots/:id/messages?before=<messageId>&limit=<1..100> — oldest first. */
+/**
+ * GET /bots/:id/messages — a page of the thread, always oldest first. At most one of:
+ * - nothing: the newest `limit` messages;
+ * - `before=<messageId>`: the `limit` messages just older than that message;
+ * - `after=<messageId>`: the `limit` messages just newer than that message;
+ * - `around=<messageId>`: a window of `limit` messages centred on that message (e.g. a
+ *   search hit), filled from the other side when one side runs out.
+ * Paging is by (createdAt, id), so messages sharing a timestamp are never skipped or repeated.
+ */
 export const MessagesQuerySchema = z.object({
   before: IdSchema.optional(),
+  after: IdSchema.optional(),
+  around: IdSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export type MessagesQuery = z.infer<typeof MessagesQuerySchema>;
@@ -63,6 +80,16 @@ export const MessagesResponseSchema = z.object({
   messages: z.array(MessageSchema),
   /** Pass as `before` to fetch older messages; null when there are none. */
   nextBefore: IdSchema.nullable(),
+  /** Pass as `after` to fetch newer messages; null when this page reaches the newest message. */
+  nextAfter: IdSchema.nullable(),
+  /**
+   * The runs referenced by the messages on this page (message.runId), with all their tool
+   * calls and approval cards, oldest first — enough to render the page's timeline without
+   * further requests. The route is owner-only, like GET /runs/:id.
+   */
+  runs: z.array(RunSchema),
+  toolCalls: z.array(ToolCallSchema),
+  approvals: z.array(ApprovalSchema),
 });
 export type MessagesResponse = z.infer<typeof MessagesResponseSchema>;
 

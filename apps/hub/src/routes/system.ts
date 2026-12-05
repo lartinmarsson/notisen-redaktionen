@@ -25,7 +25,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.get("/settings", async (req): Promise<SettingsResponse> => {
     requireUser(req);
-    return { settings: await getSettings(db) };
+    return { settings: await getSettings(db), authMode: ctx.config.authMode };
   });
 
   app.get("/users", async (req): Promise<UsersResponse> => {

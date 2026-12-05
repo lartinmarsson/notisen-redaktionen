@@ -35,7 +35,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
 
   app.get("/admin/settings", async (req): Promise<SettingsResponse> => {
     requireAdmin(req);
-    return { settings: await getSettings(db) };
+    return { settings: await getSettings(db), authMode: ctx.config.authMode };
   });
 
   app.patch("/admin/settings", async (req): Promise<SettingsResponse> => {
@@ -44,7 +44,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (patch.defaultModelId) await assertUsableModel(db, patch.defaultModelId);
     const settings = await updateSettings(db, patch);
     await audit(user, "settings.updated", "settings", null, { fields: Object.keys(patch) });
-    return { settings };
+    return { settings, authMode: ctx.config.authMode };
   });
 
   /** Emergency stop: aborts every active run and blocks new ones until cleared. */
@@ -55,7 +55,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     await audit(user, active ? "emergency_stop.activated" : "emergency_stop.cleared", "settings", null);
     if (active) await ctx.engine.emergencyStopAll();
     ctx.realtime.toAll({ type: "system.emergency_stop", active });
-    return { settings };
+    return { settings, authMode: ctx.config.authMode };
   });
 
   app.get("/admin/providers", async (req): Promise<ProvidersResponse> => {
@@ -158,6 +158,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get("/admin/events", async (req): Promise<ActivityResponse> => {
     requireAdmin(req);
     const q = parse(ActivityQuerySchema, req.query);
-    return { events: (await listActivity(db, q)).map(toActivityEvent) };
+    const { rows, nextCursor } = await listActivity(db, q);
+    return { events: rows.map(toActivityEvent), nextCursor };
   });
 }

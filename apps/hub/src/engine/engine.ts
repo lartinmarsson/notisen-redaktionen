@@ -97,7 +97,7 @@ export class RunEngine implements AgentEngine {
             .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)))
             .for("update");
           if (active) {
-            const message = await insertMessageRow(tx, { ...base, runId: active.id });
+            const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
             return { message, runId: active.id, steered: true, blocked: null, start: false };
           }
           const blocked = await this.blockReason(tx, bot);

@@ -73,6 +73,11 @@ export const RunSchema = z.object({
   startedAt: TimestampSchema.nullable(),
   endedAt: TimestampSchema.nullable(),
   createdAt: TimestampSchema,
+  /**
+   * Moves forward on every change to the run, strictly increasing at millisecond resolution.
+   * A copy with an older updatedAt than one already held is stale and can be discarded.
+   */
+  updatedAt: TimestampSchema,
 });
 export type Run = z.infer<typeof RunSchema>;
 

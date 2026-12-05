@@ -69,6 +69,8 @@ export const BotPublicSchema = z.object({
   area: z.string().nullable(),
   avatar: AvatarSchema,
   status: BotStatusSchema,
+  /** Archived bots are left out of GET /bots/colleagues; drop one when this turns true. */
+  archived: z.boolean(),
 });
 export type BotPublic = z.infer<typeof BotPublicSchema>;
 

@@ -9,8 +9,16 @@ export const SettingsSchema = z.object({
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
+/** How people log in. "dev": pick a user from the list at GET /auth/dev-users. */
+export const AuthModeSchema = z.enum(["dev"]);
+export type AuthMode = z.infer<typeof AuthModeSchema>;
+
 /** GET /settings (any user), GET/PATCH /admin/settings (admin). */
-export const SettingsResponseSchema = z.object({ settings: SettingsSchema });
+export const SettingsResponseSchema = z.object({
+  settings: SettingsSchema,
+  /** The hub's login mode, so the app need not probe /auth/dev-users. */
+  authMode: AuthModeSchema,
+});
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
 export const UpdateSettingsRequestSchema = z.object({

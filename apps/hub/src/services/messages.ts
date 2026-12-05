@@ -1,11 +1,11 @@
-import type { FeedbackRating, Message, MessageStatus, SenderType } from "@redaktionen/shared";
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import type { FeedbackRating, Message, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
+import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { messageFeedback, messages } from "../db/schema.js";
+import { approvals, messageFeedback, messages, runs, toolCalls } from "../db/schema.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { publishBot } from "./bots.js";
-import { type BotRow, type MessageRow, toMessage } from "./serialize.js";
+import { type BotRow, type MessageRow, toApproval, toMessage, toRun, toToolCall } from "./serialize.js";
 
 export const THUMBS_DOWN_FOLLOW_UP =
   "Tack för att du säger till. Vad blev fel? Berätta gärna, så gör jag bättre nästa gång.";
@@ -19,6 +19,7 @@ export interface NewMessage {
   replyToId?: string | null;
   runId?: string | null;
   status?: MessageStatus;
+  steered?: boolean;
 }
 
 export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<MessageRow> {
@@ -33,6 +34,7 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       replyToId: m.replyToId ?? null,
       runId: m.runId ?? null,
       status: m.status ?? "complete",
+      steered: m.steered ?? false,
     })
     .returning();
   return row!;
@@ -82,41 +84,110 @@ export async function withFeedback(db: DbOrTx, userId: string, rows: MessageRow[
   return rows.map((r) => toMessage(r, fb.get(r.id) ?? null));
 }
 
+/**
+ * Keyset condition on (created_at, id) relative to another message in the thread. The
+ * cursor's timestamp is read inside SQL, never round-tripped through a JS Date: Postgres
+ * keeps microseconds, a Date only milliseconds, and truncating it would skip rows.
+ */
+function relativeTo(op: "<" | ">", cursorId: string): SQL {
+  return sql`(${messages.createdAt}, ${messages.id}) ${sql.raw(op)} (select m2.created_at, m2.id from messages m2 where m2.id = ${cursorId})`;
+}
+
+async function pageFrom(
+  db: DbOrTx,
+  threadId: string,
+  direction: "older" | "newer",
+  cursorId: string | null,
+  limit: number,
+): Promise<MessageRow[]> {
+  const order = direction === "older" ? [desc(messages.createdAt), desc(messages.id)] : [asc(messages.createdAt), asc(messages.id)];
+  return db
+    .select()
+    .from(messages)
+    .where(
+      and(eq(messages.threadId, threadId), cursorId ? relativeTo(direction === "older" ? "<" : ">", cursorId) : undefined),
+    )
+    .orderBy(...order)
+    .limit(limit);
+}
+
+async function hasAny(db: DbOrTx, threadId: string, op: "<" | ">", cursorId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.threadId, threadId), relativeTo(op, cursorId)))
+    .limit(1);
+  return !!row;
+}
+
+async function requireInThread(db: DbOrTx, threadId: string, id: string, what: string): Promise<void> {
+  const [row] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.id, id), eq(messages.threadId, threadId)));
+  if (!row) throw badRequest(what);
+}
+
+/** The runs referenced by these messages, with their tool calls and approval cards. */
+export async function timelineFor(db: DbOrTx, rows: MessageRow[]) {
+  const runIds = [...new Set(rows.map((r) => r.runId).filter((id): id is string => id !== null))];
+  if (runIds.length === 0) return { runs: [], toolCalls: [], approvals: [] };
+  const [runRows, callRows, approvalRows] = await Promise.all([
+    db.select().from(runs).where(inArray(runs.id, runIds)).orderBy(asc(runs.createdAt), asc(runs.id)),
+    db.select().from(toolCalls).where(inArray(toolCalls.runId, runIds)).orderBy(asc(toolCalls.createdAt), asc(toolCalls.id)),
+    db.select().from(approvals).where(inArray(approvals.runId, runIds)).orderBy(asc(approvals.createdAt), asc(approvals.id)),
+  ]);
+  return { runs: runRows.map(toRun), toolCalls: callRows.map(toToolCall), approvals: approvalRows.map(toApproval) };
+}
+
+/** GET /bots/:id/messages — see MessagesQuerySchema. Pages are always oldest first. */
 export async function listMessages(
   db: DbOrTx,
   threadId: string,
   userId: string,
-  opts: { before?: string; limit: number },
-) {
-  let cursor: MessageRow | undefined;
-  if (opts.before) {
-    [cursor] = await db
-      .select()
-      .from(messages)
-      .where(and(eq(messages.id, opts.before), eq(messages.threadId, threadId)));
-    if (!cursor) throw badRequest("Ogiltig sidmarkör.");
+  opts: MessagesQuery,
+): Promise<MessagesResponse> {
+  const given = [opts.before, opts.after, opts.around].filter((v) => v !== undefined).length;
+  if (given > 1) throw badRequest("Ange högst en av before, after och around.");
+
+  let page: MessageRow[];
+  if (opts.around) {
+    await requireInThread(db, threadId, opts.around, "Meddelandet finns inte i den här tråden.");
+    const [centre] = await db.select().from(messages).where(eq(messages.id, opts.around));
+    // Fetch up to limit-1 on each side, then split the room: half before, the rest after,
+    // and give unused room on one side to the other.
+    const room = opts.limit - 1;
+    const [older, newer] = await Promise.all([
+      pageFrom(db, threadId, "older", opts.around, room),
+      pageFrom(db, threadId, "newer", opts.around, room),
+    ]);
+    let nOlder = Math.min(older.length, Math.floor(room / 2));
+    const nNewer = Math.min(newer.length, room - nOlder);
+    nOlder = Math.min(older.length, room - nNewer);
+    page = [...older.slice(0, nOlder).reverse(), centre!, ...newer.slice(0, nNewer)];
+  } else if (opts.after) {
+    await requireInThread(db, threadId, opts.after, "Ogiltig sidmarkör.");
+    page = await pageFrom(db, threadId, "newer", opts.after, opts.limit);
+  } else {
+    if (opts.before) await requireInThread(db, threadId, opts.before, "Ogiltig sidmarkör.");
+    page = (await pageFrom(db, threadId, "older", opts.before ?? null, opts.limit)).reverse();
   }
-  const rows = await db
-    .select()
-    .from(messages)
-    .where(
-      and(
-        eq(messages.threadId, threadId),
-        cursor
-          ? or(
-              lt(messages.createdAt, cursor.createdAt),
-              and(eq(messages.createdAt, cursor.createdAt), lt(messages.id, cursor.id)),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(opts.limit + 1);
-  const hasMore = rows.length > opts.limit;
-  const page = rows.slice(0, opts.limit).reverse();
+
+  const first = page[0];
+  const last = page[page.length - 1];
+  let nextBefore: string | null = null;
+  let nextAfter: string | null = null;
+  if (first && last) {
+    [nextBefore, nextAfter] = await Promise.all([
+      hasAny(db, threadId, "<", first.id).then((more) => (more ? first.id : null)),
+      hasAny(db, threadId, ">", last.id).then((more) => (more ? last.id : null)),
+    ]);
+  }
   return {
     messages: await withFeedback(db, userId, page),
-    nextBefore: hasMore && page[0] ? page[0].id : null,
+    nextBefore,
+    nextAfter,
+    ...(await timelineFor(db, page)),
   };
 }
 

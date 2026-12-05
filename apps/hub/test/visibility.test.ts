@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => t.close());
 
-const PUBLIC_KEYS = ["area", "avatar", "id", "label", "name", "ownerId", "ownerName", "status"];
+const PUBLIC_KEYS = ["archived", "area", "avatar", "id", "label", "name", "ownerId", "ownerName", "status"];
 
 describe("colleague visibility (U-04)", () => {
   it("colleagues only get the public profile", async () => {

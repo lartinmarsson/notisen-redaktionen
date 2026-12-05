@@ -196,6 +196,8 @@ export const runs = pgTable(
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
     createdAt: createdAt(),
+    /** Bumped by a trigger on every UPDATE (strictly increasing, see migration 0003). */
+    updatedAt: updatedAt(),
   },
   (t) => [
     index("runs_bot_created_idx").on(t.botId, t.createdAt),
@@ -220,11 +222,14 @@ export const messages = pgTable(
     replyToId: uuid("reply_to_id"),
     runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
     status: text("status").$type<MessageStatus>().notNull().default("complete"),
+    /** A user message handed to a run that was already active. */
+    steered: boolean("steered").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index("messages_thread_created_idx").on(t.threadId, t.createdAt),
+    index("messages_thread_created_id_idx").on(t.threadId, t.createdAt, t.id),
     index("messages_run_idx").on(t.runId),
     index("messages_fts_idx").using("gin", sql`to_tsvector('swedish', ${t.text})`),
   ],
@@ -366,6 +371,8 @@ export const events = pgTable(
   (t) => [
     index("events_bot_created_idx").on(t.botId, t.createdAt),
     index("events_created_idx").on(t.createdAt),
+    // Keyset paging by (created_at, id).
+    index("events_created_id_idx").on(t.createdAt, t.id),
   ],
 );
 

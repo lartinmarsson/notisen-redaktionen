@@ -60,7 +60,7 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 | GET | `/auth/me` | → `MeResponse` | 401 when not logged in. |
 | POST | `/auth/logout` | → `OkResponse` | Clears the cookie and deletes the session. |
 | GET | `/users` | → `UsersResponse` | All users (colleagues). |
-| GET | `/settings` | → `SettingsResponse` | Read-only for everyone (shows emergency stop state). |
+| GET | `/settings` | → `SettingsResponse` | Read-only for everyone: `settings` (emergency stop state, cap, default model) and `authMode` (`"dev"` today), so the app need not probe `/auth/dev-users`. The admin settings routes return `authMode` too. |
 | GET | `/models` | → `ModelsResponse` | Enabled models on enabled providers, for choosing a bot's model. |
 | GET | `/dev/outbox` | → `OutboxResponse` | `AUTH_MODE=dev` only: mail sent by your bots through the dev-outbox transport. |
 
@@ -69,7 +69,7 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
 | GET | `/bots` | → `BotsResponse` | Your own bots (incl. archived), primary and pinned first. |
-| GET | `/bots/colleagues` | → `ColleagueBotsResponse` | Other people's non-archived bots, `BotPublic` only. |
+| GET | `/bots/colleagues` | → `ColleagueBotsResponse` | Other people's non-archived bots, `BotPublic` only. `BotPublic.archived` lets a client drop a bot when `bot.public_updated` says it was archived, without refetching. |
 | POST | `/bots` | `CreateBotRequest` → `BotResponse` (201) | Name 2–30 chars, unique per owner (case-insensitive, 409). Model defaults to the admin's default model, else the demo model. 409 `bot_limit_reached` when you already have `botCapPerUser` non-archived bots. |
 | GET | `/bots/:id` | → `BotResponse` (owner) or `BotPublicResponse` (others) | |
 | PATCH | `/bots/:id` | `UpdateBotRequest` → `BotResponse` | Owner. Changing `modelId` never touches memory or history. `isPrimary: true` unsets your other primary. |
@@ -93,10 +93,26 @@ bots keep working and colleagues still see them.
 
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
-| GET | `/bots/:id/messages?before=<messageId>&limit=1..100` | → `MessagesResponse` | Owner. Oldest first; pass `nextBefore` as `before` for older pages. |
+| GET | `/bots/:id/messages?limit=1..100` and at most one of `before=` / `after=` / `around=<messageId>` | → `MessagesResponse` | Owner. Oldest first. See "History pages" below. |
 | GET | `/bots/:id/messages/search?q=&limit=` | → `SearchMessagesResponse` | Owner. Postgres full-text search (`swedish`, `websearch_to_tsquery` syntax), best match first. |
 | POST | `/bots/:id/messages` | `SendMessageRequest` → `SendMessageResponse` (201) | Owner. Also marks the thread read. See below. |
 | POST | `/messages/:id/feedback` | `FeedbackRequest` → `FeedbackResponse` | Owner of the bot; bot messages only. A new thumbs-down makes the bot post a short Swedish question (`followUp`). |
+
+History pages (`GET /bots/:id/messages`):
+- no cursor → the newest `limit` messages; `before=<id>` → the `limit` messages just older;
+  `after=<id>` → the `limit` messages just newer; `around=<id>` → a window of `limit` messages
+  centred on that message (half before, the rest after; room unused on one side goes to the
+  other). Use `around` to jump to a search hit. More than one cursor, or a cursor from another
+  thread, is a 400.
+- `nextBefore` / `nextAfter` are the ids to pass as `before` / `after` for the next page in
+  either direction, null at the start / end of the thread. Paging is keyset on
+  `(createdAt, id)` with the cursor's timestamp compared inside Postgres (microseconds), so
+  messages sharing a timestamp are never skipped or repeated at a page boundary.
+- `runs`, `toolCalls` and `approvals` hold every run referenced by a message on the page
+  (`message.runId`), with all its tool calls and approval cards, oldest first — the same data
+  as `GET /runs/:id` and `GET /approvals`, so one response renders a page of the timeline.
+- `Message.steered` is true (and persisted) for a user message handed to an already active
+  run; every tab and a reload see it, not only the sending tab.
 
 Sending a message:
 - no active run in the thread → a new run starts (`runId`, `steered: false`);
@@ -115,7 +131,17 @@ Sending a message:
 | GET | `/bots/:id/runs?limit=` | → `RunsResponse` | Owner. Newest first: status, status line, model, steps, tokens, cost, `costEstimated`. |
 | GET | `/runs/:id` | → `RunDetailResponse` | Owner (404 for anyone else). Includes every tool call (`ToolCall`: tool, class, categories, redacted arguments, outcome, duration, error). |
 | POST | `/runs/:id/stop` | → `StopRunResponse` | Owner. Aborts the model call and any pending tool; completed actions are not undone; partial text is kept with message status `stopped`. |
-| GET | `/bots/:id/events?before=<iso>&limit=` | → `ActivityResponse` | Owner or admin. Newest first. |
+| GET | `/bots/:id/events?cursor=&limit=` | → `ActivityResponse` | Owner or admin. Newest first. See paging below. |
+
+Activity paging (`/bots/:id/events` and `/admin/events`): pass the response's opaque
+`nextCursor` as `cursor` (null on the last page). Order and paging are by `(createdAt, id)`, so
+events sharing a timestamp are neither skipped nor repeated. The older `before=<iso timestamp>`
+still works (events strictly older than that time) but cannot page reliably through events that
+share a timestamp; it is ignored when `cursor` is given. A malformed cursor is a 400.
+
+`Run.updatedAt` moves forward on every change to the run (a database trigger on `runs`, strictly
+increasing at millisecond resolution). It is in every `Run` payload, including `run.updated`; a
+copy older than the one a client holds is stale and can be discarded.
 
 Run statuses: `queued` → `running` ⇄ `waiting_approval` → `completed` \| `failed` \| `stopped`.
 A failed run sets the bot to `error` and posts `Uppdraget misslyckades: …`; the next completed
@@ -175,7 +201,7 @@ of the note to be forgotten).
 | POST | `/admin/models` | `CreateModelRequest` → `ModelResponse` (201; upserts on provider+name) |
 | PATCH | `/admin/models/:id` | `UpdateModelRequest` → `ModelResponse` |
 | DELETE | `/admin/models/:id` | → `OkResponse` |
-| GET | `/admin/events?botId=&before=&limit=` | → `ActivityResponse` (everything) |
+| GET | `/admin/events?botId=&cursor=&limit=` | → `ActivityResponse` (everything; `before=<iso>` still accepted) |
 
 ## Realtime: `GET /ws`
 
@@ -190,11 +216,11 @@ HTTP 403 before the upgrade; a missing `Origin` (non-browser clients) is allowed
 | `message.created` | `botId`, `message` | owner |
 | `message.delta` | `botId`, `threadId`, `messageId`, `delta` | owner — append to the message text |
 | `message.completed` | `botId`, `message` (final text and status) | owner |
-| `run.updated` | `botId`, `run` (status, status line, tokens, cost) | owner |
+| `run.updated` | `botId`, `run` (status, status line, tokens, cost, `updatedAt`) | owner — ignore it if you hold a newer `updatedAt` |
 | `tool_call.started` / `tool_call.finished` | `botId`, `toolCall` | owner |
 | `approval.created` / `approval.resolved` | `botId`, `approval` | owner |
 | `bot.updated` | `bot` (full `Bot`: status, attention, unreadCount, …) | owner — also on every new bot/system message |
-| `bot.public_updated` | `bot` (`BotPublic`) | everyone else |
+| `bot.public_updated` | `bot` (`BotPublic`, incl. `archived`) | everyone else |
 | `bot.deleted` | `botId`, `ownerId` | everyone |
 | `memory.changed` | `change`, `noteId`, `botId` | owner — refetch `GET /memory` |
 | `system.emergency_stop` | `active` | everyone |
