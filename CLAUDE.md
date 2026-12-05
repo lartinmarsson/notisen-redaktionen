@@ -25,15 +25,22 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
 
 ## Arkitekturbeslut
 
-- **Ingen LibreChat.** Hubben har en egen agentloop (`apps/hub/src/engine`). Motorn ligger bakom
-  ett gränssnitt så att den kan bytas.
+- **Egen motor, inte LibreChat.** Hubben har en egen agentloop (`apps/hub/src/engine`). Motorn
+  ligger bakom ett gränssnitt så att den kan bytas, och LibreChat kan kopplas in där senare.
+  Skälet (LibreChats dokumentation läst 2026-12-05): det som gör Redaktionen till Grok Bot finns
+  inte där — en egen tråd per bot, gruppchatt mellan bots, bots som frågar varandra med ägarens
+  behörighet, förslag och notiser — och verktyg som kräver godkännande blockeras vid API-anrop.
+  Det LibreChat gör bra (kopplingar via MCP med inloggning per användare, godkännande per verktyg,
+  minne som går att se och ändra) bygger vi på samma öppna standarder.
+- **Kopplingar är MCP.** Gmail, Kalender, Slack, Fortnox och övriga verktyg ansluts som MCP-servrar
+  med inloggning per användare (OAuth). Samma servrar som fungerar i LibreChat fungerar här.
 - **Monorepo med pnpm.** Node 22, TypeScript i strikt läge.
   - `apps/hub` — tjänsten som äger allt: API, agentmotor, verktygsgateway, minne, logg.
     Fastify, PostgreSQL 16 via Drizzle ORM (SQL-migreringar i repo), WebSocket för realtid, Vitest.
   - `apps/web` — appen. Next.js (App Router), React, Tailwind. Pratar bara med hubbens API.
   - `packages/shared` — zod-scheman och typer för API och realtidshändelser. Enda sanningen
     om kontraktet mellan hub och app.
-- **Redis** införs först när rutiner och köer byggs (milstolpe 3). Innan dess körs uppdrag i
+- **Redis** införs först när rutiner och köer byggs (milstolpe 4). Innan dess körs uppdrag i
   hubbens process, med tillståndet sparat i databasen så att ett parkerat uppdrag överlever omstart.
 - **Inloggning lokalt:** `AUTH_MODE=dev` — välj bland användarna i databasen, ingen lösenordshantering.
   Google-inloggning (U-01) byggs när systemet ska driftsättas, bakom samma sessionslager.
@@ -64,12 +71,14 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
 
 1. **Grund** — användare, bots, privata trådar med strömmande svar, motor med flera leverantörer,
    gateway med godkännanden och regler, minne, logg med modell och kostnad, nödstopp, budget.
-2. **Samarbete** — bot frågar bot, överlämning, gruppchatt (2–6 bots, @-omnämnanden), anslagstavla,
-   tillstånd mellan ägare, spärr mot rundgång, vyn *Väntar på dig*, MCP-kopplingar.
-3. **Proaktivitet** — rutiner i klartext, triggers och webhooks, genomsökning och förslag,
+2. **Kopplingar** — *Koppla appar*: MCP-klient (HTTP och stdio), OAuth per användare, läs/skriv-
+   klassning per funktion, admin lägger in en server en gång och varje person kopplar sitt konto.
+3. **Samarbete** — bot frågar bot, överlämning, gruppchatt (2–6 bots, @-omnämnanden), anslagstavla,
+   tillstånd mellan ägare, spärr mot rundgång, vyn *Väntar på dig*.
+4. **Proaktivitet** — rutiner i klartext, triggers och webhooks, genomsökning och förslag,
    morgonbrief, modellnivåer (Lätt/Standard/Tung).
-4. **Dator, webbläsare och valv** — live-vy, överlämning vid inloggning, skills.
-5. **Självförbättring och Slack** — oberoende granskning, veckoreflektion, Slack-brygga.
+5. **Dator, webbläsare och valv** — live-vy, överlämning vid inloggning, skills.
+6. **Självförbättring och Slack** — oberoende granskning, veckoreflektion, Slack-brygga.
 
 ## Köra lokalt
 
