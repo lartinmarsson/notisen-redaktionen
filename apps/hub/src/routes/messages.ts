@@ -1,0 +1,100 @@
+import {
+  type FeedbackResponse,
+  FeedbackRequestSchema,
+  MessagesQuerySchema,
+  type MessagesResponse,
+  SearchMessagesQuerySchema,
+  type SearchMessagesResponse,
+  SendMessageRequestSchema,
+  type SendMessageResponse,
+} from "@redaktionen/shared";
+import { and, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { requireUser } from "../auth/sessions.js";
+import type { AppContext } from "../context.js";
+import { messageFeedback } from "../db/schema.js";
+import { badRequest, forbidden } from "../lib/errors.js";
+import { paramId, parse } from "../lib/validate.js";
+import { loadBot, loadOwnedBot, privateThreadId } from "../services/bots.js";
+import {
+  insertMessageRow,
+  listMessages,
+  loadMessage,
+  publishMessageCreated,
+  searchMessages,
+  THUMBS_DOWN_FOLLOW_UP,
+  withFeedback,
+} from "../services/messages.js";
+import { toMessage } from "../services/serialize.js";
+
+export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): void {
+  const { db } = ctx;
+
+  app.get("/bots/:id/messages", async (req): Promise<MessagesResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const q = parse(MessagesQuerySchema, req.query);
+    return listMessages(db, await privateThreadId(db, bot.id), user.id, q);
+  });
+
+  app.get("/bots/:id/messages/search", async (req): Promise<SearchMessagesResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const q = parse(SearchMessagesQuerySchema, req.query);
+    return { messages: await searchMessages(db, await privateThreadId(db, bot.id), user.id, q.q, q.limit) };
+  });
+
+  app.post("/bots/:id/messages", async (req, reply): Promise<SendMessageResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const input = parse(SendMessageRequestSchema, req.body);
+    if (input.replyToId) {
+      const target = await loadMessage(db, input.replyToId).catch(() => null);
+      if (!target || target.threadId !== (await privateThreadId(db, bot.id))) {
+        throw badRequest("Meddelandet du svarar på finns inte i den här tråden.");
+      }
+    }
+    const result = await ctx.engine.handleUserMessage(user, bot, input);
+    reply.code(201);
+    return { message: toMessage(result.message), runId: result.runId, steered: result.steered };
+  });
+
+  app.post("/messages/:id/feedback", async (req): Promise<FeedbackResponse> => {
+    const user = requireUser(req);
+    const message = await loadMessage(db, paramId(req.params, "Meddelandet"));
+    if (message.senderType !== "bot" || !message.senderBotId) {
+      throw badRequest("Det går bara att ge omdöme om botens meddelanden.");
+    }
+    const bot = await loadBot(db, message.senderBotId);
+    if (bot.ownerId !== user.id) throw forbidden("Bara botens ägare kan ge omdöme.");
+    const input = parse(FeedbackRequestSchema, req.body);
+
+    const [previous] = await db
+      .select()
+      .from(messageFeedback)
+      .where(and(eq(messageFeedback.messageId, message.id), eq(messageFeedback.userId, user.id)));
+    await db
+      .insert(messageFeedback)
+      .values({ messageId: message.id, userId: user.id, rating: input.rating, comment: input.comment ?? null })
+      .onConflictDoUpdate({
+        target: [messageFeedback.messageId, messageFeedback.userId],
+        set: { rating: input.rating, comment: input.comment ?? null, updatedAt: new Date() },
+      });
+
+    let followUp = null;
+    if (input.rating === "down" && previous?.rating !== "down") {
+      const row = await insertMessageRow(db, {
+        threadId: message.threadId,
+        senderType: "bot",
+        senderBotId: bot.id,
+        text: THUMBS_DOWN_FOLLOW_UP,
+        replyToId: message.id,
+      });
+      publishMessageCreated(ctx, bot, row);
+      followUp = toMessage(row);
+    }
+    const [view] = await withFeedback(db, user.id, [await loadMessage(db, message.id)]);
+    return { message: view!, followUp };
+  });
+
+}

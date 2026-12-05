@@ -1,0 +1,29 @@
+import type { Settings } from "@redaktionen/shared";
+import { SettingsSchema } from "@redaktionen/shared";
+import { sql } from "drizzle-orm";
+import type { DbOrTx } from "../db/client.js";
+import { settings } from "../db/schema.js";
+
+export const DEFAULT_SETTINGS: Settings = {
+  botCapPerUser: 20,
+  emergencyStop: false,
+  defaultModelId: null,
+};
+
+export async function getSettings(db: DbOrTx): Promise<Settings> {
+  const rows = await db.select().from(settings);
+  const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const r of rows) if (r.key in DEFAULT_SETTINGS) merged[r.key] = r.value;
+  return SettingsSchema.parse(merged);
+}
+
+export async function updateSettings(db: DbOrTx, patch: Partial<Settings>): Promise<Settings> {
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    await db
+      .insert(settings)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: sql`now()` } });
+  }
+  return getSettings(db);
+}

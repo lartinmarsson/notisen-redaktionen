@@ -1,0 +1,163 @@
+import {
+  ActivityQuerySchema,
+  type ActivityResponse,
+  CreateModelRequestSchema,
+  CreateProviderRequestSchema,
+  EmergencyStopRequestSchema,
+  type ModelResponse,
+  type ModelsResponse,
+  type OkResponse,
+  type ProviderResponse,
+  type ProvidersResponse,
+  type SettingsResponse,
+  type SyncModelsResponse,
+  UpdateModelRequestSchema,
+  UpdateProviderRequestSchema,
+  UpdateSettingsRequestSchema,
+} from "@redaktionen/shared";
+import { asc, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { requireAdmin } from "../auth/sessions.js";
+import type { AppContext } from "../context.js";
+import { models, providers } from "../db/schema.js";
+import { conflict, notFound } from "../lib/errors.js";
+import { paramId, parse } from "../lib/validate.js";
+import { type ActivityEntry, listActivity, logActivity } from "../services/activity.js";
+import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
+import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
+import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
+import { getSettings, updateSettings } from "../services/settings.js";
+
+export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
+  const { db } = ctx;
+  const audit = (user: UserRow, type: ActivityEntry["type"], objectType: string | null, objectId: string | null, payload = {}) =>
+    logActivity(db, { actorType: "user", actorId: user.id, type, objectType, objectId, payload });
+
+  app.get("/admin/settings", async (req): Promise<SettingsResponse> => {
+    requireAdmin(req);
+    return { settings: await getSettings(db) };
+  });
+
+  app.patch("/admin/settings", async (req): Promise<SettingsResponse> => {
+    const user = requireAdmin(req);
+    const patch = parse(UpdateSettingsRequestSchema, req.body);
+    if (patch.defaultModelId) await assertUsableModel(db, patch.defaultModelId);
+    const settings = await updateSettings(db, patch);
+    await audit(user, "settings.updated", "settings", null, { fields: Object.keys(patch) });
+    return { settings };
+  });
+
+  /** Emergency stop: aborts every active run and blocks new ones until cleared. */
+  app.post("/admin/emergency-stop", async (req): Promise<SettingsResponse> => {
+    const user = requireAdmin(req);
+    const { active } = parse(EmergencyStopRequestSchema, req.body);
+    const settings = await updateSettings(db, { emergencyStop: active });
+    await audit(user, active ? "emergency_stop.activated" : "emergency_stop.cleared", "settings", null);
+    if (active) await ctx.engine.emergencyStopAll();
+    ctx.realtime.toAll({ type: "system.emergency_stop", active });
+    return { settings };
+  });
+
+  app.get("/admin/providers", async (req): Promise<ProvidersResponse> => {
+    requireAdmin(req);
+    const rows = await db.select().from(providers).orderBy(asc(providers.name));
+    return { providers: rows.map(toProvider) };
+  });
+
+  app.post("/admin/providers", async (req, reply): Promise<ProviderResponse> => {
+    const user = requireAdmin(req);
+    const input = parse(CreateProviderRequestSchema, req.body);
+    try {
+      const [row] = await db
+        .insert(providers)
+        .values({
+          name: input.name,
+          kind: "openai-compatible",
+          baseUrl: input.baseUrl,
+          apiKeyEncrypted: encryptKey(ctx, input.apiKey) ?? null,
+          enabled: input.enabled ?? true,
+        })
+        .returning();
+      await audit(user, "provider.created", "provider", row!.id, { name: row!.name });
+      reply.code(201);
+      return { provider: toProvider(row!) };
+    } catch (err) {
+      if (isUniqueViolation(err)) throw conflict(`Det finns redan en leverantör som heter "${input.name}".`);
+      throw err;
+    }
+  });
+
+  app.patch("/admin/providers/:id", async (req): Promise<ProviderResponse> => {
+    const user = requireAdmin(req);
+    const provider = await loadProvider(db, paramId(req.params, "Leverantören"));
+    const input = parse(UpdateProviderRequestSchema, req.body);
+    const key = encryptKey(ctx, input.apiKey);
+    const [row] = await db
+      .update(providers)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(key !== undefined ? { apiKeyEncrypted: key } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(providers.id, provider.id))
+      .returning();
+    await audit(user, "provider.updated", "provider", provider.id, {
+      fields: Object.keys(input).map((k) => (k === "apiKey" ? "apiKey(ändrad)" : k)),
+    });
+    return { provider: toProvider(row!) };
+  });
+
+  app.delete("/admin/providers/:id", async (req): Promise<OkResponse> => {
+    const user = requireAdmin(req);
+    const provider = await loadProvider(db, paramId(req.params, "Leverantören"));
+    await db.delete(providers).where(eq(providers.id, provider.id)); // bots on its models get no model
+    await audit(user, "provider.deleted", "provider", provider.id, { name: provider.name });
+    return { ok: true };
+  });
+
+  app.post("/admin/providers/:id/sync-models", async (req): Promise<SyncModelsResponse> => {
+    const user = requireAdmin(req);
+    const id = paramId(req.params, "Leverantören");
+    const result = await syncModels(ctx, id);
+    await audit(user, "provider.models_synced", "provider", id, { added: result.added });
+    return result;
+  });
+
+  app.get("/admin/models", async (req): Promise<ModelsResponse> => {
+    requireAdmin(req);
+    return { models: await listModels(db, { onlyUsable: false }) };
+  });
+
+  app.post("/admin/models", async (req, reply): Promise<ModelResponse> => {
+    const user = requireAdmin(req);
+    const model = await createModel(db, parse(CreateModelRequestSchema, req.body));
+    await audit(user, "model.created", "model", model.id, { name: model.name });
+    reply.code(201);
+    return { model };
+  });
+
+  app.patch("/admin/models/:id", async (req): Promise<ModelResponse> => {
+    const user = requireAdmin(req);
+    const model = await updateModel(db, paramId(req.params, "Modellen"), parse(UpdateModelRequestSchema, req.body));
+    await audit(user, "model.updated", "model", model.id);
+    return { model };
+  });
+
+  app.delete("/admin/models/:id", async (req): Promise<OkResponse> => {
+    const user = requireAdmin(req);
+    const id = paramId(req.params, "Modellen");
+    const [row] = await db.delete(models).where(eq(models.id, id)).returning();
+    if (!row) throw notFound("Modellen");
+    await audit(user, "model.deleted", "model", id, { name: row.name });
+    return { ok: true };
+  });
+
+  /** All activity. Payloads never contain message text, memory or tool arguments. */
+  app.get("/admin/events", async (req): Promise<ActivityResponse> => {
+    requireAdmin(req);
+    const q = parse(ActivityQuerySchema, req.query);
+    return { events: (await listActivity(db, q)).map(toActivityEvent) };
+  });
+}

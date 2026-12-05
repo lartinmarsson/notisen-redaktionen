@@ -1,0 +1,211 @@
+import type {
+  ActivityEvent,
+  ActivityEventType,
+  Approval,
+  Bot,
+  BotPublic,
+  MemoryNote,
+  Message,
+  Model,
+  Provider,
+  Run,
+  ToolCall,
+  User,
+} from "@redaktionen/shared";
+import type * as s from "../db/schema.js";
+import { iso, isoOrNull } from "../lib/time.js";
+
+export type UserRow = typeof s.users.$inferSelect;
+export type BotRow = typeof s.bots.$inferSelect;
+export type MessageRow = typeof s.messages.$inferSelect;
+export type RunRow = typeof s.runs.$inferSelect;
+export type ToolCallRow = typeof s.toolCalls.$inferSelect;
+export type ApprovalRow = typeof s.approvals.$inferSelect;
+export type MemoryRow = typeof s.memoryNotes.$inferSelect;
+export type ProviderRow = typeof s.providers.$inferSelect;
+export type ModelRow = typeof s.models.$inferSelect;
+export type EventRow = typeof s.events.$inferSelect;
+
+export const toUser = (u: UserRow): User => ({ id: u.id, name: u.name, email: u.email, role: u.role });
+
+export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: number }): Bot {
+  return {
+    id: b.id,
+    ownerId: b.ownerId,
+    name: b.name,
+    label: b.label,
+    area: b.area,
+    instructions: b.instructions,
+    avatar: b.avatar,
+    modelId: b.modelId,
+    status: b.status,
+    errorMessage: b.errorMessage,
+    attention: b.status === "waiting" || b.status === "error",
+    paused: b.paused,
+    archived: b.archived,
+    pinned: b.pinned,
+    hidden: b.hidden,
+    isPrimary: b.isPrimary,
+    notifications: b.notifications,
+    dailyBudgetUsd: b.dailyBudgetUsd,
+    spentTodayUsd: extra.spentTodayUsd,
+    threadId: extra.threadId,
+    createdAt: iso(b.createdAt),
+    updatedAt: iso(b.updatedAt),
+  };
+}
+
+/** The only shape of a bot that colleagues ever get (U-04). */
+export function toBotPublic(b: BotRow, ownerName: string): BotPublic {
+  return {
+    id: b.id,
+    ownerId: b.ownerId,
+    ownerName,
+    name: b.name,
+    label: b.label,
+    area: b.area,
+    avatar: b.avatar,
+    status: b.status,
+  };
+}
+
+export function toMessage(
+  m: MessageRow,
+  feedback: { rating: "up" | "down"; comment: string | null } | null = null,
+): Message {
+  return {
+    id: m.id,
+    threadId: m.threadId,
+    senderType: m.senderType,
+    senderUserId: m.senderUserId,
+    senderBotId: m.senderBotId,
+    text: m.text,
+    replyToId: m.replyToId,
+    runId: m.runId,
+    status: m.status,
+    feedback,
+    createdAt: iso(m.createdAt),
+    updatedAt: iso(m.updatedAt),
+  };
+}
+
+export function toRun(r: RunRow): Run {
+  return {
+    id: r.id,
+    botId: r.botId,
+    threadId: r.threadId,
+    trigger: r.trigger,
+    triggerMessageId: r.triggerMessageId,
+    status: r.status,
+    statusLine: r.statusLine,
+    error: r.error,
+    modelId: r.modelId,
+    modelName: r.modelName,
+    steps: r.steps,
+    tokensIn: r.tokensIn,
+    tokensOut: r.tokensOut,
+    costUsd: r.costUsd,
+    costEstimated: r.costEstimated,
+    startedAt: isoOrNull(r.startedAt),
+    endedAt: isoOrNull(r.endedAt),
+    createdAt: iso(r.createdAt),
+  };
+}
+
+export function toToolCall(t: ToolCallRow): ToolCall {
+  return {
+    id: t.id,
+    runId: t.runId,
+    botId: t.botId,
+    tool: t.tool,
+    toolClass: t.toolClass,
+    categories: t.categories,
+    arguments: t.arguments,
+    outcome: t.outcome,
+    error: t.error,
+    durationMs: t.durationMs,
+    approvalId: t.approvalId,
+    createdAt: iso(t.createdAt),
+    finishedAt: isoOrNull(t.finishedAt),
+  };
+}
+
+export function toApproval(a: ApprovalRow): Approval {
+  return {
+    id: a.id,
+    botId: a.botId,
+    runId: a.runId,
+    threadId: a.threadId,
+    tool: a.tool,
+    categories: a.categories,
+    summary: a.summary,
+    arguments: a.arguments,
+    editedArguments: a.editedArguments,
+    status: a.status,
+    resolutionNote: a.resolutionNote,
+    decidedBy: a.decidedBy,
+    decidedAt: isoOrNull(a.decidedAt),
+    expiresAt: iso(a.expiresAt),
+    createdAt: iso(a.createdAt),
+  };
+}
+
+export function toMemoryNote(
+  n: MemoryRow,
+  source: { text: string; createdAt: Date } | null,
+): MemoryNote {
+  return {
+    id: n.id,
+    scope: n.scope,
+    botId: n.botId,
+    createdByBotId: n.createdByBotId,
+    text: n.text,
+    sourceMessageId: n.sourceMessageId,
+    sourceExcerpt: source ? source.text.slice(0, 200) : null,
+    sourceAt: source ? iso(source.createdAt) : null,
+    replacesId: n.replacesId,
+    createdAt: iso(n.createdAt),
+    updatedAt: iso(n.updatedAt),
+  };
+}
+
+export function toProvider(p: ProviderRow): Provider {
+  return {
+    id: p.id,
+    name: p.name,
+    kind: p.kind,
+    baseUrl: p.baseUrl,
+    hasApiKey: p.apiKeyEncrypted !== null,
+    enabled: p.enabled,
+    createdAt: iso(p.createdAt),
+    updatedAt: iso(p.updatedAt),
+  };
+}
+
+export function toModel(m: ModelRow, providerName: string): Model {
+  return {
+    id: m.id,
+    providerId: m.providerId,
+    providerName,
+    name: m.name,
+    displayName: m.displayName,
+    inputPricePerMTok: m.inputPricePerMTok,
+    outputPricePerMTok: m.outputPricePerMTok,
+    enabled: m.enabled,
+  };
+}
+
+export function toActivityEvent(e: EventRow): ActivityEvent {
+  return {
+    id: e.id,
+    createdAt: iso(e.createdAt),
+    actorType: e.actorType,
+    actorId: e.actorId,
+    type: e.type as ActivityEventType,
+    objectType: e.objectType,
+    objectId: e.objectId,
+    botId: e.botId,
+    ownerId: e.ownerId,
+    payload: e.payload,
+  };
+}

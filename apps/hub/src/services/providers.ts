@@ -1,0 +1,89 @@
+import type { CreateModelRequest, Model, UpdateModelRequest } from "@redaktionen/shared";
+import { asc, eq } from "drizzle-orm";
+import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
+import { models, providers } from "../db/schema.js";
+import { encryptSecret } from "../lib/crypto.js";
+import { AppError, notFound } from "../lib/errors.js";
+import { ProviderError } from "../providers/types.js";
+import { type ProviderRow, toModel } from "./serialize.js";
+
+export async function listModels(db: DbOrTx, opts: { onlyUsable: boolean }): Promise<Model[]> {
+  const rows = await db
+    .select({ model: models, provider: providers })
+    .from(models)
+    .innerJoin(providers, eq(providers.id, models.providerId))
+    .orderBy(asc(providers.name), asc(models.displayName));
+  return rows
+    .filter((r) => !opts.onlyUsable || (r.model.enabled && r.provider.enabled))
+    .map((r) => toModel(r.model, r.provider.name));
+}
+
+export async function loadProvider(db: DbOrTx, id: string): Promise<ProviderRow> {
+  const [row] = await db.select().from(providers).where(eq(providers.id, id));
+  if (!row) throw notFound("Leverantören");
+  return row;
+}
+
+export function encryptKey(ctx: AppContext, apiKey: string | null | undefined): string | null | undefined {
+  if (apiKey === undefined) return undefined;
+  return apiKey === null ? null : encryptSecret(apiKey, ctx.config.secretsKey);
+}
+
+export async function createModel(db: DbOrTx, input: CreateModelRequest): Promise<Model> {
+  const provider = await loadProvider(db, input.providerId);
+  const [row] = await db
+    .insert(models)
+    .values({
+      providerId: provider.id,
+      name: input.name,
+      displayName: input.displayName ?? input.name,
+      inputPricePerMTok: input.inputPricePerMTok ?? 0,
+      outputPricePerMTok: input.outputPricePerMTok ?? 0,
+      enabled: input.enabled ?? true,
+    })
+    .onConflictDoUpdate({
+      target: [models.providerId, models.name],
+      set: {
+        ...(input.displayName ? { displayName: input.displayName } : {}),
+        ...(input.inputPricePerMTok !== undefined ? { inputPricePerMTok: input.inputPricePerMTok } : {}),
+        ...(input.outputPricePerMTok !== undefined ? { outputPricePerMTok: input.outputPricePerMTok } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      },
+    })
+    .returning();
+  return toModel(row!, provider.name);
+}
+
+export async function updateModel(db: DbOrTx, id: string, patch: UpdateModelRequest): Promise<Model> {
+  const [row] = await db.update(models).set(patch).where(eq(models.id, id)).returning();
+  if (!row) throw notFound("Modellen");
+  const provider = await loadProvider(db, row.providerId);
+  return toModel(row, provider.name);
+}
+
+/** Calls the provider's GET /models and adds the models we do not have yet (prices 0). */
+export async function syncModels(ctx: AppContext, providerId: string) {
+  const provider = await loadProvider(ctx.db, providerId);
+  if (provider.kind !== "openai-compatible") {
+    throw new AppError(400, "bad_request", "Den inbyggda demoleverantören har inga modeller att hämta.");
+  }
+  let names: string[];
+  try {
+    names = await ctx.providers.openAICompatible(provider).listModels();
+  } catch (err) {
+    if (err instanceof ProviderError) throw new AppError(502, "provider_error", err.message);
+    throw err;
+  }
+  const existing = new Set(
+    (await ctx.db.select({ name: models.name }).from(models).where(eq(models.providerId, provider.id))).map((m) => m.name),
+  );
+  let added = 0;
+  for (const name of names) {
+    if (existing.has(name)) continue;
+    await ctx.db.insert(models).values({ providerId: provider.id, name, displayName: name }).onConflictDoNothing();
+    added += 1;
+  }
+  const all = (await listModels(ctx.db, { onlyUsable: false })).filter((m) => m.providerId === provider.id);
+  return { added, existing: names.length - added, models: all };
+}

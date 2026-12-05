@@ -1,0 +1,63 @@
+import { z } from "zod";
+import { JsonObjectSchema } from "./common.js";
+
+export const ToolClassSchema = z.enum(["read", "write"]);
+export type ToolClass = z.infer<typeof ToolClassSchema>;
+
+export const ActionCategorySchema = z.enum([
+  "send_external",
+  "pay_or_book",
+  "sign",
+  "delete",
+  "move_money",
+  "change_security",
+  "trade_securities",
+]);
+export type ActionCategory = z.infer<typeof ActionCategorySchema>;
+
+/** Categories that need approval by default. */
+export const APPROVAL_CATEGORIES: readonly ActionCategory[] = [
+  "send_external",
+  "pay_or_book",
+  "sign",
+  "delete",
+];
+
+/** Categories that are refused unconditionally (G-06). No rule or approval can enable them. */
+export const FORBIDDEN_CATEGORIES: readonly ActionCategory[] = [
+  "move_money",
+  "change_security",
+  "trade_securities",
+];
+
+export const ToolRuleSchema = z.enum(["allow", "ask", "ask_once_per_run", "block"]);
+export type ToolRule = z.infer<typeof ToolRuleSchema>;
+
+export const BotToolSchema = z.object({
+  name: z.string(),
+  /** Swedish description, as given to the model. */
+  description: z.string(),
+  toolClass: ToolClassSchema,
+  categories: z.array(ActionCategorySchema),
+  /** JSON schema of the arguments. */
+  parameters: JsonObjectSchema,
+  enabled: z.boolean(),
+  rule: ToolRuleSchema,
+  /** True when the rule is the default (no rule stored for this bot+tool). */
+  isDefaultRule: z.boolean(),
+  /** True for never-allowed categories: the tool is refused whatever the rule says. */
+  forbidden: z.boolean(),
+});
+export type BotTool = z.infer<typeof BotToolSchema>;
+
+/** GET /bots/:id/tools */
+export const BotToolsResponseSchema = z.object({ tools: z.array(BotToolSchema) });
+export type BotToolsResponse = z.infer<typeof BotToolsResponseSchema>;
+
+/** PUT /bots/:id/tools/:tool */
+export const UpdateToolRuleRequestSchema = z
+  .object({ enabled: z.boolean().optional(), rule: ToolRuleSchema.optional() })
+  .refine((v) => v.enabled !== undefined || v.rule !== undefined, "Ange enabled eller rule");
+export type UpdateToolRuleRequest = z.infer<typeof UpdateToolRuleRequestSchema>;
+export const BotToolResponseSchema = z.object({ tool: BotToolSchema });
+export type BotToolResponse = z.infer<typeof BotToolResponseSchema>;

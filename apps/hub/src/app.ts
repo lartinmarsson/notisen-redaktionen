@@ -1,0 +1,113 @@
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
+import Fastify, { type FastifyInstance } from "fastify";
+import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
+import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
+import type { Config } from "./config.js";
+import type { AppContext } from "./context.js";
+import { createDatabase, type Database } from "./db/client.js";
+import { createEmailTransport } from "./email/transport.js";
+import { RunEngine } from "./engine/engine.js";
+import { ToolGateway } from "./gateway/gateway.js";
+import { ToolRegistry } from "./gateway/registry.js";
+import { builtinTools } from "./gateway/tools/index.js";
+import type { RegisteredTool } from "./gateway/types.js";
+import { AppError } from "./lib/errors.js";
+import { type ProviderOverride, ProviderRegistry } from "./providers/registry.js";
+import { RealtimeHub } from "./realtime/hub.js";
+import { registerRealtimeRoutes } from "./realtime/routes.js";
+import { registerAdminRoutes } from "./routes/admin.js";
+import { registerApprovalRoutes } from "./routes/approvals.js";
+import { registerBotRoutes } from "./routes/bots.js";
+import { registerMemoryRoutes } from "./routes/memory.js";
+import { registerMessageRoutes } from "./routes/messages.js";
+import { registerRunRoutes } from "./routes/runs.js";
+import { registerSystemRoutes } from "./routes/system.js";
+
+export interface BuildOptions {
+  config: Config;
+  /** Substitute model providers (tests use a scripted model). */
+  providerOverride?: ProviderOverride;
+  /** Extra tools registered next to the built-in ones (tests). */
+  extraTools?: RegisteredTool[];
+  logger?: boolean;
+}
+
+export interface Hub {
+  app: FastifyInstance;
+  ctx: AppContext;
+  database: Database;
+}
+
+export async function buildApp(opts: BuildOptions): Promise<Hub> {
+  const { config } = opts;
+  const database = createDatabase(config.databaseUrl);
+  const ctx = {
+    config,
+    db: database.db,
+    realtime: new RealtimeHub(),
+    providers: new ProviderRegistry(config.secretsKey, opts.providerOverride),
+    tools: new ToolRegistry([...builtinTools(), ...(opts.extraTools ?? [])]),
+    email: createEmailTransport(config.emailTransport, database.db),
+  } as AppContext;
+  ctx.gateway = new ToolGateway(ctx);
+  ctx.engine = new RunEngine(ctx);
+
+  const app = Fastify({
+    logger: opts.logger ? { level: config.logLevel } : false,
+    bodyLimit: 2 * 1024 * 1024,
+  });
+  await app.register(cors, { origin: config.webOrigin, credentials: true, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"] });
+  await app.register(cookie);
+  await app.register(websocket);
+
+  app.decorateRequest("user", null);
+  app.addHook("onRequest", async (req) => {
+    req.user = await userFromToken(ctx, req.cookies[SESSION_COOKIE]);
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof AppError) {
+      return reply.code(err.statusCode).send({ error: { code: err.code, message: err.message } });
+    }
+    const e = err as { statusCode?: number; code?: string; message?: string };
+    if (e.statusCode && e.statusCode < 500) {
+      // Fastify's own client errors (bad JSON, body too large, …).
+      const message =
+        e.code === "FST_ERR_CTP_INVALID_JSON_BODY" || e.code === "FST_ERR_CTP_EMPTY_JSON_BODY"
+          ? "Ogiltig JSON i förfrågan."
+          : e.code === "FST_ERR_CTP_BODY_TOO_LARGE"
+            ? "Förfrågan är för stor."
+            : "Ogiltig förfrågan.";
+      return reply.code(e.statusCode).send({ error: { code: "bad_request", message } });
+    }
+    req.log.error(err);
+    return reply.code(500).send({ error: { code: "internal_error", message: "Något gick fel i hubben." } });
+  });
+  app.setNotFoundHandler((_req, reply) =>
+    reply.code(404).send({ error: { code: "not_found", message: "Sidan eller resursen hittades inte." } }),
+  );
+
+  registerSystemRoutes(app, ctx);
+  if (config.authMode === "dev") registerDevAuthRoutes(app, ctx);
+  registerSessionRoutes(app, ctx);
+  registerBotRoutes(app, ctx);
+  registerMessageRoutes(app, ctx);
+  registerRunRoutes(app, ctx);
+  registerApprovalRoutes(app, ctx);
+  registerMemoryRoutes(app, ctx);
+  registerAdminRoutes(app, ctx);
+  registerRealtimeRoutes(app, ctx);
+
+  app.addHook("onReady", async () => {
+    await ctx.engine.recover();
+    ctx.engine.startExpiryTimer();
+  });
+  app.addHook("onClose", async () => {
+    await ctx.engine.shutdown();
+    await database.close();
+  });
+
+  return { app, ctx, database };
+}

@@ -1,0 +1,21 @@
+{
+  "providers": [
+    {
+      "name": "CLIProxy",
+      "baseUrl": "http://127.0.0.1:8317/v1",
+      "apiKey": "din-cliproxy-nyckel",
+      "enabled": true,
+      "models": [
+        { "name": "gpt-5", "displayName": "GPT-5 (via CLIProxy)", "inputPricePerMTok": 1.25, "outputPricePerMTok": 10 },
+        { "name": "claude-sonnet-4-5", "displayName": "Claude Sonnet 4.5 (via CLIProxy)", "inputPricePerMTok": 3, "outputPricePerMTok": 15 }
+      ]
+    },
+    {
+      "name": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "apiKey": "sk-or-...",
+      "enabled": false,
+      "models": []
+    }
+  ]
+}

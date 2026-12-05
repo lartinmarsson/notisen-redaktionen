@@ -1,0 +1,78 @@
+/** Provider-neutral chat format used by the engine. */
+export interface ModelToolCall {
+  id: string;
+  name: string;
+  /** Raw JSON string as produced by the model. */
+  arguments: string;
+}
+
+export type ChatMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; toolCalls?: ModelToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  /** JSON schema for the arguments. */
+  parameters: Record<string, unknown>;
+}
+
+export interface ModelRequest {
+  /** The provider's model name, e.g. "gpt-4.1". */
+  model: string;
+  messages: ChatMessage[];
+  tools: ToolSpec[];
+  signal: AbortSignal;
+  /** Called with each text chunk as it arrives. */
+  onDelta: (delta: string) => void;
+}
+
+export interface ModelUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface ModelTurn {
+  text: string;
+  toolCalls: ModelToolCall[];
+  /** null when the provider did not report usage. */
+  usage: ModelUsage | null;
+}
+
+export interface ModelProvider {
+  /** Streams one model turn. Throws ProviderError on failure (with any partial text). */
+  streamTurn(req: ModelRequest): Promise<ModelTurn>;
+}
+
+export type ProviderErrorKind = "http" | "auth" | "network" | "stream_cut" | "bad_response" | "aborted";
+
+/** A model call failure. `message` is Swedish and shown to the user. */
+export class ProviderError extends Error {
+  constructor(
+    readonly kind: ProviderErrorKind,
+    message: string,
+    readonly partialText = "",
+  ) {
+    super(message);
+    this.name = "ProviderError";
+  }
+}
+
+/** Rough token estimate (≈4 characters per token) used when usage is missing. */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+export function estimateMessagesTokens(messages: ChatMessage[], tools: ToolSpec[] = []): number {
+  let chars = 0;
+  for (const m of messages) {
+    chars += (m.content ?? "").length + 8;
+    if (m.role === "assistant" && m.toolCalls) {
+      for (const c of m.toolCalls) chars += c.name.length + c.arguments.length;
+    }
+  }
+  for (const t of tools) chars += JSON.stringify(t).length;
+  return Math.ceil(chars / 4);
+}

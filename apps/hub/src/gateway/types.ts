@@ -1,0 +1,73 @@
+import type { ActionCategory, ToolClass } from "@redaktionen/shared";
+import type { z } from "zod";
+import type { AppContext } from "../context.js";
+
+export interface ToolContext {
+  app: AppContext;
+  botId: string;
+  ownerId: string;
+  runId: string;
+  threadId: string;
+  /** The latest message a person wrote in this run; null if the run was not started by a person. */
+  humanSourceMessageId: string | null;
+  signal: AbortSignal;
+}
+
+type ArgsSchema = z.ZodType<Record<string, unknown>>;
+
+export interface ToolDefinition<S extends ArgsSchema> {
+  name: string;
+  /** Swedish; shown to the model and in the tool list. */
+  description: string;
+  schema: S;
+  toolClass: ToolClass;
+  categories: ActionCategory[];
+  /** Short Swedish status line while the tool runs, e.g. "Hämtar sidan …". */
+  statusLine(args: z.infer<S>): string;
+  /** Swedish, human-readable summary of exactly what will happen (approval card). */
+  summarize(args: z.infer<S>): string;
+  /** Returns the text given back to the model. Throw ToolError / ToolRefusal to fail. */
+  execute(args: z.infer<S>, ctx: ToolContext): Promise<string>;
+}
+
+/** A tool with its argument type erased, as stored in the registry. */
+export interface RegisteredTool {
+  name: string;
+  description: string;
+  schema: ArgsSchema;
+  toolClass: ToolClass;
+  categories: ActionCategory[];
+  statusLine(args: Record<string, unknown>): string;
+  summarize(args: Record<string, unknown>): string;
+  execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+}
+
+/** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */
+export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): RegisteredTool {
+  return {
+    name: def.name,
+    description: def.description,
+    schema: def.schema,
+    toolClass: def.toolClass,
+    categories: def.categories,
+    statusLine: (args) => def.statusLine(args as z.infer<S>),
+    summarize: (args) => def.summarize(args as z.infer<S>),
+    execute: (args, ctx) => def.execute(args as z.infer<S>, ctx),
+  };
+}
+
+/** The tool ran but failed; the Swedish message goes back to the model. */
+export class ToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolError";
+  }
+}
+
+/** The gateway or the tool refused to act (recorded with outcome "refused"). */
+export class ToolRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolRefusal";
+  }
+}

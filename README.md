@@ -1,0 +1,148 @@
+# Redaktionen
+
+Redaktionen är redaktionens interna bot-team. Varje person har egna namngivna AI-bots som
+chattar, minns, använder verktyg och frågar innan de gör något som inte går att ångra.
+Varje bot kan köra på valfri modell från en OpenAI-kompatibel leverantör, och minnet ligger i
+vår egen databas med källa för varje anteckning.
+
+Det här repot innehåller milstolpe 1, backend: `apps/hub` (API, WebSocket, agentmotor,
+verktygsgateway, minne, logg) och `packages/shared` (kontraktet). Webbappen (`apps/web`)
+byggs separat mot hubbens API. Se `CLAUDE.md` för arkitektur och regler och
+`apps/hub/README.md` för alla API-vägar och realtidshändelser.
+
+## Förutsättningar
+
+- Node 22 (≥ 22.12) och pnpm 10
+- PostgreSQL 16 – lokalt installerad, eller via Docker (`docker-compose.yml`)
+- `openssl` för att skapa en krypteringsnyckel
+
+Inga API-nycklar eller externa konton behövs: den inbyggda modellen **Demo (utan nyckel)**
+gör att allt går att prova direkt.
+
+## Starta lokalt
+
+### 1. Databas
+
+**Med Docker:**
+
+```bash
+docker compose up -d
+```
+
+Det startar PostgreSQL 16 på `127.0.0.1:5432` med användaren `redaktionen`/`redaktionen`
+och databaserna `redaktionen` och `redaktionen_test`.
+
+**Utan Docker** (egen PostgreSQL 16):
+
+```bash
+sudo -u postgres psql <<'SQL'
+CREATE ROLE redaktionen LOGIN PASSWORD 'redaktionen' CREATEDB;
+CREATE DATABASE redaktionen OWNER redaktionen;
+CREATE DATABASE redaktionen_test OWNER redaktionen;
+SQL
+```
+
+### 2. Installera och konfigurera
+
+```bash
+pnpm install
+cp .env.example .env
+# Skapa en egen krypteringsnyckel och lägg in den som SECRETS_KEY i .env:
+openssl rand -base64 32
+```
+
+### 3. Migrera, seeda och starta
+
+```bash
+pnpm db:migrate   # skapar tabellerna
+pnpm db:seed      # användarna Martin (admin), Fredrik, Kristoffer + demomodellen
+pnpm dev:hub      # hubben på http://127.0.0.1:4000
+```
+
+Kontrollera: `curl http://127.0.0.1:4000/health`.
+
+### 4. Prova med curl
+
+```bash
+# Välj användare och logga in (cookie sparas i c.txt)
+curl -s http://127.0.0.1:4000/auth/dev-users
+curl -s -c c.txt -H 'content-type: application/json' \
+  -d '{"userId":"<id för Martin>"}' http://127.0.0.1:4000/auth/dev-login
+
+# Första inloggningen skapar boten "Redaktören"
+curl -s -b c.txt http://127.0.0.1:4000/bots
+
+# Skriv till boten
+curl -s -b c.txt -H 'content-type: application/json' \
+  -d '{"text":"mejla test@example.com hej"}' http://127.0.0.1:4000/bots/<botId>/messages
+
+# Se och godkänn väntande åtgärder
+curl -s -b c.txt 'http://127.0.0.1:4000/approvals?status=pending'
+curl -s -b c.txt -H 'content-type: application/json' -d '{"decision":"allow_once"}' \
+  http://127.0.0.1:4000/approvals/<approvalId>/decision
+
+# Mejl som "skickats" i utvecklingsläget
+curl -s -b c.txt http://127.0.0.1:4000/dev/outbox
+```
+
+Demomodellen förstår bland annat: `kom ihåg …`, `glöm …`, `hämta https://…`,
+`mejla namn@exempel.se …`, `skriv fil anteckning.txt …`, `radera fil anteckning.txt`,
+`läs fil …`, `lista filer` och `vad är klockan`.
+
+## Lägga till en riktig modelleverantör
+
+Alla leverantörer med ett OpenAI-kompatibelt API fungerar (CLIProxy, OpenAI, xAI, OpenRouter
+m.fl.). Två sätt:
+
+**Via fil (läses av `pnpm db:seed`).** Kopiera `providers.example.json` till
+`providers.local.json` (git-ignorerad) och fyll i:
+
+```json
+{
+  "providers": [
+    {
+      "name": "CLIProxy",
+      "baseUrl": "http://127.0.0.1:8317/v1",
+      "apiKey": "din-nyckel",
+      "enabled": true,
+      "models": [
+        { "name": "gpt-5", "displayName": "GPT-5", "inputPricePerMTok": 1.25, "outputPricePerMTok": 10 }
+      ]
+    }
+  ]
+}
+```
+
+- `baseUrl` är adressen före `/chat/completions` (oftast slutar den på `/v1`).
+- `apiKey` kan utelämnas eller vara `null` om leverantören inte kräver nyckel.
+- Priserna anges i USD per miljon tokens och används för kostnad och dagsbudget. Priserna i
+  exemplet är bara exempel – kontrollera leverantörens prislista.
+- Kör `pnpm db:seed` igen; leverantörer uppdateras efter namn.
+
+**Via API (som admin):** `POST /admin/providers` med `{name, baseUrl, apiKey}`, sedan
+`POST /admin/providers/<id>/sync-models` som hämtar leverantörens modellista
+(`GET {baseUrl}/models`). Sätt priser med `PATCH /admin/models/<id>`.
+
+API-nycklar krypteras med AES-256-GCM (`SECRETS_KEY`) och returneras aldrig av API:t. Byter
+du `SECRETS_KEY` måste nycklarna anges på nytt.
+
+## Tester
+
+```bash
+pnpm test        # Vitest mot redaktionen_test (töms och migreras vid varje körning)
+pnpm typecheck   # TypeScript i alla paket
+```
+
+Testerna kör hubbens riktiga HTTP-API och WebSocket med en skriptad testmodell och en lokal
+falsk OpenAI-server – inga nycklar eller nätverk behövs. Annan testdatabas:
+`TEST_DATABASE_URL=postgres://… pnpm test`.
+
+## Skript i roten
+
+| Skript | Gör |
+|---|---|
+| `pnpm dev:hub` | Startar hubben med omladdning |
+| `pnpm db:migrate` | Kör migreringarna i `apps/hub/drizzle` |
+| `pnpm db:seed` | Användare, demomodell och `providers.local.json` |
+| `pnpm test` | Alla tester |
+| `pnpm typecheck` | Typkontroll av alla paket |

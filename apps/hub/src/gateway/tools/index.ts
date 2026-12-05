@@ -1,0 +1,20 @@
+import type { RegisteredTool } from "../types.js";
+import { sendEmailTool } from "./email.js";
+import { forgetTool, rememberTool } from "./memory.js";
+import { getCurrentTimeTool } from "./time.js";
+import { webFetchTool } from "./web-fetch.js";
+import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
+
+export function builtinTools(): RegisteredTool[] {
+  return [
+    rememberTool,
+    forgetTool,
+    getCurrentTimeTool,
+    webFetchTool,
+    listFilesTool,
+    readFileTool,
+    writeFileTool,
+    deleteFileTool,
+    sendEmailTool,
+  ];
+}

@@ -1,0 +1,33 @@
+import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
+import type { StopKind } from "./signals.js";
+
+export interface HandleMessageResult {
+  message: MessageRow;
+  /** The run handling the message (new or steered), or null if no run could start. */
+  runId: string | null;
+  steered: boolean;
+}
+
+/**
+ * What the rest of the hub needs from an agent engine. `RunEngine` is the built-in
+ * implementation; another engine can replace it behind this interface.
+ */
+export interface AgentEngine {
+  handleUserMessage(
+    user: UserRow,
+    bot: BotRow,
+    input: { text: string; replyToId?: string | null },
+  ): Promise<HandleMessageResult>;
+  /** Continue a parked run after its approval was decided. */
+  resume(runId: string, botId: string): void;
+  stop(runId: string, kind?: StopKind): Promise<void>;
+  stopBotRuns(botId: string, kind: StopKind): Promise<void>;
+  emergencyStopAll(): Promise<void>;
+  /** Boot-time recovery of runs left behind by a previous process. */
+  recover(): Promise<void>;
+  expireApprovals(): Promise<void>;
+  startExpiryTimer(intervalMs?: number): void;
+  shutdown(): Promise<void>;
+  /** Resolves when nothing is running in this process. */
+  idle(): Promise<void>;
+}

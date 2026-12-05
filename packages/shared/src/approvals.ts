@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
+import { ActionCategorySchema } from "./tools.js";
+
+export const ApprovalStatusSchema = z.enum([
+  "pending",
+  "allowed_once",
+  "allowed_always",
+  "denied",
+  "expired",
+  /** The run was stopped (by the owner, emergency stop or budget) before a decision. */
+  "cancelled",
+]);
+export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
+
+export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+
+export const ApprovalSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  runId: IdSchema,
+  threadId: IdSchema,
+  tool: z.string(),
+  categories: z.array(ActionCategorySchema),
+  /** Swedish, human-readable: exactly what will happen. */
+  summary: z.string(),
+  /** The exact arguments the bot asked to run the tool with. */
+  arguments: JsonObjectSchema,
+  /** The arguments the owner edited before allowing, if any. These are what executed. */
+  editedArguments: JsonObjectSchema.nullable(),
+  status: ApprovalStatusSchema,
+  /** Why the approval closed, in Swedish (e.g. closed by a new message). */
+  resolutionNote: z.string().nullable(),
+  decidedBy: IdSchema.nullable(),
+  decidedAt: TimestampSchema.nullable(),
+  expiresAt: TimestampSchema,
+  createdAt: TimestampSchema,
+});
+export type Approval = z.infer<typeof ApprovalSchema>;
+
+/** GET /approvals?status=pending&botId= — the logged-in user's own approvals. */
+export const ApprovalsQuerySchema = z.object({
+  status: ApprovalStatusSchema.optional(),
+  botId: IdSchema.optional(),
+});
+export const ApprovalsResponseSchema = z.object({ approvals: z.array(ApprovalSchema) });
+export type ApprovalsResponse = z.infer<typeof ApprovalsResponseSchema>;
+export const ApprovalResponseSchema = z.object({ approval: ApprovalSchema });
+export type ApprovalResponse = z.infer<typeof ApprovalResponseSchema>;
+
+/**
+ * POST /approvals/:id/decision — only the bot's owner.
+ * `arguments` (allow_once / allow_always only) replaces the arguments; it is validated
+ * against the tool's schema and is what gets executed.
+ */
+export const DecideApprovalRequestSchema = z.object({
+  decision: ApprovalDecisionSchema,
+  arguments: JsonObjectSchema.optional(),
+});
+export type DecideApprovalRequest = z.infer<typeof DecideApprovalRequestSchema>;

@@ -1,0 +1,159 @@
+import { sleep } from "../lib/time.js";
+import { TOOL_RESULT_CLOSE } from "../gateway/wrap.js";
+import {
+  type ChatMessage,
+  estimateMessagesTokens,
+  estimateTokens,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelToolCall,
+  type ModelTurn,
+} from "./types.js";
+
+/**
+ * The built-in demo model ("Demo (utan nyckel)"): no AI, but it streams Swedish replies and
+ * turns simple phrases into real tool calls so the whole product can be tried without keys.
+ */
+export class DemoProvider implements ModelProvider {
+  constructor(private readonly chunkDelayMs = 25) {}
+
+  async streamTurn(req: ModelRequest): Promise<ModelTurn> {
+    const last = req.messages.at(-1);
+    let turn: { text: string; toolCalls: ModelToolCall[] };
+    if (last?.role === "tool") {
+      turn = { text: replyToToolResult(req.messages), toolCalls: [] };
+    } else if (last?.role === "user") {
+      turn = respondToUser(last.content, req.messages);
+    } else {
+      turn = { text: "Hej! Vad kan jag hjälpa dig med?", toolCalls: [] };
+    }
+    if (turn.text) await this.stream(turn.text, req);
+    return {
+      ...turn,
+      usage: {
+        inputTokens: estimateMessagesTokens(req.messages, req.tools),
+        outputTokens: estimateTokens(turn.text + JSON.stringify(turn.toolCalls)),
+      },
+    };
+  }
+
+  private async stream(text: string, req: ModelRequest): Promise<void> {
+    const parts = text.match(/\S+\s*/g) ?? [text];
+    for (let i = 0; i < parts.length; i += 3) {
+      await sleep(this.chunkDelayMs, req.signal);
+      req.onDelta(parts.slice(i, i + 3).join(""));
+    }
+  }
+}
+
+let callCounter = 0;
+function call(name: string, args: Record<string, unknown>): ModelToolCall {
+  callCounter += 1;
+  return { id: `demo_${Date.now().toString(36)}_${callCounter}`, name, arguments: JSON.stringify(args) };
+}
+
+const FIRST_PERSON = /\b(jag|mig|min|mitt|mina|mej)\b/i;
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function respondToUser(text: string, messages: ChatMessage[]): { text: string; toolCalls: ModelToolCall[] } {
+  const t = text.trim();
+  let m: RegExpMatchArray | null;
+
+  if ((m = t.match(/^kom ihåg(?:\s+att)?\s+(.+)$/is))) {
+    const fact = m[1]!.trim().replace(/[.!]+$/, "");
+    const scope = FIRST_PERSON.test(fact) ? "user" : "bot";
+    return { text: "", toolCalls: [call("remember", { text: capitalize(fact), scope })] };
+  }
+  if ((m = t.match(/^glöm(?:\s+bort)?(?:\s+att)?\s+(.+)$/is))) {
+    const note = findNote(m[1]!, messages);
+    if (!note) return { text: "Jag hittar inget sådant i mitt minne.", toolCalls: [] };
+    return { text: "", toolCalls: [call("forget", { noteId: note })] };
+  }
+  if ((m = t.match(/hämta\s+(\S+)/i))) {
+    return { text: "", toolCalls: [call("web_fetch", { url: m[1]! })] };
+  }
+  if ((m = t.match(/mejla\s+(\S+@\S+?)[,:]?(?:\s+(.*))?$/is))) {
+    const body = (m[2] ?? "").trim() || "Hej!";
+    const subject = body.split(/\s+/).slice(0, 6).join(" ").replace(/[.!?,]+$/, "");
+    return {
+      text: "",
+      toolCalls: [call("send_email", { to: m[1]!, subject: capitalize(subject), body: capitalize(body) })],
+    };
+  }
+  if ((m = t.match(/skriv fil\s+(\S+)(?:\s+(.*))?$/is))) {
+    return { text: "", toolCalls: [call("write_file", { path: m[1]!, content: m[2] ?? "" })] };
+  }
+  if ((m = t.match(/radera fil\s+(\S+)/i))) {
+    return { text: "", toolCalls: [call("delete_file", { path: m[1]! })] };
+  }
+  if ((m = t.match(/läs fil\s+(\S+)/i))) {
+    return { text: "", toolCalls: [call("read_file", { path: m[1]! })] };
+  }
+  if (/lista filer/i.test(t)) return { text: "", toolCalls: [call("list_files", {})] };
+  if (/vad är klockan|vilken dag är det/i.test(t)) {
+    return { text: "", toolCalls: [call("get_current_time", {})] };
+  }
+  return {
+    text:
+      `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
+      `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
+      `"skriv fil anteckning.txt …" eller "radera fil anteckning.txt".`,
+    toolCalls: [],
+  };
+}
+
+/** Finds the memory note in the system prompt whose text best matches the words given. */
+function findNote(query: string, messages: ChatMessage[]): string | null {
+  const system = messages.find((m) => m.role === "system")?.content ?? "";
+  const words = query.toLowerCase().split(/\W+/u).filter((w) => w.length > 2);
+  let best: { id: string; score: number } | null = null;
+  for (const line of system.split("\n")) {
+    const m = line.match(/\[id: ([0-9a-f-]{36})\]\s*(.*)$/i);
+    if (!m) continue;
+    const text = m[2]!.toLowerCase();
+    const score = words.filter((w) => text.includes(w)).length;
+    if (score > 0 && (!best || score > best.score)) best = { id: m[1]!, score };
+  }
+  return best?.id ?? null;
+}
+
+function toolResultText(content: string): string {
+  return content
+    .split("\n")
+    .filter((l) => !l.startsWith("<verktygsresultat") && !l.startsWith(TOOL_RESULT_CLOSE) && !l.startsWith("OBS:"))
+    .join("\n")
+    .trim();
+}
+
+function replyToToolResult(messages: ChatMessage[]): string {
+  let i = messages.length - 1;
+  const results: { toolCallId: string; content: string }[] = [];
+  for (; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== "tool") break;
+    results.unshift({ toolCallId: m.toolCallId, content: m.content });
+  }
+  const before = messages[i];
+  const calls = before?.role === "assistant" ? (before.toolCalls ?? []) : [];
+  return results
+    .map(({ toolCallId, content }) => {
+      const name = calls.find((c) => c.id === toolCallId)?.name ?? "";
+      const inner = toolResultText(content);
+      if (/nekade/i.test(inner)) return "Okej, då låter jag bli.";
+      if (/^Fel:/.test(inner) || /spärrad/i.test(inner)) return `Det gick inte: ${inner.replace(/^Fel:\s*/, "")}`;
+      switch (name) {
+        case "remember":
+          return "Det har jag lagt på minnet.";
+        case "forget":
+          return "Det har jag glömt nu.";
+        case "web_fetch":
+          return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;
+        default:
+          return `Klart. ${inner.slice(0, 500)}`;
+      }
+    })
+    .join("\n\n");
+}

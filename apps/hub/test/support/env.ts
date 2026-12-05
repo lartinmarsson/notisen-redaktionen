@@ -1,0 +1,23 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { type Config, configFromEnv } from "../../src/config.js";
+
+export const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgres://redaktionen:redaktionen@127.0.0.1:5432/redaktionen_test";
+
+/** One key per test process, so separate app instances can read each other's secrets. */
+const SECRETS_KEY = randomBytes(32).toString("base64");
+
+export function testConfig(overrides: Partial<Config> = {}): Config {
+  const base = configFromEnv({
+    DATABASE_URL: TEST_DATABASE_URL,
+    SECRETS_KEY,
+    AUTH_MODE: "dev",
+    DATA_DIR: mkdtempSync(path.join(tmpdir(), "redaktionen-test-")),
+    PROVIDERS_FILE: path.join(tmpdir(), "does-not-exist-providers.json"),
+    WEB_FETCH_ALLOW_LOOPBACK: "true",
+  });
+  return { ...base, ...overrides };
+}

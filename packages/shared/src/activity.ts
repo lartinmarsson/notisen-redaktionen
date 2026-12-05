@@ -1,0 +1,68 @@
+import { z } from "zod";
+import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
+
+export const ActorTypeSchema = z.enum(["user", "bot", "system"]);
+export type ActorType = z.infer<typeof ActorTypeSchema>;
+
+export const ActivityEventTypeSchema = z.enum([
+  "auth.login",
+  "auth.logout",
+  "bot.created",
+  "bot.updated",
+  "bot.model_changed",
+  "bot.paused",
+  "bot.resumed",
+  "bot.archived",
+  "bot.unarchived",
+  "bot.deleted",
+  "run.started",
+  "run.finished",
+  "tool.called",
+  "approval.created",
+  "approval.decided",
+  "approval.expired",
+  "approval.closed",
+  "memory.created",
+  "memory.replaced",
+  "memory.updated",
+  "memory.deleted",
+  "budget.reached",
+  "emergency_stop.activated",
+  "emergency_stop.cleared",
+  "settings.updated",
+  "provider.created",
+  "provider.updated",
+  "provider.deleted",
+  "provider.models_synced",
+  "model.created",
+  "model.updated",
+  "model.deleted",
+]);
+export type ActivityEventType = z.infer<typeof ActivityEventTypeSchema>;
+
+/**
+ * Append-only activity log entry. Payloads hold ids and metadata only —
+ * never message text, memory text or tool arguments (admins can read events).
+ */
+export const ActivityEventSchema = z.object({
+  id: IdSchema,
+  createdAt: TimestampSchema,
+  actorType: ActorTypeSchema,
+  actorId: IdSchema.nullable(),
+  type: ActivityEventTypeSchema,
+  objectType: z.string().nullable(),
+  objectId: IdSchema.nullable(),
+  botId: IdSchema.nullable(),
+  ownerId: IdSchema.nullable(),
+  payload: JsonObjectSchema,
+});
+export type ActivityEvent = z.infer<typeof ActivityEventSchema>;
+
+/** GET /bots/:id/events and GET /admin/events?botId=&before=&limit= — newest first. */
+export const ActivityQuerySchema = z.object({
+  botId: IdSchema.optional(),
+  before: TimestampSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export const ActivityResponseSchema = z.object({ events: z.array(ActivityEventSchema) });
+export type ActivityResponse = z.infer<typeof ActivityResponseSchema>;

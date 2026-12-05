@@ -1,0 +1,247 @@
+import {
+  type ChatMessage,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelToolCall,
+  type ModelTurn,
+  type ModelUsage,
+  ProviderError,
+} from "./types.js";
+
+export interface OpenAICompatibleOptions {
+  baseUrl: string;
+  apiKey: string | null;
+}
+
+interface PartialToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+interface StreamChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string | null;
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
+    };
+    finish_reason?: string | null;
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  error?: { message?: string };
+}
+
+function joinUrl(baseUrl: string, path: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}${path}`;
+}
+
+function toWire(m: ChatMessage): Record<string, unknown> {
+  switch (m.role) {
+    case "assistant":
+      return {
+        role: "assistant",
+        content: m.content,
+        ...(m.toolCalls?.length
+          ? {
+              tool_calls: m.toolCalls.map((c) => ({
+                id: c.id,
+                type: "function",
+                function: { name: c.name, arguments: c.arguments },
+              })),
+            }
+          : {}),
+      };
+    case "tool":
+      return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+    default:
+      return { role: m.role, content: m.content };
+  }
+}
+
+function httpError(status: number, detail: string): ProviderError {
+  const suffix = detail ? ` Svar: ${detail}` : "";
+  if (status === 401 || status === 403) {
+    return new ProviderError(
+      "auth",
+      `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`,
+    );
+  }
+  if (status === 404) {
+    return new ProviderError("http", `Modellen eller adressen hittades inte hos leverantören (HTTP 404).${suffix}`);
+  }
+  if (status === 429) {
+    return new ProviderError("http", `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`);
+  }
+  return new ProviderError("http", `Modelleverantören svarade med ett fel (HTTP ${status}).${suffix}`);
+}
+
+async function errorDetail(res: Response): Promise<string> {
+  const body = await res.text().catch(() => "");
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string } | string };
+    const msg = typeof parsed.error === "string" ? parsed.error : parsed.error?.message;
+    if (msg) return msg.slice(0, 200);
+  } catch {
+    // not JSON
+  }
+  return body.slice(0, 200);
+}
+
+/** Any OpenAI-compatible Chat Completions API (OpenAI, xAI, OpenRouter, CLIProxy, …). */
+export class OpenAICompatibleProvider implements ModelProvider {
+  constructor(private readonly opts: OpenAICompatibleOptions) {}
+
+  private headers(): Record<string, string> {
+    const h: Record<string, string> = { "content-type": "application/json" };
+    if (this.opts.apiKey) h.authorization = `Bearer ${this.opts.apiKey}`;
+    return h;
+  }
+
+  async streamTurn(req: ModelRequest): Promise<ModelTurn> {
+    const body = {
+      model: req.model,
+      messages: req.messages.map(toWire),
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(req.tools.length
+        ? {
+            tools: req.tools.map((t) => ({
+              type: "function",
+              function: { name: t.name, description: t.description, parameters: t.parameters },
+            })),
+          }
+        : {}),
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(joinUrl(this.opts.baseUrl, "/chat/completions"), {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: req.signal,
+      });
+    } catch {
+      if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
+      throw new ProviderError(
+        "network",
+        `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}. Kontrollera adressen och att tjänsten är igång.`,
+      );
+    }
+    if (!res.ok) throw httpError(res.status, await errorDetail(res));
+    if (!res.body) throw new ProviderError("bad_response", "Modelleverantören skickade ett tomt svar.");
+
+    let text = "";
+    const calls = new Map<number, PartialToolCall>();
+    let lastIndex = -1;
+    let usage: ModelUsage | null = null;
+    let finished = false;
+
+    const handle = (payload: string) => {
+      if (payload === "[DONE]") {
+        finished = true;
+        return;
+      }
+      let chunk: StreamChunk;
+      try {
+        chunk = JSON.parse(payload) as StreamChunk;
+      } catch {
+        throw new ProviderError("bad_response", "Modelleverantören skickade data som inte gick att tolka.", text);
+      }
+      if (chunk.error) {
+        throw new ProviderError("http", `Modelleverantören rapporterade ett fel: ${chunk.error.message ?? "okänt fel"}`, text);
+      }
+      if (chunk.usage) {
+        usage = {
+          inputTokens: chunk.usage.prompt_tokens ?? 0,
+          outputTokens: chunk.usage.completion_tokens ?? 0,
+        };
+      }
+      for (const choice of chunk.choices ?? []) {
+        const delta = choice.delta;
+        if (delta?.content) {
+          text += delta.content;
+          req.onDelta(delta.content);
+        }
+        for (const tc of delta?.tool_calls ?? []) {
+          let index = tc.index;
+          if (index === undefined) {
+            const byId = tc.id ? [...calls.entries()].find(([, c]) => c.id === tc.id)?.[0] : undefined;
+            index = byId ?? (tc.id || lastIndex < 0 ? lastIndex + 1 : lastIndex);
+          }
+          lastIndex = Math.max(lastIndex, index);
+          const current = calls.get(index) ?? { id: "", name: "", arguments: "" };
+          if (tc.id) current.id = tc.id;
+          if (tc.function?.name) current.name += tc.function.name;
+          if (tc.function?.arguments) current.arguments += tc.function.arguments;
+          calls.set(index, current);
+        }
+        if (choice.finish_reason) finished = true;
+      }
+    };
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.search(/\r?\n\r?\n/)) >= 0) {
+          const block = buffer.slice(0, sep);
+          buffer = buffer.slice(sep).replace(/^\r?\n\r?\n/, "");
+          const data = block
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trimStart())
+            .join("\n");
+          if (data) handle(data);
+        }
+      }
+      const rest = buffer
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (rest) handle(rest);
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.", text);
+      throw new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.", text);
+    }
+    if (!finished) {
+      throw new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.", text);
+    }
+
+    const toolCalls: ModelToolCall[] = [...calls.entries()]
+      .sort(([a], [b]) => a - b)
+      .filter(([, c]) => c.name)
+      .map(([i, c]) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || "{}" }));
+    return { text, toolCalls, usage };
+  }
+
+  /** GET {baseUrl}/models — the model names the provider offers. */
+  async listModels(signal?: AbortSignal): Promise<string[]> {
+    let res: Response;
+    try {
+      res = await fetch(joinUrl(this.opts.baseUrl, "/models"), {
+        headers: this.headers(),
+        signal: signal ?? AbortSignal.timeout(15000),
+      });
+    } catch {
+      throw new ProviderError("network", `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}.`);
+    }
+    if (!res.ok) throw httpError(res.status, await errorDetail(res));
+    const json = (await res.json().catch(() => null)) as { data?: Array<{ id?: unknown }> } | null;
+    if (!json || !Array.isArray(json.data)) {
+      throw new ProviderError("bad_response", "Leverantörens modellista hade ett okänt format.");
+    }
+    return json.data.map((m) => m.id).filter((id): id is string => typeof id === "string");
+  }
+}

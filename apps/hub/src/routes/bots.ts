@@ -1,0 +1,201 @@
+import {
+  type BotPublicResponse,
+  type BotResponse,
+  type BotsResponse,
+  type BotToolResponse,
+  type BotToolsResponse,
+  type ColleagueBotsResponse,
+  CreateBotRequestSchema,
+  DeleteBotRequestSchema,
+  type OkResponse,
+  UpdateBotRequestSchema,
+  UpdateToolRuleRequestSchema,
+} from "@redaktionen/shared";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { requireUser } from "../auth/sessions.js";
+import type { AppContext } from "../context.js";
+import { bots, threadParticipants, threads, users } from "../db/schema.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { paramId, parse } from "../lib/validate.js";
+import { logActivity } from "../services/activity.js";
+import {
+  assertUsableModel,
+  createBot,
+  isUniqueViolation,
+  loadBot,
+  loadOwnedBot,
+  publishBot,
+  toBotView,
+} from "../services/bots.js";
+import { type BotRow, toBotPublic, type UserRow } from "../services/serialize.js";
+
+export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
+  const { db } = ctx;
+
+  async function log(user: UserRow, bot: BotRow, type: Parameters<typeof logActivity>[1]["type"], payload = {}) {
+    await logActivity(db, {
+      actorType: "user",
+      actorId: user.id,
+      type,
+      objectType: "bot",
+      objectId: bot.id,
+      botId: bot.id,
+      ownerId: bot.ownerId,
+      payload,
+    });
+  }
+
+  app.get("/bots", async (req): Promise<BotsResponse> => {
+    const user = requireUser(req);
+    const rows = await db
+      .select()
+      .from(bots)
+      .where(eq(bots.ownerId, user.id))
+      .orderBy(desc(bots.isPrimary), desc(bots.pinned), asc(bots.name));
+    return { bots: await Promise.all(rows.map((b) => toBotView(db, b))) };
+  });
+
+  app.get("/bots/colleagues", async (req): Promise<ColleagueBotsResponse> => {
+    const user = requireUser(req);
+    const rows = await db
+      .select({ bot: bots, ownerName: users.name })
+      .from(bots)
+      .innerJoin(users, eq(users.id, bots.ownerId))
+      .where(and(ne(bots.ownerId, user.id), eq(bots.archived, false)))
+      .orderBy(asc(users.name), asc(bots.name));
+    return { bots: rows.map((r) => toBotPublic(r.bot, r.ownerName)) };
+  });
+
+  app.post("/bots", async (req, reply): Promise<BotResponse> => {
+    const user = requireUser(req);
+    const input = parse(CreateBotRequestSchema, req.body);
+    const bot = await createBot(ctx, user, input);
+    reply.code(201);
+    return { bot: await toBotView(db, bot) };
+  });
+
+  app.get("/bots/:id", async (req): Promise<BotResponse | BotPublicResponse> => {
+    const user = requireUser(req);
+    const bot = await loadBot(db, paramId(req.params, "Boten"));
+    if (bot.ownerId === user.id) return { bot: await toBotView(db, bot) };
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, bot.ownerId));
+    return { publicBot: toBotPublic(bot, owner?.name ?? "") };
+  });
+
+  app.patch("/bots/:id", async (req): Promise<BotResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const input = parse(UpdateBotRequestSchema, req.body);
+    if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
+    let updated: BotRow;
+    try {
+      updated = await db.transaction(async (tx) => {
+        if (input.isPrimary) await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, user.id));
+        const [row] = await tx
+          .update(bots)
+          .set({ ...input, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
+          .where(eq(bots.id, bot.id))
+          .returning();
+        return row!;
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) throw conflict(`Du har redan en bot som heter "${input.name}".`);
+      throw err;
+    }
+    // Changing the model only changes which model future runs use; memory and history stay.
+    if (input.modelId && input.modelId !== bot.modelId) {
+      await log(user, updated, "bot.model_changed", { from: bot.modelId, to: input.modelId });
+    }
+    await log(user, updated, "bot.updated", { fields: Object.keys(input) });
+    await publishBot(ctx, bot.id);
+    return { bot: await toBotView(db, updated) };
+  });
+
+  /** Owner or admin (admins may pause any bot, but never read it). */
+  async function setPaused(req: FastifyRequest, paused: boolean) {
+    const user = requireUser(req);
+    const bot = await loadBot(db, paramId(req.params, "Boten"));
+    if (bot.ownerId !== user.id && user.role !== "admin") throw forbidden("Bara ägaren eller en admin kan pausa boten.");
+    await db.update(bots).set({ paused, updatedAt: new Date() }).where(eq(bots.id, bot.id));
+    if (paused) await ctx.engine.stopBotRuns(bot.id, "paused");
+    await log(user, bot, paused ? "bot.paused" : "bot.resumed", { byAdmin: bot.ownerId !== user.id });
+    await publishBot(ctx, bot.id);
+    return bot;
+  }
+
+  app.post("/bots/:id/pause", async (req): Promise<OkResponse> => {
+    await setPaused(req, true);
+    return { ok: true };
+  });
+  app.post("/bots/:id/resume", async (req): Promise<OkResponse> => {
+    await setPaused(req, false);
+    return { ok: true };
+  });
+
+  async function setArchived(user: UserRow, botId: string, archived: boolean): Promise<BotResponse> {
+    const bot = await loadOwnedBot(db, botId, user);
+    if (archived) await ctx.engine.stopBotRuns(bot.id, "user");
+    const [row] = await db
+      .update(bots)
+      .set({ archived, ...(archived ? { isPrimary: false } : {}), updatedAt: new Date() })
+      .where(eq(bots.id, bot.id))
+      .returning();
+    await log(user, bot, archived ? "bot.archived" : "bot.unarchived");
+    await publishBot(ctx, bot.id);
+    return { bot: await toBotView(db, row!) };
+  }
+
+  app.post("/bots/:id/archive", async (req) => setArchived(requireUser(req), paramId(req.params, "Boten"), true));
+  app.post("/bots/:id/unarchive", async (req) => setArchived(requireUser(req), paramId(req.params, "Boten"), false));
+
+  /** Deletes the bot, its thread, memory and rules. The activity log keeps its entries. */
+  app.delete("/bots/:id", async (req): Promise<OkResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const { confirmName } = parse(DeleteBotRequestSchema, req.body);
+    if (confirmName.trim() !== bot.name) {
+      throw badRequest(`Skriv botens namn exakt ("${bot.name}") för att bekräfta raderingen.`);
+    }
+    await ctx.engine.stopBotRuns(bot.id, "deleted");
+    await db.transaction(async (tx) => {
+      const own = await tx
+        .select({ id: threads.id })
+        .from(threadParticipants)
+        .innerJoin(threads, eq(threads.id, threadParticipants.threadId))
+        .where(and(eq(threadParticipants.botId, bot.id), eq(threads.type, "private")));
+      if (own.length) await tx.delete(threads).where(inArray(threads.id, own.map((t) => t.id)));
+      await tx.delete(bots).where(eq(bots.id, bot.id)); // cascades: runs, memory (bot scope), rules, approvals
+      await logActivity(tx, {
+        actorType: "user",
+        actorId: user.id,
+        type: "bot.deleted",
+        objectType: "bot",
+        objectId: bot.id,
+        botId: bot.id,
+        ownerId: bot.ownerId,
+        payload: { name: bot.name },
+      });
+    });
+    ctx.realtime.toAll({ type: "bot.deleted", botId: bot.id, ownerId: bot.ownerId });
+    return { ok: true };
+  });
+
+  app.get("/bots/:id/tools", async (req): Promise<BotToolsResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    return { tools: await ctx.gateway.listForBot(bot.id) };
+  });
+
+  app.put("/bots/:id/tools/:tool", async (req): Promise<BotToolResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const name = (req.params as { tool: string }).tool;
+    const tool = ctx.tools.get(name);
+    if (!tool) throw notFound("Verktyget");
+    const patch = parse(UpdateToolRuleRequestSchema, req.body);
+    await ctx.gateway.setRule(bot.id, tool.name, patch);
+    await log(user, bot, "bot.updated", { tool: tool.name, ...patch });
+    return { tool: await ctx.gateway.describe(bot.id, tool) };
+  });
+}

@@ -1,0 +1,371 @@
+import type { BotTool, ToolCallOutcome, ToolRule } from "@redaktionen/shared";
+import { and, eq, sql } from "drizzle-orm";
+import type { AppContext } from "../context.js";
+import { approvals, toolCalls, toolRules } from "../db/schema.js";
+import { redactObject } from "../lib/redact.js";
+import type { ModelToolCall, ToolSpec } from "../providers/types.js";
+import { logActivity } from "../services/activity.js";
+import { type ApprovalRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
+import { jsonSchemaOf } from "./registry.js";
+import { defaultRule, isForbidden } from "./rules.js";
+import { type RegisteredTool, type ToolContext, ToolError, ToolRefusal } from "./types.js";
+import { wrapToolResult } from "./wrap.js";
+
+export interface Invocation {
+  runId: string;
+  botId: string;
+  ownerId: string;
+  threadId: string;
+  call: ModelToolCall;
+  signal: AbortSignal;
+  humanSourceMessageId: string | null;
+  /** Tools already approved in this run under ask_once_per_run. */
+  approvedOnceTools: readonly string[];
+}
+
+export type GatewayOutcome =
+  | {
+      kind: "result";
+      /** Wrapped, untrusted-marked content for the model. */
+      content: string;
+      /** Set when an approval under ask_once_per_run now covers the rest of the run. */
+      approvedOnceTool?: string;
+    }
+  | { kind: "approval_required"; approvalId: string; toolCallId: string };
+
+interface EffectiveRule {
+  enabled: boolean;
+  rule: ToolRule;
+  isDefault: boolean;
+}
+
+export const DENIED_RESULT =
+  "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
+export const FORBIDDEN_RESULT =
+  "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
+
+/**
+ * The only path from the engine to a tool. Classifies the call, applies the bot's rule,
+ * creates approval cards and parks, refuses never-allowed categories, and records every call.
+ */
+export class ToolGateway {
+  constructor(private readonly app: AppContext) {}
+
+  async effectiveRule(botId: string, tool: RegisteredTool): Promise<EffectiveRule> {
+    const [row] = await this.app.db
+      .select()
+      .from(toolRules)
+      .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
+    const fallback = defaultRule(tool.toolClass, tool.categories);
+    return {
+      enabled: row?.enabled ?? true,
+      rule: row?.rule ?? fallback,
+      isDefault: !row?.rule,
+    };
+  }
+
+  async listForBot(botId: string): Promise<BotTool[]> {
+    const out: BotTool[] = [];
+    for (const tool of this.app.tools.all()) out.push(await this.describe(botId, tool));
+    return out;
+  }
+
+  async describe(botId: string, tool: RegisteredTool): Promise<BotTool> {
+    const eff = await this.effectiveRule(botId, tool);
+    return {
+      name: tool.name,
+      description: tool.description,
+      toolClass: tool.toolClass,
+      categories: tool.categories,
+      parameters: jsonSchemaOf(tool),
+      enabled: eff.enabled,
+      rule: eff.rule,
+      isDefaultRule: eff.isDefault,
+      forbidden: isForbidden(tool.categories),
+    };
+  }
+
+  async setRule(botId: string, toolName: string, patch: { enabled?: boolean; rule?: ToolRule }): Promise<void> {
+    await this.app.db
+      .insert(toolRules)
+      .values({ botId, tool: toolName, enabled: patch.enabled ?? true, rule: patch.rule ?? null })
+      .onConflictDoUpdate({
+        target: [toolRules.botId, toolRules.tool],
+        set: {
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.rule !== undefined ? { rule: patch.rule } : {}),
+          updatedAt: sql`now()`,
+        },
+      });
+  }
+
+  /** Tool specs offered to the model: enabled, not blocked, never the forbidden categories. */
+  async specsForBot(botId: string): Promise<ToolSpec[]> {
+    const specs: ToolSpec[] = [];
+    for (const tool of this.app.tools.all()) {
+      if (isForbidden(tool.categories)) continue;
+      const eff = await this.effectiveRule(botId, tool);
+      if (!eff.enabled || eff.rule === "block") continue;
+      specs.push({ name: tool.name, description: tool.description, parameters: jsonSchemaOf(tool) });
+    }
+    return specs;
+  }
+
+  statusLineFor(call: ModelToolCall): string {
+    const tool = this.app.tools.get(call.name);
+    if (!tool) return "Arbetar …";
+    const parsed = tool.schema.safeParse(safeJson(call.arguments) ?? {});
+    return parsed.success ? tool.statusLine(parsed.data) : "Arbetar …";
+  }
+
+  async invoke(inv: Invocation): Promise<GatewayOutcome> {
+    const { call } = inv;
+    const tool = this.app.tools.get(call.name);
+    const rawArgs = safeJson(call.arguments);
+
+    if (!tool) {
+      await this.recordImmediate(inv, null, rawArgs ?? {}, "error", `Verktyget ${call.name} finns inte.`);
+      return result(call.name, `Fel: Verktyget ${call.name} finns inte.`);
+    }
+    // G-06 first: nothing — rule, approval or bad arguments — gets past this.
+    if (isForbidden(tool.categories)) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", FORBIDDEN_RESULT);
+      return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
+    }
+    const eff = await this.effectiveRule(inv.botId, tool);
+    if (!eff.enabled) {
+      const msg = "Verktyget är avstängt för den här boten.";
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg);
+      return result(tool.name, `Fel: ${msg}`);
+    }
+    if (eff.rule === "block") {
+      const msg = "Ägaren har spärrat det här verktyget för boten.";
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg);
+      return result(tool.name, `Fel: ${msg}`);
+    }
+    if (rawArgs === null) {
+      const msg = "Argumenten var inte giltig JSON.";
+      await this.recordImmediate(inv, tool, {}, "error", msg);
+      return result(tool.name, `Fel: ${msg}`);
+    }
+    const parsed = tool.schema.safeParse(rawArgs);
+    if (!parsed.success) {
+      const msg = `Ogiltiga argument: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(rot)"}: ${i.message}`).join("; ")}`;
+      await this.recordImmediate(inv, tool, rawArgs, "error", msg);
+      return result(tool.name, `Fel: ${msg}`);
+    }
+    const args = parsed.data;
+
+    const needsApproval =
+      eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
+    if (needsApproval) return this.park(inv, tool, args);
+
+    const content = await this.execute(inv, tool, args, null);
+    return { kind: "result", content };
+  }
+
+  /** Continues a parked call after the owner's decision. */
+  async completeApproval(approval: ApprovalRow, inv: Omit<Invocation, "call">): Promise<GatewayOutcome> {
+    const tool = this.app.tools.get(approval.tool);
+    const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, approval.toolCallId));
+    if (!tool || !row) return result(approval.tool, "Fel: Verktygsanropet kunde inte återupptas.");
+
+    if (approval.status === "allowed_once" || approval.status === "allowed_always") {
+      if (isForbidden(tool.categories)) {
+        await this.finish(row, "refused", FORBIDDEN_RESULT, null, inv);
+        return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
+      }
+      const args = tool.schema.parse(approval.editedArguments ?? approval.arguments);
+      if (approval.editedArguments) {
+        row.arguments = redactObject(args);
+        await this.app.db.update(toolCalls).set({ arguments: row.arguments }).where(eq(toolCalls.id, row.id));
+      }
+      const eff = await this.effectiveRule(inv.botId, tool);
+      const content = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
+      return {
+        kind: "result",
+        content,
+        ...(eff.rule === "ask_once_per_run" ? { approvedOnceTool: tool.name } : {}),
+      };
+    }
+    await this.finish(row, "denied", null, null, inv);
+    return result(tool.name, DENIED_RESULT);
+  }
+
+  private async park(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>): Promise<GatewayOutcome> {
+    const { db, config, realtime } = this.app;
+    const { row, approval } = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(toolCalls)
+        .values({
+          runId: inv.runId,
+          botId: inv.botId,
+          modelCallId: inv.call.id,
+          tool: tool.name,
+          toolClass: tool.toolClass,
+          categories: tool.categories,
+          arguments: redactObject(args),
+          outcome: "pending_approval",
+        })
+        .returning();
+      const [approval] = await tx
+        .insert(approvals)
+        .values({
+          runId: inv.runId,
+          botId: inv.botId,
+          ownerId: inv.ownerId,
+          threadId: inv.threadId,
+          toolCallId: row!.id,
+          tool: tool.name,
+          categories: tool.categories,
+          summary: tool.summarize(args),
+          arguments: args,
+          expiresAt: new Date(Date.now() + config.approvalTtlMs),
+        })
+        .returning();
+      await tx.update(toolCalls).set({ approvalId: approval!.id }).where(eq(toolCalls.id, row!.id));
+      row!.approvalId = approval!.id;
+      await logActivity(tx, {
+        actorType: "bot",
+        actorId: inv.botId,
+        type: "approval.created",
+        objectType: "approval",
+        objectId: approval!.id,
+        botId: inv.botId,
+        ownerId: inv.ownerId,
+        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories },
+      });
+      return { row: row!, approval: approval! };
+    });
+    realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row) });
+    realtime.toUser(inv.ownerId, { type: "approval.created", botId: inv.botId, approval: toApproval(approval) });
+    return { kind: "approval_required", approvalId: approval.id, toolCallId: row.id };
+  }
+
+  /** Runs the tool, records outcome and duration, and returns the wrapped result. */
+  private async execute(
+    inv: Invocation,
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    existing: ToolCallRow | null,
+  ): Promise<string> {
+    const { db, realtime } = this.app;
+    let row: ToolCallRow | undefined = existing ?? undefined;
+    if (!row) {
+      [row] = await db
+        .insert(toolCalls)
+        .values({
+          runId: inv.runId,
+          botId: inv.botId,
+          modelCallId: inv.call.id,
+          tool: tool.name,
+          toolClass: tool.toolClass,
+          categories: tool.categories,
+          arguments: redactObject(args),
+          outcome: "running",
+        })
+        .returning();
+      realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });
+    } else {
+      await db.update(toolCalls).set({ outcome: "running" }).where(eq(toolCalls.id, row.id));
+    }
+    const ctx: ToolContext = {
+      app: this.app,
+      botId: inv.botId,
+      ownerId: inv.ownerId,
+      runId: inv.runId,
+      threadId: inv.threadId,
+      humanSourceMessageId: inv.humanSourceMessageId,
+      signal: inv.signal,
+    };
+    const started = Date.now();
+    try {
+      inv.signal.throwIfAborted();
+      const out = await tool.execute(args, ctx);
+      await this.finish(row!, "ok", null, Date.now() - started, inv);
+      return wrapToolResult(tool.name, out);
+    } catch (err) {
+      const duration = Date.now() - started;
+      if (inv.signal.aborted) {
+        await this.finish(row!, "aborted", "Uppdraget stoppades medan verktyget kördes.", duration, inv);
+        throw err;
+      }
+      if (err instanceof ToolRefusal) {
+        await this.finish(row!, "refused", err.message, duration, inv);
+        return wrapToolResult(tool.name, `Fel: ${err.message}`);
+      }
+      const message =
+        err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
+      await this.finish(row!, "error", message, duration, inv);
+      return wrapToolResult(tool.name, `Fel: ${message}`);
+    }
+  }
+
+  async finish(
+    row: ToolCallRow,
+    outcome: ToolCallOutcome,
+    error: string | null,
+    durationMs: number | null,
+    inv: { runId: string; botId: string; ownerId: string },
+  ): Promise<void> {
+    const [updated] = await this.app.db
+      .update(toolCalls)
+      .set({ outcome, error, durationMs, finishedAt: new Date() })
+      .where(eq(toolCalls.id, row.id))
+      .returning();
+    await logActivity(this.app.db, {
+      actorType: "bot",
+      actorId: inv.botId,
+      type: "tool.called",
+      objectType: "tool_call",
+      objectId: row.id,
+      botId: inv.botId,
+      ownerId: inv.ownerId,
+      payload: { tool: row.tool, toolClass: row.toolClass, outcome, durationMs, runId: inv.runId },
+    });
+    this.app.realtime.toUser(inv.ownerId, {
+      type: "tool_call.finished",
+      botId: inv.botId,
+      toolCall: toToolCall(updated!),
+    });
+  }
+
+  /** Records a call that never executed (refused or invalid). */
+  private async recordImmediate(
+    inv: Invocation,
+    tool: RegisteredTool | null,
+    args: Record<string, unknown>,
+    outcome: ToolCallOutcome,
+    error: string,
+  ): Promise<void> {
+    const [row] = await this.app.db
+      .insert(toolCalls)
+      .values({
+        runId: inv.runId,
+        botId: inv.botId,
+        modelCallId: inv.call.id,
+        tool: tool?.name ?? inv.call.name,
+        toolClass: tool?.toolClass ?? "read",
+        categories: tool?.categories ?? [],
+        arguments: redactObject(args),
+        outcome: "running",
+      })
+      .returning();
+    this.app.realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });
+    await this.finish(row!, outcome, error, 0, inv);
+  }
+}
+
+function result(tool: string, text: string): GatewayOutcome {
+  return { kind: "result", content: wrapToolResult(tool, text) };
+}
+
+function safeJson(raw: string): Record<string, unknown> | null {
+  if (!raw.trim()) return {};
+  try {
+    const v: unknown = JSON.parse(raw);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,791 @@
+import { ACTIVE_RUN_STATUSES, type RunStatus } from "@redaktionen/shared";
+import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
+import { approvals, bots, messages, models, providers, runs, toolCalls, users } from "../db/schema.js";
+import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
+import { logActivity } from "../services/activity.js";
+import { isUniqueViolation, privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
+import { activeNotesForBot } from "../services/memory.js";
+import {
+  insertMessageRow,
+  publishMessageCompleted,
+  publishMessageCreated,
+  postSystemMessage,
+} from "../services/messages.js";
+import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
+import { getSettings } from "../services/settings.js";
+import { buildHistory } from "./history.js";
+import { buildSystemPrompt } from "./prompt.js";
+import { RunFailure, type StopKind, StopSignal } from "./signals.js";
+import { emptyRunState, type RunState } from "./state.js";
+import type { AgentEngine, HandleMessageResult } from "./types.js";
+
+export const MAX_STEPS = 25;
+
+const ACTIVE = [...ACTIVE_RUN_STATUSES];
+
+type BlockReason = "emergency" | "paused" | "archived" | "no_model" | "budget";
+
+interface ActiveLoop {
+  botId: string;
+  controller: AbortController;
+  done: Promise<void>;
+}
+
+interface ResolvedModel {
+  model: ModelRow;
+  provider: ModelProvider;
+}
+
+/** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
+interface RunCtx {
+  run: RunRow;
+  state: RunState;
+  bot: BotRow;
+  owner: UserRow;
+  signal: AbortSignal;
+}
+
+const usd = (n: number) => n.toFixed(2).replace(".", ",");
+
+/**
+ * The agent loop. Runs execute in this process; their state lives in `runs.state` so a run
+ * parked on an approval survives a restart. All tool calls go through the gateway.
+ */
+export class RunEngine implements AgentEngine {
+  private readonly loops = new Map<string, ActiveLoop>();
+  private expiryTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly app: AppContext) {}
+
+  // ---------------------------------------------------------------- entry points
+
+  /**
+   * Stores a message from the bot's owner and starts a run — or, if a run is already active
+   * in the thread, hands the message to that run (steering). Never two active runs per thread.
+   */
+  async handleUserMessage(
+    user: UserRow,
+    bot: BotRow,
+    input: { text: string; replyToId?: string | null },
+  ): Promise<HandleMessageResult> {
+    const { db } = this.app;
+    const threadId = await privateThreadId(db, bot.id);
+    const reopened = await this.closeOpenApprovals(threadId, bot);
+
+    let outcome!: {
+      message: MessageRow;
+      runId: string | null;
+      steered: boolean;
+      blocked: BlockReason | null;
+      start: boolean;
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        outcome = await db.transaction(async (tx) => {
+          const base = {
+            threadId,
+            senderType: "user" as const,
+            senderUserId: user.id,
+            text: input.text,
+            replyToId: input.replyToId ?? null,
+          };
+          const [active] = await tx
+            .select()
+            .from(runs)
+            .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)))
+            .for("update");
+          if (active) {
+            const message = await insertMessageRow(tx, { ...base, runId: active.id });
+            return { message, runId: active.id, steered: true, blocked: null, start: false };
+          }
+          const blocked = await this.blockReason(tx, bot);
+          if (blocked) {
+            const message = await insertMessageRow(tx, base);
+            return { message, runId: null, steered: false, blocked, start: false };
+          }
+          const modelName = await this.modelDisplayName(tx, bot.modelId!);
+          const [run] = await tx
+            .insert(runs)
+            .values({ botId: bot.id, threadId, trigger: "message", status: "queued", modelId: bot.modelId, modelName })
+            .returning();
+          const message = await insertMessageRow(tx, { ...base, runId: run!.id });
+          await tx.update(runs).set({ triggerMessageId: message.id }).where(eq(runs.id, run!.id));
+          return { message, runId: run!.id, steered: false, blocked: null, start: true };
+        });
+        break;
+      } catch (err) {
+        // Another request started a run in this thread at the same moment: retry as steering.
+        if (isUniqueViolation(err) && attempt < 2) continue;
+        throw err;
+      }
+    }
+
+    publishMessageCreated(this.app, bot, outcome.message);
+    if (outcome.blocked) await this.explainBlocked(bot, threadId, outcome.blocked);
+    if (outcome.runId && (outcome.start || reopened.has(outcome.runId))) this.launch(outcome.runId, bot.id);
+    return { message: outcome.message, runId: outcome.runId, steered: outcome.steered };
+  }
+
+  /** Continues a parked run after its approval was decided. */
+  resume(runId: string, botId: string): void {
+    this.launch(runId, botId);
+  }
+
+  /** Stops a run: aborts the model call and any pending tool. Completed actions stay done. */
+  async stop(runId: string, kind: StopKind = "user"): Promise<void> {
+    const loop = this.loops.get(runId);
+    if (loop) {
+      loop.controller.abort(new StopSignal(kind));
+      await loop.done;
+      return;
+    }
+    const [run] = await this.app.db.select().from(runs).where(eq(runs.id, runId));
+    if (run && ACTIVE.includes(run.status as (typeof ACTIVE)[number])) {
+      const [bot] = await this.app.db.select().from(bots).where(eq(bots.id, run.botId));
+      if (bot) await this.finalizeStopped(run, bot, kind);
+    }
+  }
+
+  async stopBotRuns(botId: string, kind: StopKind): Promise<void> {
+    const active = await this.app.db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.botId, botId), inArray(runs.status, ACTIVE)));
+    const ids = new Set([...active.map((r) => r.id), ...[...this.loops].filter(([, l]) => l.botId === botId).map(([id]) => id)]);
+    await Promise.all([...ids].map((id) => this.stop(id, kind)));
+  }
+
+  /** Emergency stop: abort every active run (in this process and parked ones). */
+  async emergencyStopAll(): Promise<void> {
+    await Promise.all([...this.loops.keys()].map((id) => this.stop(id, "emergency")));
+    const parked = await this.app.db.select({ id: runs.id }).from(runs).where(inArray(runs.status, ACTIVE));
+    await Promise.all(parked.map((r) => this.stop(r.id, "emergency")));
+  }
+
+  /**
+   * On boot: runs that were executing when the previous process died are marked failed;
+   * parked runs whose approval was decided meanwhile are resumed; stale approvals expire.
+   */
+  async recover(): Promise<void> {
+    const { db } = this.app;
+    const mine = [...this.loops.keys()];
+    const stale = await db
+      .select()
+      .from(runs)
+      .where(and(inArray(runs.status, ["queued", "running"]), mine.length ? notInArray(runs.id, mine) : undefined));
+    for (const run of stale) {
+      const [bot] = await db.select().from(bots).where(eq(bots.id, run.botId));
+      if (!bot) continue;
+      await this.finalizeFailed(
+        run,
+        bot,
+        "Hubben startades om medan uppdraget pågick, så det avbröts. Skicka meddelandet igen om du vill att jag fortsätter.",
+      );
+    }
+    const parked = await db.select().from(runs).where(eq(runs.status, "waiting_approval"));
+    for (const run of parked) {
+      const approvalId = run.state?.pending?.approvalId;
+      if (!approvalId) continue;
+      const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
+      if (approval && ["allowed_once", "allowed_always", "denied"].includes(approval.status)) {
+        this.launch(run.id, run.botId);
+      }
+    }
+    await this.expireApprovals();
+  }
+
+  startExpiryTimer(intervalMs = 60_000): void {
+    this.expiryTimer = setInterval(() => {
+      this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
+    }, intervalMs);
+    this.expiryTimer.unref();
+  }
+
+  /** Approvals older than APPROVAL_TTL expire; their run ends with a message that the task waits. */
+  async expireApprovals(): Promise<void> {
+    const { db, realtime } = this.app;
+    const expired = await db
+      .update(approvals)
+      .set({
+        status: "expired",
+        resolutionNote: "Gick ut utan beslut.",
+        decidedAt: new Date(),
+      })
+      .where(and(eq(approvals.status, "pending"), lt(approvals.expiresAt, new Date())))
+      .returning();
+    for (const a of expired) {
+      realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
+      await logActivity(db, {
+        actorType: "system",
+        type: "approval.expired",
+        objectType: "approval",
+        objectId: a.id,
+        botId: a.botId,
+        ownerId: a.ownerId,
+        payload: { tool: a.tool, runId: a.runId },
+      });
+      const [run] = await db.select().from(runs).where(eq(runs.id, a.runId));
+      const [bot] = await db.select().from(bots).where(eq(bots.id, a.botId));
+      if (!run || !bot || run.status !== "waiting_approval") continue;
+      const hours = Math.round(this.app.config.approvalTtlMs / 3_600_000);
+      const what = a.summary.split("\n")[0];
+      await this.endRun(run, bot, {
+        status: "stopped",
+        statusLine: "Uppgiften väntar – godkännandet gick ut",
+        error: null,
+        systemMessage: `Godkännandet gick ut efter ${hours} timmar utan beslut, så jag har inte gjort det här: ${what}. Uppgiften väntar – skriv till mig när du vill att jag tar den igen.`,
+        botStatus: "idle",
+        reason: "approval_expired",
+      });
+    }
+  }
+
+  /** Aborts all loops in this process (used on shutdown). */
+  async shutdown(): Promise<void> {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+    await Promise.all([...this.loops.keys()].map((id) => this.stop(id, "shutdown")));
+  }
+
+  /** Resolves when no loop is running in this process (tests). */
+  async idle(): Promise<void> {
+    while (this.loops.size > 0) await Promise.all([...this.loops.values()].map((l) => l.done));
+  }
+
+  // ---------------------------------------------------------------- blocking rules
+
+  private async blockReason(db: DbOrTx, bot: BotRow): Promise<BlockReason | null> {
+    const settings = await getSettings(db);
+    if (settings.emergencyStop) return "emergency";
+    if (bot.archived) return "archived";
+    if (bot.paused) return "paused";
+    if (!bot.modelId) return "no_model";
+    if (bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, bot.id)) >= bot.dailyBudgetUsd) return "budget";
+    return null;
+  }
+
+  private async explainBlocked(bot: BotRow, threadId: string, reason: BlockReason): Promise<void> {
+    const text: Record<BlockReason, string> = {
+      emergency: "Nödstoppet är aktiverat. Inga uppdrag startas förrän en admin har slagit av det.",
+      archived: `${bot.name} är arkiverad och tar inte emot uppdrag.`,
+      paused: `${bot.name} är pausad och startar inga uppdrag. Återuppta boten för att fortsätta.`,
+      no_model: `${bot.name} har ingen modell vald. Välj en modell i botens inställningar.`,
+      budget: `${bot.name} har nått sin dagsbudget på ${usd(bot.dailyBudgetUsd ?? 0)} USD. Inga nya uppdrag startas förrän i morgon (svensk tid) eller tills budgeten höjs.`,
+    };
+    await postSystemMessage(this.app, bot, threadId, text[reason]);
+    if (reason === "budget") {
+      await logActivity(this.app.db, {
+        actorType: "system",
+        type: "budget.reached",
+        objectType: "bot",
+        objectId: bot.id,
+        botId: bot.id,
+        ownerId: bot.ownerId,
+        payload: { dailyBudgetUsd: bot.dailyBudgetUsd, blocked: "new_run" },
+      });
+    }
+  }
+
+  private async modelDisplayName(db: DbOrTx, modelId: string): Promise<string | null> {
+    const [m] = await db.select({ displayName: models.displayName }).from(models).where(eq(models.id, modelId));
+    return m?.displayName ?? null;
+  }
+
+  // ---------------------------------------------------------------- the loop
+
+  private launch(runId: string, botId: string): void {
+    if (this.loops.has(runId)) return;
+    const controller = new AbortController();
+    const done = this.drive(runId, controller.signal)
+      .catch((err) => console.error(`run ${runId} crashed`, err))
+      .finally(() => this.loops.delete(runId));
+    this.loops.set(runId, { botId, controller, done });
+  }
+
+  private async drive(runId: string, signal: AbortSignal): Promise<void> {
+    const { db } = this.app;
+    // Claim the run: only one place ever drives it.
+    const [claimed] = await db
+      .update(runs)
+      .set({ status: "running", startedAt: sql`coalesce(${runs.startedAt}, now())`, statusLine: "Tänker …" })
+      .where(and(eq(runs.id, runId), inArray(runs.status, ["queued", "waiting_approval"])))
+      .returning();
+    if (!claimed) return;
+    const [bot] = await db.select().from(bots).where(eq(bots.id, claimed.botId));
+    const [owner] = bot ? await db.select().from(users).where(eq(users.id, bot.ownerId)) : [];
+    if (!bot || !owner) return;
+
+    const fresh = claimed.state === null;
+    const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal };
+    this.publishRun(rc);
+    await setBotStatus(this.app, bot.id, "working");
+
+    try {
+      if (fresh) {
+        await this.initState(rc);
+        await logActivity(db, {
+          actorType: "bot",
+          actorId: bot.id,
+          type: "run.started",
+          objectType: "run",
+          objectId: runId,
+          botId: bot.id,
+          ownerId: owner.id,
+          payload: { trigger: claimed.trigger, modelId: claimed.modelId },
+        });
+      }
+      const model = await this.resolveModel(rc.run.modelId);
+      if (rc.state.pending && (await this.resumePending(rc))) return;
+      await this.loop(rc, model);
+    } catch (err) {
+      await this.handleError(rc, err);
+    }
+  }
+
+  private async loop(rc: RunCtx, model: ResolvedModel): Promise<void> {
+    for (;;) {
+      rc.signal.throwIfAborted();
+      await this.injectUserMessages(rc);
+      await this.checkLimits(rc);
+      if (rc.run.steps >= MAX_STEPS) {
+        throw new RunFailure(
+          `Uppdraget avbröts efter ${MAX_STEPS} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`,
+        );
+      }
+      await this.updateRun(rc, { statusLine: "Tänker …" });
+      const turn = await this.callModel(rc, model);
+
+      if (turn.toolCalls.length === 0) {
+        rc.state.turns.push({ role: "assistant", content: turn.text });
+        if (await this.tryComplete(rc)) return;
+        continue; // a steering message arrived; give it to the model
+      }
+      rc.state.turns.push({ role: "assistant", content: turn.text || null, toolCalls: turn.toolCalls });
+      await this.saveState(rc);
+      if (await this.runTools(rc, turn.toolCalls, 0)) return; // parked
+    }
+  }
+
+  private async initState(rc: RunCtx): Promise<void> {
+    const { db, config } = this.app;
+    const [trigger] = rc.run.triggerMessageId
+      ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId))
+      : [];
+    rc.state.history = await buildHistory(
+      db,
+      rc.run.threadId,
+      trigger?.createdAt ?? rc.run.createdAt,
+      config.contextHistoryTokens,
+    );
+    await this.saveState(rc);
+  }
+
+  /** Adds the trigger and any steering messages (stored with this run's id) to the conversation. */
+  private async injectUserMessages(rc: RunCtx): Promise<void> {
+    const rows = await this.app.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "user")))
+      .orderBy(messages.createdAt);
+    const fresh = rows.filter((m) => !rc.state.injectedMessageIds.includes(m.id));
+    if (fresh.length === 0) return;
+    for (const m of fresh) {
+      const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
+      const prefix =
+        m.id === rc.run.triggerMessageId
+          ? ""
+          : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
+      const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
+      rc.state.turns.push({ role: "user", content: `${prefix}${quote}${m.text}` });
+      rc.state.injectedMessageIds.push(m.id);
+      rc.state.humanSourceMessageId = m.id;
+    }
+    await this.saveState(rc);
+  }
+
+  private async excerpt(messageId: string): Promise<string | null> {
+    const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, messageId));
+    return m ? m.text.slice(0, 200) : null;
+  }
+
+  /** Emergency stop and daily budget are checked before every model call. */
+  private async checkLimits(rc: RunCtx): Promise<void> {
+    const { db } = this.app;
+    if ((await getSettings(db)).emergencyStop) throw new StopSignal("emergency");
+    const [bot] = await db.select().from(bots).where(eq(bots.id, rc.bot.id));
+    if (bot) rc.bot = bot;
+    if (rc.bot.paused) throw new StopSignal("paused");
+    if (rc.bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, rc.bot.id)) >= rc.bot.dailyBudgetUsd) {
+      throw new StopSignal("budget");
+    }
+  }
+
+  private async resolveModel(modelId: string | null): Promise<ResolvedModel> {
+    if (!modelId) throw new RunFailure("Boten har ingen modell vald. Välj en modell i botens inställningar.");
+    const [row] = await this.app.db
+      .select({ model: models, provider: providers })
+      .from(models)
+      .innerJoin(providers, eq(providers.id, models.providerId))
+      .where(eq(models.id, modelId));
+    if (!row) throw new RunFailure("Modellen som boten använder finns inte längre. Välj en annan modell.");
+    if (!row.model.enabled || !row.provider.enabled) {
+      throw new RunFailure(`Modellen ${row.model.displayName} är avstängd. Välj en annan modell eller be en admin aktivera den.`);
+    }
+    return { model: row.model, provider: this.app.providers.resolve(row.provider, row.model) };
+  }
+
+  /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
+  private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
+    const { db } = this.app;
+    const notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
+    const system = buildSystemPrompt({ bot: rc.bot, owner: rc.owner, notes, now: new Date() });
+    const tools = await this.app.gateway.specsForBot(rc.bot.id);
+    const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
+
+    let text = "";
+    let created: Promise<MessageRow> | null = null;
+    const onDelta = (delta: string) => {
+      text += delta;
+      if (!created) {
+        created = insertMessageRow(db, {
+          threadId: rc.run.threadId,
+          senderType: "bot",
+          senderBotId: rc.bot.id,
+          text: "",
+          runId: rc.run.id,
+          status: "streaming",
+        }).then((row) => {
+          publishMessageCreated(this.app, rc.bot, row);
+          return row;
+        });
+        created.catch(() => undefined);
+      }
+      created
+        .then((row) =>
+          this.app.realtime.toUser(rc.owner.id, {
+            type: "message.delta",
+            botId: rc.bot.id,
+            threadId: rc.run.threadId,
+            messageId: row.id,
+            delta,
+          }),
+        )
+        .catch(() => undefined);
+    };
+    const finishMessage = async (finalText: string, status: "complete" | "stopped" | "failed") => {
+      if (!created) return;
+      const row = await created;
+      const [updated] = await db
+        .update(messages)
+        .set({ text: finalText, status, updatedAt: new Date() })
+        .where(eq(messages.id, row.id))
+        .returning();
+      publishMessageCompleted(this.app, rc.bot, updated!);
+    };
+
+    let turn: ModelTurn;
+    try {
+      turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
+    } catch (err) {
+      const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
+      await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
+      if (partial) {
+        await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
+      }
+      throw err;
+    }
+    const estimated = turn.usage === null;
+    const usage = turn.usage ?? {
+      inputTokens: estimateMessagesTokens(chat, tools),
+      outputTokens: estimateTokens(turn.text + turn.toolCalls.map((c) => c.name + c.arguments).join("")),
+    };
+    await this.account(rc, model, usage, estimated);
+    await finishMessage(turn.text, "complete");
+    return turn;
+  }
+
+  private async account(
+    rc: RunCtx,
+    model: ModelRow,
+    usage: { inputTokens: number; outputTokens: number },
+    estimated: boolean,
+  ): Promise<void> {
+    const cost = (usage.inputTokens * model.inputPricePerMTok + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
+    await this.updateRun(rc, {
+      steps: rc.run.steps + 1,
+      tokensIn: rc.run.tokensIn + usage.inputTokens,
+      tokensOut: rc.run.tokensOut + usage.outputTokens,
+      costUsd: rc.run.costUsd + cost,
+      costEstimated: rc.run.costEstimated || estimated,
+    });
+  }
+
+  /** Sends tool calls through the gateway in order. Returns true if the run parked. */
+  private async runTools(rc: RunCtx, calls: ModelToolCall[], start: number): Promise<boolean> {
+    for (let i = start; i < calls.length; i++) {
+      const call = calls[i]!;
+      rc.signal.throwIfAborted();
+      await this.updateRun(rc, { statusLine: this.app.gateway.statusLineFor(call) });
+      const out = await this.app.gateway.invoke({
+        runId: rc.run.id,
+        botId: rc.bot.id,
+        ownerId: rc.owner.id,
+        threadId: rc.run.threadId,
+        call,
+        signal: rc.signal,
+        humanSourceMessageId: rc.state.humanSourceMessageId,
+        approvedOnceTools: rc.state.approvedOnceTools,
+      });
+      if (out.kind === "approval_required") {
+        rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
+        await this.updateRun(rc, {
+          status: "waiting_approval",
+          statusLine: "Väntar på ditt godkännande",
+          state: rc.state,
+        });
+        await setBotStatus(this.app, rc.bot.id, "waiting");
+        return true;
+      }
+      rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
+      if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
+        rc.state.approvedOnceTools.push(out.approvedOnceTool);
+      }
+      await this.saveState(rc);
+    }
+    return false;
+  }
+
+  /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
+  private async resumePending(rc: RunCtx): Promise<boolean> {
+    const pending = rc.state.pending!;
+    const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId));
+    if (!approval || approval.status === "pending") {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" });
+      await setBotStatus(this.app, rc.bot.id, "waiting");
+      return true;
+    }
+    const call = pending.calls[pending.index]!;
+    const out = await this.app.gateway.completeApproval(approval, {
+      runId: rc.run.id,
+      botId: rc.bot.id,
+      ownerId: rc.owner.id,
+      threadId: rc.run.threadId,
+      signal: rc.signal,
+      humanSourceMessageId: rc.state.humanSourceMessageId,
+      approvedOnceTools: rc.state.approvedOnceTools,
+    });
+    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
+    if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
+    rc.state.pending = null;
+    await this.saveState(rc);
+    return this.runTools(rc, pending.calls, pending.index + 1);
+  }
+
+  /** Completes the run unless a steering message arrived after the last injection. */
+  private async tryComplete(rc: RunCtx): Promise<boolean> {
+    const { db } = this.app;
+    const done = await db.transaction(async (tx) => {
+      await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, rc.run.id)).for("update");
+      const waiting = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "user")));
+      if (waiting.some((m) => !rc.state.injectedMessageIds.includes(m.id))) return null;
+      const [row] = await tx
+        .update(runs)
+        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null })
+        .where(eq(runs.id, rc.run.id))
+        .returning();
+      return row!;
+    });
+    if (!done) return false;
+    rc.run = done;
+    this.publishRun(rc);
+    await setBotStatus(this.app, rc.bot.id, "idle");
+    await this.logFinished(rc.run, rc.bot, "completed");
+    return true;
+  }
+
+  // ---------------------------------------------------------------- endings
+
+  private async handleError(rc: RunCtx, err: unknown): Promise<void> {
+    const stop =
+      err instanceof StopSignal
+        ? err
+        : rc.signal.aborted && rc.signal.reason instanceof StopSignal
+          ? rc.signal.reason
+          : null;
+    if (stop) {
+      await this.finalizeStopped(rc.run, rc.bot, stop.kind);
+      return;
+    }
+    const message =
+      err instanceof ProviderError || err instanceof RunFailure
+        ? err.message
+        : `Ett oväntat fel inträffade i hubben: ${(err as Error)?.message ?? String(err)}`;
+    if (!(err instanceof ProviderError || err instanceof RunFailure)) console.error(err);
+    await this.finalizeFailed(rc.run, rc.bot, message);
+  }
+
+  private async finalizeStopped(run: RunRow, bot: BotRow, kind: StopKind): Promise<void> {
+    if (kind === "shutdown") {
+      await this.finalizeFailed(run, bot, "Hubben stängdes av medan uppdraget pågick, så det avbröts. Skicka meddelandet igen om du vill att jag fortsätter.");
+      return;
+    }
+    const messagesByKind: Record<Exclude<StopKind, "shutdown">, string | null> = {
+      user: null,
+      deleted: null,
+      emergency: "Nödstopp: en admin stoppade alla uppdrag. Det som redan hunnit utföras ångras inte.",
+      paused: `${bot.name} pausades, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
+      budget: `Dagsbudgeten på ${usd(bot.dailyBudgetUsd ?? 0)} USD är nådd, så jag stoppade uppdraget. Nya uppdrag startar i morgon (svensk tid) eller när budgeten höjs.`,
+    };
+    const lines: Record<Exclude<StopKind, "shutdown">, string> = {
+      user: "Stoppad",
+      deleted: "Stoppad",
+      emergency: "Stoppad av nödstopp",
+      paused: "Stoppad – boten pausades",
+      budget: "Stoppad – dagsbudgeten är nådd",
+    };
+    await this.endRun(run, bot, {
+      status: "stopped",
+      statusLine: lines[kind],
+      error: null,
+      systemMessage: messagesByKind[kind],
+      botStatus: kind === "deleted" ? null : "idle",
+      reason: kind,
+    });
+    if (kind === "budget") {
+      await logActivity(this.app.db, {
+        actorType: "system",
+        type: "budget.reached",
+        objectType: "bot",
+        objectId: bot.id,
+        botId: bot.id,
+        ownerId: bot.ownerId,
+        payload: { dailyBudgetUsd: bot.dailyBudgetUsd, stoppedRunId: run.id },
+      });
+    }
+  }
+
+  private async finalizeFailed(run: RunRow, bot: BotRow, message: string): Promise<void> {
+    await this.endRun(run, bot, {
+      status: "failed",
+      statusLine: "Misslyckades",
+      error: message,
+      systemMessage: `Uppdraget misslyckades: ${message}`,
+      botStatus: "error",
+      reason: "failed",
+    });
+  }
+
+  private async endRun(
+    run: RunRow,
+    bot: BotRow,
+    end: {
+      status: Extract<RunStatus, "completed" | "failed" | "stopped">;
+      statusLine: string;
+      error: string | null;
+      systemMessage: string | null;
+      botStatus: "idle" | "error" | null;
+      reason: string;
+    },
+  ): Promise<void> {
+    const { db, realtime } = this.app;
+    const [row] = await db
+      .update(runs)
+      .set({ status: end.status, statusLine: end.statusLine, error: end.error, endedAt: new Date(), state: null })
+      .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE)))
+      .returning();
+    if (!row) return; // already ended elsewhere
+    // Close what the run left open: approval cards, tool calls, a half-written message.
+    const cancelled = await db
+      .update(approvals)
+      .set({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut.", decidedAt: new Date() })
+      .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")))
+      .returning();
+    for (const a of cancelled) realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
+    await db
+      .update(toolCalls)
+      .set({ outcome: "aborted", error: "Uppdraget avslutades innan verktyget hann bli klart.", finishedAt: new Date() })
+      .where(and(eq(toolCalls.runId, run.id), inArray(toolCalls.outcome, ["running", "pending_approval"])));
+    const streaming = await db
+      .update(messages)
+      .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
+      .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
+      .returning();
+    for (const m of streaming) publishMessageCompleted(this.app, bot, m);
+
+    realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(row) });
+    if (end.systemMessage) await postSystemMessage(this.app, bot, run.threadId, end.systemMessage, run.id);
+    if (end.botStatus) await setBotStatus(this.app, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
+    await this.logFinished(row, bot, end.status, end.reason);
+  }
+
+  private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {
+    await logActivity(this.app.db, {
+      actorType: "bot",
+      actorId: bot.id,
+      type: "run.finished",
+      objectType: "run",
+      objectId: run.id,
+      botId: bot.id,
+      ownerId: bot.ownerId,
+      payload: {
+        status,
+        ...(reason ? { reason } : {}),
+        steps: run.steps,
+        tokensIn: run.tokensIn,
+        tokensOut: run.tokensOut,
+        costUsd: run.costUsd,
+        costEstimated: run.costEstimated,
+      },
+    });
+  }
+
+  /**
+   * A new message in a thread closes its open approval cards as declined. Returns the ids of
+   * parked runs that should resume (they receive "declined" plus the new message).
+   */
+  private async closeOpenApprovals(threadId: string, bot: BotRow): Promise<Set<string>> {
+    const { db, realtime } = this.app;
+    const closed = await db
+      .update(approvals)
+      .set({
+        status: "denied",
+        resolutionNote: "Stängdes som nekad eftersom ett nytt meddelande skickades i tråden.",
+        decidedAt: new Date(),
+      })
+      .where(and(eq(approvals.threadId, threadId), eq(approvals.status, "pending")))
+      .returning();
+    for (const a of closed) {
+      realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
+      await logActivity(db, {
+        actorType: "system",
+        type: "approval.closed",
+        objectType: "approval",
+        objectId: a.id,
+        botId: bot.id,
+        ownerId: bot.ownerId,
+        payload: { tool: a.tool, runId: a.runId, reason: "new_message" },
+      });
+    }
+    return new Set(closed.map((a) => a.runId));
+  }
+
+  // ---------------------------------------------------------------- persistence helpers
+
+  private async saveState(rc: RunCtx): Promise<void> {
+    await this.app.db.update(runs).set({ state: rc.state }).where(eq(runs.id, rc.run.id));
+  }
+
+  private async updateRun(rc: RunCtx, patch: Partial<typeof runs.$inferInsert>): Promise<void> {
+    const [row] = await this.app.db.update(runs).set(patch).where(eq(runs.id, rc.run.id)).returning();
+    if (row) rc.run = row;
+    this.publishRun(rc);
+  }
+
+  private publishRun(rc: RunCtx): void {
+    this.app.realtime.toUser(rc.owner.id, { type: "run.updated", botId: rc.bot.id, run: toRun(rc.run) });
+  }
+}

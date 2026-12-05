@@ -1,0 +1,47 @@
+import { z } from "zod";
+import { IdSchema } from "./common.js";
+import { ApprovalSchema } from "./approvals.js";
+import { BotPublicSchema, BotSchema } from "./bots.js";
+import { MessageSchema } from "./messages.js";
+import { RunSchema, ToolCallSchema } from "./runs.js";
+
+/**
+ * Server → client events on the WebSocket at /ws (authenticated by the session cookie).
+ * A user only receives events about things they may see: everything about their own bots,
+ * and only `bot.public_updated` / `bot.deleted` / `system.emergency_stop` about others.
+ */
+export const RealtimeEventSchema = z.discriminatedUnion("type", [
+  /** Sent once right after the connection is accepted. */
+  z.object({ type: z.literal("hello"), userId: IdSchema }),
+  z.object({ type: z.literal("message.created"), botId: IdSchema, message: MessageSchema }),
+  /** A chunk of streamed bot text. Append `delta` to the message's text. */
+  z.object({
+    type: z.literal("message.delta"),
+    botId: IdSchema,
+    threadId: IdSchema,
+    messageId: IdSchema,
+    delta: z.string(),
+  }),
+  /** Final state of a message (status complete, stopped or failed, full text). */
+  z.object({ type: z.literal("message.completed"), botId: IdSchema, message: MessageSchema }),
+  z.object({ type: z.literal("run.updated"), botId: IdSchema, run: RunSchema }),
+  z.object({ type: z.literal("tool_call.started"), botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("tool_call.finished"), botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("approval.created"), botId: IdSchema, approval: ApprovalSchema }),
+  z.object({ type: z.literal("approval.resolved"), botId: IdSchema, approval: ApprovalSchema }),
+  /** To the owner: the full bot (status, attention, settings). */
+  z.object({ type: z.literal("bot.updated"), bot: BotSchema }),
+  /** To everyone else: the public profile only. */
+  z.object({ type: z.literal("bot.public_updated"), bot: BotPublicSchema }),
+  z.object({ type: z.literal("bot.deleted"), botId: IdSchema, ownerId: IdSchema }),
+  /** Memory changed; refetch GET /memory. botId is null for user-scope notes. */
+  z.object({
+    type: z.literal("memory.changed"),
+    change: z.enum(["created", "replaced", "updated", "deleted"]),
+    noteId: IdSchema,
+    botId: IdSchema.nullable(),
+  }),
+  z.object({ type: z.literal("system.emergency_stop"), active: z.boolean() }),
+]);
+export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
+export type RealtimeEventType = RealtimeEvent["type"];

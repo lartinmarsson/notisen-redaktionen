@@ -1,0 +1,74 @@
+import type { ApprovalStatus, DecideApprovalRequest } from "@redaktionen/shared";
+import { and, desc, eq, type SQL } from "drizzle-orm";
+import type { AppContext } from "../context.js";
+import { approvals } from "../db/schema.js";
+import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
+import { logActivity } from "./activity.js";
+import { type ApprovalRow, toApproval, type UserRow } from "./serialize.js";
+
+/** Approvals are only ever visible to — and decided by — the bot's owner (S-12). */
+export async function loadOwnApproval(ctx: AppContext, user: UserRow, id: string): Promise<ApprovalRow> {
+  const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, id));
+  if (!row || row.ownerId !== user.id) throw notFound("Godkännandet");
+  return row;
+}
+
+export async function listOwnApprovals(
+  ctx: AppContext,
+  user: UserRow,
+  opts: { status?: ApprovalStatus; botId?: string },
+): Promise<ApprovalRow[]> {
+  const conds: SQL[] = [eq(approvals.ownerId, user.id)];
+  if (opts.status) conds.push(eq(approvals.status, opts.status));
+  if (opts.botId) conds.push(eq(approvals.botId, opts.botId));
+  return ctx.db.select().from(approvals).where(and(...conds)).orderBy(desc(approvals.createdAt)).limit(200);
+}
+
+export async function decideApproval(
+  ctx: AppContext,
+  user: UserRow,
+  id: string,
+  req: DecideApprovalRequest,
+): Promise<ApprovalRow> {
+  const approval = await loadOwnApproval(ctx, user, id);
+  if (approval.status !== "pending") throw conflict("Godkännandet är redan avgjort.");
+
+  let edited: Record<string, unknown> | null = null;
+  if (req.arguments !== undefined) {
+    if (req.decision === "deny") throw badRequest("Ändrade argument kan bara skickas med när du tillåter.");
+    const tool = ctx.tools.get(approval.tool);
+    if (!tool) throw new AppError(500, "internal_error", "Verktyget finns inte längre.");
+    const parsed = tool.schema.safeParse(req.arguments);
+    if (!parsed.success) {
+      const detail = parsed.error.issues.map((i) => `${i.path.join(".") || "(rot)"}: ${i.message}`).join("; ");
+      throw new AppError(400, "validation_error", `De ändrade uppgifterna är ogiltiga: ${detail}`);
+    }
+    edited = parsed.data;
+  }
+
+  const status: ApprovalStatus =
+    req.decision === "allow_once" ? "allowed_once" : req.decision === "allow_always" ? "allowed_always" : "denied";
+  const [updated] = await ctx.db
+    .update(approvals)
+    .set({ status, editedArguments: edited, decidedBy: user.id, decidedAt: new Date() })
+    .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
+    .returning();
+  if (!updated) throw conflict("Godkännandet är redan avgjort.");
+
+  if (req.decision === "allow_always") {
+    await ctx.gateway.setRule(updated.botId, updated.tool, { rule: "allow" });
+  }
+  await logActivity(ctx.db, {
+    actorType: "user",
+    actorId: user.id,
+    type: "approval.decided",
+    objectType: "approval",
+    objectId: updated.id,
+    botId: updated.botId,
+    ownerId: updated.ownerId,
+    payload: { tool: updated.tool, decision: req.decision, edited: edited !== null, runId: updated.runId },
+  });
+  ctx.realtime.toUser(user.id, { type: "approval.resolved", botId: updated.botId, approval: toApproval(updated) });
+  ctx.engine.resume(updated.runId, updated.botId);
+  return updated;
+}

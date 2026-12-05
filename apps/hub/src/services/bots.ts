@@ -1,0 +1,222 @@
+import type { Avatar, Bot, BotStatus, CreateBotRequest } from "@redaktionen/shared";
+import { and, count, eq, sql } from "drizzle-orm";
+import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
+import { bots, models, providers, runs, threadParticipants, threads, users } from "../db/schema.js";
+import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
+import { logActivity } from "./activity.js";
+import { type BotRow, toBot, toBotPublic, type UserRow } from "./serialize.js";
+import { getSettings } from "./settings.js";
+
+export const DEFAULT_BOT_NAME = "Redaktören";
+
+const PALETTE = ["#2563eb", "#16a34a", "#db2777", "#ea580c", "#7c3aed", "#0891b2", "#ca8a04", "#dc2626"];
+
+export function defaultAvatar(name: string): Avatar {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  return {
+    kind: "initial",
+    initial: name.trim().charAt(0).toUpperCase() || "?",
+    color: PALETTE[hash % PALETTE.length]!,
+  };
+}
+
+/** Cost of the bot's runs started today (calendar day in Europe/Stockholm). */
+export async function spentTodayUsd(db: DbOrTx, botId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<string>`coalesce(sum(${runs.costUsd}), 0)` })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.botId, botId),
+        sql`${runs.createdAt} >= (date_trunc('day', now() at time zone 'Europe/Stockholm') at time zone 'Europe/Stockholm')`,
+      ),
+    );
+  return Number(row?.total ?? 0);
+}
+
+export async function privateThreadId(db: DbOrTx, botId: string): Promise<string> {
+  const [row] = await db
+    .select({ id: threads.id })
+    .from(threadParticipants)
+    .innerJoin(threads, eq(threads.id, threadParticipants.threadId))
+    .where(and(eq(threadParticipants.botId, botId), eq(threads.type, "private")))
+    .limit(1);
+  if (!row) throw new AppError(500, "internal_error", "Botens tråd saknas.");
+  return row.id;
+}
+
+export async function toBotView(db: DbOrTx, bot: BotRow): Promise<Bot> {
+  const [threadId, spent] = await Promise.all([privateThreadId(db, bot.id), spentTodayUsd(db, bot.id)]);
+  return toBot(bot, { threadId, spentTodayUsd: spent });
+}
+
+export async function findBot(db: DbOrTx, botId: string): Promise<BotRow | undefined> {
+  const [bot] = await db.select().from(bots).where(eq(bots.id, botId));
+  return bot;
+}
+
+export async function loadBot(db: DbOrTx, botId: string): Promise<BotRow> {
+  const bot = await findBot(db, botId);
+  if (!bot) throw notFound("Boten");
+  return bot;
+}
+
+/** Loads a bot the user owns. Colleagues get 403: the bot exists but its contents are private. */
+export async function loadOwnedBot(db: DbOrTx, botId: string, user: UserRow): Promise<BotRow> {
+  const bot = await loadBot(db, botId);
+  if (bot.ownerId !== user.id) throw forbidden("Bara botens ägare kan se eller ändra det här.");
+  return bot;
+}
+
+/** Sends the full bot to its owner and the public profile to everyone else. */
+export async function publishBot(ctx: AppContext, botId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ bot: bots, ownerName: users.name })
+    .from(bots)
+    .innerJoin(users, eq(users.id, bots.ownerId))
+    .where(eq(bots.id, botId));
+  if (!row) return;
+  ctx.realtime.toUser(row.bot.ownerId, { type: "bot.updated", bot: await toBotView(ctx.db, row.bot) });
+  ctx.realtime.toAllExcept(row.bot.ownerId, {
+    type: "bot.public_updated",
+    bot: toBotPublic(row.bot, row.ownerName),
+  });
+}
+
+export async function setBotStatus(
+  ctx: AppContext,
+  botId: string,
+  status: BotStatus,
+  errorMessage: string | null = null,
+): Promise<void> {
+  await ctx.db
+    .update(bots)
+    .set({ status, errorMessage, updatedAt: new Date() })
+    .where(eq(bots.id, botId));
+  await publishBot(ctx, botId);
+}
+
+/** Validates that a model exists and is usable (enabled, on an enabled provider). */
+export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<void> {
+  const [row] = await db
+    .select({ enabled: models.enabled, providerEnabled: providers.enabled })
+    .from(models)
+    .innerJoin(providers, eq(providers.id, models.providerId))
+    .where(eq(models.id, modelId));
+  if (!row) throw new AppError(400, "bad_request", "Modellen finns inte.");
+  if (!row.enabled || !row.providerEnabled) {
+    throw new AppError(400, "bad_request", "Modellen är inte aktiverad.");
+  }
+}
+
+/** The model for new bots: the admin's default, else the demo model, else any enabled model. */
+export async function defaultModelId(db: DbOrTx): Promise<string | null> {
+  const s = await getSettings(db);
+  if (s.defaultModelId) return s.defaultModelId;
+  const rows = await db
+    .select({ id: models.id, kind: providers.kind })
+    .from(models)
+    .innerJoin(providers, eq(providers.id, models.providerId))
+    .where(and(eq(models.enabled, true), eq(providers.enabled, true)))
+    .orderBy(models.createdAt);
+  return (rows.find((r) => r.kind === "mock") ?? rows[0])?.id ?? null;
+}
+
+export function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } };
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+export async function createBot(
+  ctx: AppContext,
+  owner: UserRow,
+  input: CreateBotRequest,
+  actor: { type: "user" | "system"; id: string | null } = { type: "user", id: owner.id },
+): Promise<BotRow> {
+  const settings = await getSettings(ctx.db);
+  const [{ n } = { n: 0 }] = await ctx.db
+    .select({ n: count() })
+    .from(bots)
+    .where(eq(bots.ownerId, owner.id));
+  if (n >= settings.botCapPerUser) {
+    throw new AppError(
+      409,
+      "bot_limit_reached",
+      `Du har redan ${n} bots, vilket är taket (${settings.botCapPerUser}). Radera en bot eller be en admin höja taket.`,
+    );
+  }
+  const modelId = input.modelId ?? (await defaultModelId(ctx.db));
+  if (modelId) await assertUsableModel(ctx.db, modelId);
+  const name = input.name.trim();
+
+  try {
+    const bot = await ctx.db.transaction(async (tx) => {
+      if (input.isPrimary) {
+        await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, owner.id));
+      }
+      const [bot] = await tx
+        .insert(bots)
+        .values({
+          ownerId: owner.id,
+          name,
+          label: input.label ?? null,
+          area: input.area ?? null,
+          instructions: input.instructions ?? null,
+          avatar: input.avatar ?? defaultAvatar(name),
+          modelId,
+          isPrimary: input.isPrimary ?? false,
+          pinned: input.pinned ?? false,
+          hidden: input.hidden ?? false,
+          notifications: input.notifications ?? true,
+          dailyBudgetUsd: input.dailyBudgetUsd ?? null,
+        })
+        .returning();
+      const [thread] = await tx.insert(threads).values({ type: "private" }).returning();
+      await tx.insert(threadParticipants).values([
+        { threadId: thread!.id, userId: owner.id },
+        { threadId: thread!.id, botId: bot!.id },
+      ]);
+      await logActivity(tx, {
+        actorType: actor.type,
+        actorId: actor.id,
+        type: "bot.created",
+        objectType: "bot",
+        objectId: bot!.id,
+        botId: bot!.id,
+        ownerId: owner.id,
+        payload: { name, modelId },
+      });
+      return bot!;
+    });
+    await publishBot(ctx, bot.id);
+    return bot;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw conflict(`Du har redan en bot som heter "${name}".`);
+    throw err;
+  }
+}
+
+/** On a user's first login: create the primary bot "Redaktören". */
+export async function ensureDefaultBot(ctx: AppContext, user: UserRow): Promise<void> {
+  if (user.lastLoginAt) return;
+  const [{ n } = { n: 0 }] = await ctx.db
+    .select({ n: count() })
+    .from(bots)
+    .where(eq(bots.ownerId, user.id));
+  if (n > 0) return;
+  await createBot(
+    ctx,
+    user,
+    {
+      name: DEFAULT_BOT_NAME,
+      label: "Huvudbot",
+      area: `${user.name}s allmänna assistent på redaktionen.`,
+      isPrimary: true,
+      pinned: true,
+    },
+    { type: "system", id: null },
+  );
+}
+
