@@ -1,0 +1,112 @@
+import { z } from "zod";
+import { IdSchema, TimestampSchema } from "./common.js";
+
+export const BotStatusSchema = z.enum(["idle", "working", "waiting", "error"]);
+export type BotStatus = z.infer<typeof BotStatusSchema>;
+
+const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Färgen måste anges som #rrggbb");
+
+/** Avatar: either a shape or an initial, always with a colour. No image upload yet. */
+export const AvatarSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("shape"),
+    shape: z.enum(["circle", "square", "triangle", "hexagon", "star", "diamond"]),
+    color: ColorSchema,
+  }),
+  z.object({
+    kind: z.literal("initial"),
+    initial: z.string().min(1).max(2),
+    color: ColorSchema,
+  }),
+]);
+export type Avatar = z.infer<typeof AvatarSchema>;
+
+export const BotNameSchema = z
+  .string()
+  .trim()
+  .min(2, "Namnet måste ha minst 2 tecken")
+  .max(30, "Namnet får ha högst 30 tecken");
+
+/** Full bot, only ever returned to its owner. */
+export const BotSchema = z.object({
+  id: IdSchema,
+  ownerId: IdSchema,
+  name: z.string(),
+  label: z.string().nullable(),
+  area: z.string().nullable(),
+  instructions: z.string().nullable(),
+  avatar: AvatarSchema,
+  modelId: IdSchema.nullable(),
+  status: BotStatusSchema,
+  /** Swedish explanation of the last failure while status is "error". */
+  errorMessage: z.string().nullable(),
+  /** True when the bot needs its owner (waiting for approval or in error). */
+  attention: z.boolean(),
+  paused: z.boolean(),
+  archived: z.boolean(),
+  pinned: z.boolean(),
+  hidden: z.boolean(),
+  isPrimary: z.boolean(),
+  notifications: z.boolean(),
+  dailyBudgetUsd: z.number().nullable(),
+  /** Cost so far today (Europe/Stockholm calendar day). */
+  spentTodayUsd: z.number(),
+  threadId: IdSchema,
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type Bot = z.infer<typeof BotSchema>;
+
+/** What colleagues (anyone but the owner) may see. Never instructions, memory or messages. */
+export const BotPublicSchema = z.object({
+  id: IdSchema,
+  ownerId: IdSchema,
+  ownerName: z.string(),
+  name: z.string(),
+  label: z.string().nullable(),
+  area: z.string().nullable(),
+  avatar: AvatarSchema,
+  status: BotStatusSchema,
+});
+export type BotPublic = z.infer<typeof BotPublicSchema>;
+
+/** POST /bots */
+export const CreateBotRequestSchema = z.object({
+  name: BotNameSchema,
+  label: z.string().trim().max(60).nullable().optional(),
+  area: z.string().trim().max(300).nullable().optional(),
+  instructions: z.string().max(20000).nullable().optional(),
+  avatar: AvatarSchema.optional(),
+  /** Defaults to the configured default model. */
+  modelId: IdSchema.optional(),
+  isPrimary: z.boolean().optional(),
+  pinned: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  notifications: z.boolean().optional(),
+  dailyBudgetUsd: z.number().positive().nullable().optional(),
+});
+export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
+
+/** PATCH /bots/:id — all fields optional. Changing modelId never touches memory or history. */
+export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
+  modelId: IdSchema.optional(),
+});
+export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
+
+/** DELETE /bots/:id — the bot's exact name is required as confirmation. */
+export const DeleteBotRequestSchema = z.object({ confirmName: z.string() });
+export type DeleteBotRequest = z.infer<typeof DeleteBotRequestSchema>;
+
+/** GET /bots/:id — owner gets `bot`, others get `publicBot`. */
+export const BotResponseSchema = z.object({ bot: BotSchema });
+export type BotResponse = z.infer<typeof BotResponseSchema>;
+export const BotPublicResponseSchema = z.object({ publicBot: BotPublicSchema });
+export type BotPublicResponse = z.infer<typeof BotPublicResponseSchema>;
+
+/** GET /bots */
+export const BotsResponseSchema = z.object({ bots: z.array(BotSchema) });
+export type BotsResponse = z.infer<typeof BotsResponseSchema>;
+
+/** GET /bots/colleagues */
+export const ColleagueBotsResponseSchema = z.object({ bots: z.array(BotPublicSchema) });
+export type ColleagueBotsResponse = z.infer<typeof ColleagueBotsResponseSchema>;

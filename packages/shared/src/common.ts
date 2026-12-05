@@ -1,0 +1,48 @@
+import { z } from "zod";
+
+/** All ids are UUIDs. */
+export const IdSchema = z.uuid();
+export type Id = z.infer<typeof IdSchema>;
+
+/** All timestamps are ISO 8601 strings in UTC (e.g. "2026-12-05T21:30:00.000Z"). */
+export const TimestampSchema = z.iso.datetime({ offset: true });
+export type Timestamp = z.infer<typeof TimestampSchema>;
+
+/** Arbitrary JSON object (tool arguments, event payloads). */
+export const JsonObjectSchema = z.record(z.string(), z.unknown());
+export type JsonObject = z.infer<typeof JsonObjectSchema>;
+
+export const ErrorCodeSchema = z.enum([
+  "bad_request",
+  "validation_error",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "conflict",
+  "bot_limit_reached",
+  "bot_paused",
+  "emergency_stop",
+  "budget_exceeded",
+  "provider_error",
+  "internal_error",
+]);
+export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
+
+/** Every error response has this body. `message` is Swedish and meant for display. */
+export const ErrorBodySchema = z.object({
+  error: z.object({
+    code: ErrorCodeSchema,
+    message: z.string(),
+  }),
+});
+export type ErrorBody = z.infer<typeof ErrorBodySchema>;
+
+export const OkResponseSchema = z.object({ ok: z.literal(true) });
+export type OkResponse = z.infer<typeof OkResponseSchema>;
+
+export const HealthResponseSchema = z.object({
+  status: z.literal("ok"),
+  database: z.enum(["ok", "error"]),
+  time: TimestampSchema,
+});
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;

@@ -1,0 +1,15 @@
+{
+  "name": "redaktionen",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev:hub": "pnpm --filter hub dev",
+    "db:migrate": "pnpm --filter hub db:migrate",
+    "db:seed": "pnpm --filter hub db:seed",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
