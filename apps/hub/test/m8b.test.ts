@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { DuplicateBotResponseSchema, InstructionTemplateResponseSchema, MANDATORY_NOTIFICATION_KINDS } from "@redaktionen/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { areaHints, stems } from "../src/collab/area-match.js";
 import {
@@ -36,12 +36,34 @@ let fredrik: Client;
 
 const uniq = () => randomBytes(4).toString("hex");
 
+/** Every bot this file makes is made after this (files run one at a time on the shared database). */
+let startedAt: Date;
+/** Words and areas no other file uses, so this file's bots never match another file's posts or tasks. */
+const TAG = `m8b${randomBytes(3).toString("hex")}`;
+
 beforeAll(async () => {
   t = await startHub();
   martin = await t.login("Martin");
   fredrik = await t.login("Fredrik");
+  startedAt = new Date((await t.hub.ctx.db.execute<{ now: Date }>(sql`select now() as now`)).rows[0]!.now);
 });
 afterAll(async () => {
+  // Leave nothing that can fire in another file's hub: triggers, routines and webhooks go, then the bots.
+  const { db } = t.hub.ctx;
+  const mine = (await db.select({ id: bots.id }).from(bots).where(gte(bots.createdAt, startedAt))).map((b) => b.id);
+  if (mine.length) {
+    await db.delete(boardTriggers).where(inArray(boardTriggers.botId, mine));
+    await db.delete(connectorTriggers).where(inArray(connectorTriggers.botId, mine));
+    await db.delete(routines).where(inArray(routines.botId, mine));
+    await db.delete(webhooks).where(inArray(webhooks.botId, mine));
+    await db
+      .delete(bots)
+      .where(inArray(bots.id, mine))
+      .catch(async () => {
+        await db.update(bots).set({ archived: true, scanEnabled: false, reflectionEnabled: false }).where(inArray(bots.id, mine));
+      });
+  }
+  await db.delete(connectors).where(sql`${connectors.slug} like 'm8b-%'`);
   await t.close();
 });
 beforeEach(() => t.script.reset());
@@ -57,7 +79,7 @@ describe("B-14: duplicate a bot", () => {
     const source = await martin.createBot(t, {
       name: `Källa ${uniq()}`,
       label: "Ekonomiassistent",
-      area: "Fakturor och budget",
+      area: `Fakturor och budget ${TAG}`,
       instructions: "Svara alltid med en tabell.",
       dailyBudgetUsd: 3,
       selfCheck: "off",
@@ -98,9 +120,13 @@ describe("B-14: duplicate a bot", () => {
     });
     const hook = await martin.post(`/bots/${source.id}/webhooks`, { name: "Order", task: "Hantera ordern" });
     expect(hook.status).toBe(201);
-    await db
-      .insert(boardTriggers)
-      .values({ botId: source.id, ownerId: martin.user.id, name: "Tavlan", task: "Läs", filter: { area: null, kind: null, words: ["faktura"] } });
+    await db.insert(boardTriggers).values({
+      botId: source.id,
+      ownerId: martin.user.id,
+      name: "Tavlan",
+      task: "Läs",
+      filter: { area: null, kind: null, words: [`faktura${TAG}`] },
+    });
     await db.insert(connectorTriggers).values({
       botId: source.id,
       ownerId: martin.user.id,
@@ -138,7 +164,7 @@ describe("B-14: duplicate a bot", () => {
     expect(copy).toMatchObject({
       ownerId: martin.user.id,
       label: "Ekonomiassistent",
-      area: "Fakturor och budget",
+      area: `Fakturor och budget ${TAG}`,
       instructions: "Svara alltid med en tabell.",
       dailyBudgetUsd: 3,
       selfCheck: "off",
@@ -366,7 +392,7 @@ describe("S-08: a DM task outside the bot's area", () => {
   });
 
   it("the hub adds the top matching bots to the DM prompt only on a clear mismatch; never a hand-off", async () => {
-    const mine = await martin.createBot(t, { name: `Ekonom ${uniq()}`, area: "Ekonomi, fakturor och budget", selfCheck: "off" });
+    const mine = await martin.createBot(t, { name: `Ekonom ${uniq()}`, area: `Ekonomi, fakturor och budget ${TAG}`, selfCheck: "off" });
     const sport = await martin.createBot(t, { name: `Zebra ${uniq()}`, label: "Fiskeexpert", area: "Zebrafiske och xylofonmusik", selfCheck: "off" });
     const theirs = await fredrik.createBot(t, { name: `Yak ${uniq()}`, area: "Zebrafiske, xylofonmusik och yakuller", selfCheck: "off" });
 

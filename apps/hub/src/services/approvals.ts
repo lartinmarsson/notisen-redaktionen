@@ -17,13 +17,21 @@ export async function loadOwnApproval(ctx: AppContext, user: UserRow, id: string
 
 /**
  * M8 step A (G-04): the owner, or the owner's substitute while it applies (a pending card they may decide, or one
- * they decided). Anyone else: 404, as before.
+ * they decided). Anyone else: 404, as before. For a decision (`forDecision`) the substitute's access does not
+ * depend on the card still being pending: a card the owner decided first answers 409, as it does for the owner.
  */
-export async function loadApprovalFor(ctx: AppContext, user: UserRow, id: string): Promise<{ row: ApprovalRow; asSubstitute: boolean }> {
+export async function loadApprovalFor(
+  ctx: AppContext,
+  user: UserRow,
+  id: string,
+  opts: { forDecision?: boolean } = {},
+): Promise<{ row: ApprovalRow; asSubstitute: boolean }> {
   const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, id));
   if (!row) throw notFound("Godkännandet");
   if (row.ownerId === user.id) return { row, asSubstitute: false };
-  if ((row.decidedAsSubstitute && row.decidedBy === user.id) || (await ctx.substitutes.canDecide(user, row))) return { row, asSubstitute: true };
+  if (row.decidedAsSubstitute && row.decidedBy === user.id) return { row, asSubstitute: true };
+  const may = opts.forDecision ? await ctx.substitutes.substitutesFor(user, row) : await ctx.substitutes.canDecide(user, row);
+  if (may) return { row, asSubstitute: true };
   throw notFound("Godkännandet");
 }
 
@@ -47,7 +55,7 @@ export async function decideApproval(
   id: string,
   req: DecideApprovalRequest,
 ): Promise<ApprovalRow> {
-  const { row: approval, asSubstitute } = await loadApprovalFor(ctx, user, id);
+  const { row: approval, asSubstitute } = await loadApprovalFor(ctx, user, id, { forDecision: true });
   if (approval.status !== "pending") throw conflict("Godkännandet är redan avgjort.");
   // G-04: a substitute decides this one card; rules (and site rules) stay the owner's.
   if (asSubstitute && req.decision === "allow_always") {

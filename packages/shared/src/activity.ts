@@ -252,6 +252,11 @@ export const TeamActivityEventTypeSchema = z.enum([
   "bot.duplicated",
   /** M8 step B (G-12): payload kind (bot | owner), level (warning | reached), spentUsd, limitUsd. */
   "budget.notified",
+  /**
+   * M9 step C (G-09): the daily retention job's one summary row. Payload: months, cutoff, deleted (per log table:
+   * events, trigger_polls, vault_usage), total, summary ("rensade N poster äldre än <datum>"). Actor: system.
+   */
+  "retention.pruned",
 ]);
 export type TeamActivityEventType = z.infer<typeof TeamActivityEventTypeSchema>;
 /** M7 step B: GET /admin/events?group=account — sign-ins, sign-outs, refusals and people administration. */

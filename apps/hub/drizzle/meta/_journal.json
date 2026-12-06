@@ -211,6 +211,13 @@
       "when": 1796590044047,
       "tag": "0029_m8c_browser_strong_logins",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796590457826,
+      "tag": "0030_m9c_retention",
+      "breakpoints": true
     }
   ]
 }

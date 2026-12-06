@@ -2486,6 +2486,52 @@ matcher (`collab/area-match.ts`), with no model call:
   profile may keep a site's long-lived cookies after that, and there is no "reset profile" action yet.
 - The area matcher is word-based: synonyms and inflections beyond the five-letter stem are not matched.
 
+## Milestone 8 step C: logged-in sites that survive restarts (G-08), budget notices for connector triggers (G-12)
+
+### Logged-in sites (G-08)
+
+The browser profile keeps its cookies on disk. A site someone logged in to by hand can therefore stay logged in
+after an idle close, a restart or a crash. So the step B mark is now stored, in `browser_strong_logins`, one row per
+owner and site.
+
+- **Site key:** the host without port, cut to its last two labels ("www.privat.bank.se" becomes "bank.se"); an IP
+  address or a one-label host stays as it is (`siteKeyOf` in `browser/page.ts`). Without a public-suffix list the
+  key can be broader than the registrable domain, never narrower. Broader only means more actions ask and a logout
+  clears more.
+- **Marking:** Klar on a hand-over marks the request's site and, if different, the site the browser shows at that
+  moment (a login may end on another domain).
+- **What asks:** while the page's site has a mark, every `browser_click`, `browser_type`, `browser_key` and
+  `browser_fill_login` asks, for all the owner's bots. A page without a site (blank, unreadable address) falls back
+  to any mark of the owner.
+- **No expiry.** A mark that ran out while the cookies still worked would let the bots act unasked. A mark ends only
+  in one of two ways:
+  - `POST /browser/profile/logout {domain}` ("Logga ut från sajten"; a key, host or address). It clears the site's
+    cookies, and its storage through `Storage.clearDataForOrigin`, in the owner's profile, then removes the mark.
+    If the profile exists on disk but the browser is closed, it starts the browser to clear them. If the clearing
+    fails, the mark stays.
+  - `POST /browser/profile/reset` ("Återställ webbläsaren"). It closes the browser, deletes the whole profile
+    directory and every mark. While a bot holds or waits for the browser it is 409.
+- `GET /browser/profile` → `{profile: {state, strongLogins}}`. Everything is the caller's own.
+- `GET /browser` adds `strongLogin` for the open page's site.
+- Realtime `browser_profile.updated {profile}` (owner).
+- Activity `browser.strong_login_marked {domain, bankId, loginId}`, `browser.site_logged_out {domain, hadMark}` and
+  `browser.profile_reset {marks}`.
+- Migration `0029_m8c_browser_strong_logins`.
+
+### Budget notices for connector triggers (G-12)
+
+A connector trigger poll, scheduled or "Kör nu", that the daily budget keeps back now sends `budget_reached`. It
+shares the once-per-bot-and-day rule (activity `budget.notified` with `blocked: "connector_trigger"`). "Kör nu" still
+answers 409 with the reason.
+
+### Gaps (step C)
+
+- The site key is a heuristic. A login on one registrable domain that sets cookies for an unrelated domain (a
+  third-party identity provider) is only covered if the browser showed that domain when Klar was pressed.
+- `Storage.clearDataForOrigin` needs an origin. The hub clears the http/https origins of the site key, its `www.`
+  host, every host it has cookies for, and the origins the profile's storage state lists for the site. Storage on
+  other subdomains without cookies or listed storage may stay. "Återställ webbläsaren" removes everything.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

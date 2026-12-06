@@ -40,6 +40,8 @@ export class ProactiveScheduler {
       ["improvements", () => this.app.improvements.wake()],
       ["suggestions", () => this.app.suggestions.wake()],
       ["notifications", () => this.app.notifications.release()],
+      // M9 step C (G-09): once a day, log rows older than ACTIVITY_RETENTION_MONTHS go.
+      ["retention", () => this.app.retention.tick()],
     ];
     for (const [name, step] of steps) {
       try {

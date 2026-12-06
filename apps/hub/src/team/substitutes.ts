@@ -64,7 +64,16 @@ export class SubstituteService {
 
   /** May `user` see and decide this pending card as the owner's substitute now? */
   async canDecide(user: UserRow, a: ApprovalRow): Promise<boolean> {
-    if (a.ownerId === user.id || a.status !== "pending" || !this.eligible(a)) return false;
+    return a.status === "pending" && (await this.substitutesFor(user, a));
+  }
+
+  /**
+   * Is `user` the owner's substitute for this card's bot now (an eligible card, whatever its status)? A decision
+   * that loses the race against the owner's (or comes after it) is then told "already decided" (409), as the
+   * owner would be, instead of "not found".
+   */
+  async substitutesFor(user: UserRow, a: ApprovalRow): Promise<boolean> {
+    if (a.ownerId === user.id || !this.eligible(a)) return false;
     return (await this.effectiveFor(a.ownerId, a.botId)) === user.id;
   }
 

@@ -74,6 +74,8 @@ const EnvSchema = z.object({
   PROVIDER_RETRY_DELAY_MS: z.coerce.number().int().min(0).default(1500),
   /** How often the routine scheduler looks for due routines; 0 turns it off (tests drive it). */
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().min(0).default(15_000),
+  /** G-09 (milestone 9 step C): months the activity log and other pure log tables are kept; 0 keeps them forever. */
+  ACTIVITY_RETENTION_MONTHS: z.coerce.number().int().min(0).max(1200).default(12),
   /** The hub's address as webhook senders reach it (webhook URLs). Default http://HOST:PORT. */
   HUB_PUBLIC_URL: z.url().optional(),
   /**
@@ -177,6 +179,8 @@ export interface Config {
   providerRetryDelayMs: number;
   /** Routine scheduler tick; 0 = off. */
   schedulerIntervalMs: number;
+  /** G-09: months log rows are kept before the daily retention job deletes them; 0 = forever. */
+  activityRetentionMonths: number;
   /** Base of webhook URLs, without a trailing slash. */
   publicUrl: string;
   browser: BrowserConfig;
@@ -359,6 +363,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
     schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
+    activityRetentionMonths: e.ACTIVITY_RETENTION_MONTHS,
     publicUrl: (e.HUB_PUBLIC_URL ?? `http://${e.HOST.includes(":") ? `[${e.HOST}]` : e.HOST}:${e.PORT}`).replace(/\/$/, ""),
     browser: {
       executablePath: e.BROWSER_EXECUTABLE_PATH ?? null,
