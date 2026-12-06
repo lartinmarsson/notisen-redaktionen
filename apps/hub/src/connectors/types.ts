@@ -1,3 +1,4 @@
+import type { ToolCallErrorCode } from "@redaktionen/shared";
 import type * as s from "../db/schema.js";
 
 export type ConnectorRow = typeof s.connectors.$inferSelect;
@@ -18,7 +19,10 @@ export class NeedsAuthError extends Error {
 
 /** The connector cannot be used right now (not connected, disabled, unreachable …). */
 export class ConnectorUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code: ToolCallErrorCode = "connector_unreachable",
+  ) {
     super(message);
     this.name = "ConnectorUnavailableError";
   }

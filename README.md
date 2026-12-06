@@ -151,7 +151,8 @@ tillgång till (av, läsa eller läsa och skriva). Allt går via gatewayn som an
   lokalt `http://localhost:3000/api/connectors/oauth/callback` (ändras med `OAUTH_REDIRECT_URI`).
   Erbjuder servern automatisk klientregistrering behöver du inte registrera något själv.
 - **Koppla sitt konto (varje person):** `POST /connectors/<id>/connect`. För OAuth öppnar man
-  den inloggningsadress som kommer tillbaka och loggar in hos leverantören; för personlig nyckel
+  den inloggningsadress som kommer tillbaka och loggar in hos leverantören (därefter skickas man
+  tillbaka till appens sida Koppla appar, `/kopplingar`; ändras med `CONNECTOR_RETURN_URL`); för personlig nyckel
   skickar man med nyckeln. Därefter ger ägaren sina bots tillgång med
   `PUT /bots/<id>/connectors/<kopplings-id>`.
 - **Granskning:** en admin klassar varje verktyg som läsa eller skriva. Verktyg som inte är

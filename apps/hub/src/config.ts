@@ -35,7 +35,8 @@ const EnvSchema = z.object({
   /** Where OAuth providers send people back after sign-in (must be registered with the provider). */
   OAUTH_REDIRECT_URI: z.url().optional(),
   /** Where the hub sends the browser after the OAuth callback. */
-  CONNECTOR_RETURN_URL: z.url().optional(),
+  /** Absolute URL, or a path relative to WEB_ORIGIN (default /kopplingar). */
+  CONNECTOR_RETURN_URL: z.union([z.url(), z.string().regex(/^\/(?!\/)/, "ska vara en URL eller en sökväg som börjar med /")]).optional(),
   /** Command (stdio) connectors start processes on the hub's machine: off unless enabled. */
   CONNECTOR_COMMANDS_ENABLED: boolFromEnv,
   MCP_TOOL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
@@ -130,7 +131,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     connectors: {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
-      returnUrl: e.CONNECTOR_RETURN_URL ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/`,
+      returnUrl: new URL(e.CONNECTOR_RETURN_URL ?? "/kopplingar", e.WEB_ORIGIN).href,
       commandsEnabled: e.CONNECTOR_COMMANDS_ENABLED,
       toolTimeoutMs: e.MCP_TOOL_TIMEOUT_MS,
       connectTimeoutMs: e.MCP_CONNECT_TIMEOUT_MS,

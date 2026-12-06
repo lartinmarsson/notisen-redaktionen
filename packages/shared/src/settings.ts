@@ -18,6 +18,10 @@ export const SettingsResponseSchema = z.object({
   settings: SettingsSchema,
   /** The hub's login mode, so the app need not probe /auth/dev-users. */
   authMode: AuthModeSchema,
+  /** Admins only: whether command (stdio) connectors may be created (CONNECTOR_COMMANDS_ENABLED). */
+  connectorCommandsEnabled: z.boolean().optional(),
+  /** Admins only: the OAuth redirect URL the hub uses — the one to register with providers. */
+  oauthRedirectUri: z.string().optional(),
 });
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 

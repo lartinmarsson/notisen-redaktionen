@@ -32,6 +32,7 @@ import type {
   SenderType,
   ToolCallOutcome,
   ToolClass,
+  ToolCallErrorCode,
   ToolRule,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
@@ -294,6 +295,8 @@ export const approvals = pgTable(
     /** Connector tools: which connector (no FK, the card outlives a deleted connector). */
     connectorId: uuid("connector_id"),
     connectorName: text("connector_name"),
+    /** The server's display title for a connector tool (null for built-ins). */
+    toolTitle: text("tool_title"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
@@ -328,9 +331,12 @@ export const toolCalls = pgTable(
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     outcome: text("outcome").$type<ToolCallOutcome>().notNull(),
     error: text("error"),
+    /** Machine-readable reason for `error` (ToolCallErrorCode). */
+    errorCode: text("error_code").$type<ToolCallErrorCode>(),
     durationMs: integer("duration_ms"),
     approvalId: uuid("approval_id"),
     connectorId: uuid("connector_id"),
+    connectorName: text("connector_name"),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },
@@ -488,6 +494,9 @@ export const connectorTools = pgTable(
     reviewed: boolean("reviewed").notNull().default(false),
     reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
     reviewedAt: ts("reviewed_at"),
+    /** contentHash and description at the last review (null if never reviewed). */
+    reviewedHash: text("reviewed_hash"),
+    reviewedDescription: text("reviewed_description"),
     available: boolean("available").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

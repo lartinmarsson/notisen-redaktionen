@@ -30,6 +30,8 @@ export const ApprovalSchema = z.object({
   runId: IdSchema,
   threadId: IdSchema,
   tool: z.string(),
+  /** The server's display title for a connector tool, if it gives one; null otherwise. */
+  title: z.string().nullable(),
   categories: z.array(ActionCategorySchema),
   /** Swedish, human-readable: exactly what will happen. */
   summary: z.string(),

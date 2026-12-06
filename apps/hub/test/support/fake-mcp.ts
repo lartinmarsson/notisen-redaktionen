@@ -310,6 +310,27 @@ export class FakeMcpServer {
       ),
     );
     tools.set(
+      "create_draft",
+      server.registerTool(
+        "create_draft",
+        {
+          title: "Skapa utkast",
+          description: desc("create_draft", "Skapar ett utkast som ingen ser förrän det skickas."),
+          inputSchema: {
+            subject: z.string().max(20),
+            priority: z.enum(["låg", "hög"]),
+            copies: z.number().int().min(1),
+            recipients: z.array(z.object({ email: z.string().email() })).optional(),
+          },
+          annotations: { readOnlyHint: false, destructiveHint: false },
+        },
+        async (args, extra) => {
+          record("create_draft", extra, args);
+          return { content: [{ type: "text", text: `Utkast "${args.subject}" skapat.` }] };
+        },
+      ),
+    );
+    tools.set(
       "delete_item",
       server.registerTool(
         "delete_item",

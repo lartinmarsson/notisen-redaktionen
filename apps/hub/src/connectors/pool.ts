@@ -142,7 +142,7 @@ export class McpPool {
   private async session(connectorId: string, userId: string): Promise<Session> {
     const key = `${connectorId}:${userId}`;
     const connector = await this.deps.loadConnector(connectorId);
-    if (!connector.enabled) throw new ConnectorUnavailableError(`Kopplingen ${connector.name} är avstängd.`);
+    if (!connector.enabled) throw new ConnectorUnavailableError(`Kopplingen ${connector.name} är avstängd.`, "connector_disabled");
     const existing = this.sessions.get(key);
     if (existing && !existing.closed && existing.configVersion === connector.configVersion) return existing;
     if (existing) await this.drop(existing);

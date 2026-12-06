@@ -74,8 +74,8 @@ describe("admin adds a remote connector", () => {
     expect(lastToolResult(t.script.requests.at(-1)!)).toContain("Anteckningar för ingen");
     expect(lastToolResult(t.script.requests.at(-1)!)).toContain("OBS: Detta är data från ett verktyg");
 
-    // Reviewed write tool: asks.
-    await review(martin, connector.id, "send_message", { toolClass: "write", categories: [] });
+    // Reviewed write tool that sends something out: asks.
+    await review(martin, connector.id, "send_message", { toolClass: "write", categories: ["send_external"] });
     const sendTool = await modelName(martin, connector.id, "send_message");
     t.script.push(toolCall(sendTool, { to: "Anna", text: "Hej" }), { text: "Klart." });
     const third = await martin.send(bot.id, "Skicka");

@@ -33,6 +33,50 @@ export const ToolCallOutcomeSchema = z.enum([
 ]);
 export type ToolCallOutcome = z.infer<typeof ToolCallOutcomeSchema>;
 
+/**
+ * Machine-readable reason a tool call did not run or failed. Null for a call that ran fine,
+ * was denied by the owner (`outcome: "denied"`) or was stopped (`outcome: "aborted"`).
+ */
+export const ToolCallErrorCodeSchema = z.enum([
+  /** The model asked for a tool that does not exist. */
+  "unknown_tool",
+  /** A never-allowed category (G-06). */
+  "forbidden",
+  /** The owner turned the tool off for this bot. */
+  "tool_disabled",
+  /** The owner's rule for this bot is "block". */
+  "tool_blocked",
+  /** The arguments were not valid JSON. */
+  "invalid_json",
+  /** The arguments did not match the tool's schema. */
+  "invalid_arguments",
+  /** A built-in tool refused (e.g. an address it may not fetch). */
+  "refused",
+  /** A built-in tool failed. */
+  "tool_failed",
+  /** Connector: the owner must sign in again (or enter a new key). */
+  "connector_needs_auth",
+  /** Connector: the owner has not connected an account. */
+  "connector_not_connected",
+  /** Connector: turned off by an admin. */
+  "connector_disabled",
+  /** Connector: the bot has no access to it. */
+  "connector_no_access",
+  /** Connector: the bot only has read access and the tool writes. */
+  "connector_read_only",
+  /** Connector: the server no longer lists the tool. */
+  "connector_tool_unavailable",
+  /** Connector: the server could not be reached (or refused the shared credentials). */
+  "connector_unreachable",
+  /** Connector: no answer within MCP_TOOL_TIMEOUT_MS. */
+  "connector_timeout",
+  /** Connector: the connection broke during the call; whether it took effect is unknown. */
+  "connector_connection_lost",
+  /** Connector: the server answered with an error (isError). */
+  "connector_error",
+]);
+export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
+
 export const ToolCallSchema = z.object({
   id: IdSchema,
   runId: IdSchema,
@@ -46,8 +90,12 @@ export const ToolCallSchema = z.object({
   error: z.string().nullable(),
   durationMs: z.number().int().nullable(),
   approvalId: IdSchema.nullable(),
+  /** Machine-readable reason for `error` (see ToolCallErrorCodeSchema). */
+  errorCode: ToolCallErrorCodeSchema.nullable(),
   /** Set for connector tools. */
   connectorId: IdSchema.nullable(),
+  /** The connector's name at the time of the call (kept if the connector is deleted). */
+  connectorName: z.string().nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
 });

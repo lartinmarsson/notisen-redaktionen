@@ -26,7 +26,7 @@ import { type ActivityEntry, listActivity, logActivity } from "../services/activ
 import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
 import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
 import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
-import { getSettings, updateSettings } from "../services/settings.js";
+import { getSettings, settingsResponse, updateSettings } from "../services/settings.js";
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -34,8 +34,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     logActivity(db, { actorType: "user", actorId: user.id, type, objectType, objectId, payload });
 
   app.get("/admin/settings", async (req): Promise<SettingsResponse> => {
-    requireAdmin(req);
-    return { settings: await getSettings(db), authMode: ctx.config.authMode };
+    const user = requireAdmin(req);
+    return settingsResponse(ctx.config, user, await getSettings(db));
   });
 
   app.patch("/admin/settings", async (req): Promise<SettingsResponse> => {
@@ -44,7 +44,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (patch.defaultModelId) await assertUsableModel(db, patch.defaultModelId);
     const settings = await updateSettings(db, patch);
     await audit(user, "settings.updated", "settings", null, { fields: Object.keys(patch) });
-    return { settings, authMode: ctx.config.authMode };
+    return settingsResponse(ctx.config, user, settings);
   });
 
   /** Emergency stop: aborts every active run and blocks new ones until cleared. */
@@ -55,7 +55,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     await audit(user, active ? "emergency_stop.activated" : "emergency_stop.cleared", "settings", null);
     if (active) await ctx.engine.emergencyStopAll();
     ctx.realtime.toAll({ type: "system.emergency_stop", active });
-    return { settings, authMode: ctx.config.authMode };
+    return settingsResponse(ctx.config, user, settings);
   });
 
   app.get("/admin/providers", async (req): Promise<ProvidersResponse> => {

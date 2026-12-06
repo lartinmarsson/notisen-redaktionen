@@ -1,4 +1,4 @@
-import type { Settings } from "@redaktionen/shared";
+import type { Settings, SettingsResponse } from "@redaktionen/shared";
 import { SettingsSchema } from "@redaktionen/shared";
 import { sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
@@ -26,4 +26,19 @@ export async function updateSettings(db: DbOrTx, patch: Partial<Settings>): Prom
       .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: sql`now()` } });
   }
   return getSettings(db);
+}
+
+/** The /settings and /admin/settings body; admins also see the hub's connector configuration. */
+export function settingsResponse(
+  config: { authMode: SettingsResponse["authMode"]; connectors: { commandsEnabled: boolean; oauthRedirectUri: string } },
+  user: { role: string },
+  current: Settings,
+): SettingsResponse {
+  return {
+    settings: current,
+    authMode: config.authMode,
+    ...(user.role === "admin"
+      ? { connectorCommandsEnabled: config.connectors.commandsEnabled, oauthRedirectUri: config.connectors.oauthRedirectUri }
+      : {}),
+  };
 }

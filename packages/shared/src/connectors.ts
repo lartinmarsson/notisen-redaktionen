@@ -227,6 +227,13 @@ export const ConnectorToolSchema = z.object({
   forbidden: z.boolean(),
   /** False when the last sync no longer listed the tool. */
   available: z.boolean(),
+  /**
+   * True when the tool was reviewed once and the server has since changed its description,
+   * schema or annotations (it is then unreviewed again). False after a new review.
+   */
+  changedSinceReview: z.boolean(),
+  /** The description at the last review; null if the tool was never reviewed. */
+  previousDescription: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -260,6 +267,43 @@ export const SyncConnectorResponseSchema = z.object({
   removed: z.array(z.string()),
 });
 export type SyncConnectorResponse = z.infer<typeof SyncConnectorResponseSchema>;
+
+/** The outcome of the first sync when a connector is created. */
+export const CreateConnectorSyncSchema = z.object({
+  ok: z.boolean(),
+  /** Swedish error when the sync failed (also in connector.lastSyncError). */
+  error: z.string().nullable(),
+  added: z.array(z.string()),
+  changed: z.array(z.string()),
+  removed: z.array(z.string()),
+});
+export type CreateConnectorSync = z.infer<typeof CreateConnectorSyncSchema>;
+
+/**
+ * POST /admin/connectors (201 even when the first sync failed). `sync` is null when no sync
+ * was attempted (oauth and user_secret connectors are synced on the first connection).
+ */
+export const CreateConnectorResponseSchema = AdminConnectorResponseSchema.extend({
+  sync: CreateConnectorSyncSchema.nullable(),
+});
+export type CreateConnectorResponse = z.infer<typeof CreateConnectorResponseSchema>;
+
+/** GET /admin/connectors/:id/usage — who would be affected by deleting or changing it. */
+export const ConnectorUsageResponseSchema = z.object({
+  /** People with a stored connection (connected or needing a new sign-in). */
+  connectedUsers: z.number().int(),
+  /** Bots with access other than "off"; only public facts about each bot (U-04). */
+  bots: z.array(
+    z.object({
+      botId: IdSchema,
+      name: z.string(),
+      ownerId: IdSchema,
+      ownerName: z.string(),
+      access: z.enum(["read", "read_write"]),
+    }),
+  ),
+});
+export type ConnectorUsageResponse = z.infer<typeof ConnectorUsageResponseSchema>;
 
 /** GET /connectors */
 export const ConnectorsResponseSchema = z.object({ connectors: z.array(ConnectorSchema) });

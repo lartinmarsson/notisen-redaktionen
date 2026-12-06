@@ -9,7 +9,10 @@ import {
   type ConnectorsResponse,
   type ConnectorToolResponse,
   type ConnectorToolsResponse,
+  type ConnectorUsageResponse,
   CreateConnectorRequestSchema,
+  type CreateConnectorResponse,
+  type CreateConnectorSync,
   type OkResponse,
   ReviewConnectorToolRequestSchema,
   type SyncConnectorResponse,
@@ -33,17 +36,29 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     return { connectors: await svc.listAdmin() };
   });
 
-  app.post("/admin/connectors", async (req, reply): Promise<AdminConnectorResponse> => {
+  app.post("/admin/connectors", async (req, reply): Promise<CreateConnectorResponse> => {
     const user = requireAdmin(req);
     const input = parse(CreateConnectorRequestSchema, req.body);
     let row = await svc.create(user, input);
-    // Without per-person credentials the tools can be listed right away.
+    // Without per-person credentials the tools can be listed right away. The connector is
+    // saved (201) either way; `sync` says how the first sync went.
+    let sync: CreateConnectorSync | null = null;
     if (row.authMode === "none" || row.authMode === "shared_secret") {
-      await svc.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
+      try {
+        const out = await svc.sync(row.id, user.id, { type: "user", user });
+        sync = { ok: true, error: null, added: out.added, changed: out.changed, removed: out.removed };
+      } catch (err) {
+        sync = { ok: false, error: (err as Error).message, added: [], changed: [], removed: [] };
+      }
       row = await svc.load(row.id);
     }
     reply.code(201);
-    return { connector: await svc.toAdmin(row) };
+    return { connector: await svc.toAdmin(row), sync };
+  });
+
+  app.get("/admin/connectors/:id/usage", async (req): Promise<ConnectorUsageResponse> => {
+    requireAdmin(req);
+    return svc.usage(paramId(req.params, "Kopplingen"));
   });
 
   app.get("/admin/connectors/:id", async (req): Promise<AdminConnectorResponse> => {

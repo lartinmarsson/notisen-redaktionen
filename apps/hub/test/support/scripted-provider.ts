@@ -5,6 +5,7 @@ import {
   type ModelRequest,
   type ModelTurn,
   ProviderError,
+  type ToolSpec,
 } from "../../src/providers/types.js";
 
 export interface ScriptTurn {
@@ -30,6 +31,8 @@ export class ScriptedProvider implements ModelProvider {
   readonly requests: ChatMessage[][] = [];
   /** Names of the tools offered with each request. */
   readonly offered: string[][] = [];
+  /** The full tool specs offered with each request (name, description, parameters). */
+  readonly offeredSpecs: ToolSpec[][] = [];
   private counter = 0;
 
   push(...steps: ScriptStep[]): void {
@@ -40,6 +43,7 @@ export class ScriptedProvider implements ModelProvider {
     this.queue = [];
     this.requests.length = 0;
     this.offered.length = 0;
+    this.offeredSpecs.length = 0;
   }
 
   /** Tool names offered with the latest request. */
@@ -54,6 +58,7 @@ export class ScriptedProvider implements ModelProvider {
   async streamTurn(req: ModelRequest): Promise<ModelTurn> {
     this.requests.push(structuredClone(req.messages));
     this.offered.push((req.tools ?? []).map((t) => t.name));
+    this.offeredSpecs.push(structuredClone(req.tools ?? []));
     const step = this.queue.shift() ?? { text: "OK." };
     const turn = typeof step === "function" ? step(req.messages) : step;
     const chunks = turn.chunks ?? (turn.text ? [turn.text] : []);

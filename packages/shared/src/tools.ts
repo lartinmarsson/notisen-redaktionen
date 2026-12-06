@@ -35,7 +35,12 @@ export type ToolRule = z.infer<typeof ToolRuleSchema>;
 
 export const BotToolSchema = z.object({
   name: z.string(),
-  /** Swedish description, as given to the model. */
+  /** The server's display title for a connector tool, if it gives one; null otherwise. */
+  title: z.string().nullable(),
+  /**
+   * Description of what the tool does. For connector tools this is the server's text as is;
+   * the model also sees the connector's name in front of it.
+   */
   description: z.string(),
   toolClass: ToolClassSchema,
   categories: z.array(ActionCategorySchema),
@@ -55,6 +60,12 @@ export const BotToolSchema = z.object({
    * write + send_external (always asks), whatever the server claims. Always true for built-ins.
    */
   reviewed: z.boolean(),
+  /**
+   * True when the model is offered the tool right now: enabled, not blocked, not forbidden
+   * and, for a connector tool, the connector is on, the tool still exists, the owner has
+   * connected an account and the bot's access covers it (under `read` only reviewed read tools).
+   */
+  offered: z.boolean(),
 });
 export type BotTool = z.infer<typeof BotToolSchema>;
 

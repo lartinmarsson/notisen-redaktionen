@@ -33,6 +33,11 @@ export const ErrorBodySchema = z.object({
   error: z.object({
     code: ErrorCodeSchema,
     message: z.string(),
+    /**
+     * For validation errors on tool arguments: one entry per problem. `path` is the field as
+     * a JSON pointer ("" for the whole object, "/to", "/items/0/name"); `message` is Swedish.
+     */
+    fields: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
   }),
 });
 export type ErrorBody = z.infer<typeof ErrorBodySchema>;

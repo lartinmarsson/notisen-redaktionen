@@ -9,8 +9,10 @@ import type {
   Connector,
   ConnectorAccess,
   ConnectorTool,
+  ConnectorUsageResponse,
   CreateConnectorRequest,
   ReviewConnectorToolRequest,
+  ToolCallErrorCode,
   UpdateConnectorRequest,
 } from "@redaktionen/shared";
 import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
@@ -26,6 +28,7 @@ import {
   connectorTools,
   messages,
   toolRules,
+  users,
 } from "../db/schema.js";
 import { type RegisteredTool, type ToolContext, ToolError } from "../gateway/types.js";
 import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto.js";
@@ -49,6 +52,7 @@ import {
 import { buildAuthorizationUrl, exchangeCode, OAuthSetupError, refreshTokens, resolveOAuth, revokeToken } from "./oauth.js";
 import { describeError, isConnectionError, McpPool } from "./pool.js";
 import { formatToolResult } from "./result.js";
+import { compileSchema, type SchemaIssue } from "./validation.js";
 import {
   type ConnectionRow,
   type ConnectorRow,
@@ -728,7 +732,7 @@ export class ConnectorService {
         break;
       case "user_secret": {
         const conn = await this.connection(row.id, userId);
-        if (!conn?.secretEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`);
+        if (!conn?.secretEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`, "connector_not_connected");
         if (conn.status !== "connected") throw new NeedsAuthError(row.id, userId, conn.statusMessage ?? NEEDS_AUTH_MESSAGE);
         const secret = decryptSecret(conn.secretEnc, this.key);
         if (row.kind === "command") env[row.userSecretEnv!] = secret;
@@ -737,7 +741,7 @@ export class ConnectorService {
       }
       case "oauth": {
         let conn = await this.connection(row.id, userId);
-        if (!conn?.accessTokenEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`);
+        if (!conn?.accessTokenEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`, "connector_not_connected");
         if (conn.status !== "connected") throw new NeedsAuthError(row.id, userId, conn.statusMessage ?? NEEDS_AUTH_MESSAGE);
         if (conn.expiresAt && conn.expiresAt.getTime() - REFRESH_MARGIN_MS < Date.now()) {
           await this.refresh(row, userId);
@@ -913,6 +917,8 @@ export class ConnectorService {
         reviewed,
         reviewedBy: reviewed ? user.id : null,
         reviewedAt: reviewed ? new Date() : null,
+        // What was reviewed, so a later change shows as changedSinceReview with the old text.
+        ...(reviewed ? { reviewedHash: tool.contentHash, reviewedDescription: tool.description } : {}),
         updatedAt: new Date(),
       })
       .where(eq(connectorTools.id, tool.id))
@@ -925,6 +931,26 @@ export class ConnectorService {
     });
     this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
     return toConnectorTool(updated!);
+  }
+
+  /** Who would be affected by deleting or changing a connector: public facts only (U-04). */
+  async usage(connectorId: string): Promise<ConnectorUsageResponse> {
+    const row = await this.load(connectorId);
+    const [count] = await this.app.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(connectorConnections)
+      .where(eq(connectorConnections.connectorId, row.id));
+    const botRows = await this.app.db
+      .select({ botId: bots.id, name: bots.name, ownerId: users.id, ownerName: users.name, access: botConnectors.access })
+      .from(botConnectors)
+      .innerJoin(bots, eq(bots.id, botConnectors.botId))
+      .innerJoin(users, eq(users.id, bots.ownerId))
+      .where(and(eq(botConnectors.connectorId, row.id), ne(botConnectors.access, "off")))
+      .orderBy(sql`lower(${users.name})`, sql`lower(${bots.name})`);
+    return {
+      connectedUsers: count?.n ?? 0,
+      bots: botRows.map((b) => ({ ...b, access: b.access as "read" | "read_write" })),
+    };
   }
 
   // ---------------------------------------------------------------- bots
@@ -974,8 +1000,13 @@ export class ConnectorService {
         .where(and(eq(connectorTools.connectorId, row.id), eq(connectorTools.available, true)))
         .orderBy(connectorTools.name),
     ]);
+    const connected = connector.status === "connected" || connector.status === "needs_auth";
     const tools = [];
-    for (const t of toolRows) tools.push(await this.app.gateway.describe(bot.id, this.toolFromRow(t, row)));
+    for (const t of toolRows) {
+      const tool = this.toolFromRow(t, row);
+      const reachable = row.enabled && connected && accessAllows(access, tool.toolClass);
+      tools.push(await this.app.gateway.describe(bot.id, tool, reachable));
+    }
     return { connector, access, tools };
   }
 
@@ -1016,7 +1047,13 @@ export class ConnectorService {
     botId: string,
     ownerId: string,
     modelName: string,
-  ): Promise<{ tool: RegisteredTool; connector: ConnectorRow; refusal: string | null; needsAuth: boolean } | null> {
+  ): Promise<{
+    tool: RegisteredTool;
+    connector: ConnectorRow;
+    refusal: string | null;
+    refusalCode: ToolCallErrorCode;
+    needsAuth: boolean;
+  } | null> {
     const [r] = await this.app.db
       .select({ tool: connectorTools, connector: connectors })
       .from(connectorTools)
@@ -1026,17 +1063,18 @@ export class ConnectorService {
     const tool = this.toolFromRow(r.tool, r.connector);
     const name = r.connector.name;
     const base = { tool, connector: r.connector, needsAuth: false };
-    if (!r.connector.enabled) return { ...base, refusal: `Kopplingen ${name} är avstängd av en admin.` };
-    if (!r.tool.available) return { ...base, refusal: `Verktyget finns inte längre hos ${name}.` };
+    const refuse = (refusal: string, refusalCode: ToolCallErrorCode) => ({ ...base, refusal, refusalCode });
+    if (!r.connector.enabled) return refuse(`Kopplingen ${name} är avstängd av en admin.`, "connector_disabled");
+    if (!r.tool.available) return refuse(`Verktyget finns inte längre hos ${name}.`, "connector_tool_unavailable");
     const access = await this.access(botId, r.connector.id);
-    if (access === "off") return { ...base, refusal: `Boten har inte tillgång till ${name}.` };
+    if (access === "off") return refuse(`Boten har inte tillgång till ${name}.`, "connector_no_access");
     if (!accessAllows(access, tool.toolClass)) {
-      return { ...base, refusal: `Boten får bara läsa från ${name}, inte ändra något där.` };
+      return refuse(`Boten får bara läsa från ${name}, inte ändra något där.`, "connector_read_only");
     }
     const conn = await this.connection(r.connector.id, ownerId);
-    if (!conn) return { ...base, refusal: `Ägaren har inte kopplat sitt konto hos ${name}.` };
-    if (conn.status === "needs_auth") return { ...base, refusal: null, needsAuth: true };
-    return { ...base, refusal: null };
+    if (!conn) return refuse(`Ägaren har inte kopplat sitt konto hos ${name}.`, "connector_not_connected");
+    if (conn.status === "needs_auth") return { ...base, refusal: null, refusalCode: "connector_needs_auth", needsAuth: true };
+    return { ...base, refusal: null, refusalCode: "connector_needs_auth" };
   }
 
   /** Looks up a connector tool by model name with no access checks (approval cards). */
@@ -1087,10 +1125,11 @@ export class ConnectorService {
       ].join("\n");
     return {
       name: row.modelName,
-      description: `[${connector.name}] ${row.description}`,
+      // The gateway puts "[connector name] " in front of this for the model only.
+      description: row.description,
+      title: row.title,
       schema: z.record(z.string(), z.unknown()).superRefine((v, ctx) => {
-        const res = validate(v);
-        if (res) ctx.addIssue({ code: "custom", message: res });
+        for (const issue of validate(v)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
       }),
       jsonSchema: row.inputSchema,
       toolClass: eff.toolClass,
@@ -1099,8 +1138,8 @@ export class ConnectorService {
       writesMemory: false,
       connector: { id: connector.id, name: connector.name },
       reviewed: row.reviewed,
-      // Anything that changes something in an outside system asks by default.
-      defaultRule: eff.toolClass === "read" ? "allow" : "ask",
+      // The usual default from class and categories: unreviewed tools carry send_external and
+      // so ask; a reviewed write tool without categories (e.g. "skapa utkast") is allowed.
       statusLine: () => `Använder ${connector.name} …`,
       summarize,
       describeForApproval: async (args) => summarize(args),
@@ -1108,15 +1147,12 @@ export class ConnectorService {
     };
   }
 
-  private compile(row: ConnectorToolRow): (v: unknown) => string | null {
+  /** Validates against the server's JSON schema; issues carry a field path and a Swedish message. */
+  private compile(row: ConnectorToolRow): (v: unknown) => SchemaIssue[] {
     try {
-      const check = this.validator.getValidator(row.inputSchema as never);
-      return (v) => {
-        const r = check(v);
-        return r.valid ? null : r.errorMessage;
-      };
+      return compileSchema(this.validator, row.inputSchema);
     } catch {
-      return () => null; // a schema Ajv cannot compile: the server validates instead
+      return () => []; // a schema Ajv cannot compile: the server validates instead
     }
   }
 
@@ -1132,19 +1168,27 @@ export class ConnectorService {
         err instanceof NeedsAuthError || (await this.connection(connector.id, ctx.ownerId))?.status === "needs_auth";
       if (needsAuth) {
         await this.tellOwnerNeedsAuth(ctx, connector.name);
-        throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Koppla appar.`);
+        throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Koppla appar.`, {
+          code: "connector_needs_auth",
+        });
       }
       if (err instanceof McpError && err.code === ErrorCode.RequestTimeout) {
-        throw new ToolError(`${connector.name} svarade inte inom ${Math.round(cfg.toolTimeoutMs / 1000)} sekunder.`);
+        throw new ToolError(`${connector.name} svarade inte inom ${Math.round(cfg.toolTimeoutMs / 1000)} sekunder.`, {
+          code: "connector_timeout",
+        });
       }
-      if (err instanceof ConnectorUnavailableError) throw new ToolError(err.message);
+      if (err instanceof ConnectorUnavailableError) throw new ToolError(err.message, { code: err.code });
       if (isConnectionError(err)) {
-        throw new ToolError(`Anslutningen till ${connector.name} bröts under anropet. Det är oklart om åtgärden hann utföras.`);
+        throw new ToolError(`Anslutningen till ${connector.name} bröts under anropet. Det är oklart om åtgärden hann utföras.`, {
+          code: "connector_connection_lost",
+        });
       }
-      throw new ToolError(`Anropet till ${connector.name} misslyckades: ${describeError(err).slice(0, 300)}`);
+      throw new ToolError(`Anropet till ${connector.name} misslyckades: ${describeError(err).slice(0, 300)}`, {
+        code: "connector_unreachable",
+      });
     }
     const { text, isError } = formatToolResult(result, cfg.resultMaxChars);
-    if (isError) throw new ToolError(`${connector.name} svarade med ett fel: ${text}`, { external: true });
+    if (isError) throw new ToolError(`${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
     return text;
   }
 
@@ -1243,6 +1287,8 @@ export function toConnectorTool(t: ConnectorToolRow): ConnectorTool {
     effectiveCategories: eff.categories,
     forbidden: isForbidden(eff.categories),
     available: t.available,
+    changedSinceReview: t.reviewedHash !== null && t.reviewedHash !== t.contentHash,
+    previousDescription: t.reviewedDescription,
     createdAt: iso(t.createdAt),
     updatedAt: iso(t.updatedAt),
   };

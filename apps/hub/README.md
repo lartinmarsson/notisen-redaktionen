@@ -42,7 +42,10 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 - Errors: always `ErrorBodySchema` → `{ "error": { "code": ErrorCode, "message": string } }`,
   `message` in Swedish, ready to show. Codes: `bad_request`, `validation_error`, `unauthorized`
   (401, not logged in), `forbidden` (403), `not_found` (404), `conflict` (409),
-  `bot_limit_reached` (409), `provider_error` (502), `internal_error` (500).
+  `bot_limit_reached` (409), `provider_error` (502), `internal_error` (500). Invalid tool
+  arguments in an edited approval (400 `validation_error`) also carry
+  `error.fields: [{ path, message }]` — `path` a JSON pointer (`"/to"`, `"/items/0/email"`,
+  `""` for the whole object), `message` Swedish.
 - Visibility: a colleague's bot exists for you (public profile), but its contents are private:
   bot sub-resources (messages, runs, tools, memory) answer **403**. Things addressed by their
   own id that you may not see (a run, an approval, a memory note) answer **404**.
@@ -63,7 +66,7 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 | GET | `/auth/me` | → `MeResponse` | 401 when not logged in. |
 | POST | `/auth/logout` | → `OkResponse` | Clears the cookie and deletes the session. |
 | GET | `/users` | → `UsersResponse` | All users (colleagues). |
-| GET | `/settings` | → `SettingsResponse` | Read-only for everyone: `settings` (emergency stop state, cap, default model) and `authMode` (`"dev"` today), so the app need not probe `/auth/dev-users`. The admin settings routes return `authMode` too. |
+| GET | `/settings` | → `SettingsResponse` | Read-only for everyone: `settings` (emergency stop state, cap, default model) and `authMode` (`"dev"` today), so the app need not probe `/auth/dev-users`. The admin settings routes return `authMode` too. For admins (here and on the admin settings routes) also `connectorCommandsEnabled` and `oauthRedirectUri` (the redirect URL the hub actually uses); absent for others. |
 | GET | `/models` | → `ModelsResponse` | Enabled models on enabled providers, for choosing a bot's model. |
 | GET | `/dev/outbox` | → `OutboxResponse` | `AUTH_MODE=dev` only: mail sent by your bots through the dev-outbox transport. |
 
@@ -264,8 +267,19 @@ HTTP 403 before the upgrade; a missing `Origin` (non-browser clients) is allowed
 | `send_email` | write | `send_external` | `{to, subject, body}` via `EMAIL_TRANSPORT` (`dev-outbox`) |
 
 Connector tools (see "Connectors" below) go through the same gateway; they always return
-external content, and their default rule is `allow` for reviewed read tools and `ask` for
-everything else.
+external content, and their default rule is the usual one from class and categories: an
+unreviewed tool counts as write + `send_external` and asks; a reviewed read tool is allowed; a
+reviewed write tool asks when it has an approval category (`send_external`, `pay_or_book`,
+`sign`, `delete`) and is allowed without one (e.g. "skapa utkast").
+
+Every tool call records `errorCode` (`ToolCallErrorCodeSchema`) next to the Swedish `error`:
+`unknown_tool`, `forbidden`, `tool_disabled`, `tool_blocked`, `invalid_json`,
+`invalid_arguments`, `refused`, `tool_failed`, and for connectors `connector_needs_auth`,
+`connector_not_connected`, `connector_disabled`, `connector_no_access`, `connector_read_only`,
+`connector_tool_unavailable`, `connector_unreachable`, `connector_timeout`,
+`connector_connection_lost`, `connector_error`. Null when the call ran, was denied or was
+stopped (the `outcome` says so). Argument validation messages are Swedish (zod's Swedish
+locale for built-in tools; a translation of Ajv's keywords for connector tools).
 
 Adding a tool: create it with `defineTool` in `src/gateway/tools/` and add it to
 `builtinTools()`. Adding a mail transport: implement `EmailTransport` in `src/email/` and
@@ -387,12 +401,13 @@ used.
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
 | GET | `/admin/connectors` | → `AdminConnectorsResponse` | Admin |
-| POST | `/admin/connectors` | `CreateConnectorRequest` → `AdminConnectorResponse` (201) | Admin. Syncs right away for `none`/`shared_secret` (`lastSyncError` if that failed). 409 on duplicate name/slug. |
+| POST | `/admin/connectors` | `CreateConnectorRequest` → `CreateConnectorResponse` (201) | Admin. Syncs right away for `none`/`shared_secret`; `sync` is `{ok, error, added, changed, removed}` (still 201 when it failed; `lastSyncError` is set too), `null` for `oauth`/`user_secret`. 409 on duplicate name/slug. |
+| GET | `/admin/connectors/:id/usage` | → `ConnectorUsageResponse` | Admin. `connectedUsers` (stored connections) and `bots` with access other than `off`: `{botId, name, ownerId, ownerName, access}` — nothing else about the bot (U-04). For confirming a delete or a change of address/auth mode. |
 | GET | `/admin/connectors/:id` | → `AdminConnectorResponse` | Admin |
 | PATCH | `/admin/connectors/:id` | `UpdateConnectorRequest` → `AdminConnectorResponse` | Admin. `headers`/`command.env` replace the whole set; omitted secrets are kept. Changing url/transport/auth/command/enabled closes sessions; changing url or auth mode deletes everyone's connections. |
 | DELETE | `/admin/connectors/:id` | → `OkResponse` | Admin. Deletes tools, connections, bot access and the tools' rules; events stay. |
 | POST | `/admin/connectors/:id/sync` | → `SyncConnectorResponse` (`added`, `changed`, `removed`) | Admin. `oauth`/`user_secret`: uses the admin's own connection (409 if not connected). 502 `provider_error` if the server cannot be reached. |
-| GET | `/admin/connectors/:id/tools` | → `ConnectorToolsResponse` | Admin |
+| GET | `/admin/connectors/:id/tools` | → `ConnectorToolsResponse` | Admin. Each tool has `changedSinceReview` (reviewed once, then changed by the server) and `previousDescription` (the description at the last review, null if never reviewed). |
 | PATCH | `/admin/connectors/:id/tools/:toolId` | `ReviewConnectorToolRequest` → `ConnectorToolResponse` | Admin |
 | GET | `/connectors` | → `ConnectorsResponse` | Anyone: every connector with **your** status |
 | GET | `/connectors/:id` | → `ConnectorResponse` | Anyone (your status) |
@@ -401,16 +416,16 @@ used.
 | GET | `/connectors/oauth/callback` | `?code&state` (or `error`) → 302 to `CONNECTOR_RETURN_URL` | The browser, from the provider |
 | GET | `/bots/:id/connectors` | → `BotConnectorsResponse` | Owner: every connector with access, your status and the tools with the bot's rules |
 | PUT | `/bots/:id/connectors/:connectorId` | `UpdateBotConnectorRequest` (`{access}`) → `BotConnectorResponse` | Owner |
-| GET | `/bots/:id/tools` | → `BotToolsResponse` | Owner. Now also `connectors` (same grouping as above); `tools` still lists the built-in tools. `BotTool` gained `connectorId`, `connectorName`, `reviewed`. |
+| GET | `/bots/:id/tools` | → `BotToolsResponse` | Owner. Now also `connectors` (same grouping as above); `tools` still lists the built-in tools. `BotTool` gained `connectorId`, `connectorName`, `reviewed`, `title` (server's title or null) and `offered` (the model gets the tool right now: enabled, not blocked or forbidden, and for connector tools the connector is on, the tool listed, the owner connected and the access covers it — under `read` only reviewed read tools). `description` is the server's text; only the model sees `[Connector name] ` in front of it. |
 
-Other additive fields: `Approval.connectorId`/`connectorName` (the card names the connector;
-the summary shows the arguments), `ToolCall.connectorId`, `Bot.connectorsNeedingAuth` (and
+Other additive fields: `Approval.connectorId`/`connectorName`/`title` (the card names the
+connector; the summary shows the arguments), `ToolCall.connectorId`/`connectorName`/`errorCode`, `Bot.connectorsNeedingAuth` (and
 `attention` includes it). Events (`ConnectorActivityEventTypeSchema`, accepted by
 `ActivityEvent.type`): `connector.created|updated|deleted|synced|sync_failed|tool_changed|tool_reviewed`,
 `connection.connected|disconnected|needs_auth`, `bot.connector_access`. They hold ids, the
 connector's slug and counts — never secrets.
 
-Environment: `OAUTH_REDIRECT_URI`, `CONNECTOR_RETURN_URL` (default `${WEB_ORIGIN}/`),
+Environment: `OAUTH_REDIRECT_URI`, `CONNECTOR_RETURN_URL` (a URL or a path relative to `WEB_ORIGIN`; default `/kopplingar`),
 `CONNECTOR_COMMANDS_ENABLED` (default false), `MCP_TOOL_TIMEOUT_MS` (60000),
 `MCP_CONNECT_TIMEOUT_MS` (15000), `MCP_SESSION_IDLE_MS` (300000), `MCP_RESULT_MAX_CHARS` (20000).
 

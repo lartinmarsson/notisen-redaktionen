@@ -6,6 +6,8 @@ export class AppError extends Error {
     readonly statusCode: number,
     readonly code: ErrorCode,
     message: string,
+    /** Field-level validation errors (JSON pointer + Swedish message), sent as `error.fields`. */
+    readonly fields?: { path: string; message: string }[],
   ) {
     super(message);
     this.name = "AppError";
