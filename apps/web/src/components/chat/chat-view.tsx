@@ -45,16 +45,24 @@ function useMarkRead(bot: Bot) {
   }, [unread, mark]);
 }
 
-/** ?flik=rutiner (and the like) opens the details panel on that tab: links from notifications and Väntar på dig. */
+/**
+ * ?flik=automatik (and the like) opens the details panel on that tab: links from notifications
+ * and Väntar på dig. The old names (from before the four tabs) still lead to the right place.
+ */
 const TAB_PARAMS: Record<string, DetailsTabId> = {
-  detaljer: "details",
-  verktyg: "tools",
-  minne: "memory",
-  rutiner: "routines",
-  triggers: "triggers",
-  forslag: "suggestions",
-  samarbete: "collaboration",
-  logg: "log",
+  oversikt: "overview",
+  automatik: "automation",
+  kunskap: "knowledge",
+  installningar: "settings",
+  aktivitet: "activity",
+  detaljer: "overview",
+  verktyg: "settings",
+  minne: "knowledge",
+  rutiner: "automation",
+  triggers: "automation",
+  forslag: "automation",
+  samarbete: "settings",
+  logg: "activity",
 };
 
 function useTabFromLink(botId: string) {
@@ -68,8 +76,8 @@ function useTabFromLink(botId: string) {
     lastBot.current = botId;
     const tab = TAB_PARAMS[flik ?? ""];
     if (!tab) {
-      // Another bot: its panel starts on Detaljer, as a freshly opened one.
-      if (botChanged) setDetailsTab("details");
+      // Another bot: its panel starts on Översikt, as a freshly opened one.
+      if (botChanged) setDetailsTab("overview");
       return;
     }
     openDetails(tab, uppdrag ?? undefined);

@@ -2,7 +2,21 @@ import { ACTIVE_RUN_STATUSES, type ModelTier, type RunStatus } from "@redaktione
 import { and, asc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
+import {
+  approvals,
+  boardPosts,
+  bots,
+  browserScreenshots,
+  exchanges,
+  groups,
+  messages,
+  models,
+  providers,
+  runQueue,
+  runs,
+  toolCalls,
+  users,
+} from "../db/schema.js";
 import {
   ProviderError,
   estimateMessagesTokens,
@@ -229,6 +243,12 @@ export class RunEngine implements AgentEngine {
     }
     const parked = await db.select().from(runs).where(eq(runs.status, "waiting_approval"));
     for (const run of parked) {
+      const loginId = run.state?.pending?.loginId;
+      if (loginId) {
+        const login = await this.app.browserLogins.find(loginId);
+        if (!login || login.status !== "pending") this.launch(run.id, run.botId);
+        continue;
+      }
       const exchangeId = run.state?.pending?.exchangeId;
       if (exchangeId) {
         const ex = await this.app.exchanges.find(exchangeId);
@@ -244,6 +264,7 @@ export class RunEngine implements AgentEngine {
     }
     await this.expireApprovals();
     await this.app.exchanges.expire();
+    await this.app.browserLogins.expire();
     await this.app.connectors.cleanupOAuthStates();
     await this.drainAll();
   }
@@ -252,6 +273,7 @@ export class RunEngine implements AgentEngine {
     this.expiryTimer = setInterval(() => {
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
       this.app.exchanges.expire().catch((err) => console.error("expire exchanges failed", err));
+      this.app.browserLogins.expire().catch((err) => console.error("expire browser logins failed", err));
       this.app.connectors.cleanupOAuthStates().catch((err) => console.error("cleanupOAuthStates failed", err));
       // Queued hand-overs and board posts whose bot was paused, over budget or stopped.
       this.drainAll().catch((err) => console.error("drainAll failed", err));
@@ -1094,7 +1116,8 @@ export class RunEngine implements AgentEngine {
     let retried = false;
     for (;;) {
       try {
-        turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
+        const messages = model.supportsImages ? await this.withImages(chat, rc.owner.id) : chat;
+        turn = await provider.streamTurn({ model: model.name, messages, tools, signal: rc.signal, onDelta });
         break;
       } catch (err) {
         // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
@@ -1142,6 +1165,27 @@ export class RunEngine implements AgentEngine {
     });
   }
 
+  /**
+   * Screenshots from browser_screenshot reach a model that takes images (models.supports_images):
+   * the latest three, loaded from browser_screenshots (masked when taken). Others get text only.
+   */
+  private async withImages(chat: ChatMessage[], ownerId: string): Promise<ChatMessage[]> {
+    const ids = chat.flatMap((m) => (m.role === "tool" ? (m.imageIds ?? []) : [])).slice(-3);
+    if (!ids.length) return chat;
+    const rows = await this.app.db
+      .select({ id: browserScreenshots.id, mime: browserScreenshots.mime, data: browserScreenshots.data })
+      .from(browserScreenshots)
+      .where(and(inArray(browserScreenshots.id, ids), eq(browserScreenshots.ownerId, ownerId)));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return chat.map((m) => {
+      if (m.role !== "tool" || !m.imageIds?.length) return m;
+      const images = m.imageIds
+        .filter((id) => ids.includes(id) && byId.has(id))
+        .map((id) => ({ mediaType: byId.get(id)!.mime, data: byId.get(id)!.data.toString("base64") }));
+      return images.length ? { ...m, images } : m;
+    });
+  }
+
   /** Sends tool calls through the gateway in order. Returns true if the run parked. */
   private async runTools(rc: RunCtx, calls: ModelToolCall[], start: number): Promise<boolean> {
     for (let i = start; i < calls.length; i++) {
@@ -1166,12 +1210,16 @@ export class RunEngine implements AgentEngine {
         await this.parkOnExchange(rc, calls, i, out);
         return true;
       }
+      if (out.kind === "login_pending") {
+        await this.parkOnLogin(rc, calls, i, out);
+        return true;
+      }
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
         await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
         return true;
       }
-      rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
+      rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
       if (out.externalContent) rc.state.tainted = true;
       if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
         rc.state.approvedOnceTools.push(out.approvedOnceTool);
@@ -1210,6 +1258,40 @@ export class RunEngine implements AgentEngine {
     await this.updateRun(rc, { status: "waiting_approval", statusLine: out.statusLine, state: rc.state });
     // Only now may the recipient start: its answer must find this run parked.
     await this.app.exchanges.afterAskerParked(out.exchangeId);
+  }
+
+  /** browser_request_login: park until the owner has logged in (Klar), cancelled, or the request expired. */
+  private async parkOnLogin(
+    rc: RunCtx,
+    calls: ModelToolCall[],
+    index: number,
+    out: { loginId: string; toolCallId: string; statusLine: string },
+  ): Promise<void> {
+    rc.state.pending = { calls, index, approvalId: null, loginId: out.loginId, toolCallRowId: out.toolCallId };
+    await this.updateRun(rc, { status: "waiting_approval", statusLine: out.statusLine, state: rc.state }, "waiting");
+    // The owner may have pressed Klar while we parked.
+    const login = await this.app.browserLogins.find(out.loginId);
+    if (login && login.status !== "pending") this.resume(rc.run.id, rc.bot.id);
+  }
+
+  /** Feeds the login request's outcome back. True if still waiting (parked again). */
+  private async resumeLogin(rc: RunCtx): Promise<boolean> {
+    const pending = rc.state.pending!;
+    const login = await this.app.browserLogins.find(pending.loginId!);
+    if (login && login.status === "pending") {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: `Väntar på att du loggar in på ${login.domain}` }, "waiting");
+      const again = await this.app.browserLogins.find(pending.loginId!);
+      if (again && again.status !== "pending") this.resume(rc.run.id, rc.bot.id);
+      return true;
+    }
+    const call = pending.calls[pending.index]!;
+    const out = await this.app.gateway.completeLogin(pending.loginId!, pending.toolCallRowId, this.invocationBase(rc));
+    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
+    // What the page says after a login is outside content.
+    rc.state.tainted = true;
+    rc.state.pending = null;
+    await this.saveState(rc);
+    return this.runTools(rc, pending.calls, pending.index + 1);
   }
 
   /** Feeds the exchange's outcome back as the ask_bot result. True if still waiting (parked again). */
@@ -1253,6 +1335,7 @@ export class RunEngine implements AgentEngine {
   private async resumePending(rc: RunCtx): Promise<boolean> {
     const pending = rc.state.pending!;
     if (pending.exchangeId) return this.resumeExchange(rc);
+    if (pending.loginId) return this.resumeLogin(rc);
     const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId!));
     if (!approval || approval.status === "pending") {
       await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" }, "waiting");
@@ -1265,7 +1348,16 @@ export class RunEngine implements AgentEngine {
       await this.parkOnExchange(rc, pending.calls, pending.index, out);
       return true;
     }
-    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
+    if (out.kind === "login_pending") {
+      await this.parkOnLogin(rc, pending.calls, pending.index, out);
+      return true;
+    }
+    rc.state.turns.push({
+      role: "tool",
+      toolCallId: call.id,
+      content: out.kind === "result" ? out.content : "",
+      ...(out.kind === "result" && out.imageIds?.length ? { imageIds: out.imageIds } : {}),
+    });
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
@@ -1466,6 +1558,9 @@ export class RunEngine implements AgentEngine {
   }
 
   private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {
+    // The run no longer holds (or waits for) its owner's browser profile, and its login request closes.
+    this.app.browser.runEnded(run.id);
+    await this.app.browserLogins.runEnded(run.id).catch((err) => console.error("browser login close failed", err));
     await logActivity(this.app.db, {
       actorType: "bot",
       actorId: bot.id,

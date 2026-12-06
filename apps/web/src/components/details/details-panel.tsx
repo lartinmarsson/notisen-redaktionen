@@ -1,35 +1,50 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Sheet } from "../ui/dialog";
-import { CollaborationTab } from "./collaboration-tab";
-import { DetailsTab } from "./details-tab";
+import { AutomationTab } from "./automation-tab";
 import { LogTab } from "./log-tab";
 import { MemoryTab } from "./memory-tab";
-import { ToolsTab } from "./tools-tab";
-import { RoutinesTab } from "../proactive/routines-tab";
-import { SuggestionsTab } from "../proactive/suggestions-tab";
-import { TriggersTab } from "../proactive/triggers-tab";
+import { OverviewTab } from "./overview-tab";
+import { SettingsTab } from "./settings-tab";
 
-const TABS: { value: DetailsTabId; label: string }[] = [
-  { value: "details", label: "Detaljer" },
-  { value: "tools", label: "Verktyg" },
-  { value: "memory", label: "Minne" },
-  { value: "routines", label: "Rutiner" },
-  { value: "triggers", label: "Triggers" },
-  { value: "suggestions", label: "Förslag" },
-  { value: "collaboration", label: "Samarbete" },
-  { value: "log", label: "Logg" },
+const TABS: { value: Exclude<DetailsTabId, "activity">; label: string }[] = [
+  { value: "overview", label: "Översikt" },
+  { value: "automation", label: "Automatik" },
+  { value: "knowledge", label: "Kunskap" },
+  { value: "settings", label: "Inställningar" },
 ];
+
+const CONTENT = "p-4 focus-visible:outline-none";
 
 function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const { detailsTab, setDetailsTab } = useShell();
+  if (detailsTab === "activity") {
+    // Aktivitet (runs, tool calls, the event log) is reached from the bot menu and from history links.
+    return (
+      <div className="flex h-full min-h-0 flex-col" id="details-panel" data-testid="activity-view">
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
+          <IconButton label="Tillbaka" onClick={() => setDetailsTab("overview")} data-testid="activity-back">
+            <ArrowLeft className="size-4" aria-hidden />
+          </IconButton>
+          <BotAvatar avatar={bot.avatar} size={22} />
+          <h2 className="min-w-0 flex-1 truncate text-[14px] font-semibold">Aktivitet · {bot.name}</h2>
+          <IconButton label="Stäng detaljer" onClick={onClose} data-testid="close-details">
+            <X className="size-4" aria-hidden />
+          </IconButton>
+        </div>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4">
+          <LogTab bot={bot} />
+        </div>
+      </div>
+    );
+  }
   return (
     <Tabs.Root
       value={detailsTab}
@@ -49,36 +64,24 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <Tabs.Trigger
             key={t.value}
             value={t.value}
-            className="relative h-10 shrink-0 px-2 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
+            className="relative h-10 shrink-0 px-2.5 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
           >
             {t.label}
           </Tabs.Trigger>
         ))}
       </Tabs.List>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <Tabs.Content value="details" className="p-4 focus-visible:outline-none">
-          <DetailsTab bot={bot} />
+        <Tabs.Content value="overview" className={CONTENT}>
+          <OverviewTab bot={bot} />
         </Tabs.Content>
-        <Tabs.Content value="tools" className="p-4 focus-visible:outline-none">
-          <ToolsTab bot={bot} />
+        <Tabs.Content value="automation" className={CONTENT}>
+          <AutomationTab bot={bot} />
         </Tabs.Content>
-        <Tabs.Content value="memory" className="p-4 focus-visible:outline-none">
+        <Tabs.Content value="knowledge" className={CONTENT}>
           <MemoryTab bot={bot} />
         </Tabs.Content>
-        <Tabs.Content value="routines" className="p-4 focus-visible:outline-none">
-          <RoutinesTab bot={bot} />
-        </Tabs.Content>
-        <Tabs.Content value="triggers" className="p-4 focus-visible:outline-none">
-          <TriggersTab bot={bot} />
-        </Tabs.Content>
-        <Tabs.Content value="suggestions" className="p-4 focus-visible:outline-none">
-          <SuggestionsTab bot={bot} />
-        </Tabs.Content>
-        <Tabs.Content value="collaboration" className="p-4 focus-visible:outline-none">
-          <CollaborationTab bot={bot} />
-        </Tabs.Content>
-        <Tabs.Content value="log" className="p-4 focus-visible:outline-none">
-          <LogTab bot={bot} />
+        <Tabs.Content value="settings" className="px-4 pb-4 focus-visible:outline-none">
+          <SettingsTab bot={bot} />
         </Tabs.Content>
       </div>
     </Tabs.Root>
@@ -87,13 +90,21 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 
 /** Next to the chat on wide screens; a drawer from the right on smaller ones. */
 export function DetailsPanel({ bot }: { bot: Bot }) {
-  const { detailsOpen, setDetailsOpen } = useShell();
+  const { detailsOpen, setDetailsOpen, detailsTab } = useShell();
   const wide = useMediaQuery("(min-width: 1280px)");
   const close = () => setDetailsOpen(false);
   if (wide) {
     if (!detailsOpen) return null;
     return (
-      <aside className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface" aria-label="Detaljer" data-testid="details-panel">
+      // Lists and settings get more room on big screens; the chat keeps at least ~640 px.
+      <aside
+        className={`flex shrink-0 flex-col border-l border-line bg-surface transition-[width] duration-150 ${
+          detailsTab === "overview" || detailsTab === "knowledge" ? "w-[420px]" : "w-[420px] min-[1560px]:w-[600px]"
+        }`}
+        aria-label="Detaljer"
+        data-testid="details-panel"
+        data-tab={detailsTab}
+      >
         <PanelBody bot={bot} onClose={close} />
       </aside>
     );

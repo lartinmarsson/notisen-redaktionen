@@ -153,6 +153,15 @@ function ModelRow({ model }: { model: Model }) {
           </Button>
         )}
       </form>
+      {/* Browser screenshots reach a model as images only when it can see them (milestone 5). */}
+      <span className="flex items-center gap-1.5 text-xs text-text-3" title="Webbläsarens skärmbilder skickas som bilder till modellen">
+        <Switch
+          label={`${model.displayName} ser bilder`}
+          checked={model.supportsImages}
+          onCheckedChange={(v) => void save({ supportsImages: v })}
+        />
+        Ser bilder
+      </span>
       <Switch label={`${model.displayName} aktiv`} checked={model.enabled} onCheckedChange={(v) => void save({ enabled: v })} />
     </li>
   );

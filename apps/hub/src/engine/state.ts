@@ -9,6 +9,8 @@ export interface PendingToolBatch {
   approvalId: string | null;
   /** Parked on another bot's answer (ask_bot). */
   exchangeId?: string | null;
+  /** Parked on "Logga in åt mig" (browser_request_login) until the owner presses Klar, cancels, or it expires. */
+  loginId?: string | null;
   toolCallRowId: string;
 }
 

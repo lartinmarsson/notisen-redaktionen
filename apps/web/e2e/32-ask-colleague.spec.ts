@@ -1,7 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiBot, askCard, idle, lastExchangeRow } from "./collab-helpers";
 import { explainFailure, recordTraffic } from "./diagnose";
-import { lastBotMessage, newSignedInPage, openDetails, send, sidebarBot } from "./helpers";
+import { lastBotMessage, newSignedInPage, openBotSettings, send, sidebarBot } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -86,7 +86,7 @@ test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reac
 
     // Allow once saved nothing.
     await fredrik.page.goto(`/bot/${target.id}`);
-    const panel = await openDetails(fredrik.page, "Samarbete");
+    const panel = await openBotSettings(fredrik.page, "Samarbete");
     await expect(panel.getByTestId("ask-entries-empty")).toBeVisible();
 
     // The asker's owner sees the question, status, answer and cost in the exchange view — not the steps.
@@ -126,7 +126,7 @@ test("Tillåt alltid saves an entry; the next question goes through without a ca
 
     // The entry is in Sälj's list, for Martin's bot, with the rule Tillåt.
     await fredrik.page.goto(`/bot/${target.id}`);
-    const panel = await openDetails(fredrik.page, "Samarbete");
+    const panel = await openBotSettings(fredrik.page, "Samarbete");
     const entry = panel.getByTestId("ask-entry").filter({ hasText: asker.name });
     await expect(entry).toContainText(`${asker.name} (Martins bot)`);
     await expect(entry.getByTestId("ask-entry-rule-select")).toHaveValue("allow");
@@ -171,7 +171,7 @@ test("policy Tar inte emot frågor: the colleague's bot is refused at once, with
   const { martin, fredrik, asker, target } = await twoPeople(browser);
   try {
     await fredrik.page.goto(`/bot/${target.id}`);
-    const panel = await openDetails(fredrik.page, "Samarbete");
+    const panel = await openBotSettings(fredrik.page, "Samarbete");
     await expect(panel.getByTestId("ask-explainer")).toContainText("dina verktyg och behörigheter");
     const none = panel.getByRole("radio", { name: /Tar inte emot frågor/ });
     await none.check();
@@ -179,7 +179,7 @@ test("policy Tar inte emot frågor: the colleague's bot is refused at once, with
     // Stored: still chosen after a reload.
     await fredrik.page.reload();
     await expect(fredrik.page.getByTestId("chat-title")).toHaveText(target.name);
-    await expect((await openDetails(fredrik.page, "Samarbete")).getByRole("radio", { name: /Tar inte emot frågor/ })).toBeChecked();
+    await expect((await openBotSettings(fredrik.page, "Samarbete")).getByRole("radio", { name: /Tar inte emot frågor/ })).toBeChecked();
 
     await martin.page.goto(`/bot/${asker.id}`);
     await send(martin.page, `fråga ${target.name}: Hej?`);
@@ -200,7 +200,7 @@ test("the list: add a colleague and a bot, change a rule, remove", async ({ brow
   const { martin, fredrik, asker, target } = await twoPeople(browser);
   try {
     await fredrik.page.goto(`/bot/${target.id}`);
-    const panel = await openDetails(fredrik.page, "Samarbete");
+    const panel = await openBotSettings(fredrik.page, "Samarbete");
     const form = panel.getByTestId("ask-entry-form");
 
     // Martin, all his bots, asked each time.

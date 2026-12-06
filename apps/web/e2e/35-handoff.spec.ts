@@ -47,7 +47,7 @@ test("hand-over between own bots: a row at the sender, a card and the work at th
 
   // The log keeps hand-overs apart from questions.
   await page.goto(`/bot/${ekonomi.id}`);
-  const panel = await openDetails(page, "Logg");
+  const panel = await openDetails(page, "Aktivitet");
   await expect(panel.getByTestId("exchange-log-row")).toHaveCount(0);
   await panel.getByTestId("exchange-kind").getByRole("radio", { name: "Överlämningar" }).click();
   const logRow = panel.getByTestId("exchange-log-row").first();

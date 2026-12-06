@@ -2,35 +2,29 @@
 
 import type { BoardPostKind, BoardTrigger, Bot, Webhook, WebhookSecretResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, KeyRound, Pause, Play, Plus, Send, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatUsd, formatWhen } from "@/lib/format";
 import { BOARD_KIND_LABELS, SELF_CHECK_STATUS_LABELS, SKIP_REASON_LABELS } from "@/lib/labels";
 import {
-  removeBoardTrigger,
-  removeWebhook,
   upsertBoardTrigger,
   upsertWebhook,
-  upsertWebhookEvent,
   useBoardTriggerEvents,
-  useBoardTriggers,
   useWebhookEvents,
-  useWebhooks,
 } from "@/lib/proactive-queries";
-import { useShell } from "../shell/shell-context";
+import { useOpenRun } from "../details/use-open-run";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
-import { useToast } from "../ui/toast";
-import { CopyField, HistoryStatus, SectionHeading } from "./parts";
+import { CopyField, HistoryStatus } from "./parts";
 
 // ---- webhooks --------------------------------------------------------------------------------------
 
 /** Shown once, right after create or rotate: the URL, the secret and how to sign. */
-function SecretReveal({ secret, webhook, onClose }: { secret: string; webhook: Webhook; onClose: () => void }) {
+export function SecretReveal({ secret, webhook, onClose }: { secret: string; webhook: Webhook; onClose: () => void }) {
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-attention-line bg-attention-soft/60 p-3.5" data-testid="webhook-secret-reveal">
       <p className="text-[13px] font-semibold">Hemligheten visas bara nu</p>
@@ -55,9 +49,23 @@ function SecretReveal({ secret, webhook, onClose }: { secret: string; webhook: W
   );
 }
 
-function NewWebhook({ bot, onCreated }: { bot: Bot; onCreated: (r: WebhookSecretResponse) => void }) {
+export function NewWebhook({
+  bot,
+  onCreated,
+  startOpen = false,
+  onCancel,
+}: {
+  bot: Bot;
+  onCreated: (r: WebhookSecretResponse) => void;
+  startOpen?: boolean;
+  onCancel?: () => void;
+}) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(startOpen);
+  const setOpen = (o: boolean) => {
+    setOpenState(o);
+    if (!o) onCancel?.();
+  };
   const [name, setName] = useState("");
   const [task, setTask] = useState("");
   const [perHour, setPerHour] = useState("");
@@ -113,9 +121,9 @@ function NewWebhook({ bot, onCreated }: { bot: Bot; onCreated: (r: WebhookSecret
   );
 }
 
-function WebhookHistory({ webhook }: { webhook: Webhook }) {
+export function WebhookHistory({ webhook }: { webhook: Webhook }) {
   const events = useWebhookEvents(webhook.id);
-  const shell = useShell();
+  const openRun = useOpenRun(webhook.botId);
   if (events.isPending) return <Spinner className="size-4 text-text-3" label="Laddar historik" />;
   if (events.error) return <p className="text-xs text-danger">{errorMessage(events.error)}</p>;
   if (events.data.length === 0) return <p className="text-xs text-text-3">Inga event har kommit än.</p>;
@@ -135,7 +143,7 @@ function WebhookHistory({ webhook }: { webhook: Webhook }) {
               <button
                 type="button"
                 className="ml-auto font-medium text-accent-text hover:underline"
-                onClick={() => shell.openDetails("log", e.runId!)}
+                onClick={() => openRun(e.runId!)}
                 data-testid="webhook-event-open"
               >
                 Visa uppdraget
@@ -152,189 +160,18 @@ function WebhookHistory({ webhook }: { webhook: Webhook }) {
   );
 }
 
-function WebhookRow({ webhook, secret, onSecret, onSecretDone }: {
-  webhook: Webhook;
-  secret: string | null;
-  onSecret: (r: WebhookSecretResponse) => void;
-  onSecretDone: () => void;
-}) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<"rotate" | "delete" | null>(null);
-  const [busy, setBusy] = useState(false);
-  const act = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (err) {
-      toast.error(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <li className="flex flex-col gap-1.5 py-3" data-testid="webhook-row" data-webhook-id={webhook.id} data-paused={webhook.paused}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14px] font-semibold">{webhook.name}</span>
-        <Badge tone={webhook.paused ? "neutral" : "ok"}>
-          <span data-testid="webhook-status">{webhook.paused ? "Pausad" : "Aktiv"}</span>
-        </Badge>
-      </div>
-      <p className="text-[12.5px] text-text-3">{excerpt(webhook.task, 160)}</p>
-      {secret ? (
-        <SecretReveal secret={secret} webhook={webhook} onClose={onSecretDone} />
-      ) : (
-        <CopyField label="Adress" value={webhook.url} testId="webhook-row-url" />
-      )}
-      <p className="text-[12px] text-text-3">
-        Högst {webhook.maxPerHour} event per timme
-        {webhook.lastEventAt ? ` · senaste ${formatWhen(webhook.lastEventAt)}` : " · inga event än"} · hemligheten skapades{" "}
-        {formatWhen(webhook.secretCreatedAt)}
-      </p>
-      {confirm ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]">
-          <span>
-            {confirm === "rotate"
-              ? "Byta hemlighet? Den gamla slutar fungera direkt, så avsändaren måste få den nya."
-              : `Radera webhooken ”${webhook.name}”? Adressen slutar fungera.`}
-          </span>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy}
-            data-testid="webhook-confirm"
-            onClick={() =>
-              void act(async () => {
-                if (confirm === "rotate") {
-                  const res = await api.rotateWebhook(webhook.id);
-                  upsertWebhook(qc, res.webhook);
-                  onSecret(res);
-                } else {
-                  await api.deleteWebhook(webhook.id);
-                  removeWebhook(qc, webhook.botId, webhook.id);
-                }
-                setConfirm(null);
-              })
-            }
-          >
-            {confirm === "rotate" ? "Byt hemlighet" : "Radera"}
-          </Button>
-          <Button size="sm" onClick={() => setConfirm(null)}>
-            Avbryt
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-1">
-          <Button
-            size="sm"
-            disabled={busy || webhook.paused}
-            title={webhook.paused ? "Återuppta webhooken först" : undefined}
-            onClick={() =>
-              void act(async () => {
-                const res = await api.testWebhook(webhook.id);
-                upsertWebhookEvent(qc, res.event);
-                setOpen(true);
-              })
-            }
-            data-testid="webhook-test"
-          >
-            <Send className="size-3.5" aria-hidden />
-            Skicka testevent
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm("rotate")} data-testid="webhook-rotate">
-            <KeyRound className="size-3.5" aria-hidden />
-            Byt hemlighet
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                const res = webhook.paused ? await api.resumeWebhook(webhook.id) : await api.pauseWebhook(webhook.id);
-                upsertWebhook(qc, res.webhook);
-              })
-            }
-            data-testid="webhook-pause-toggle"
-          >
-            {webhook.paused ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
-            {webhook.paused ? "Återuppta" : "Pausa"}
-          </Button>
-          <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => setConfirm("delete")} data-testid="webhook-delete">
-            <Trash2 className="size-3.5" aria-hidden />
-            Radera
-          </Button>
-        </div>
-      )}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 self-start rounded text-[12.5px] font-medium text-text-2 hover:text-text"
-        data-testid="webhook-history-toggle"
-      >
-        <ChevronRight className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        Historik
-      </button>
-      {open && (
-        <div className="ml-4 rounded-lg border border-line bg-surface-2 px-3 py-1">
-          <WebhookHistory webhook={webhook} />
-        </div>
-      )}
-    </li>
-  );
-}
 
-function Webhooks({ bot }: { bot: Bot }) {
-  const webhooks = useWebhooks(bot.id);
-  // The secret lives only here, in memory, until you close it: never in the cache or storage.
-  const [secret, setSecret] = useState<{ id: string; secret: string } | null>(null);
-  return (
-    <section className="flex flex-col gap-3" data-testid="webhooks">
-      <SectionHeading
-        title="Webhooks"
-        text={`En adress som andra system kan skicka event till. Varje event blir ett uppdrag i ${bot.name}s tråd.`}
-      />
-      <NewWebhook bot={bot} onCreated={(r) => setSecret({ id: r.webhook.id, secret: r.secret })} />
-      {webhooks.isPending ? (
-        <Spinner className="size-4 text-text-3" label="Laddar webhooks" />
-      ) : webhooks.error ? (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(webhooks.error)}
-        </p>
-      ) : webhooks.data.length === 0 ? (
-        <p className="text-[13px] text-text-3">Inga webhooks än.</p>
-      ) : (
-        <ul className="divide-y divide-line" data-testid="webhook-list">
-          {webhooks.data.map((w) => (
-            <WebhookRow
-              key={w.id}
-              webhook={w}
-              secret={secret?.id === w.id ? secret.secret : null}
-              onSecret={(r) => setSecret({ id: r.webhook.id, secret: r.secret })}
-              onSecretDone={() => setSecret(null)}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
 
 // ---- board triggers --------------------------------------------------------------------------------
 
-function filterText(t: BoardTrigger): string {
-  const parts: string[] = [];
-  if (t.filter.area) parts.push(`område ”${t.filter.area}”`);
-  if (t.filter.kind) parts.push(BOARD_KIND_LABELS[t.filter.kind].toLowerCase());
-  if (t.filter.words.length) parts.push(`orden ${t.filter.words.map((w) => `”${w}”`).join(", ")}`);
-  return parts.length ? `Nya inlägg med ${parts.join(", ")}` : "Alla nya inlägg";
-}
 
-function NewBoardTrigger({ bot }: { bot: Bot }) {
+export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; startOpen?: boolean; onDone?: () => void }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(startOpen);
+  const setOpen = (o: boolean) => {
+    setOpenState(o);
+    if (!o) onDone?.();
+  };
   const [name, setName] = useState("");
   const [task, setTask] = useState("");
   const [area, setArea] = useState("");
@@ -414,9 +251,9 @@ function NewBoardTrigger({ bot }: { bot: Bot }) {
   );
 }
 
-function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
+export function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
   const events = useBoardTriggerEvents(trigger.id);
-  const shell = useShell();
+  const openRun = useOpenRun(trigger.botId);
   if (events.isPending) return <Spinner className="size-4 text-text-3" label="Laddar historik" />;
   if (events.error) return <p className="text-xs text-danger">{errorMessage(events.error)}</p>;
   if (events.data.length === 0) return <p className="text-xs text-text-3">Inget inlägg har matchat än.</p>;
@@ -432,7 +269,7 @@ function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
             </Link>
             {e.costUsd > 0 && <span className="tabular text-text-3">{formatUsd(e.costUsd)}</span>}
             {e.runId && (
-              <button type="button" className="ml-auto font-medium text-accent-text hover:underline" onClick={() => shell.openDetails("log", e.runId!)}>
+              <button type="button" className="ml-auto font-medium text-accent-text hover:underline" onClick={() => openRun(e.runId!)}>
                 Visa uppdraget
               </button>
             )}
@@ -446,131 +283,5 @@ function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
   );
 }
 
-function BoardTriggerRow({ trigger }: { trigger: BoardTrigger }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const act = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (err) {
-      toast.error(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <li className="flex flex-col gap-1.5 py-3" data-testid="board-trigger-row" data-trigger-id={trigger.id} data-paused={trigger.paused}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14px] font-semibold">{trigger.name}</span>
-        <Badge tone={trigger.paused ? "neutral" : "ok"}>
-          <span data-testid="board-trigger-status">{trigger.paused ? "Pausad" : "Aktiv"}</span>
-        </Badge>
-      </div>
-      <p className="text-[12.5px] text-text-2" data-testid="board-trigger-filter">
-        {filterText(trigger)}
-      </p>
-      <p className="text-[12.5px] text-text-3">{excerpt(trigger.task, 160)}</p>
-      {trigger.lastEventAt && <p className="text-[12px] text-text-3">Senaste träff {formatWhen(trigger.lastEventAt)}</p>}
-      {confirmDelete ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]">
-          <span>Radera bevakningen ”{trigger.name}”?</span>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                await api.deleteBoardTrigger(trigger.id);
-                removeBoardTrigger(qc, trigger.botId, trigger.id);
-              })
-            }
-          >
-            Radera
-          </Button>
-          <Button size="sm" onClick={() => setConfirmDelete(false)}>
-            Avbryt
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                const res = trigger.paused ? await api.resumeBoardTrigger(trigger.id) : await api.pauseBoardTrigger(trigger.id);
-                upsertBoardTrigger(qc, res.trigger);
-              })
-            }
-            data-testid="board-trigger-pause-toggle"
-          >
-            {trigger.paused ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
-            {trigger.paused ? "Återuppta" : "Pausa"}
-          </Button>
-          <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => setConfirmDelete(true)}>
-            <Trash2 className="size-3.5" aria-hidden />
-            Radera
-          </Button>
-        </div>
-      )}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 self-start rounded text-[12.5px] font-medium text-text-2 hover:text-text"
-        data-testid="board-trigger-history-toggle"
-      >
-        <ChevronRight className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        Historik
-      </button>
-      {open && (
-        <div className="ml-4 rounded-lg border border-line bg-surface-2 px-3 py-1">
-          <BoardTriggerHistory trigger={trigger} />
-        </div>
-      )}
-    </li>
-  );
-}
 
-function BoardTriggers({ bot }: { bot: Bot }) {
-  const triggers = useBoardTriggers(bot.id);
-  return (
-    <section className="flex flex-col gap-3" data-testid="board-triggers">
-      <SectionHeading
-        title="Tavelbevakningar"
-        text={`När ett nytt inlägg på anslagstavlan matchar startar ${bot.name} uppgiften. Botens egna inlägg räknas inte.`}
-      />
-      <NewBoardTrigger bot={bot} />
-      {triggers.isPending ? (
-        <Spinner className="size-4 text-text-3" label="Laddar bevakningar" />
-      ) : triggers.error ? (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(triggers.error)}
-        </p>
-      ) : triggers.data.length === 0 ? (
-        <p className="text-[13px] text-text-3">Inga bevakningar än.</p>
-      ) : (
-        <ul className="divide-y divide-line" data-testid="board-trigger-list">
-          {triggers.data.map((t) => (
-            <BoardTriggerRow key={t.id} trigger={t} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
 
-/** What starts the bot besides you: webhooks from other systems and new posts on the board. */
-export function TriggersTab({ bot }: { bot: Bot }) {
-  return (
-    <div className="flex flex-col gap-7" data-testid="triggers-tab">
-      <Webhooks bot={bot} />
-      <BoardTriggers bot={bot} />
-    </div>
-  );
-}

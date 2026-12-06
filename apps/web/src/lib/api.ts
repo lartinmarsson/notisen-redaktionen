@@ -1,4 +1,16 @@
 import type {
+  BlockedDomainResponse,
+  BlockedDomainsResponse,
+  BrowserLoginResponse,
+  BrowserLoginsResponse,
+  BrowserSiteRulesResponse,
+  BrowserStatusResponse,
+  CreateVaultLoginRequest,
+  UpdateVaultLoginRequest,
+  VaultAccess,
+  VaultLoginResponse,
+  VaultResponse,
+  VaultUsageResponse,
   ActivityResponse,
   AdminConnectorResponse,
   AdminConnectorsResponse,
@@ -359,6 +371,21 @@ export const api = {
   briefs: () => get<BriefsResponse>(`/briefs${qs({ limit: 20 })}`),
   runBrief: () => post<BriefResponse>("/briefs/run"),
 
+  // browser and vault (milestone 5)
+  browser: () => get<BrowserStatusResponse>("/browser"),
+  browserLogins: () => get<BrowserLoginsResponse>("/browser/logins"),
+  browserLogin: (id: string) => get<BrowserLoginResponse>(`/browser/logins/${id}`),
+  browserLoginDone: (id: string) => post<BrowserLoginResponse>(`/browser/logins/${id}/done`),
+  browserLoginCancel: (id: string) => post<BrowserLoginResponse>(`/browser/logins/${id}/cancel`),
+  siteRules: (botId: string) => get<BrowserSiteRulesResponse>(`/bots/${botId}/browser/site-rules`),
+  deleteSiteRule: (botId: string, ruleId: string) => del<null>(`/bots/${botId}/browser/site-rules/${ruleId}`),
+  vault: () => get<VaultResponse>("/vault"),
+  createVaultLogin: (body: CreateVaultLoginRequest) => post<VaultLoginResponse>("/vault/logins", body),
+  updateVaultLogin: (id: string, body: UpdateVaultLoginRequest) => patch<VaultLoginResponse>(`/vault/logins/${id}`, body),
+  deleteVaultLogin: (id: string) => del<null>(`/vault/logins/${id}`),
+  setVaultAccess: (id: string, access: VaultAccess[]) => put<VaultLoginResponse>(`/vault/logins/${id}/access`, { access }),
+  vaultUsage: (loginId: string) => get<VaultUsageResponse>(`/vault/usage${qs({ loginId })}`),
+
   // memory
   memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
   updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
@@ -385,6 +412,9 @@ export const api = {
     deleteConnector: (id: string) => del<OkResponse>(`/admin/connectors/${id}`),
     syncConnector: (id: string) => post<SyncConnectorResponse>(`/admin/connectors/${id}/sync`),
     connectorTools: (id: string) => get<ConnectorToolsResponse>(`/admin/connectors/${id}/tools`),
+    blockedDomains: () => get<BlockedDomainsResponse>("/admin/browser/blocked-domains"),
+    blockDomain: (domain: string) => post<BlockedDomainResponse>("/admin/browser/blocked-domains", { domain }),
+    unblockDomain: (id: string) => del<null>(`/admin/browser/blocked-domains/${id}`),
     reviewTool: (connectorId: string, toolId: string, body: ReviewConnectorToolRequest) =>
       patch<ConnectorToolResponse>(`/admin/connectors/${connectorId}/tools/${toolId}`, body),
   },

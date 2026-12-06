@@ -6,6 +6,7 @@ import { WEEKDAYS } from "@/lib/labels";
 import { Button, IconButton } from "../ui/button";
 import { Segmented } from "../ui/segmented";
 import { TextInput } from "../ui/field";
+import { TimeInput } from "../ui/time-input";
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -38,7 +39,7 @@ export function describeDraft(s: RoutineSchedule): string {
     }
     return s.minutes === 15 ? "Varje kvart" : `Var ${s.minutes}:e minut`;
   }
-  const times = listSv([...s.times].sort().map((t) => `kl. ${t.replace(":", ".")}`));
+  const times = listSv([...s.times].sort().map((t) => `kl. ${t}`));
   if (s.kind === "monthly") {
     const suffix = [1, 2, 21, 22, 31].includes(s.day) ? "a" : "e";
     return `Den ${s.day}:${suffix} varje månad ${times}${s.day > 28 ? " (sista dagen i kortare månader)" : ""}`;
@@ -63,12 +64,10 @@ function TimesEditor({ times, onChange, idPrefix }: { times: string[]; onChange:
       <div className="flex flex-wrap items-center gap-2" role="group" aria-labelledby={`${idPrefix}-times`}>
         {times.map((t, i) => (
           <span key={i} className="inline-flex items-center gap-0.5">
-            <TextInput
-              type="time"
+            <TimeInput
               aria-label={`Tid ${i + 1}`}
-              className="w-[132px]"
               value={t}
-              onChange={(e) => onChange(times.map((x, j) => (j === i ? e.target.value : x)))}
+              onChange={(v) => onChange(times.map((x, j) => (j === i ? v : x)))}
               data-testid="schedule-time"
             />
             {times.length > 1 && (

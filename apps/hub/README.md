@@ -916,6 +916,147 @@ URLs.
 in the recipient's thread but waits for it to be free, `started` once the recipient's run has
 started; null for `ask` and before delivery (e.g. awaiting permission).
 
+## Milestone 5 step A: browser, live view, "Logga in åt mig" and the vault (W-01–W-08, A-01–A-05)
+
+### The browser
+
+Chromium driven by `playwright-core` 1.63.0 (the same version as `apps/web`), behind the
+`BrowserService` interface (`src/browser/service.ts`). Nothing is downloaded and `playwright
+install` is never run: the binary comes from `BROWSER_EXECUTABLE_PATH`, or, unset,
+playwright-core's own lookup (`PLAYWRIGHT_BROWSERS_PATH`). Without a browser the hub starts as
+usual; `GET /browser` says `available: false` with the reason and every browser tool answers
+`browser_unavailable` ("Webbläsaren finns inte på hubben …"). The browser starts on first use
+and closes after `BROWSER_IDLE_MS` (5 min) with no task and no live view.
+
+- **One persistent profile per person** (not per bot) under `DATA_DIR/browser-profiles/<userId>`:
+  logins and cookies survive runs and restarts; two people never share one.
+- **One task at a time per profile.** A run holds the profile from its first browser tool until
+  it ends (also while parked on a card or a login). Others wait in line: `GET /browser` and
+  `browser.updated` show `holder` and `queue`, the waiting run's status line says
+  "Väntar på webbläsaren – <bot> använder den (plats N i kön)". After
+  `BROWSER_QUEUE_TIMEOUT_MS` (10 min) the waiting call fails with `browser_busy`.
+- **Off per bot by default** (`bots.browserEnabled`); only the owner turns it on with
+  `PATCH /bots/:id { browserEnabled }`. No tool can (L-08). Off: no browser tool is offered and a
+  call is refused (`browser_disabled`). Browser tools are never used in scans or when answering
+  another bot's question.
+- **Tools** (few, short results): `browser_open {url}`, `browser_read {}` (title, address, the
+  page as an accessibility outline with refs like `e12`), `browser_click {ref}`,
+  `browser_type {ref, text, submit?}`, `browser_key {key}` (named keys only, never characters),
+  `browser_back {}`, `browser_screenshot {}`, `browser_request_login {reason}`,
+  `browser_fill_login {login?}`. Refs are resolved by Playwright itself (`aria-ref`), outside the
+  page's scripts. Everything from a page is outside content (G-07): marked as data, the run is
+  tainted.
+- **Approvals (W-07).** open, read, back and screenshot are reads. Click, type and key ask every
+  time by default (default rule `ask`). The card (`approval.browser`) has the page's URL and
+  domain, the element as the page names it (role + name) or the exact text / key, and a
+  screenshot (`GET /browser/screenshots/:id`, owner only) with the target outlined and password
+  fields masked. Before acting the hub checks that the page is still on the approved domain and
+  the ref still points at the approved element; otherwise nothing happens
+  (`browser_page_changed`). "Tillåt alltid" on such a card means **on this site**: a rule for
+  bot + domain (host and port), never a tool rule (`GET /bots/:id/browser/site-rules`,
+  `DELETE …/:ruleId`, event `browser_site_rule.updated`).
+- **Network lock.** Chromium's only way out is a proxy in the hub (its own DNS is turned off), so
+  every request — pages, redirects, subresources, fetch/XHR, WebSockets — is checked with the same
+  rules as `web_fetch`: only http/https; the host must resolve to public addresses only (no
+  loopback, private, link-local, CGNAT, metadata …), and the connection goes to exactly the checked
+  addresses; never the hub itself (its port on this machine, `HUB_PUBLIC_URL`, `WEB_ORIGIN`); never
+  a domain an admin has blocked (`GET/POST/DELETE /admin/browser/blocked-domains`, the domain and
+  its subdomains, for all bots). The proxy wants a per-process password. Non-proxied WebRTC UDP is
+  off. Tests: `BROWSER_TEST_ALLOW_ORIGINS` lets only the listed loopback origins through (never
+  the hub).
+- **Downloads and uploads are off**: downloads are refused by the browser context, a file chooser
+  is swallowed and clicking a file field is refused.
+- **System text (W-08):** use a connector or an API for the service before the browser; never type
+  passwords; never BankID; never move money, pay, change passwords or security settings or trade.
+
+### G-06 in a browser — said plainly
+
+The gateway's G-06 lock works on tools with known categories. A browser click is just a click: the
+hub cannot know for certain that a button on some bank's page moves money. What is hard-blocked:
+the model never fills a password field (refused, `browser_password_field`; only the vault fills
+passwords); the bot never attempts BankID (clicks on elements named BankID and BankID addresses
+are refused, `browser_bankid`); every click, typing and key press asks by default; the system text
+forbids moving money, changing passwords or security settings and trading. An owner who allows a
+site ("Tillåt alltid på den här sajten") or sets the tool rule to `allow` lets the bot act there
+without asking — then G-06 rests on the model following its system text.
+
+### Live view and taking over (W-03, W-05)
+
+WebSocket `GET /browser/live`: the logged-in person's own profile only, with the same checks as
+`/ws` (a foreign `Origin` → 403 before the upgrade; no session → close 4401). The hub starts the
+browser if needed and, if it is blank and a login request is pending, opens that page.
+
+Hub → client (JSON): `{type:"status", browser: BrowserProfileStatus, controlling}` first and on
+every change; `{type:"frame", data: <base64 JPEG>, width, height, url}` (CSS pixels);
+`{type:"error", message}`.
+
+Client → hub: `{type:"takeover", on}`; while this socket has taken over:
+`{type:"mouse", action: "move"|"down"|"up"|"click"|"wheel", x, y, button?, deltaX?, deltaY?}`,
+`{type:"key", action: "press"|"down"|"up", key}`, `{type:"text", text}` (send typed text as
+`text`, not key by key), `{type:"goto", url}` (same network rules) and `{type:"back"}`. Input
+without takeover is answered "Ta över webbläsaren först.". Messages are handled one at a time in
+order. While someone has taken over, every bot browser tool waits ("Pausad – du styr
+webbläsaren"); closing the socket hands back. Taking over is logged (`browser.takeover_started` /
+`_ended`), never what was typed. Text the owner types (4+ characters) is also kept in memory and
+scrubbed from everything a bot reads afterwards, in case a page echoes it.
+
+### "Logga in åt mig" (W-04, W-06)
+
+`browser_request_login {reason}` parks the run (`runs.state.pending.loginId`, status
+`waiting_approval`, "Väntar på att du loggar in på <domän>") and creates a request:
+`GET /browser/logins?status=&botId=`, `GET /browser/logins/:id`, event `browser_login.updated`,
+an inbox item `{kind:"browser_login", login, botName}` and a mandatory notification
+(`browser_login`, link `{type:"browser_login"}`). The owner logs in in the live view and presses
+Klar (`POST /browser/logins/:id/done`) or cancels (`…/cancel`; 409 once closed). The request
+expires after `APPROVAL_TTL_HOURS`; a stopped run closes it as cancelled. The parked run survives
+a restart and continues with the result ("Ägaren har loggat in …", "Ägaren avbröt …",
+"Ingen loggade in …"). A login form in `browser_read` comes with a hint to use the vault or ask,
+and the system text tells the bot to ask again when a session has run out (W-06).
+
+### The vault (A-01–A-05)
+
+`VaultProvider` (`src/browser/vault.ts`): `list` (title, site, username — never the password),
+`get`, `reveal` (only ever written straight into page fields). The only provider so far is the
+**development vault** (`provider.id = "dev"`, `development: true`): rows in the hub's database,
+password encrypted with `SECRETS_KEY`. **A-01 is not fulfilled yet**: 1Password and Bitwarden come
+later behind the same interface.
+
+- `GET /vault`, `POST /vault/logins {title, site, username, password, access?}`,
+  `GET/PATCH/DELETE /vault/logins/:id`, `PUT /vault/logins/:id/access {access: [{botId,
+  requireApproval}]}` (own bots only), `GET /vault/usage?loginId=`.
+- **A-02:** per login, which bots may use it and whether each use asks (a `confirm` card with the
+  login's title and username; "allow always" counts as once).
+- **A-03:** `browser_fill_login` fills username and password from the hub into the fields; the
+  password never passes the model and is never in a thread, log, tool result or event. The login's
+  site must match both the page and the frame holding the fields. Field values are never shown in
+  page reads, screenshots for the model mask every text field, and the exact password string is
+  scrubbed from every tool result (all tools) for the rest of the process.
+- **A-04:** every use (filled, denied, refused) in `vault_usage` with bot, site and time, and the
+  event `vault.login_used`.
+- **A-05:** username and password only; no card numbers, no BankID.
+
+Screenshots reach the model as images only for models marked `supportsImages`
+(`POST/PATCH /admin/models`); the latest three in a run are sent.
+
+### Demo commands
+
+`öppna <url>`, `läs sidan`, `klicka på e12`, `skriv "text" i e12 [och skicka]`, `tryck Enter`,
+`tillbaka`, `skärmbild`, `logga in åt mig: <varför>`, `fyll i inloggningen [<id>]`.
+
+### What cannot be guaranteed
+
+- G-06 in a browser (see above): an allowed site or an `allow` rule lets clicks through without a
+  card.
+- A page sees what is typed into it and can show it again in ways scrubbing cannot catch (in an
+  image, split up, encoded). Field values and the exact strings are hidden; a hostile page is not.
+- Screenshots mask form fields; text the owner typed into other places (a rich text editor) can be
+  visible in a screenshot for the model.
+- What the browser does on a page the owner allowed (scripts, third-party requests to public
+  addresses) is not inspected beyond the network lock.
+- Playwright's own debug logs (`DEBUG=pw:*`) would show filled values; never set them in production.
+- The development vault is not a password manager: anyone with the database and `SECRETS_KEY` can
+  read it.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

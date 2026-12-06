@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createBot, lastBotMessage, openDetails, send, signIn, unique } from "./helpers";
+import { createBot, lastBotMessage, openBotSettings, send, signIn, unique } from "./helpers";
 
 test("Tillåt alltid stores the rule; switching back to Fråga varje gång brings the card back", async ({ page }) => {
   await signIn(page, "Martin");
@@ -16,7 +16,7 @@ test("Tillåt alltid stores the rule; switching back to Fråga varje gång bring
   await expect(page.getByTestId("approval-card")).toHaveCount(1);
   await expect(page.getByTestId("tool-row").filter({ hasText: "Skicka e-post" }).last()).toHaveAttribute("data-outcome", "ok");
 
-  const panel = await openDetails(page, "Verktyg");
+  const panel = await openBotSettings(page, "Verktyg och appar");
   const rule = panel.locator('[data-testid="tool-item"][data-tool="send_email"]').getByTestId("tool-rule");
   await expect(rule).toHaveValue("allow");
   await expect(rule.locator("option:checked")).toHaveText("Tillåt alltid");

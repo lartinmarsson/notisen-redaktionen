@@ -192,6 +192,24 @@ export const ToolCallErrorCodeSchema = z.enum([
   "scan_only",
   /** team_overview: only the person's main bot has it (B-17). */
   "primary_only",
+  /** Browser tools: the owner has not turned the browser on for this bot (W-02). */
+  "browser_disabled",
+  /** Browser tools: no Chromium on the hub, or it could not start. */
+  "browser_unavailable",
+  /** Browser: the address is internal/private, the hub itself, not http(s), or blocked by an admin. */
+  "browser_blocked_address",
+  /** Browser: another task held the profile for too long (the queue timed out). */
+  "browser_busy",
+  /** Browser: the ref is unknown or the page changed since it was read or approved. */
+  "browser_page_changed",
+  /** browser_type into a password field: only the vault fills passwords (G-06, A-03). */
+  "browser_password_field",
+  /** BankID is never attempted by a bot: ask the owner with browser_request_login. */
+  "browser_bankid",
+  /** Vault: no login for this bot and site, it is not allowed for the bot, or the site does not match. */
+  "vault_not_allowed",
+  /** Vault: the page has no login fields to fill. */
+  "vault_no_fields",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 

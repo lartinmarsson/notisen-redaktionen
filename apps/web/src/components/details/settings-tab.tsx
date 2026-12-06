@@ -1,0 +1,169 @@
+"use client";
+
+import type { Bot, NotificationKind, NotificationKindToggles } from "@redaktionen/shared";
+import { useQueryClient } from "@tanstack/react-query";
+import { Bell, Cpu, Globe, Users, Wallet, Wrench } from "lucide-react";
+import { useState } from "react";
+import { api, errorMessage } from "@/lib/api";
+import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
+import { formatUsd } from "@/lib/format";
+import { ASK_POLICY_LABELS, NOTIFICATION_KIND_LABELS, TIER_LABELS } from "@/lib/labels";
+import { setNotificationSettings, useNotificationSettings } from "@/lib/proactive-queries";
+import { useAskAccess, useModels, useTools, useUpdateBot } from "@/lib/queries";
+import { ErrorText, Select } from "../ui/field";
+import { SettingsGroup } from "../ui/settings-group";
+import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
+import { CollaborationTab } from "./collaboration-tab";
+import { BudgetForm, ModelSettings } from "./details-tab";
+import { BrowserSettings, ToolsTab } from "./tools-tab";
+
+const ICON = "size-4 text-text-2";
+
+function modelSummary(bot: Bot, models: { id: string; displayName: string }[] | undefined): string {
+  const name = (id: string | null) => (id ? (models?.find((m) => m.id === id)?.displayName ?? "okänd modell") : null);
+  if (bot.lockedModelId) return `Låst på ${name(bot.lockedModelId)}`;
+  if (bot.lockedTier) return `Låst på ${TIER_LABELS[bot.lockedTier]} · ${name(bot.modelId) ?? "ingen modell"}`;
+  return `Standard: ${name(bot.modelId) ?? "ingen modell"} · väljer nivå själv`;
+}
+
+type Override = "inherit" | "on" | "off";
+
+/** Notiser for this bot: all on/off, and per kind (the person's choice unless set here). */
+function BotNotifications({ bot }: { bot: Bot }) {
+  const qc = useQueryClient();
+  const update = useUpdateBot(bot.id);
+  const settings = useNotificationSettings();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (settings.isPending) return <Spinner className="size-4 text-text-3" label="Laddar" />;
+  if (settings.error) return <ErrorText error={errorMessage(settings.error)} />;
+  const own = settings.data.bots.find((b) => b.botId === bot.id)?.kinds ?? {};
+  const optional = (Object.keys(NOTIFICATION_KIND_LABELS) as NotificationKind[]).filter((k) => !settings.data.mandatoryKinds.includes(k));
+  const save = async (kinds: NotificationKindToggles) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setNotificationSettings(qc, (await api.botNotificationSettings(bot.id, { kinds })).settings);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3" data-testid="bot-notifications">
+      <div className="flex items-center justify-between gap-3 text-[13px]">
+        <label htmlFor={`bot-notifications-${bot.id}`}>Notiser från {bot.name}</label>
+        <Switch
+          id={`bot-notifications-${bot.id}`}
+          label={`Notiser från ${bot.name}`}
+          checked={bot.notifications}
+          disabled={update.isPending}
+          onCheckedChange={(v) => update.mutate({ notifications: v })}
+        />
+      </div>
+      {bot.notifications && (
+        <div className="flex flex-col gap-1.5">
+          {optional.map((k) => {
+            const v: Override = own[k] === undefined ? "inherit" : own[k] ? "on" : "off";
+            return (
+              <label key={k} className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <span>{NOTIFICATION_KIND_LABELS[k]}</span>
+                <Select
+                  className="w-auto min-w-44"
+                  value={v}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next: NotificationKindToggles = { ...own };
+                    const choice = e.target.value as Override;
+                    if (choice === "inherit") delete next[k];
+                    else next[k] = choice === "on";
+                    void save(next);
+                  }}
+                  data-testid="bot-notification-kind"
+                  data-kind={k}
+                >
+                  <option value="inherit">Som för alla ({settings.data.kinds[k] ? "på" : "av"})</option>
+                  <option value="on">På</option>
+                  <option value="off">Av</option>
+                </Select>
+              </label>
+            );
+          })}
+          <p className="text-xs text-text-3">Godkännanden och fel kommer alltid.</p>
+        </div>
+      )}
+      <ErrorText error={error ?? (update.error ? errorMessage(update.error) : null)} />
+    </div>
+  );
+}
+
+/** Inställningar: everything that is set once, as groups with a summary line that open to edit. */
+export function SettingsTab({ bot }: { bot: Bot }) {
+  const models = useModels();
+  const tools = useTools(bot.id);
+  const access = useAskAccess(bot.id);
+  const browser = useBrowserStatus();
+  const rules = useSiteRules(bot.id, bot.browserEnabled);
+  const settings = useNotificationSettings();
+
+  const connected = tools.data?.connectors.filter((c) => c.access !== "off").length ?? 0;
+  const builtin = tools.data?.tools.filter((t) => !t.name.startsWith("browser_")).length ?? 0;
+  const own = settings.data?.bots.find((b) => b.botId === bot.id)?.kinds ?? {};
+  const overrides = Object.keys(own).length;
+
+  return (
+    <div className="flex flex-col" data-testid="settings-tab">
+      <SettingsGroup title="Modell och nivåer" icon={<Cpu className={ICON} aria-hidden />} summary={modelSummary(bot, models.data)} testId="group-model">
+        <ModelSettings bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Verktyg och appar"
+        icon={<Wrench className={ICON} aria-hidden />}
+        summary={tools.data ? `${builtin} inbyggda · ${connected === 0 ? "inga appar" : connected === 1 ? "1 app" : `${connected} appar`}` : "…"}
+        testId="group-tools"
+      >
+        <ToolsTab bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Webbläsare"
+        icon={<Globe className={ICON} aria-hidden />}
+        summary={
+          browser.data?.available === false
+            ? "Finns inte på hubben"
+            : bot.browserEnabled
+              ? `På · ${rules.data?.length ? rules.data.length === 1 ? "1 tillåten sajt" : `${rules.data.length} tillåtna sajter` : "frågar före varje klick"}`
+              : "Av"
+        }
+        testId="group-browser"
+      >
+        <BrowserSettings bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Samarbete"
+        icon={<Users className={ICON} aria-hidden />}
+        summary={access.data ? ASK_POLICY_LABELS[access.data.policy] : "…"}
+        testId="group-collaboration"
+      >
+        <CollaborationTab bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Notiser"
+        icon={<Bell className={ICON} aria-hidden />}
+        summary={!bot.notifications ? "Av" : overrides === 0 ? "Som för alla bots" : `${overrides} egna val`}
+        testId="group-notifications"
+      >
+        <BotNotifications bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Budget"
+        icon={<Wallet className={ICON} aria-hidden />}
+        summary={bot.dailyBudgetUsd === null ? "Ingen gräns" : `${formatUsd(bot.dailyBudgetUsd)} per dag`}
+        testId="group-budget"
+      >
+        <BudgetForm bot={bot} />
+      </SettingsGroup>
+    </div>
+  );
+}

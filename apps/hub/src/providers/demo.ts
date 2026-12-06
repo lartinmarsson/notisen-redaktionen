@@ -232,6 +232,28 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     if (!note) return { text: "Jag hittar inget sådant i mitt minne.", toolCalls: [] };
     return { text: "", toolCalls: [call("forget", { noteId: note })] };
   }
+  // Milestone 5: the browser and the vault.
+  if ((m = t.match(/^öppna\s+(https?:\/\/\S+|\S+\.\S+)/i))) {
+    const url = /^https?:\/\//i.test(m[1]!) ? m[1]! : `https://${m[1]!}`;
+    return { text: "", toolCalls: [call("browser_open", { url })] };
+  }
+  if (/^läs sidan\b/i.test(t)) return { text: "", toolCalls: [call("browser_read", {})] };
+  if ((m = t.match(/^klicka(?:\s+på)?\s+((?:f\d+)?e\d+)\b/i))) return { text: "", toolCalls: [call("browser_click", { ref: m[1]! })] };
+  if ((m = t.match(/^skriv\s+"([^"]*)"\s+i\s+((?:f\d+)?e\d+)(\s+och skicka)?/i))) {
+    return { text: "", toolCalls: [call("browser_type", { ref: m[2]!, text: m[1]!, ...(m[3] ? { submit: true } : {}) })] };
+  }
+  if ((m = t.match(/^tryck\s+(Enter|Tab|Escape|PageDown|PageUp)\b/i))) {
+    const key = ["Enter", "Tab", "Escape", "PageDown", "PageUp"].find((k) => k.toLowerCase() === m![1]!.toLowerCase())!;
+    return { text: "", toolCalls: [call("browser_key", { key })] };
+  }
+  if (/^(?:gå\s+)?tillbaka\b/i.test(t)) return { text: "", toolCalls: [call("browser_back", {})] };
+  if (/^(?:ta\s+en\s+)?skärmbild\b/i.test(t)) return { text: "", toolCalls: [call("browser_screenshot", {})] };
+  if ((m = t.match(/^logga in åt mig\s*:?\s*(.*)$/is))) {
+    return { text: "", toolCalls: [call("browser_request_login", { reason: m[1]!.trim() || "Sidan vill att du loggar in" })] };
+  }
+  if ((m = t.match(/^fyll i inloggning(?:en)?(?:\s+([0-9a-f-]{36}))?/i))) {
+    return { text: "", toolCalls: [call("browser_fill_login", m[1] ? { login: m[1] } : {})] };
+  }
   if ((m = t.match(/hämta\s+(\S+)/i))) {
     return { text: "", toolCalls: [call("web_fetch", { url: m[1]! })] };
   }
@@ -528,6 +550,10 @@ function replyToToolResult(messages: ChatMessage[]): string {
           return inner;
         case "web_fetch":
           return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;
+        case "browser_read":
+          return `Så här ser sidan ut:\n\n${inner.slice(0, 1500)}`;
+        case "browser_request_login":
+          return inner.startsWith("Ägaren har loggat in") ? "Tack! Du är inloggad, jag fortsätter." : inner;
         default:
           if (name.includes("__")) return `Klart, ${name} svarade:\n\n${inner.slice(0, 500)}`;
           return `Klart. ${inner.slice(0, 500)}`;

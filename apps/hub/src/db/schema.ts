@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, customType, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import type {
   ActionCategory,
   ActorType,
@@ -50,6 +50,8 @@ import type {
   SuggestionSource,
   SuggestionStatus,
   WorkHours,
+  BrowserApproval,
+  BrowserLoginStatus,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -122,6 +124,7 @@ export const models = pgTable(
     inputPricePerMTok: money("input_price_per_mtok").notNull().default(0),
     outputPricePerMTok: money("output_price_per_mtok").notNull().default(0),
     enabled: boolean("enabled").notNull().default(true),
+    supportsImages: boolean("supports_images").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("models_provider_name_uq").on(t.providerId, t.name)],
@@ -165,6 +168,8 @@ export const bots = pgTable(
     selfCheck: text("self_check").$type<SelfCheckMode>().notNull().default("scheduled"),
     /** The scan (P-01): off by default; schedule null = every fourth hour on weekdays 07–19. */
     scanEnabled: boolean("scan_enabled").notNull().default(false),
+    /** W-02: off until the owner turns it on. */
+    browserEnabled: boolean("browser_enabled").notNull().default(false),
     scanSchedule: jsonb("scan_schedule").$type<RoutineSchedule>(),
     scanAnchorAt: ts("scan_anchor_at"),
     scanNextAt: ts("scan_next_at"),
@@ -409,6 +414,8 @@ export const approvals = pgTable(
     groupId: uuid("group_id"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
+    /** Browser / vault cards (milestone 5). */
+    browser: jsonb("browser").$type<BrowserApproval>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
     resolutionNote: text("resolution_note"),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
@@ -1169,4 +1176,131 @@ export const boardTriggerEvents = pgTable(
     uniqueIndex("board_trigger_events_post_uq").on(t.triggerId, t.boardPostId),
     index("board_trigger_events_created_idx").on(t.triggerId, t.createdAt),
   ],
+);
+
+// ------------------------------------------------------------------ milestone 5 step A: browser and vault
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/** W-07: "Tillåt alltid på den här sajten" — the bot may click/type/press keys on the domain. */
+export const browserSiteRules = pgTable(
+  "browser_site_rules",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("browser_site_rules_bot_domain_uq").on(t.botId, t.domain)],
+);
+
+/** Admin: domains no browser may reach. */
+export const browserBlockedDomains = pgTable("browser_blocked_domains", {
+  id: id(),
+  domain: text("domain").notNull().unique(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/** "Logga in åt mig" (W-04–W-06): the run is parked on it (runs.state.pending.loginId). */
+export const browserLogins = pgTable(
+  "browser_logins",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id").notNull(),
+    toolCallId: uuid("tool_call_id"),
+    url: text("url").notNull(),
+    domain: text("domain").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status").$type<BrowserLoginStatus>().notNull().default("pending"),
+    expiresAt: ts("expires_at").notNull(),
+    resolvedAt: ts("resolved_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("browser_logins_owner_status_idx").on(t.ownerId, t.status)],
+);
+
+/** Screenshots for approval cards and for the model (masked), served to the owner only. */
+export const browserScreenshots = pgTable(
+  "browser_screenshots",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").references(() => bots.id, { onDelete: "cascade" }),
+    runId: uuid("run_id"),
+    purpose: text("purpose").$type<"approval" | "model">().notNull(),
+    mime: text("mime").notNull().default("image/jpeg"),
+    data: bytea("data").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("browser_screenshots_owner_idx").on(t.ownerId)],
+);
+
+/** The development vault's items (A-01 dev provider): username + password only (A-05), encrypted. */
+export const vaultItems = pgTable(
+  "vault_items",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    site: text("site").notNull(),
+    username: text("username").notNull(),
+    /** AES-GCM with SECRETS_KEY; never returned by the API. */
+    passwordEncrypted: text("password_encrypted").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("vault_items_owner_idx").on(t.ownerId)],
+);
+
+/** A-02: which bots may use a login (provider + login id), and whether each use is asked. */
+export const vaultAccess = pgTable(
+  "vault_access",
+  {
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    loginId: text("login_id").notNull(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    requireApproval: boolean("require_approval").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.loginId, t.botId] })],
+);
+
+/** A-04: every use of a login. Never the password. */
+export const vaultUsage = pgTable(
+  "vault_usage",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    loginId: text("login_id").notNull(),
+    loginTitle: text("login_title").notNull(),
+    botId: uuid("bot_id").references(() => bots.id, { onDelete: "set null" }),
+    runId: uuid("run_id"),
+    domain: text("domain").notNull(),
+    outcome: text("outcome").$type<"filled" | "denied" | "refused">().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("vault_usage_owner_idx").on(t.ownerId, t.createdAt)],
 );

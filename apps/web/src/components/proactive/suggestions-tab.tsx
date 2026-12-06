@@ -1,18 +1,16 @@
 "use client";
 
-import { DEFAULT_PROACTIVE_BUDGET_USD, SUGGESTIONS_SHOWN_PER_DAY, type Bot, type RoutineSchedule, type ScanSettings, type SuggestionRule } from "@redaktionen/shared";
+import { DEFAULT_PROACTIVE_BUDGET_USD, type Bot, type RoutineSchedule, type ScanSettings, type SuggestionRule } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Pencil, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { formatAhead, formatUsd, formatWhen, stockholmDay } from "@/lib/format";
+import { formatAhead, formatUsd, formatWhen } from "@/lib/format";
 import { PROACTIVE_SKIP_LABELS, RUN_STATUS_LABELS } from "@/lib/labels";
 import {
   removeSuggestionRule,
   setScan,
   upsertSuggestionRule,
-  useBotSuggestions,
-  useScan,
   useScans,
   useSuggestionRules,
 } from "@/lib/proactive-queries";
@@ -26,7 +24,6 @@ import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
 import { SectionHeading } from "./parts";
 import { ScheduleEditor, scheduleError } from "./schedule-editor";
-import { SuggestionCard } from "./suggestion-card";
 
 function ScanHistory({ bot }: { bot: Bot }) {
   const scans = useScans(bot.id);
@@ -51,7 +48,7 @@ function ScanHistory({ bot }: { bot: Bot }) {
   );
 }
 
-function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }) {
+export function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [editingSchedule, setEditingSchedule] = useState(false);
@@ -254,82 +251,7 @@ function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }) {
   );
 }
 
-function Scan({ bot }: { bot: Bot }) {
-  const scan = useScan(bot.id);
-  return (
-    <section className="flex flex-col gap-3" data-testid="scan">
-      <SectionHeading title="Genomsökning" />
-      {scan.isPending ? (
-        <Spinner className="size-4 text-text-3" label="Laddar" />
-      ) : scan.error ? (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(scan.error)}
-        </p>
-      ) : (
-        <ScanSettingsForm bot={bot} scan={scan.data} />
-      )}
-    </section>
-  );
-}
 
-function Suggestions({ bot }: { bot: Bot }) {
-  const query = useBotSuggestions(bot.id);
-  const [more, setMore] = useState(false);
-  const all = query.data?.pages.flatMap((p) => p.suggestions) ?? [];
-  const today = stockholmDay();
-  // Today's top five; an answered one stays where it was (only an open one held outside
-  // working hours waits in the list until it is delivered).
-  const featured = all
-    .filter((s) => s.featured && s.day === today && (s.delivered || s.status !== "open"))
-    .slice(0, SUGGESTIONS_SHOWN_PER_DAY);
-  const shown = new Set(featured.map((s) => s.id));
-  const rest = all.filter((s) => !shown.has(s.id));
-  return (
-    <section className="flex flex-col gap-3" data-testid="bot-suggestions">
-      <SectionHeading title="Förslag" text={`Högst ${SUGGESTIONS_SHOWN_PER_DAY} visas per dag i Väntar på dig; resten finns här.`} />
-      {query.isPending ? (
-        <Spinner className="size-4 text-text-3" label="Laddar förslag" />
-      ) : query.error ? (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(query.error)}
-        </p>
-      ) : all.length === 0 ? (
-        <p className="text-[13px] text-text-3">Inga förslag än. De kommer när {bot.name} söker igenom sitt område.</p>
-      ) : (
-        <>
-          <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">I dag</p>
-          {featured.length === 0 ? (
-            <p className="text-[13px] text-text-3">Inga förslag har visats i dag.</p>
-          ) : (
-            <div className="flex flex-col gap-3" data-testid="suggestions-today">
-              {featured.map((s) => (
-                <SuggestionCard key={s.id} suggestion={s} />
-              ))}
-            </div>
-          )}
-          {rest.length > 0 && (
-            <Button size="sm" variant="ghost" className="self-start" aria-expanded={more} onClick={() => setMore(!more)} data-testid="suggestions-more">
-              <ChevronRight className={`size-3 transition-transform ${more ? "rotate-90" : ""}`} aria-hidden />
-              {more ? "Färre" : `Fler (${rest.length}${query.hasNextPage ? "+" : ""})`}
-            </Button>
-          )}
-          {more && (
-            <div className="flex flex-col gap-3" data-testid="suggestions-rest">
-              {rest.map((s) => (
-                <SuggestionCard key={s.id} suggestion={s} />
-              ))}
-              {query.hasNextPage && (
-                <Button size="sm" className="self-start" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-                  Visa äldre förslag
-                </Button>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
 
 function RuleRow({ rule }: { rule: SuggestionRule }) {
   const qc = useQueryClient();
@@ -411,7 +333,7 @@ function RuleRow({ rule }: { rule: SuggestionRule }) {
   );
 }
 
-function Rules({ bot }: { bot: Bot }) {
+export function Rules({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const rules = useSuggestionRules(bot.id);
   const [text, setText] = useState("");
@@ -461,13 +383,3 @@ function Rules({ bot }: { bot: Bot }) {
   );
 }
 
-/** The bot's scan, its suggestions and the "föreslå inte sånt här" list. */
-export function SuggestionsTab({ bot }: { bot: Bot }) {
-  return (
-    <div className="flex flex-col gap-7" data-testid="suggestions-tab">
-      <Scan bot={bot} />
-      <Suggestions bot={bot} />
-      <Rules bot={bot} />
-    </div>
-  );
-}

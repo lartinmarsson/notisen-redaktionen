@@ -171,7 +171,7 @@ describe("notifications (N-01, N-02)", () => {
   it("each person chooses what notifies, also per bot; approvals and errors cannot be turned off", async () => {
     const settings = (await martin.get("/notifications/settings")).body.settings as NotificationSettings;
     expect(settings.workHours).toEqual({ days: [1, 2, 3, 4, 5], from: "07:00", to: "19:00" });
-    expect(settings.mandatoryKinds.sort()).toEqual(["approval", "proactive_budget", "routine_paused", "run_failed"]);
+    expect(settings.mandatoryKinds.sort()).toEqual(["approval", "browser_login", "proactive_budget", "routine_paused", "run_failed"]);
     expect(settings.kinds.suggestion).toBe(true);
     expect(settings.brief).toMatchObject({ time: "07:00" });
 
@@ -394,6 +394,8 @@ describe("the morning brief (P-08)", () => {
     await kristoffer.post(`/runs/${parked.runId}/stop`);
     await kristoffer.waitForRun(parked.runId!);
     await kristoffer.del(`/routines/${routine.id}`);
+    // Leave nothing open in Kristoffer's inbox for later test files.
+    for (const s of w.suggestions) expect((await kristoffer.post(`/suggestions/${s.id}/dismiss`, {})).status).toBe(200);
   });
 
   it("without a main bot: the fixed template; with nothing to report: a short brief saying so", async () => {

@@ -8,6 +8,7 @@ import { Spinner } from "../ui/spinner";
 import { ApprovalCard } from "./approval-card";
 import { MessageItem, type Speaker } from "./message-item";
 import { ToolRow } from "./tool-row";
+import { ThreadLoginCard } from "../browser/thread-login-card";
 import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
 import type { TimelineItem } from "./use-timeline";
@@ -254,6 +255,10 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                 <ExchangeRow toolCall={item.toolCall} />
               ) : item.kind === "handoff" ? (
                 <HandoffRow toolCall={item.toolCall} />
+              ) : item.kind === "login" ? (
+                <div className="sm:pl-9">
+                  <ThreadLoginCard login={item.login} />
+                </div>
               ) : (
                 <div className="sm:pl-9">
                   <ApprovalCard approval={item.approval} toolCall={item.toolCall} />

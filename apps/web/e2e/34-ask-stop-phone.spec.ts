@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { apiBot, askCard, lastExchangeRow } from "./collab-helpers";
-import { newSignedInPage, openDetails, PHONE, send } from "./helpers";
+import { newSignedInPage, openBotSettings, PHONE, send } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -63,7 +63,7 @@ test("phone: answer a colleague's question from Väntar på dig and read the ans
 
     // The setting on a phone: the details sheet, the Samarbete tab.
     await fredrik.page.goto(`/bot/${target.id}`);
-    const panel = await openDetails(fredrik.page, "Samarbete");
+    const panel = await openBotSettings(fredrik.page, "Samarbete");
     await expect(panel.getByTestId("ask-policy")).toBeVisible();
     await panel.getByRole("radio", { name: /Bara de i listan/ }).check();
     await expect(panel.getByRole("radio", { name: /Bara de i listan/ })).toBeChecked();

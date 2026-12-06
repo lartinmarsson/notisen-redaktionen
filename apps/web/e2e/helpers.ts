@@ -43,19 +43,60 @@ export function lastBotMessage(page: Page) {
   return page.getByTestId("bot-message").last();
 }
 
-export async function openDetails(page: Page, tab?: "Detaljer" | "Verktyg" | "Minne" | "Rutiner" | "Triggers" | "Förslag" | "Samarbete" | "Logg") {
+export type DetailsTab = "Översikt" | "Automatik" | "Kunskap" | "Inställningar" | "Aktivitet";
+
+/**
+ * The bot's details panel, on one of its four tabs, or on Aktivitet (reached from the bot's "…"
+ * menu in the chat header).
+ */
+export async function openDetails(page: Page, tab?: DetailsTab) {
   const panel = page.getByTestId("details-panel");
   // The panel's open state is remembered on wide screens and restored after a reload: ask the
   // header (aria-expanded) rather than the panel, which may not have rendered yet.
   const header = page.getByTestId("chat-header");
   await expect(header).toBeVisible();
+  if (tab === "Aktivitet") {
+    await page.getByTestId("chat-bot-menu").click();
+    await page.getByRole("menuitem", { name: "Aktivitet" }).click();
+    await expect(panel.getByTestId("activity-view")).toBeVisible();
+    return panel;
+  }
   if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
   await expect(panel).toBeVisible();
-  if (tab) await panel.getByRole("tab", { name: tab }).click();
+  if (tab) {
+    if (await panel.getByTestId("activity-view").isVisible()) await panel.getByTestId("activity-back").click();
+    await panel.getByRole("tab", { name: tab }).click();
+  }
   return panel;
 }
 
-export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "admin" | "outbox") {
+const GROUPS = {
+  "Modell och nivåer": "group-model",
+  "Verktyg och appar": "group-tools",
+  Webbläsare: "group-browser",
+  Samarbete: "group-collaboration",
+  Notiser: "group-notifications",
+  Budget: "group-budget",
+} as const;
+
+/** Inställningar in the bot's panel with one group opened. */
+export async function openBotSettings(page: Page, group: keyof typeof GROUPS) {
+  const panel = await openDetails(page, "Inställningar");
+  const g = panel.getByTestId(GROUPS[group]);
+  if ((await g.getAttribute("data-open")) !== "true") await g.getByTestId(`${GROUPS[group]}-toggle`).click();
+  await expect(g).toHaveAttribute("data-open", "true");
+  return panel;
+}
+
+/** Översikt with the profile form open (name, label, area, instructions, avatar). */
+export async function openProfile(page: Page) {
+  const panel = await openDetails(page, "Översikt");
+  if (!(await panel.getByTestId("profile-form").isVisible())) await panel.getByTestId("edit-profile").click();
+  await expect(panel.getByTestId("profile-form")).toBeVisible();
+  return panel;
+}
+
+export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "vault" | "admin" | "outbox") {
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Inställningar" }).click();
   const dialog = page.getByTestId("settings-dialog");

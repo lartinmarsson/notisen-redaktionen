@@ -1,3 +1,4 @@
+import { browserTools } from "./browser.js";
 import type { RegisteredTool } from "../types.js";
 import { askBotTool } from "./ask-bot.js";
 import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTakeTool } from "./board.js";
@@ -33,5 +34,6 @@ export function builtinTools(): RegisteredTool[] {
     proposeRoutineTool,
     createSuggestionTool,
     teamOverviewTool,
+    ...browserTools(),
   ];
 }

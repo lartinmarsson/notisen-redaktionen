@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { apiBot, idle } from "./collab-helpers";
 import { createBotOnModel } from "./connector-helpers";
 import { BROKEN_MODEL, FAKE_KEY, startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBot, openDetails, send, signIn, unique } from "./helpers";
+import { lastBotMessage, openBot, openBotSettings, openDetails, send, signIn, unique } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
 
 /** Model tiers (B-06–B-08) and the self-check (L-01), with the demo model and the fake provider. */
@@ -45,7 +45,7 @@ test("tier per message: Tung for one message, then Auto again; a bot lock on Lä
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "single_model");
 
   // Lock the bot on Lätt in its settings; each setting explains itself.
-  const panel = await openDetails(page, "Detaljer");
+  const panel = await openBotSettings(page, "Modell och nivåer");
   await expect(panel.getByTestId("tier-row")).toHaveCount(3);
   await expect(panel.locator('[data-testid="tier-row"][data-tier="light"]')).toContainText("Snabb och billig modell");
   await panel.getByTestId("tier-lock-kind").getByRole("radio", { name: "Låst nivå" }).click();
@@ -68,7 +68,7 @@ test("tier per message: Tung for one message, then Auto again; a bot lock on Lä
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "message_lock");
 
   // The log shows the same.
-  const log = await openDetails(page, "Logg");
+  const log = await openDetails(page, "Aktivitet");
   const row = log.getByTestId("run-row").first();
   await expect(row).toContainText("Tung · Demo (utan nyckel)");
 });
@@ -94,7 +94,7 @@ test("fallback model: the Standard model does not answer, the fallback takes ove
     await openBot(page, name);
 
     // The fallback is chosen in the bot's settings.
-    const panel = await openDetails(page, "Detaljer");
+    const panel = await openBotSettings(page, "Modell och nivåer");
     const standard = panel.locator('[data-testid="tier-row"][data-tier="standard"]');
     await standard.getByTestId("tier-fallback").selectOption(models["fejk-snabb"]!);
     await expect(standard.getByTestId("tier-fallback")).toHaveValue(models["fejk-snabb"]!);
@@ -121,7 +121,7 @@ test("self-check Alltid: a failed review collapses the draft as Utkast som rätt
   await page.reload();
   await openBot(page, bot.name);
 
-  const panel = await openDetails(page, "Detaljer");
+  const panel = await openBotSettings(page, "Modell och nivåer");
   await expect(panel.getByTestId("self-check")).toHaveAttribute("data-mode", "scheduled");
   await expect(panel.getByTestId("self-check")).toContainText("Rutiner, webhooks och tavelbevakningar granskas");
   await panel.getByTestId("self-check-mode").getByRole("radio", { name: "Alltid" }).click();

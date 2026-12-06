@@ -2,6 +2,7 @@
 
 import type { Bot } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { qk, upsertBot } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
@@ -14,6 +15,8 @@ export function useBotActions(bot: Bot): BotAction[] {
   const shell = useShell();
   const qc = useQueryClient();
   const toast = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
 
   const run = (fn: () => Promise<unknown>, done?: string) => {
     fn()
@@ -27,7 +30,12 @@ export function useBotActions(bot: Bot): BotAction[] {
     run(async () => upsertBot(qc, (await api.updateBot(bot.id, body)).bot));
 
   const actions: BotAction[] = [
-    { key: "rename", label: "Byt namn", onSelect: () => shell.openRename(bot) },
+    {
+      key: "activity",
+      label: "Aktivitet",
+      onSelect: () => (pathname === `/bot/${bot.id}` ? shell.openDetails("activity") : router.push(`/bot/${bot.id}?flik=aktivitet`)),
+    },
+    { key: "rename", separatorBefore: true, label: "Byt namn", onSelect: () => shell.openRename(bot) },
     { key: "pin", label: bot.pinned ? "Lossa" : "Fäst", onSelect: () => patch({ pinned: !bot.pinned }) },
     { key: "hide", label: bot.hidden ? "Visa" : "Dölj", onSelect: () => patch({ hidden: !bot.hidden }) },
   ];

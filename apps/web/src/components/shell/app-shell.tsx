@@ -39,7 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [deleteBot, setDeleteBot] = useState<Bot | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [detailsOpen, setDetailsOpenState] = useState(false);
-  const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("details");
+  const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("overview");
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,6 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       allmant: "general",
       "om-dig": "about",
       notiser: "notifications",
+      valv: "vault",
       admin: "admin",
       kopplingar: "connectors",
       utkorg: "outbox",
@@ -74,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setDetailsOpenState(open);
     // Like a freshly opened panel: closing it goes back to Detaljer.
     if (!open) {
-      setDetailsTabState("details");
+      setDetailsTabState("overview");
       setFocusRunId(null);
     }
     if (window.matchMedia("(min-width: 1280px)").matches) localStorage.setItem(DETAILS_KEY, open ? "1" : "0");

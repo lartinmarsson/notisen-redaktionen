@@ -83,6 +83,11 @@ export const BotSchema = z.object({
   isPrimary: z.boolean(),
   /** The scan (P-01) is on; see GET /bots/:id/scan. */
   scanEnabled: z.boolean(),
+  /**
+   * The bot may use the browser (W-02). Off by default; only the owner turns it on
+   * (PATCH /bots/:id { browserEnabled }) — no tool can (L-08). Off: no browser tools are offered.
+   */
+  browserEnabled: z.boolean(),
   notifications: z.boolean(),
   dailyBudgetUsd: z.number().nullable(),
   /** Cost so far today (Europe/Stockholm calendar day). */
@@ -140,6 +145,8 @@ export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 /** PATCH /bots/:id — all fields optional. Changing modelId never touches memory or history. */
 export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   modelId: IdSchema.optional(),
+  /** Only the owner (this route); see BotSchema.browserEnabled. */
+  browserEnabled: z.boolean().optional(),
 });
 export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
 

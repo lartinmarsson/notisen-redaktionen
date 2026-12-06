@@ -10,7 +10,7 @@ import {
 } from "./connector-helpers";
 import { type FakeMcp, startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openDetails, send, signIn, unique } from "./helpers";
+import { lastBotMessage, openBotSettings, send, signIn, unique } from "./helpers";
 
 /**
  * Scenarios 1, 2, 5 and 6: a no-auth connector from adding it to the bot using it.
@@ -58,7 +58,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     const botId = await createBotOnModel(page.request, botName, modelId);
     await page.goto(`/bot/${botId}`);
     await expect(page.getByTestId("chat-title")).toHaveText(botName);
-    let panel = await openDetails(page, "Verktyg");
+    let panel = await openBotSettings(page, "Verktyg och appar");
     const group = connectorGroup(panel, name);
     await expect(group).toBeVisible();
     await expect(group.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
@@ -152,7 +152,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     expect(mcp.calls.filter((c) => c.tool === "send_message")).toHaveLength(1);
 
     // 5. Läs hides write tools (also from the model); Av removes the group's tools.
-    panel = await openDetails(page, "Verktyg");
+    panel = await openBotSettings(page, "Verktyg och appar");
     const access = connectorGroup(panel, name).getByTestId("connector-access");
     await access.getByRole("radio", { name: "Läs", exact: true }).click();
     await expect(access.getByRole("radio", { name: "Läs", exact: true })).toHaveAttribute("aria-checked", "true");

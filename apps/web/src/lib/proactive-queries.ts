@@ -133,16 +133,20 @@ function upsertHistory<T extends HistoryRow>(list: T[], item: T): T[] {
 
 // ---- routines ----------------------------------------------------------------------------------
 
-export function useRoutines(botId: string) {
-  const qc = useQueryClient();
-  return useQuery({
+/** Shared by useRoutines and the Automationer page (useQueries over every bot): one cache entry. */
+export function routinesQuery(qc: QueryClient, botId: string) {
+  return {
     queryKey: qk.routines(botId),
-    queryFn: async () => {
+    queryFn: async (): Promise<RoutinesResponse> => {
       const next = await api.routines(botId);
       return { routines: mergeVersioned(qc.getQueryData<RoutinesResponse>(qk.routines(botId))?.routines, next.routines) };
     },
-    select: (d) => d.routines,
-  });
+  };
+}
+
+export function useRoutines(botId: string) {
+  const qc = useQueryClient();
+  return useQuery({ ...routinesQuery(qc, botId), select: (d) => d.routines });
 }
 
 export function upsertRoutine(qc: QueryClient, routine: Routine): void {
@@ -193,16 +197,19 @@ export function upsertRoutineRun(qc: QueryClient, run: RoutineRun): void {
 
 // ---- webhooks ----------------------------------------------------------------------------------
 
-export function useWebhooks(botId: string) {
-  const qc = useQueryClient();
-  return useQuery({
+export function webhooksQuery(qc: QueryClient, botId: string) {
+  return {
     queryKey: qk.webhooks(botId),
-    queryFn: async () => {
+    queryFn: async (): Promise<WebhooksResponse> => {
       const next = await api.webhooks(botId);
       return { webhooks: mergeVersioned(qc.getQueryData<WebhooksResponse>(qk.webhooks(botId))?.webhooks, next.webhooks) };
     },
-    select: (d) => d.webhooks,
-  });
+  };
+}
+
+export function useWebhooks(botId: string) {
+  const qc = useQueryClient();
+  return useQuery({ ...webhooksQuery(qc, botId), select: (d) => d.webhooks });
 }
 
 export function upsertWebhook(qc: QueryClient, webhook: Webhook): void {
@@ -244,16 +251,19 @@ export function upsertWebhookEvent(qc: QueryClient, event: WebhookEvent): void {
 
 // ---- board triggers ------------------------------------------------------------------------------
 
-export function useBoardTriggers(botId: string) {
-  const qc = useQueryClient();
-  return useQuery({
+export function boardTriggersQuery(qc: QueryClient, botId: string) {
+  return {
     queryKey: qk.boardTriggers(botId),
-    queryFn: async () => {
+    queryFn: async (): Promise<BoardTriggersResponse> => {
       const next = await api.boardTriggers(botId);
       return { triggers: mergeVersioned(qc.getQueryData<BoardTriggersResponse>(qk.boardTriggers(botId))?.triggers, next.triggers) };
     },
-    select: (d) => d.triggers,
-  });
+  };
+}
+
+export function useBoardTriggers(botId: string) {
+  const qc = useQueryClient();
+  return useQuery({ ...boardTriggersQuery(qc, botId), select: (d) => d.triggers });
 }
 
 export function upsertBoardTrigger(qc: QueryClient, trigger: BoardTrigger): void {
@@ -296,8 +306,12 @@ export function upsertBoardTriggerEvent(qc: QueryClient, event: BoardTriggerEven
 // ---- scan ----------------------------------------------------------------------------------------
 
 /** The scan's settings carry no version: the last word (an event or an answer) wins, and a fetch refreshes. */
+export function scanQuery(botId: string) {
+  return { queryKey: qk.scan(botId), queryFn: (): Promise<ScanSettingsResponse> => api.scan(botId) };
+}
+
 export function useScan(botId: string) {
-  return useQuery({ queryKey: qk.scan(botId), queryFn: () => api.scan(botId), select: (d) => d.scan });
+  return useQuery({ ...scanQuery(botId), select: (d) => d.scan });
 }
 
 export function setScan(qc: QueryClient, scan: ScanSettings): void {

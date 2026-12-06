@@ -36,6 +36,7 @@ import {
   upsertWebhook,
   upsertWebhookEvent,
 } from "./proactive-queries";
+import { setBrowserStatus, upsertBrowserLogin, upsertSiteRule } from "./browser-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -278,6 +279,16 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "brief.updated":
       upsertBrief(qc, event.brief);
+      return;
+    // The browser (milestone 5): the profile's status, login requests and site rules.
+    case "browser.updated":
+      setBrowserStatus(qc, event.browser);
+      return;
+    case "browser_login.updated":
+      upsertBrowserLogin(qc, event.login);
+      return;
+    case "browser_site_rule.updated":
+      upsertSiteRule(qc, event.rule, event.deleted);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

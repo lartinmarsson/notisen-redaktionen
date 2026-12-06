@@ -22,17 +22,20 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
     case "approval":
       return "/vantar";
     case "suggestion":
-      return bot ? `/bot/${bot}?flik=forslag` : "/vantar";
+      return "/vantar";
     case "routine":
-      return bot ? `/bot/${bot}?flik=rutiner` : "/vantar";
+      return bot ? `/bot/${bot}?flik=automatik` : "/vantar";
     case "run":
-      return bot ? `/bot/${bot}?flik=logg&uppdrag=${n.link.id}` : "/vantar";
+      return bot ? `/bot/${bot}?flik=aktivitet&uppdrag=${n.link.id}` : "/vantar";
     case "connector":
       return "/kopplingar";
     case "brief":
       return bot ? `/bot/${bot}` : primaryBotId ? `/bot/${primaryBotId}` : "/vantar";
     case "bot":
       return `/bot/${n.link.id}`;
+    case "browser_login":
+      // The login card in the bot's thread (it scrolls into view there).
+      return bot ? `/bot/${bot}?inloggning=${n.link.id}` : "/vantar";
     case undefined:
       return bot ? `/bot/${bot}` : "/vantar";
   }

@@ -59,6 +59,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     hidden: b.hidden,
     isPrimary: b.isPrimary,
     scanEnabled: b.scanEnabled,
+    browserEnabled: b.browserEnabled,
     notifications: b.notifications,
     dailyBudgetUsd: b.dailyBudgetUsd,
     spentTodayUsd: extra.spentTodayUsd,
@@ -201,6 +202,7 @@ export function toApproval(a: ApprovalRow): Approval {
     reason: a.reason,
     arguments: a.arguments,
     editedArguments: a.editedArguments,
+    browser: a.browser ?? null,
     status: a.status,
     resolutionNote: a.resolutionNote,
     decidedBy: a.decidedBy,
@@ -249,6 +251,7 @@ export function toModel(m: ModelRow, providerName: string): Model {
     inputPricePerMTok: m.inputPricePerMTok,
     outputPricePerMTok: m.outputPricePerMTok,
     enabled: m.enabled,
+    supportsImages: m.supportsImages,
   };
 }
 

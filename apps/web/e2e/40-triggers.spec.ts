@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { expect, request as pwRequest, test } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
+import { automationRow } from "./automation-helpers";
 import { newSignedInPage, openBot, openDetails, signIn, unique } from "./helpers";
 
 /** Webhook triggers (R-06, R-07) and board triggers (R-08). */
@@ -14,10 +15,11 @@ test("webhook: created with the secret shown once; a test event and a signed eve
   const bot = await apiBot(page.request, "Webhookboten");
   await page.reload();
   await openBot(page, bot.name);
-  const panel = await openDetails(page, "Triggers");
-  const hooks = panel.getByTestId("webhooks");
-
-  await hooks.getByTestId("webhook-new").click();
+  const panel = await openDetails(page, "Automatik");
+  const list = panel.getByTestId("automation-list");
+  await list.getByTestId("new-event").click();
+  await page.getByTestId("new-webhook").click();
+  const hooks = page.getByRole("dialog", { name: "Ny webhook" });
   const name = unique("Nya prenumeranter");
   await hooks.getByTestId("webhook-name").fill(name);
   await hooks.getByTestId("webhook-task").fill("Sammanfatta eventet i en mening.");
@@ -34,16 +36,19 @@ test("webhook: created with the secret shown once; a test event and a signed eve
   expect(secret.length).toBeGreaterThanOrEqual(20);
   await expect(reveal.getByTestId("webhook-secret-copy")).toBeVisible();
   await reveal.getByTestId("webhook-secret-done").click();
-  await expect(hooks.getByTestId("webhook-secret-reveal")).toHaveCount(0);
-  await expect(panel).not.toContainText(secret);
+  await expect(hooks).toBeHidden();
+  await expect(page.locator("body")).not.toContainText(secret);
   // Never again from the API either.
   expect(await (await page.request.get(`/api/bots/${bot.id}/webhooks`)).text()).not.toContain(secret);
 
-  const row = hooks.getByTestId("webhook-row").filter({ hasText: name });
-  await expect(row.getByTestId("webhook-status")).toHaveText("Aktiv");
+  const listRow = automationRow(list, name);
+  await expect(listRow).toHaveAttribute("data-status", "active");
+  await listRow.getByTestId("automation-open").click();
+  const row = page.getByTestId("automation-detail");
+  await expect(row.getByTestId("status")).toHaveText("Aktiv");
 
   // A test event: a row in the history and a run in the thread.
-  await row.getByTestId("webhook-test").click();
+  await row.getByTestId("detail-run-now").click();
   const history = row.getByTestId("webhook-history");
   await expect(history.getByTestId("webhook-event-row")).toHaveCount(1);
   await expect(history.getByTestId("webhook-event-row").first()).toHaveAttribute("data-status", "completed", { timeout: 20_000 });
@@ -75,9 +80,10 @@ test("webhook: created with the secret shown once; a test event and a signed eve
     expect(bad.status()).toBe(401);
 
     // Rotate: a new secret is shown once; the old one stops working.
-    await row.getByTestId("webhook-rotate").click();
-    await row.getByTestId("webhook-confirm").click();
-    const rotated = hooks.getByTestId("webhook-secret-reveal");
+    await row.getByTestId("row-menu").click();
+    await page.getByTestId("row-menu-rotate").click();
+    await page.getByTestId("confirm-action").click();
+    const rotated = row.getByTestId("webhook-secret-reveal");
     await expect(rotated).toBeVisible();
     const fresh = (await rotated.getByTestId("webhook-secret").textContent())!.trim();
     expect(fresh).not.toBe(secret);
@@ -90,17 +96,16 @@ test("webhook: created with the secret shown once; a test event and a signed eve
     expect(old.status()).toBe(401);
 
     // Paused: the sender gets 409 and the test button waits.
-    await row.getByTestId("webhook-pause-toggle").click();
-    await expect(row).toHaveAttribute("data-paused", "true");
-    await expect(row.getByTestId("webhook-status")).toHaveText("Pausad");
-    await expect(row.getByTestId("webhook-test")).toBeDisabled();
+    await row.getByTestId("detail-toggle").click();
+    await expect(row.getByTestId("status")).toHaveText("Pausad");
+    await expect(row.getByTestId("detail-run-now")).toHaveCount(0);
     const paused = await outside.post(url, {
       data: body,
       headers: { "content-type": "application/json", "x-redaktionen-timestamp": ts2, "x-redaktionen-signature": sign(fresh, ts2, body), "x-redaktionen-event-id": randomUUID() },
     });
     expect(paused.status()).toBe(409);
-    await row.getByTestId("webhook-pause-toggle").click();
-    await expect(row).toHaveAttribute("data-paused", "false");
+    await row.getByTestId("detail-toggle").click();
+    await expect(row.getByTestId("status")).toHaveText("Aktiv");
   } finally {
     await outside.dispose();
   }
@@ -108,10 +113,9 @@ test("webhook: created with the secret shown once; a test event and a signed eve
   // Still two events and two runs: the refused deliveries left nothing behind.
   await page.reload();
   await expect(page.getByTestId("webhook-message").filter({ hasText: name })).toHaveCount(2);
-  const again = await openDetails(page, "Triggers");
-  const row2 = again.getByTestId("webhook-row").filter({ hasText: name });
-  await row2.getByTestId("webhook-history-toggle").click();
-  await expect(row2.getByTestId("webhook-event-row")).toHaveCount(2);
+  const again = await openDetails(page, "Automatik");
+  await automationRow(again.getByTestId("automation-list"), name).getByTestId("automation-open").click();
+  await expect(page.getByTestId("automation-detail").getByTestId("webhook-event-row")).toHaveCount(2);
 });
 
 test("board trigger: a matching post starts a run, a post that does not match does not; history and pause", async ({ page, browser }) => {
@@ -119,11 +123,13 @@ test("board trigger: a matching post starts a run, a post that does not match do
   const bot = await apiBot(page.request, "Tavelvakten");
   await page.reload();
   await openBot(page, bot.name);
-  const panel = await openDetails(page, "Triggers");
-  const triggers = panel.getByTestId("board-triggers");
+  const panel = await openDetails(page, "Automatik");
+  const list = panel.getByTestId("automation-list");
+  await list.getByTestId("new-event").click();
+  await page.getByTestId("new-board-trigger").click();
+  const triggers = page.getByRole("dialog", { name: "Ny tavelbevakning" });
   const word = `kampanj${Math.random().toString(36).slice(2, 6)}`;
 
-  await triggers.getByTestId("board-trigger-new").click();
   const name = unique("Kampanjvakt");
   await triggers.getByTestId("board-trigger-name").fill(name);
   await triggers.getByTestId("board-trigger-task").fill("Säg vad inlägget handlar om.");
@@ -131,9 +137,10 @@ test("board trigger: a matching post starts a run, a post that does not match do
   await triggers.getByTestId("board-trigger-kind").selectOption("question");
   await triggers.getByTestId("board-trigger-words").fill(`${word}, rea`);
   await triggers.getByTestId("board-trigger-create").click();
-  const row = triggers.getByTestId("board-trigger-row").filter({ hasText: name });
-  await expect(row.getByTestId("board-trigger-filter")).toContainText("Annons");
-  await expect(row.getByTestId("board-trigger-filter")).toContainText(word);
+  await expect(triggers).toBeHidden();
+  const listRow = automationRow(list, name);
+  await expect(listRow.getByTestId("automation-when")).toContainText("Annons");
+  await expect(listRow.getByTestId("automation-when")).toContainText(word);
 
   // A matching question from a colleague: a run in the bot's thread.
   const other = await newSignedInPage(browser, "Fredrik");
@@ -148,7 +155,8 @@ test("board trigger: a matching post starts a run, a post that does not match do
     const title = unique("Vårens kampanj");
     await post(title, "Annonsavdelningen", "question");
 
-    await row.getByTestId("board-trigger-history-toggle").click();
+    await listRow.getByTestId("automation-open").click();
+    const row = page.getByTestId("automation-detail");
     const events = row.getByTestId("board-trigger-event-row");
     await expect(events).toHaveCount(1);
     await expect(events.first()).toContainText(title);
@@ -158,16 +166,15 @@ test("board trigger: a matching post starts a run, a post that does not match do
     await expect(card).toContainText("Innehåll utifrån");
 
     // Paused: new matching posts are not picked up.
-    await row.getByTestId("board-trigger-pause-toggle").click();
-    await expect(row).toHaveAttribute("data-paused", "true");
+    await row.getByTestId("detail-toggle").click();
+    await expect(row.getByTestId("status")).toHaveText("Pausad");
     await post(unique("Under pausen"), "Annonsavdelningen", "question");
-    await row.getByTestId("board-trigger-pause-toggle").click();
-    await expect(row).toHaveAttribute("data-paused", "false");
+    await row.getByTestId("detail-toggle").click();
+    await expect(row.getByTestId("status")).toHaveText("Aktiv");
     await page.reload();
-    const again = await openDetails(page, "Triggers");
-    const row2 = again.getByTestId("board-trigger-row").filter({ hasText: name });
-    await row2.getByTestId("board-trigger-history-toggle").click();
-    await expect(row2.getByTestId("board-trigger-event-row")).toHaveCount(1);
+    const again = await openDetails(page, "Automatik");
+    await automationRow(again.getByTestId("automation-list"), name).getByTestId("automation-open").click();
+    await expect(page.getByTestId("automation-detail").getByTestId("board-trigger-event-row")).toHaveCount(1);
   } finally {
     await other.context.close();
   }

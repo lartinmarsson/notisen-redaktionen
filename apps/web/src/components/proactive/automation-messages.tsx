@@ -83,7 +83,7 @@ function RoutineMessageCard({ message, botId, anchor, ring }: Props) {
       {routine && (
         <button
           type="button"
-          onClick={() => shell.openDetails("routines")}
+          onClick={() => shell.openDetails("automation")}
           className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
         >
           Visa rutinen
@@ -117,7 +117,7 @@ function WebhookMessageCard({ message, botId, anchor, ring }: Props) {
       {webhook && (
         <button
           type="button"
-          onClick={() => shell.openDetails("triggers")}
+          onClick={() => shell.openDetails("automation")}
           className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
         >
           Visa webhooken

@@ -1,4 +1,4 @@
-import type { ActionCategory, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
+import type { ActionCategory, BrowserApproval, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
@@ -16,11 +16,43 @@ export interface ToolContext {
   tainted: boolean;
   /** Set when the run answers another bot or handles a hand-over. */
   exchange: ExchangeRunContext | null;
+  /** Set when the call runs after the owner allowed it on a card: what the card showed. */
+  approval: { id: string; browser: BrowserApproval | null } | null;
+  /** Browser: the call needed no card because a site rule covers this domain (re-checked before acting). */
+  siteRuleDomain: string | null;
+}
+
+/** A tool result with images (browser_screenshot): ids of stored screenshots. */
+export interface ToolOutput {
+  text: string;
+  imageIds: string[];
+}
+
+/** approvalPolicy's answer: allow (a site rule covers it), ask (always a card), rule (the bot's rule decides). */
+export interface ApprovalPolicy {
+  mode: "allow" | "ask" | "rule";
+  /** allow: the domain the site rule covers. */
+  domain?: string;
+}
+
+/** Browser / vault hooks (milestone 5), shared by defineTool and the registry. */
+interface BrowserHooks<A> {
+  /** Needs the owner to have turned the browser on for the bot (W-02); not offered otherwise. */
+  browser?: boolean;
+  /** Decides per call before the rule (site rules, per-login approval). May throw ToolError/ToolRefusal. */
+  approvalPolicy?(args: A, ctx: ToolContext): Promise<ApprovalPolicy>;
+  /** The card's text and browser details (URL, target, screenshot). May throw ToolError/ToolRefusal. */
+  prepareApproval?(args: A, ctx: ToolContext): Promise<{ summary: string; browser: BrowserApproval }>;
+  /**
+   * browser_request_login: the gateway does not call `execute` but creates a login request and
+   * parks the run until the owner presses Klar, cancels, or it expires.
+   */
+  startsLogin?(args: A, ctx: ToolContext): Promise<{ url: string; domain: string; reason: string }>;
 }
 
 type ArgsSchema = z.ZodType<Record<string, unknown>>;
 
-export interface ToolDefinition<S extends ArgsSchema> {
+export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.infer<S>> {
   name: string;
   /** Swedish; shown to the model and in the tool list. */
   description: string;
@@ -41,7 +73,7 @@ export interface ToolDefinition<S extends ArgsSchema> {
   /** Optional richer approval text that may look things up (e.g. the note to be forgotten). */
   describeForApproval?(args: z.infer<S>, ctx: ToolContext): Promise<string>;
   /** Returns the text given back to the model. Throw ToolError / ToolRefusal to fail. */
-  execute(args: z.infer<S>, ctx: ToolContext): Promise<string>;
+  execute(args: z.infer<S>, ctx: ToolContext): Promise<string | ToolOutput>;
   /**
    * The tool only proposes; the owner always confirms on a card (reason "confirm"), whatever the
    * rule, and "allow always" stores no rule (propose_routine).
@@ -49,10 +81,12 @@ export interface ToolDefinition<S extends ArgsSchema> {
   alwaysAsk?: boolean;
   /** Checked before a card is made: a Swedish problem goes straight back to the model (no card). */
   precheck?(args: z.infer<S>, ctx: ToolContext): Promise<string | null>;
+  /** Overrides the default rule derived from class and categories. */
+  defaultRule?: ToolRule;
 }
 
 /** A tool with its argument type erased, as stored in the registry. */
-export interface RegisteredTool {
+export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   name: string;
   description: string;
   schema: ArgsSchema;
@@ -63,7 +97,7 @@ export interface RegisteredTool {
   statusLine(args: Record<string, unknown>): string;
   summarize(args: Record<string, unknown>): string;
   describeForApproval(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
-  execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+  execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string | ToolOutput>;
   /** JSON schema offered to the model when it is not derived from `schema` (connector tools). */
   jsonSchema?: Record<string, unknown>;
   /** Set for tools from a connector (MCP server). */
@@ -110,6 +144,15 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
       def.describeForApproval ? def.describeForApproval(args as z.infer<S>, ctx) : Promise.resolve(def.summarize(args as z.infer<S>)),
     execute: (args, ctx) => def.execute(args as z.infer<S>, ctx),
     ...(def.alwaysAsk ? { alwaysAsk: true } : {}),
+    ...(def.browser ? { browser: true } : {}),
+    ...(def.defaultRule ? { defaultRule: def.defaultRule } : {}),
+    ...(def.approvalPolicy
+      ? { approvalPolicy: (args: Record<string, unknown>, ctx: ToolContext) => def.approvalPolicy!(args as z.infer<S>, ctx) }
+      : {}),
+    ...(def.prepareApproval
+      ? { prepareApproval: (args: Record<string, unknown>, ctx: ToolContext) => def.prepareApproval!(args as z.infer<S>, ctx) }
+      : {}),
+    ...(def.startsLogin ? { startsLogin: (args: Record<string, unknown>, ctx: ToolContext) => def.startsLogin!(args as z.infer<S>, ctx) } : {}),
     ...(def.precheck ? { precheck: (args: Record<string, unknown>, ctx: ToolContext) => def.precheck!(args as z.infer<S>, ctx) } : {}),
   };
 }
