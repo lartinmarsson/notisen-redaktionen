@@ -243,7 +243,35 @@ instructions' Historik with Återställ (`improvement/instruction-history.tsx`).
 verktyg (`settings/tool-wishes-admin.tsx`) and Avancerat on each model (maker, prompt caching, cached
 price). A card closed by a new message is quiet and has "Ta upp igen". On a phone, the live view
 focuses its hidden field (bringing up the keyboard) when the page reports focus in a text field after
-a tap, and lets go when it does not. Slack data is ignored until the Slack round.
+a tap, and lets go when it does not. Since the hub's step E: the mark comes from `Message.important`
+(also in a group, whose composer has Viktigt), the hub's own rows about the review and the
+self-check (`Message.systemKind`) are not shown in the thread (what they say is on the answer's review
+line and run info), and förslag of one reflection that share the outside-content mark say it once,
+above the first of them.
+
+**Slack (milestone 6 step B).** One term per concept: *Slack-app* (one per bot), *Slack-samtal* (a
+conversation the bot took part in; the app shows the hub's copy, read only), *Slack-id* (a person's
+member id), *Slack-kanal* (a delivery target, by its id). Inställningar → Slack
+(`slack/slack-settings.tsx`): the status in a few words in the summary (Ansluten · arbetsyta, Av,
+Avstängd, Ansluter …, Fel: …), the steps for creating the app collapsed, the two tokens in password
+fields (emptied after sending, never shown again), and when connected the workspace, the bot's Slack
+name, whether people are matched by e-mail, the last event, on/off, Byt nycklar and Koppla från (asked
+first). The conversations are in Aktivitet, behind a Uppdrag | Slack-samtal switch shown once the bot
+has a Slack app (`slack/slack-threads.tsx`): they are history, like the runs, and the panel keeps its
+four tabs. Opening one sets `?slack=<id>` on the bot's page, and the main area shows it
+(`slack/slack-conversation.tsx`) with the DM's transcript read only: the owner's words as "Du i
+Slack", colleagues, their bots and unknown people by name and kind, the bot's answers with run info,
+tool rows and cards; who took part is read from the opened messages. `slack_thread.updated` and
+`slack_message.created` keep both live. Väntar på dig has the colleague's request
+(`slack/slack-request-card.tsx`, Låt boten svara / Neka) under Behöver ditt beslut, and an approval
+from Slack gets "Från Slack · #kanal" with a link to the conversation (found by the approval's
+thread or run; the approval itself says nothing about Slack). The DM's header points there instead of
+treating the Slack task as the DM's. Delivery: a routine's Leverans offers "I en Slack-kanal" with the
+channel id once the bot has Slack; webhooks and board watches take an optional channel in the create
+form and in their details (`slack/slack-channel-fact.tsx`); a failed post is shown in words in the
+history. Runs from Slack say "Slack · #kanal" in Aktivitet and run info. Ditt Slack-id is under
+Allmänt and admins set a colleague's under Admin (`slack/slack-identity.tsx`; the hub does not list
+the ids, so that form only sets or clears).
 
 ## Tests
 
@@ -299,5 +327,11 @@ skill, an instruction change and the missing tool "Kalender"). `e2e/m6-helpers.t
 once (the suite makes many bots), runs a reflection over the API and opens a bot's förslag group in
 Väntar på dig. Test 53 also checks the phone keyboard in the live view: it lays the fake site's page
 out at the hub's size in a second context to find the text field to tap.
-`zz-screenshots-m6` renders the milestone 6 screens from number 100.
+Test 54 covers Slack against the hub's fake Slack (`apps/hub/src/slack/fake`), which
+`e2e/start-hub.sh` starts on `:4110` and points the hub at (`SLACK_API_BASE`); `e2e/slack-helpers.ts`
+creates apps, people and channels there, posts as people (`<@U…>` mentions) and presses buttons.
+Test 55 covers the step E follow-ups (Viktigt in a group, the hidden review rows, the shared
+outside-content note, Ångra at once after Godta).
+`zz-screenshots-m6` renders the milestone 6 screens from number 100, `zz-screenshots-m6b` the Slack
+round from 120.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

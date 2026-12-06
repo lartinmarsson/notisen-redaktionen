@@ -40,6 +40,7 @@ import { addVaultUsage, removeVaultLogin, setBrowserStatus, upsertBrowserLogin, 
 import { setReflectionSettings, setReviewSettings, upsertImprovement, upsertReflection, upsertToolWish } from "./improvement-queries";
 import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
 import { setNotificationSettings } from "./proactive-queries";
+import { setSlackConnection, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -351,11 +352,19 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "tool_wish.updated":
       upsertToolWish(qc, event.wish);
       return;
-    // The Slack bridge (milestone 6 step B) is shown in a later round: its events are ignored.
+    // The Slack bridge (milestone 6 step B): owner only.
     case "slack_connection.updated":
+      setSlackConnection(qc, event.botId, event.connection);
+      return;
     case "slack_thread.updated":
+      upsertSlackThread(qc, event.thread);
+      return;
     case "slack_message.created":
+      // Into the conversation if it is open (a closed one is read fresh when opened).
+      if (qc.getQueryData(qk.slackThread(event.slackThreadId))) upsertMessageIn(qc, qk.slackThread(event.slackThreadId), event.message);
+      return;
     case "slack_request.updated":
+      upsertSlackRequest(qc, event.request);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

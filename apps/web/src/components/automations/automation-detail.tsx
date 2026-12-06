@@ -34,6 +34,7 @@ import { GroupDialog } from "../ui/group-field";
 import { openSkill, SkillSelect } from "../skills/skill-parts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "../ui/toast";
+import { SlackChannelSetting } from "../slack/slack-channel-fact";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -154,7 +155,12 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
         )}
         {s.kind === "routine" && (
           <>
-            <Fact label="Leverans">{DELIVERY_LABELS[s.routine.delivery]}</Fact>
+            <Fact label="Leverans">
+              <span data-testid="detail-delivery">
+                {DELIVERY_LABELS[s.routine.delivery]}
+                {s.routine.delivery === "slack" && s.routine.slackChannelId ? ` · ${s.routine.slackChannelId}` : ""}
+              </span>
+            </Fact>
             <Fact label="Nivå">{s.routine.tier ? TIER_LABELS[s.routine.tier] : TIER_LABELS.standard}</Fact>
           </>
         )}
@@ -186,6 +192,17 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
               : api.updateBoardTrigger(s.trigger.id, { skillId }).then((r) => upsertBoardTrigger(qc, r.trigger))
             ).catch((err: unknown) => toast.error(err))
           }
+        />
+      )}
+      {(s.kind === "webhook" || s.kind === "board") && (
+        <SlackChannelSetting
+          botId={a.botId}
+          botName={bot?.name ?? "boten"}
+          value={s.kind === "webhook" ? s.webhook.slackChannelId : s.trigger.slackChannelId}
+          onSave={async (slackChannelId) => {
+            if (s.kind === "webhook") upsertWebhook(qc, (await api.updateWebhook(s.webhook.id, { slackChannelId })).webhook);
+            else upsertBoardTrigger(qc, (await api.updateBoardTrigger(s.trigger.id, { slackChannelId })).trigger);
+          }}
         />
       )}
       {actions.saveGroup && actions.groupOpen && (

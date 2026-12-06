@@ -120,6 +120,8 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     await log(user, updated, "bot.updated", { fields: Object.keys(input) });
     await publishBot(ctx, bot.id);
+    // Step E: an accepted instruction proposal can no longer be undone once the instruction changed.
+    if (input.instructions !== undefined) await ctx.improvements.refreshUndo(bot.id);
     return { bot: await toBotView(db, updated) };
   });
 

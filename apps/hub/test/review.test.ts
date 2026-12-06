@@ -74,7 +74,13 @@ async function run(c: Client, botId: string, text: string, extra: Record<string,
   return c.waitForRun(res.body.runId);
 }
 const messagesOf = async (c: Client, botId: string) =>
-  (await c.get(`/bots/${botId}/messages`)).body.messages as { text: string; senderType: string; superseded: boolean }[];
+  (await c.get(`/bots/${botId}/messages`)).body.messages as {
+    text: string;
+    senderType: string;
+    superseded: boolean;
+    important: boolean;
+    systemKind: string | null;
+  }[];
 
 describe("independent review (L-02)", () => {
   it("parses the reviewer's answer and compares providers by entry and address", () => {
@@ -168,6 +174,10 @@ describe("independent review (L-02)", () => {
         (m) => m.senderType === "system" && m.text.includes("Granskarmodell (Testgranskare) hade anmärkningar") && m.text.includes("Källa saknas."),
       ),
     ).toBe(true);
+    // Step E: the remarks row is marked for the app's review line; the person's message keeps "Viktigt".
+    expect(msgs.filter((m) => m.senderType === "system").map((m) => m.systemKind)).toEqual(["review"]);
+    expect(msgs.filter((m) => m.senderType === "user").map((m) => m.important)).toEqual([true]);
+    expect(msgs.filter((m) => m.senderType === "bot").map((m) => m.important)).toEqual([false, false]);
   });
 
   it("self-check first, then the independent review on what would be delivered", async () => {
@@ -186,6 +196,15 @@ describe("independent review (L-02)", () => {
     expect(sent).toContain("Rättat med slutsats.");
     expect(sent).not.toContain("Utkast 1.");
     expect(sent).not.toContain("Saknar slutsats.");
+    // Step E: the self-check's row is marked self_check; the draft is the superseded bot message.
+    const msgs = await messagesOf(martin, bot.id);
+    expect(msgs.filter((m) => m.senderType === "system").map((m) => [m.systemKind, m.text.startsWith("Självgranskningen hittade problem")])).toEqual([
+      ["self_check", true],
+    ]);
+    expect(msgs.filter((m) => m.senderType === "bot").map((m) => [m.text, m.superseded])).toEqual([
+      ["Utkast 1.", true],
+      ["Rättat med slutsats.", false],
+    ]);
   });
 
   it("never the same provider: not available, delivered with the reason; the admin's default from another provider is used", async () => {
@@ -199,9 +218,11 @@ describe("independent review (L-02)", () => {
       review: { status: "not_available", reviewerModelId: null, answerProviderName: "Testleverantör" },
     });
     expect(a.review!.note).toMatch(/samma leverantör \(Testleverantör\)/);
-    expect((await messagesOf(martin, bot.id)).some((m) => m.senderType === "system" && m.text.startsWith("Svaret granskades inte oberoende:"))).toBe(
-      true,
-    );
+    expect(
+      (await messagesOf(martin, bot.id)).some(
+        (m) => m.senderType === "system" && m.text.startsWith("Svaret granskades inte oberoende:") && m.systemKind === "review",
+      ),
+    ).toBe(true);
 
     await updateSettings(t.hub.ctx.db, { defaultReviewModelId: reviewer });
     t.script.push({ text: "Svar B." }, { text: '{"ok": true}' });
@@ -273,6 +294,7 @@ describe("independent review (L-02)", () => {
     await martin.waitForRun(first.runId!, ["running"]);
     const steer = await martin.post(`/bots/${bot.id}/messages`, { text: "Det här är viktigt", important: true });
     expect(steer.body.steered).toBe(true);
+    expect(steer.body.message.important).toBe(true);
     const r = await martin.waitForRun(first.runId!);
     expect(r.important).toBe(true);
     expect(r.review).toMatchObject({ status: "approved" });
@@ -365,5 +387,44 @@ describe("independent review (L-02)", () => {
       await martin.patch(`/admin/models/${t.scriptedModelId}`, { vendor: "auto" });
       await martin.patch(`/admin/models/${reviewer}`, { vendor: "auto" });
     }
+  });
+});
+
+describe("step E: Message.important", () => {
+  it("on the person's message: as marked, also when blocked; an important skill marks the message that started the run", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    t.script.push({ text: "Vanligt svar." });
+    await run(martin, bot.id, "Vanlig fråga");
+
+    // Blocked (emergency stop): no run, the mark stays on the message.
+    await updateSettings(t.hub.ctx.db, { emergencyStop: true });
+    try {
+      const res = await martin.post(`/bots/${bot.id}/messages`, { text: "Viktig men stoppad", important: true });
+      expect(res.status).toBe(201);
+      expect(res.body.runId).toBeNull();
+      expect(res.body.message.important).toBe(true);
+    } finally {
+      await updateSettings(t.hub.ctx.db, { emergencyStop: false });
+    }
+
+    const skill = (
+      await martin.post(`/bots/${bot.id}/skills`, { name: "Viktig rapport", description: "Rapporten", steps: ["Skriv"], important: true })
+    ).body.skill;
+    const ws = await martin.ws();
+    // Skills are always self-checked, then the review.
+    t.script.push({ text: "Rapporten." }, { text: '{"ok": true}' }, { text: '{"ok": true}' });
+    const res = await martin.post(`/bots/${bot.id}/skills/${skill.id}/run`, { input: "Gör rapporten" });
+    expect(res.status).toBe(201);
+    const r = await martin.waitForRun(res.body.runId);
+    expect(r.important).toBe(true);
+    await ws.waitFor((e) => e.type === "message.completed" && e.message.id === r.triggerMessageId && e.message.important === true);
+    ws.close();
+
+    const msgs = await messagesOf(martin, bot.id);
+    expect(msgs.filter((m) => m.senderType === "user").map((m) => [m.text, m.important])).toEqual([
+      ["Vanlig fråga", false],
+      ["Viktig men stoppad", true],
+      ["Gör rapporten", true],
+    ]);
   });
 });

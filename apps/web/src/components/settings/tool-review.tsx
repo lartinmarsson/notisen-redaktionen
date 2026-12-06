@@ -67,10 +67,10 @@ function ReviewRow({
   const status = !tool.available
     ? { tone: "neutral" as const, text: "Erbjuds inte längre" }
     : tool.reviewed
-      ? { tone: "ok" as const, text: "Granskad" }
+      ? { tone: "ok" as const, text: "Godkänd" }
       : tool.changedSinceReview
-        ? { tone: "attention" as const, text: "Ändrad – granska igen" }
-        : { tone: "attention" as const, text: "Inte granskad" };
+        ? { tone: "attention" as const, text: "Ändrad – godkänn igen" }
+        : { tone: "attention" as const, text: "Inte godkänd" };
 
   return (
     <li
@@ -109,7 +109,7 @@ function ReviewRow({
             </blockquote>
             {tool.changedSinceReview && tool.previousDescription !== null && tool.previousDescription !== tool.description && (
               <div className="mt-1.5 border-t border-line pt-1.5" data-testid="previous-description">
-                <span className="text-[11px] font-medium tracking-wide text-text-3 uppercase">När den granskades senast</span>
+                <span className="text-[11px] font-medium tracking-wide text-text-3 uppercase">När den godkändes senast</span>
                 <p className="mt-0.5 line-clamp-4 text-[12.5px] leading-snug text-text-3 line-through [overflow-wrap:anywhere]">
                   {tool.previousDescription || "(ingen beskrivning)"}
                 </p>
@@ -177,7 +177,7 @@ function ReviewRow({
             data-testid="save-review"
           >
             {saving && <Spinner className="size-3" />}
-            {tool.reviewed ? (dirty ? "Spara ändring" : "Granskad") : "Markera som granskad"}
+            {tool.reviewed ? (dirty ? "Spara ändring" : "Godkänd") : "Godkänn"}
           </Button>
         </div>
       </div>
@@ -274,7 +274,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
   return (
     <div className="flex flex-col gap-3" data-testid="tool-review">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h5 className="text-[13.5px] font-semibold">Granska verktyg</h5>
+        <h5 className="text-[13.5px] font-semibold">Godkänn verktyg</h5>
         <Segmented
           label="Visa"
           value={filter}
@@ -283,7 +283,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
             setSelected(new Set());
           }}
           options={[
-            { value: "todo", label: `Att granska (${all.filter((t) => !t.reviewed && t.available).length})` },
+            { value: "todo", label: `Att godkänna (${all.filter((t) => !t.reviewed && t.available).length})` },
             { value: "all", label: `Alla (${all.length})` },
           ]}
         />
@@ -321,7 +321,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
             >
               {bulkClass === null
                 ? "Valda har olika klass"
-                : `Markera ${selectedTools.length} som granskade (${bulkClass === "read" ? "Läs" : "Skriv"})`}
+                : `Markera ${selectedTools.length} som godkända (${bulkClass === "read" ? "Läs" : "Skriv"})`}
             </Button>
             <span className="text-xs text-text-3">Varje verktyg sparas med sin klass och sina kategorier.</span>
           </>
@@ -329,7 +329,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
       </div>
       <ErrorText error={error} />
       {shown.length === 0 ? (
-        <p className="text-[13px] text-text-3">{filter === "todo" ? "Allt är granskat." : "Inga verktyg."}</p>
+        <p className="text-[13px] text-text-3">{filter === "todo" ? "Allt är godkänt." : "Inga verktyg."}</p>
       ) : (
         <ul className="divide-y divide-line">
           {shown.map((t) => (

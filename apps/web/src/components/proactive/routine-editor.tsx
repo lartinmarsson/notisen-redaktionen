@@ -13,12 +13,17 @@ import { SkillSelect } from "../skills/skill-parts";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { describeDraft, ScheduleEditor, scheduleError } from "./schedule-editor";
 import { ImportantCheckbox } from "../review/review-parts";
+import { SlackChannelField, slackChannelError } from "../slack/slack-channel-field";
+import { slackUsable, useSlackConnection } from "@/lib/slack-queries";
+import { useBots } from "@/lib/queries";
 
 export type RoutineDraft = {
   name: string;
   task: string;
   schedule: RoutineSchedule;
   delivery: RoutineDelivery;
+  /** delivery "slack": the channel id. */
+  slackChannelId: string | null;
   tier: ModelTier | null;
   /** The hub's description and next runs for `schedule` as it was proposed or saved. */
   description: string;
@@ -36,6 +41,7 @@ export function draftFromProposal(p: RoutineProposal, sourceText: string | null)
     task: p.task,
     schedule: p.schedule,
     delivery: "thread",
+    slackChannelId: null,
     tier: null,
     description: p.description,
     nextRuns: p.nextRuns,
@@ -49,7 +55,7 @@ export function draftFromProposal(p: RoutineProposal, sourceText: string | null)
 /** A draft the person schedules themselves (the hub could not read a time out of the text). */
 export function manualDraft(name: string, task: string): RoutineDraft {
   const schedule: RoutineSchedule = { kind: "weekly", days: [1, 2, 3, 4, 5], times: ["08:00"] };
-  return { name: name.slice(0, 100), task, schedule, delivery: "thread", tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null, group: null, skillId: null, important: false };
+  return { name: name.slice(0, 100), task, schedule, delivery: "thread", slackChannelId: null, tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null, group: null, skillId: null, important: false };
 }
 
 export function draftFromRoutine(r: Routine): RoutineDraft {
@@ -58,6 +64,7 @@ export function draftFromRoutine(r: Routine): RoutineDraft {
     task: r.task,
     schedule: r.schedule,
     delivery: r.delivery,
+    slackChannelId: r.slackChannelId,
     tier: r.tier,
     description: r.description,
     nextRuns: r.nextRuns,
@@ -144,7 +151,12 @@ export function RoutineEditor({
   const [task, setTask] = useState(initial.task);
   const [schedule, setSchedule] = useState<RoutineSchedule>(initial.schedule);
   const [delivery, setDelivery] = useState<RoutineDelivery>(initial.delivery);
+  const [slackChannel, setSlackChannel] = useState(initial.slackChannelId ?? "");
   const [tier, setTier] = useState<ModelTier | null>(initial.tier);
+  // Slack is offered once the bot has a Slack app; a routine that delivers there keeps the choice.
+  const slack = useSlackConnection(botId, !proposal);
+  const offerSlack = slackUsable(slack.data) || delivery === "slack";
+  const botName = useBots().data?.find((b) => b.id === botId)?.name ?? "boten";
   const [group, setGroup] = useState(initial.group ?? "");
   const [skillId, setSkillId] = useState<string | null>(initial.skillId);
   const [important, setImportant] = useState(initial.important);
@@ -152,7 +164,15 @@ export function RoutineEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const preview = useSchedulePreview(botId, schedule, initial);
-  const invalid = scheduleError(schedule) ?? (!name.trim() ? "Ge rutinen ett namn." : !task.trim() ? "Skriv vad boten ska göra." : null);
+  const invalid =
+    scheduleError(schedule) ??
+    (!name.trim()
+      ? "Ge rutinen ett namn."
+      : !task.trim()
+        ? "Skriv vad boten ska göra."
+        : !proposal && delivery === "slack"
+          ? slackChannelError(slackChannel, true)
+          : null);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +185,17 @@ export function RoutineEditor({
         await proposal.onAccept({ kind: "routine", name: name.trim(), task: task.trim(), schedule });
         return;
       }
-      const body = { name: name.trim(), task: task.trim(), schedule, delivery, tier, group: group.trim() || null, skillId, important };
+      const body = {
+        name: name.trim(),
+        task: task.trim(),
+        schedule,
+        delivery,
+        slackChannelId: delivery === "slack" ? slackChannel.trim() : null,
+        tier,
+        group: group.trim() || null,
+        skillId,
+        important,
+      };
       const res = routineId
         ? await api.updateRoutine(routineId, body)
         : await api.createRoutine(botId, {
@@ -217,8 +247,7 @@ export function RoutineEditor({
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Leverans" htmlFor={`${id}-delivery`} hint="Svaret hamnar alltid i tråden; här väljer du om det också ska ut.">
           <Select id={`${id}-delivery`} value={delivery} onChange={(e) => setDelivery(e.target.value as RoutineDelivery)} data-testid="routine-delivery">
-            {/* Slack needs a channel, chosen once the Slack bridge is built; a routine that has it keeps it. */}
-            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).filter((d) => d !== "slack" || delivery === "slack").map((d) => (
+            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).filter((d) => d !== "slack" || offerSlack).map((d) => (
               <option key={d} value={d}>
                 {DELIVERY_LABELS[d]}
               </option>
@@ -238,6 +267,7 @@ export function RoutineEditor({
           </Select>
         </Field>
       </div>
+      {delivery === "slack" && <SlackChannelField id={`${id}-slack`} value={slackChannel} onChange={setSlackChannel} botName={botName} testId="routine-slack-channel" />}
       <SkillSelect id={`${id}-skill`} botId={botId} value={skillId} onChange={setSkillId} />
       <ImportantCheckbox id={`${id}-important`} checked={important} onChange={setImportant} what="rutinens" />
       <GroupField id={`${id}-group`} value={group} onChange={setGroup} options={groups} />

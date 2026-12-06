@@ -119,7 +119,7 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
       </div>
       {!tool.reviewed && !tool.forbidden && (
         <p className="text-xs text-attention" data-testid="unreviewed-note">
-          Inte granskad av admin – frågar alltid.
+          Inte godkänd av admin – frågar alltid.
         </p>
       )}
       <div id={infoId} className={info ? "mt-1 flex flex-col gap-1.5 rounded-lg bg-surface-2 px-3 py-2" : "sr-only"} data-testid="tool-description">
@@ -148,8 +148,8 @@ const ACCESS_OPTIONS: { value: ConnectorAccess; label: string }[] = (["off", "re
 
 const ACCESS_HELP: Record<ConnectorAccess, string> = {
   off: "Boten kan inte använda något härifrån.",
-  read: "Boten får bara använda granskade läsverktyg.",
-  read_write: "Boten får använda alla verktyg. Det som inte är granskat eller som skickar, betalar eller raderar frågar dig först.",
+  read: "Boten får bara använda godkända läsverktyg.",
+  read_write: "Boten får använda alla verktyg. Det som inte är godkänt eller som skickar, betalar eller raderar frågar dig först.",
 };
 
 function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
@@ -231,7 +231,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       {access !== "off" &&
         (visible.length === 0 ? (
           <p className="text-[12.5px] text-text-3">
-            {access === "read" ? "Inga granskade läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
+            {access === "read" ? "Inga godkända läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
           </p>
         ) : (
           <ul className="divide-y divide-line" aria-label={`Verktyg från ${connector.name}`}>
@@ -242,7 +242,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
         ))}
       {hidden > 0 && (
         <p className="text-xs text-text-3" data-testid="hidden-tools">
-          {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är granskade används inte med Läs.
+          {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är godkända används inte med Läs.
         </p>
       )}
     </section>

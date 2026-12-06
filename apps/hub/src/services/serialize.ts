@@ -99,6 +99,8 @@ export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comm
     status: m.status,
     steered: m.steered,
     superseded: m.superseded,
+    important: m.important,
+    systemKind: m.systemKind ?? null,
     kind: m.kind,
     exchangeId: m.exchangeId,
     boardPostId: m.boardPostId,

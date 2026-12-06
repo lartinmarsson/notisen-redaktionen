@@ -2,7 +2,7 @@
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarX, Check, ChevronRight, Inbox, MessagesSquare, Play, RefreshCw, UsersRound, Wrench, X } from "lucide-react";
+import { ArrowUpRight, CalendarX, Check, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -11,11 +11,13 @@ import { formatWhen } from "@/lib/format";
 import { upsertRoutine, useBotSuggestions } from "@/lib/proactive-queries";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { SuggestionCard } from "../proactive/suggestion-card";
-import { ImprovementCard } from "../improvement/improvement-card";
+import { ImprovementCard, OutsideNote } from "../improvement/improvement-card";
 import { clearKeptDecided, upsertToolWish, useKeptDecided } from "@/lib/improvement-queries";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
+import { SlackRequestCard } from "../slack/slack-request-card";
+import { slackConversationHref, slackPlace, useSlackOrigin } from "../slack/slack-parts";
 import { LoginRequestCard } from "../browser/login-request-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
@@ -45,9 +47,6 @@ function itemKey(item: InboxItem): string {
   }
 }
 
-/** Slack requests are shown in a later round (milestone 6 step B); until then they are left out. */
-const shown = (item: InboxItem) => item.kind !== "slack_request";
-
 /**
  * Above an approval: the bot, and where the card lives — its chat, the exchange view (with who
  * asked or handed over) or the group (by name).
@@ -57,10 +56,19 @@ function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "appr
   const meId = useMeId();
   const inExchange = approval.exchangeId !== null;
   const inGroup = approval.groupId !== null;
+  const slack = useSlackOrigin(approval.botId, approval.threadId, approval.runId);
   const askerName = asker ? (asker.ownerId === meId ? asker.botName : `${asker.botName} (${asker.ownerName}s bot)`) : null;
   return (
     <Link
-      href={inExchange ? `/fraga/${approval.exchangeId}` : inGroup ? `/grupp/${approval.groupId}` : `/bot/${approval.botId}`}
+      href={
+        slack
+          ? slackConversationHref(approval.botId, slack.id)
+          : inExchange
+            ? `/fraga/${approval.exchangeId}`
+            : inGroup
+              ? `/grupp/${approval.groupId}`
+              : `/bot/${approval.botId}`
+      }
       className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
       data-testid="inbox-item-link"
     >
@@ -78,8 +86,14 @@ function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "appr
           {group ? `i gruppen ${group.name}` : "i en grupp"}
         </span>
       )}
+      {slack && (
+        <span className="inline-flex items-center gap-1 text-text-2" data-testid="inbox-slack">
+          <Hash className="size-3.5" aria-hidden />
+          Från Slack · {slack.isDm ? "direktmeddelande" : slackPlace(slack)}
+        </span>
+      )}
       <span className="text-text-3">· {formatWhen(approval.createdAt)}</span>
-      <span className="ml-auto text-accent-text">{inExchange ? "Öppna frågan" : inGroup ? "Öppna gruppen" : "Öppna chatten"}</span>
+      <span className="ml-auto text-accent-text">{slack ? "Öppna samtalet" : inExchange ? "Öppna frågan" : inGroup ? "Öppna gruppen" : "Öppna chatten"}</span>
     </Link>
   );
 }
@@ -233,7 +247,6 @@ function sectionOf(item: InboxItem): Section {
     case "approval":
     case "ask_permission":
     case "browser_login":
-      return "decide";
     case "slack_request":
       return "decide";
     case "routine_paused":
@@ -310,7 +323,25 @@ function entriesOf(items: InboxItem[]): Entry[] {
   return out;
 }
 
-function ItemCard({ item, own }: { item: InboxItem; own: Bot[] }) {
+/**
+ * Förslag of one reflection share whether its material held outside content: when two or more of
+ * them are open here with the mark, the note is said once, above the first of them.
+ */
+type SharedNotes = Map<string, { firstId: string; note: string | null }>;
+function sharedOutsideNotes(items: InboxItem[]): SharedNotes {
+  const byReflection = new Map<string, { firstId: string; note: string | null; count: number }>();
+  for (const it of items) {
+    if (it.kind !== "improvement" || it.proposal.status !== "open" || !it.proposal.fromOutsideContent || !it.proposal.reflectionId) continue;
+    const r = byReflection.get(it.proposal.reflectionId);
+    if (r) r.count++;
+    else byReflection.set(it.proposal.reflectionId, { firstId: it.proposal.id, note: it.proposal.outsideContentNote, count: 1 });
+  }
+  const out: SharedNotes = new Map();
+  for (const [id, r] of byReflection) if (r.count >= 2) out.set(id, { firstId: r.firstId, note: r.note });
+  return out;
+}
+
+function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: SharedNotes }) {
   const key = itemKey(item);
   if (item.kind === "approval") {
     return <ApprovalCard key={key} approval={item.approval} context={<ApprovalContext item={item} bot={own.find((b) => b.id === item.approval.botId)} />} />;
@@ -379,9 +410,11 @@ function ItemCard({ item, own }: { item: InboxItem; own: Bot[] }) {
   }
   if (item.kind === "improvement") {
     const bot = own.find((b) => b.id === item.proposal.botId);
-    return (
+    const sharedNote = item.proposal.reflectionId ? shared.get(item.proposal.reflectionId) : undefined;
+    const card = (
       <ImprovementCard
         proposal={item.proposal}
+        outsideNoteAbove={!!sharedNote}
         context={
           <Link
             href={`/bot/${item.proposal.botId}`}
@@ -396,13 +429,22 @@ function ItemCard({ item, own }: { item: InboxItem; own: Bot[] }) {
         }
       />
     );
+    if (sharedNote?.firstId !== item.proposal.id) return card;
+    return (
+      <>
+        <div className="px-1" data-testid="improvement-outside-shared" data-reflection-id={item.proposal.reflectionId}>
+          <OutsideNote note={sharedNote.note} />
+        </div>
+        {card}
+      </>
+    );
   }
   if (item.kind === "tool_wish") return <ToolWishCard item={item} />;
-  if (item.kind === "slack_request") return null;
+  if (item.kind === "slack_request") return <SlackRequestCard request={item.request} />;
   return <ConnectorAuthCard item={item} bots={own} />;
 }
 
-function Group({ entry, own }: { entry: Extract<Entry, { type: "group" }>; own: Bot[] }) {
+function Group({ entry, own, shared }: { entry: Extract<Entry, { type: "group" }>; own: Bot[]; shared: SharedNotes }) {
   const [open, setOpen] = useState(false);
   const bot = own.find((b) => b.id === entry.botId);
   return (
@@ -426,7 +468,7 @@ function Group({ entry, own }: { entry: Extract<Entry, { type: "group" }>; own: 
       {open && (
         <div className="ml-3 flex flex-col gap-3 border-l-2 border-line pl-3">
           {entry.items.map((it) => (
-            <ItemCard key={itemKey(it)} item={it} own={own} />
+            <ItemCard key={itemKey(it)} item={it} own={own} shared={shared} />
           ))}
         </div>
       )}
@@ -472,7 +514,7 @@ export function PendingPage() {
   const items = [
     ...inboxItems,
     ...decided.filter((p) => !inInbox.has(p.id)).map((proposal) => ({ kind: "improvement" as const, proposal })),
-  ].filter((i) => shown(i) && (!botFilter || botOf(i) === botFilter));
+  ].filter((i) => !botFilter || botOf(i) === botFilter);
   const waitingCount = items.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length;
   const scanning = own.filter((b) => !b.archived && b.scanEnabled);
   const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
@@ -521,6 +563,7 @@ export function PendingPage() {
               )}
               {SECTIONS.map((sec) => {
                 const list = items.filter((i) => sectionOf(i) === sec.id);
+                const shared = sharedOutsideNotes(list);
                 const showMore = sec.id === "suggest" && scanning.length > 0 && !botFilter;
                 if (list.length === 0 && !showMore) return null;
                 return (
@@ -532,7 +575,7 @@ export function PendingPage() {
                       </span>
                     </h2>
                     {entriesOf(list).map((e) =>
-                      e.type === "group" ? <Group key={e.key} entry={e} own={own} /> : <ItemCard key={itemKey(e.item)} item={e.item} own={own} />,
+                      e.type === "group" ? <Group key={e.key} entry={e} own={own} shared={shared} /> : <ItemCard key={itemKey(e.item)} item={e.item} own={own} shared={shared} />,
                     )}
                     {showMore && (
                       <>

@@ -7,7 +7,7 @@ import { type ThreadQuery, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
   /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
-  /** `important`: a person's message sent as Viktigt (its run is important, or this tab sent it so). */
+  /** `important`: a person's message sent as Viktigt (Message.important). */
   | { kind: "message"; id: string; at: string; message: Message; steered: boolean; important: boolean; run?: Run }
   | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
   /** ask_bot: the question to another bot, shown as an exchange row. */
@@ -17,15 +17,6 @@ export type TimelineItem =
   | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined }
   /** "Logga in åt mig": a run of this thread waits (or waited) for its owner to log in. */
   | { kind: "login"; id: string; at: string; login: BrowserLoginRequest };
-
-/**
- * Messages this tab sent as Viktigt. A steering message has no run of its own to carry the mark, so
- * it is remembered here (only ids, for this tab's life).
- */
-const sentImportant = new Set<string>();
-export function markSentImportant(messageId: string): void {
-  sentImportant.add(messageId);
-}
 
 /**
  * Builds one transcript from the loaded pages of GET /bots/:id/messages: each page carries
@@ -88,10 +79,10 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
     for (const m of messages) {
       if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m.id);
     }
-    // The message has no mark of its own (only the run has `important`): the run it started says it.
-    const importantTriggers = new Set<string>();
-    for (const r of runs.values()) if (r.important && r.triggerMessageId) importantTriggers.add(r.triggerMessageId);
     for (const m of messages) {
+      // The hub's rows about the review and the self-check are not shown: what they say is in the
+      // answer's review line and its run facts (opened).
+      if (m.systemKind) continue;
       const run = m.runId && finalOf.get(m.runId) === m.id ? runs.get(m.runId) : undefined;
       out.push({
         kind: "message",
@@ -99,7 +90,7 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
         at: m.createdAt,
         message: m,
         steered: m.senderType === "user" && m.steered,
-        important: m.senderType === "user" && (importantTriggers.has(m.id) || sentImportant.has(m.id)),
+        important: m.senderType === "user" && m.important,
         ...(run ? { run } : {}),
       });
     }

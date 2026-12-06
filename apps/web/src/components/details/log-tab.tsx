@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/api";
 import { excerpt, formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
 import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/labels";
 import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
+import { SlackRunPlace } from "../slack/slack-parts";
 import { ExchangeStatusText } from "../exchanges/exchange-parts";
 import { RunFacts, tierModelText } from "../proactive/run-info";
 import { ImportantMark, ReviewLine } from "../review/review-parts";
@@ -105,7 +106,13 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
             <Badge tone={statusTone(run)}>
               {run.waitingForExchangeId ? (run.statusLine ?? "Väntar på en annan bot") : RUN_STATUS_LABELS[run.status]}
             </Badge>
-            {run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>}
+            {run.trigger === "slack" ? (
+              <Badge>
+                <SlackRunPlace run={run} />
+              </Badge>
+            ) : (
+              run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>
+            )}
             {run.manual && run.trigger !== "message" && (
               <span className="text-[12px] text-text-3" data-testid="run-row-manual">
                 Kört för hand

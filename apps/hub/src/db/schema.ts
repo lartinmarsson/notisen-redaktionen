@@ -29,6 +29,7 @@ import type {
   ExchangeStatus,
   RunTrigger,
   MessageKind,
+  MessageSystemKind,
   AddressReason,
   BoardPostKind,
   BoardPostStatus,
@@ -325,6 +326,11 @@ export const runs = pgTable(
     escalatedModelName: text("escalated_model_name"),
     /** M6 (L-02): an important task gets the independent review. */
     important: boolean("important").notNull().default(false),
+    /**
+     * M6 step E: the run read outside content (web, mail, files, a webhook, another bot …); kept after the run's
+     * state is cleared. Set when the run ends; null = not known (runs that ended before step E), read as true.
+     */
+    tainted: boolean("tainted"),
     reviewStatus: text("review_status").$type<RunReviewStatus>(),
     reviewNote: text("review_note"),
     reviewModelId: uuid("review_model_id"),
@@ -385,6 +391,10 @@ export const messages = pgTable(
     steered: boolean("steered").notNull().default(false),
     /** A draft the self-check found problems in; the corrected answer follows. */
     superseded: boolean("superseded").notNull().default(false),
+    /** M6 step E: the person marked the message important (or it started a run an important skill made important). */
+    important: boolean("important").notNull().default(false),
+    /** M6 step E: review | self_check on the hub's system rows about them; null otherwise. */
+    systemKind: text("system_kind").$type<MessageSystemKind>(),
     /** chat | handoff | board_post (see MessageKind). */
     kind: text("kind").$type<MessageKind>().notNull().default("chat"),
     exchangeId: uuid("exchange_id"),
@@ -1483,6 +1493,11 @@ export const reflections = pgTable(
     periodEnd: ts("period_end").notNull(),
     /** The hub's gathered material, as given to the model (kept for the record; never sent to the app). */
     material: text("material"),
+    /**
+     * M6 step E: a run in the material read outside content; the reflection's proposals are marked with it.
+     * Rows from before step E: true (they were all marked).
+     */
+    materialTainted: boolean("material_tainted").notNull().default(true),
     summary: text("summary"),
     createdAt: createdAt(),
     endedAt: ts("ended_at"),

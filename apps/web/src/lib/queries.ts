@@ -37,6 +37,7 @@ import {
   type Run,
   type RunDetailResponse,
   type RunsResponse,
+  type SlackThread,
   type ToolCall,
   type UpdateBotRequest,
 } from "@redaktionen/shared";
@@ -143,6 +144,12 @@ export const qk = {
   instructionVersions: (botId: string) => ["instructionVersions", botId] as const,
   /** Under ["metrics", botId]: one per period. */
   metrics: (botId: string, days: number) => ["metrics", botId, days] as const,
+  // Slack (milestone 6 step B): see src/lib/slack-queries.ts.
+  slack: (botId: string) => ["slack", botId] as const,
+  slackThreads: (botId: string) => ["slackThreads", botId] as const,
+  /** One Slack conversation, as a one-page thread (the same shape as a DM's pages). */
+  slackThread: (id: string) => ["slackThread", id] as const,
+  mySlack: ["mySlack"] as const,
   admin: {
     toolWishes: ["admin", "toolWishes"] as const,
     connectors: ["admin", "connectors"] as const,
@@ -255,6 +262,19 @@ function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => 
   });
 }
 
+/**
+ * A Slack conversation (GET /slack/threads/:id) as a one-page thread, so the DM's timeline and
+ * transcript show it. Its runs and the hub thread are remembered for the events that follow.
+ */
+export function useSlackThreadMessages(slackThreadId: string) {
+  return useThreadPages(qk.slackThread(slackThreadId), async () => {
+    const d = await api.slackThread(slackThreadId);
+    noteSlackThread(d.thread);
+    for (const r of d.runs) noteSlackRun(r);
+    return { messages: d.messages, nextBefore: null, nextAfter: null, runs: d.runs, toolCalls: d.toolCalls, approvals: d.approvals };
+  });
+}
+
 /** A thread loaded page by page: a bot's DM (useMessages) or a group (useGroupMessages). */
 export type ThreadQuery = ReturnType<typeof useMessages>;
 
@@ -294,6 +314,7 @@ export function useRuns(botId: string) {
     // with the cache as it is when the answer lands, not when the fetch started.
     queryFn: async () => {
       const next = await api.runs(botId);
+      for (const r of next.runs) noteSlackRun(r);
       return keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), next);
     },
     select: (d) => d.runs,
@@ -307,8 +328,9 @@ export function useRuns(botId: string) {
  */
 export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
-  // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's.
-  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.groupId === null);
+  // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's. Nor is a
+  // Slack conversation's run: it is answered in Slack, not steered or stopped from the DM's composer.
+  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.trigger !== "slack" && r.groupId === null);
 }
 
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
@@ -551,17 +573,54 @@ function replaceById<T extends { id: string }>(list: T[], item: T): T[] {
   return out;
 }
 
-/** The cache key of a thread: a bot's DM or a group. */
-export type ThreadKey = ReturnType<typeof qk.messages> | ReturnType<typeof qk.groupMessages>;
+/** The cache key of a thread: a bot's DM, a group, or a Slack conversation (read only). */
+export type ThreadKey = ReturnType<typeof qk.messages> | ReturnType<typeof qk.groupMessages> | ReturnType<typeof qk.slackThread>;
 
-/** Where a run's messages live: its group's thread, or the bot's DM. */
-function runThreadKey(run: { botId: string; groupId: string | null }): ThreadKey {
-  return run.groupId ? qk.groupMessages(run.groupId) : qk.messages(run.botId);
+/**
+ * Slack conversations (milestone 6 step B): their runs, tool calls and cards come as the usual
+ * events, with nothing but the run (run.slackThreadId) or the hub thread (approval.threadId) to say
+ * they are not the DM's. What is known is remembered here (only ids), so they land in their Slack
+ * conversation's cache and never in the DM.
+ */
+const slackThreadOfRun = new Map<string, string>();
+const slackThreadOfHubThread = new Map<string, string>();
+const slackThreadsById = new Map<string, SlackThread>();
+export function noteSlackThread(thread: SlackThread): void {
+  slackThreadOfHubThread.set(thread.threadId, thread.id);
+  slackThreadsById.set(thread.id, thread);
+}
+/** The Slack conversation of a hub thread or run, when it has been seen. */
+export function slackThreadIdOf(o: { threadId?: string | null; runId?: string | null }): string | undefined {
+  return (o.runId ? slackThreadOfRun.get(o.runId) : undefined) ?? (o.threadId ? slackThreadOfHubThread.get(o.threadId) : undefined);
+}
+/** A Slack conversation seen in a list, an opened conversation or a realtime event. */
+export function knownSlackThread(id: string): SlackThread | undefined {
+  return slackThreadsById.get(id);
+}
+export function noteSlackRun(run: Pick<Run, "id" | "slackThreadId">): void {
+  if (run.slackThreadId) slackThreadOfRun.set(run.id, run.slackThreadId);
+}
+
+/** Where a run's messages live: its Slack conversation, its group's thread, or the bot's DM. */
+function runThreadKey(o: { botId: string; groupId: string | null; runId?: string; slackThreadId?: string | null; threadId?: string }): ThreadKey {
+  const slack =
+    o.slackThreadId ?? (o.runId ? slackThreadOfRun.get(o.runId) : undefined) ?? (o.threadId ? slackThreadOfHubThread.get(o.threadId) : undefined);
+  if (slack) return qk.slackThread(slack);
+  return o.groupId ? qk.groupMessages(o.groupId) : qk.messages(o.botId);
+}
+
+/** The DM's own thread id, as its loaded messages say (to keep cards of other threads out). */
+export function dmThreadId(qc: QueryClient, botId: string): string | null {
+  const data = qc.getQueryData<MessagesData>(qk.messages(botId));
+  for (const p of data?.pages ?? []) for (const m of p.messages) return m.threadId;
+  return null;
 }
 
 /** A tool call in a DM (botId) or in a group (groupId given: group.tool_call.*). */
 export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCall, groupId: string | null = null): void {
-  updateRunPages(qc, runThreadKey({ botId, groupId }), toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
+  const known = qc.getQueryData<RunsResponse>(qk.runs(botId))?.runs.find((r) => r.id === toolCall.runId);
+  if (known) noteSlackRun(known);
+  updateRunPages(qc, runThreadKey({ botId, groupId, runId: toolCall.runId }), toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
   qc.setQueryData<RunDetailResponse>(qk.run(toolCall.runId), (old) =>
     old ? { ...old, toolCalls: replaceById(old.toolCalls, toolCall) } : old,
   );
@@ -574,7 +633,12 @@ export function upsertApproval(qc: QueryClient, approval: Approval): void {
       old?.detail ? { ...old, detail: { ...old.detail, approvals: replaceById(old.detail.approvals, approval) } } : old,
     );
   } else {
-    updateRunPages(qc, runThreadKey(approval), approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
+    const key = runThreadKey({ ...approval, runId: approval.runId });
+    // A card of a thread that is not the DM (a Slack conversation not seen yet) never goes in the DM.
+    const dm = key[0] === "messages" ? dmThreadId(qc, approval.botId) : null;
+    if (!dm || dm === approval.threadId) {
+      updateRunPages(qc, key, approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
+    }
   }
   updateInbox(qc, (items) => {
     const rest = items.filter((i) => !(i.kind === "approval" && i.approval.id === approval.id));
@@ -614,6 +678,7 @@ export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
+  noteSlackRun(run);
   refetchIfFirstLoad(qc, qk.runs(run.botId));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
@@ -625,7 +690,7 @@ export function upsertRun(qc: QueryClient, run: Run): void {
     return { runs };
   });
   qc.setQueryData<RunDetailResponse>(qk.run(run.id), (old) => (old && !isNewer(old.run, run) ? { ...old, run } : old));
-  updateRunPages(qc, runThreadKey(run), run.id, (p) => {
+  updateRunPages(qc, runThreadKey({ ...run, runId: run.id }), run.id, (p) => {
     const held = p.runs.find((r) => r.id === run.id);
     return held && isNewer(held, run) ? p : { ...p, runs: replaceById(p.runs, run) };
   });

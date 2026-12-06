@@ -45,6 +45,8 @@ type Props = {
   highlightId: string | null;
   onReply: (m: Message) => void;
   onJump: (id: string) => void;
+  /** A copy (a Slack conversation): no feedback or reply controls. */
+  readOnly?: boolean;
 };
 
 const NEAR_BOTTOM_PX = 120;
@@ -76,6 +78,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     highlightId,
     onReply,
     onJump,
+    readOnly = false,
   },
   ref,
 ) {
@@ -249,6 +252,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   continued={continued}
                   onReply={onReply}
                   onJump={onJump}
+                  readOnly={readOnly}
                 />
               ) : item.kind === "tool" ? (
                 <ToolRow toolCall={item.toolCall} />

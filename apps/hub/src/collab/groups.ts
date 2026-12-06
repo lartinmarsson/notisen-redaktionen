@@ -355,7 +355,15 @@ export class GroupService {
     await markThreadRead(db, row.threadId, user.id);
 
     // A turn is running: the message steers it unless it names other bots.
-    const base = { threadId: row.threadId, senderType: "user" as const, senderUserId: user.id, text: input.text, replyToId: input.replyToId ?? null };
+    const base = {
+      threadId: row.threadId,
+      senderType: "user" as const,
+      senderUserId: user.id,
+      text: input.text,
+      replyToId: input.replyToId ?? null,
+      // Step E: "Viktigt" as in a DM: on the message, and the person's turns it starts or steers are important.
+      important: input.important === true,
+    };
     const steered = await db.transaction(async (tx) => {
       const [active] = await tx
         .select()
@@ -370,6 +378,7 @@ export class GroupService {
         addressedBotIds: addressing?.botIds ?? [active.botId],
         addressedReason: addressing?.reason ?? "steer",
       });
+      if (input.important && !active.important) await tx.update(runs).set({ important: true }).where(eq(runs.id, active.id));
       for (const botId of (addressing?.botIds ?? []).filter((b) => b !== active.botId)) {
         await tx.insert(runQueue).values({ botId, threadId: row.threadId, trigger: "message", messageId: message.id });
       }

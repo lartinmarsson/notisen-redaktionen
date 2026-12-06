@@ -92,7 +92,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
             {!connector.enabled && <Badge>Avstängd</Badge>}
             {connector.unreviewedCount > 0 && (
               <Badge tone="attention">
-                <span data-testid="unreviewed-count">{connector.unreviewedCount}</span> att granska
+                <span data-testid="unreviewed-count">{connector.unreviewedCount}</span> att godkänna
               </Badge>
             )}
           </div>
@@ -137,7 +137,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
             disabled={connector.toolCount === 0}
           >
             <ShieldCheck className="size-3.5" aria-hidden />
-            {reviewing ? "Dölj granskning" : "Granska verktyg"}
+            {reviewing ? "Dölj" : "Godkänn verktyg"}
           </Button>
           {confirmDelete ? (
             <div className="flex w-full flex-col gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3">
@@ -220,7 +220,7 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
     <p className="text-[13px] text-text-2" role="status" data-testid="connector-created" data-tone="ok">
       {connector.name} lades till.{" "}
       {sync
-        ? `${sync.added.length === 1 ? "1 verktyg hämtades" : `${sync.added.length} verktyg hämtades`} och väntar på granskning.`
+        ? `${sync.added.length === 1 ? "1 verktyg hämtades" : `${sync.added.length} verktyg hämtades`} och väntar på godkännande.`
         : "Koppla ditt eget konto under Koppla appar så hämtas verktygen."}
     </p>
   );
@@ -248,7 +248,7 @@ export function ConnectorsAdmin() {
       </div>
       <p className="text-[13px] text-text-2">
         Lägg till en koppling en gång; var och en kopplar sedan sitt eget konto under Koppla appar. Verktyg som ingen admin
-        har granskat frågar alltid ägaren innan de körs, vad servern än påstår om dem.
+        har godkänt frågar alltid ägaren innan de körs, vad servern än påstår om dem.
       </p>
       <div className="flex flex-col gap-1.5 rounded-lg border border-line p-3">
         <span className="text-[13px] font-medium">Omdirigeringsadress för OAuth-appar</span>

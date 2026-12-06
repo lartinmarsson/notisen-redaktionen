@@ -13,9 +13,10 @@ import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
+import { SlackConversation } from "../slack/slack-conversation";
 import { ThreadSearch } from "./thread-search";
 import { Transcript, type TranscriptHandle } from "./transcript";
-import { markSentImportant, useTimeline } from "./use-timeline";
+import { useTimeline } from "./use-timeline";
 
 /** Opening the thread (and seeing new messages while it is open) marks it read. */
 function useMarkRead(bot: Bot) {
@@ -63,6 +64,7 @@ const TAB_PARAMS: Record<string, DetailsTabId> = {
   forslag: "automation",
   samarbete: "settings",
   logg: "activity",
+  slack: "slack",
 };
 
 function useTabFromLink(botId: string) {
@@ -90,7 +92,22 @@ function useTabFromLink(botId: string) {
   }, [botId, flik, uppdrag]);
 }
 
+/** The bot's page: its DM, or (with ?slack=<id>) a read-only copy of one of its Slack conversations. */
 export function ChatView({ bot }: { bot: Bot }) {
+  const slackThreadId = useSearchParams().get("slack");
+  useTabFromLink(bot.id);
+  if (slackThreadId) {
+    return (
+      <div className="flex min-h-0 flex-1">
+        <SlackConversation key={slackThreadId} bot={bot} slackThreadId={slackThreadId} />
+        <DetailsPanel bot={bot} />
+      </div>
+    );
+  }
+  return <DmView bot={bot} />;
+}
+
+function DmView({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { items, messages, messagesQuery } = useTimeline(bot.id);
@@ -105,7 +122,6 @@ export function ChatView({ bot }: { bot: Bot }) {
   const [dragging, setDragging] = useState(false);
 
   useMarkRead(bot);
-  useTabFromLink(bot.id);
 
   const {
     fetchNextPage,
@@ -127,7 +143,6 @@ export function ChatView({ bot }: { bot: Bot }) {
           ...(tier ? { tier } : {}),
           ...(important ? { important: true } : {}),
         });
-        if (important) markSentImportant(res.message.id);
         setReplyTo(null);
         transcript.current?.scrollToBottom();
         // After a search jump the newest messages may not be loaded: go back to them.

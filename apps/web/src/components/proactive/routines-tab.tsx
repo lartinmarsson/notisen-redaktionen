@@ -117,8 +117,17 @@ export function RoutineHistory({ routine }: { routine: Routine }) {
           </span>
           {r.skipReason && <span className="text-text-3">Hoppades över: {SKIP_REASON_LABELS[r.skipReason]}.</span>}
           {r.result && <span className="text-text-2" data-testid="routine-run-result">{excerpt(r.result, 200)}</span>}
-          {r.error && <span className="text-danger">{r.error}</span>}
-          {r.deliveryError && <span className="text-danger">{r.deliveryError}</span>}
+          {r.error && (
+            <span className="text-danger" data-testid={r.error === r.deliveryError ? "delivery-error" : undefined}>
+              {r.deliveryError === r.error ? "Kom inte fram till Slack: " : ""}
+              {r.error}
+            </span>
+          )}
+          {r.deliveryError && r.deliveryError !== r.error && (
+            <span className="text-danger" data-testid="delivery-error">
+              {r.deliveryError}
+            </span>
+          )}
           {r.checkStatus && <span className="text-text-3">{SELF_CHECK_STATUS_LABELS[r.checkStatus]}</span>}
         </li>
       ))}

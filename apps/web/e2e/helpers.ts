@@ -76,6 +76,7 @@ const GROUPS = {
   Webbläsare: "group-browser",
   Veckoreflektion: "group-reflection",
   Samarbete: "group-collaboration",
+  Slack: "group-slack",
   Notiser: "group-notifications",
   Budget: "group-budget",
 } as const;
