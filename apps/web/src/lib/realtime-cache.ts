@@ -1,9 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import type { BotToolsResponse, ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   addBoardComment,
   type MessagesData,
   qk,
+  refreshColleagues,
+  storeAdminUser,
   refetchIfFirstLoad,
   refresh,
   removeBoardPost,
@@ -137,9 +139,13 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         void refresh(qc, { queryKey: qk.tools(event.botId) });
       }
       return;
-    case "bot.updated":
+    case "bot.updated": {
+      // Tool loading changed (here or in another window): the mode in effect comes from GET /bots/:id/tools.
+      const tools = qc.getQueryData<BotToolsResponse>(qk.tools(event.bot.id));
+      if (tools?.toolLoading && tools.toolLoading.setting !== event.bot.toolLoading) void refresh(qc, { queryKey: qk.tools(event.bot.id) });
       upsertBot(qc, event.bot);
       return;
+    }
     case "bot.public_updated":
       upsertColleagueBot(qc, event.bot);
       return;

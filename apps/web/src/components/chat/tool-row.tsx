@@ -1,7 +1,7 @@
 "use client";
 
 import type { ToolCall, ToolCallErrorCode } from "@redaktionen/shared";
-import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Wrench } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Search, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { formatDuration } from "@/lib/format";
@@ -64,6 +64,57 @@ function ConnectorAction({ code, connectorId, connectorName }: { code: ToolCallE
 
 /** Compact inline row for a tool the bot used; expands to arguments and outcome. */
 export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
+  return toolCall.tool === "search_tools" ? <SearchToolsRow toolCall={toolCall} /> : <CallRow toolCall={toolCall} />;
+}
+
+/**
+ * search_tools (M7 step B): the bot looked for connector tools to load. One quiet line with what it
+ * searched for; expands to what that means. The hub does not hand the app the hits, so none are listed.
+ */
+function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
+  const [open, setOpen] = useState(false);
+  const query = typeof toolCall.arguments.query === "string" ? toolCall.arguments.query : "";
+  const connector = typeof toolCall.arguments.connector === "string" ? toolCall.arguments.connector : "";
+  const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
+  const running = toolCall.outcome === "running";
+  return (
+    <div className="pl-9" data-testid="tool-row" data-tool={toolCall.tool} data-outcome={toolCall.outcome} data-error-code={toolCall.errorCode ?? undefined}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 pl-1 text-left text-[12.5px] text-text-3 hover:bg-surface-2"
+        data-testid="tool-search-row"
+      >
+        <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+        <Search className="size-3 shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">
+          {running ? "Söker bland verktygen" : "Sökte bland verktygen"}
+          {query && (
+            <>
+              : <span className="text-text-2" data-testid="tool-search-query">”{query}”</span>
+            </>
+          )}
+          {connector && ` i ${connector}`}
+        </span>
+        {running ? <Spinner className="size-3.5 shrink-0 text-accent" /> : failed && <CircleAlert className="size-3.5 shrink-0 text-danger" aria-hidden />}
+      </button>
+      {failed && toolCall.error && (
+        <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
+          {(toolCall.errorCode && TOOL_ERROR_LABELS[toolCall.errorCode]) ?? toolCall.error}
+        </p>
+      )}
+      {open && (
+        <p className="mt-0.5 mb-1 ml-6 max-w-prose text-xs text-text-3" data-testid="tool-search-detail">
+          Boten laddar kopplingarnas verktyg vid behov. Det den hittar kan den använda resten av uppdraget, med samma regler och
+          godkännanden som vanligt.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CallRow({ toolCall }: { toolCall: ToolCall }) {
   const [open, setOpen] = useState(false);
   const tools = useTools(toolCall.botId);
   const connectorName = toolCall.connectorId ? (toolCall.connectorName ?? "App") : null;

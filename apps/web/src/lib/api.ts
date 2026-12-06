@@ -485,8 +485,12 @@ export const api = {
     users: () => get<AdminUsersResponse>("/admin/users"),
     createUser: (body: CreateUserRequest) => post<AdminUserResponse>("/admin/users", body),
     updateUser: (id: string, body: UpdateUserRequest) => patch<AdminUserResponse>(`/admin/users/${id}`, body),
-    /** The sign-in and people events only (M7 step B: the hub filters). */
-    accountEvents: (cursor?: string) => get<ActivityResponse>(`/admin/events${qs({ group: "account", cursor, limit: 50 })}`),
+    /**
+     * Personer → Händelser (M7 step B: the hub filters). `types`: only these; without, the whole account
+     * group (sign-ins and sign-outs too).
+     */
+    accountEvents: (types: readonly string[] | null, cursor?: string) =>
+      get<ActivityResponse>(`/admin/events${qs({ ...(types ? { types: types.join(",") } : { group: "account" }), cursor, limit: 50 })}`),
     settings: () => get<SettingsResponse>("/admin/settings"),
     updateSettings: (body: UpdateSettingsRequest) => patch<SettingsResponse>("/admin/settings", body),
     emergencyStop: (active: boolean) => post<SettingsResponse>("/admin/emergency-stop", { active }),

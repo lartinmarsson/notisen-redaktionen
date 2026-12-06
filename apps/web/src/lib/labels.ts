@@ -853,6 +853,8 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   code_memory_limit: "Koden använde för mycket minne och stoppades.",
   reflection_read_only: "Under veckoreflektionen får boten bara läsa.",
   reflection_only: "Förbättringsförslag lämnas bara under veckoreflektionen.",
+  tool_not_loaded: "Verktyget var inte framsökt i det här uppdraget.",
+  tool_search_off: "Boten har alla verktyg laddade i det här uppdraget, så det finns inget att söka fram.",
 };
 
 /**
