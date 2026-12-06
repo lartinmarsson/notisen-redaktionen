@@ -591,7 +591,10 @@ describe("M7 step A2: Slack for the app", () => {
     t.script.push({ toolCalls: [{ name: "slack_test_write", args: { what: "rubriken" } }] }, { text: "Jag lät bli." });
     // Fredrik is allowed (an entry from an earlier test); a colleague's write always asks the owner.
     const ts = await say(fredrikS, `<@${appA.botUserId}> ändra rubriken`);
-    const [st] = await db.select().from(slackThreads).where(and(eq(slackThreads.botId, botA.id), eq(slackThreads.threadTs, ts)));
+    const [st] = await db
+      .select()
+      .from(slackThreads)
+      .where(and(eq(slackThreads.botId, botA.id), eq(slackThreads.threadTs, ts)));
     const pending = (await martin.get(`/approvals?status=pending&botId=${botA.id}`)).body.approvals as any[];
     const card = pending.find((a) => a.threadId === st!.threadId);
     expect(card.slack).toEqual({ slackThreadId: st!.id, channelName: "#redaktion", isDm: false });
@@ -658,12 +661,20 @@ describe("M7 step A2: Slack for the app", () => {
     const app = await ctl<FakeApp>("POST", "/_fake/apps", { name: "Växlaren" });
     await connect(martin, bot, app);
     const ws = await martin.ws();
-    const lastEvent = () => ws.ofType("slack_connection.updated").filter((e) => e.botId === bot.id).at(-1)?.connection ?? null;
+    const lastEvent = () =>
+      ws
+        .ofType("slack_connection.updated")
+        .filter((e) => e.botId === bot.id)
+        .at(-1)?.connection ?? null;
     const settled = async () => {
-      await until(async () => {
-        const c = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
-        return c.status === (c.enabled ? "connected" : "off");
-      }, 8000, "settled");
+      await until(
+        async () => {
+          const c = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
+          return c.status === (c.enabled ? "connected" : "off");
+        },
+        8000,
+        "settled",
+      );
       // Let any status the transport reports arrive, then compare.
       await new Promise((r) => setTimeout(r, 250));
       await t.hub.ctx.slack.idle();

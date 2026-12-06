@@ -1580,6 +1580,18 @@ DM) with all messages (`Message.slack {ts, slackUserId, name, from}`), runs (`tr
 
 - `GET /bots/:id/slack/threads?limit=&before=` → `{threads, nextBefore}`, newest activity first.
 - `GET /slack/threads/:id` → `{thread, messages, runs, toolCalls, approvals}` (a colleague gets 404).
+- M7 step A2: each thread has `participants` (who wrote, not the bot itself, first message first:
+  `{name, kind: owner|person|bot|stranger, known, userId, botId}`, no e-mail), `unreadCount` (messages
+  after the owner's read marker that the owner did not write) and `lastReadAt`.
+  `POST /slack/threads/:id/read` → `{thread}` marks it read (owner only, 404 otherwise) and sends
+  `slack_thread.updated`; every new message sends it too, with the new count.
+- M7 step A2: an approval card from a Slack conversation has `slack: {slackThreadId, channelName, isDm}`
+  (null elsewhere, and on cards made before the step). Admins read a person's member id with
+  `GET /admin/users/:id/slack`.
+- M7 step A2: changes to one bot's connection (PUT, PATCH, DELETE, deactivation, reactivation) run one at a
+  time and send the stored state before the connection starts, so the last `slack_connection.updated` is
+  the final state; `PATCH {enabled: true}` on a running connection changes nothing. A connection stopped
+  while its socket is still opening no longer hangs the request.
 - Realtime: `slack_thread.updated`, `slack_message.created`; the thread's `message.*` events are not sent
   (they are not the DM); `run.updated`, `tool_call.*` and `approval.*` are sent as usual.
 - The activity log has `slack.*` events (ids and metadata only).
@@ -1892,7 +1904,7 @@ is not localhost. The dev routes do not exist in google mode. Fake provider: `pn
 
 | Method | Path | Body → Response | Notes |
 |---|---|---|---|
-| GET | `/admin/users` | → `AdminUsersResponse` | Everyone, with `active`, `deactivatedAt`, `lastLoginAt`, `googleLinked`, `botCount`. |
+| GET | `/admin/users` | → `AdminUsersResponse` | Everyone, with `active`, `deactivatedAt`, `lastLoginAt`, `googleLinked`, `botCount`, `slackMemberId`. |
 | POST | `/admin/users` | `CreateUserRequest` → `AdminUserResponse` (201) | E-mail stored in lower case; 409 if taken (any case). |
 | PATCH | `/admin/users/:id` | `UpdateUserRequest` → `AdminUserResponse` | `name`, `role`, `email` (unlinks Google), `active`. 409: deactivating or demoting yourself, or removing the last active admin. |
 
@@ -1906,6 +1918,19 @@ kept). Nothing is deleted. Reactivating starts the enabled Slack connections aga
 at their next time. Events: `user.created`, `user.updated`, `user.deactivated`, `user.reactivated`
 (`AccountActivityEventTypeSchema`). Command line (first admin, or back in when no admin can sign in):
 `pnpm --filter hub user add <e-post> "<Namn>" [--admin]`, `user admin <e-post>`, `user list`.
+
+Step A2 (also at deactivation, at once): questions and hand-overs waiting for the person's permission
+close as `cancelled` with `ask_bot_owner_inactive` ("Ägaren är avstängd och kan inte svara."; the asking bot
+continues with that result, a question being answered by one of their bots ends the same way); any open
+approval card of theirs closes as `cancelled` ("Stängdes utan beslut eftersom ägaren är avstängd."); and
+colleagues' Slack questions waiting for them close as `cancelled` with a line in the Slack thread.
+
+While deactivated the person is hidden from everyone's lists, not from history: `GET /users`,
+`GET /bots/colleagues`, the team directory in bots' instructions, ask-access entries (kept, shown again on
+reactivation; new entries for them: 400) and Slack (they are answered as a stranger). Their names stay in
+messages, exchanges, old activity and a bot's public profile. No notifications or morning brief are made
+for them, and they are not counted as connected to shared connectors (`/admin/connectors/:id/usage`).
+`auth.*` and `user.*` events are only in `/admin/events` (never in `/bots/:id/events`).
 
 ### Hardening
 

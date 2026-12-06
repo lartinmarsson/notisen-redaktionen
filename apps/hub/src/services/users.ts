@@ -20,6 +20,8 @@ import { toApproval, type UserRow } from "./serialize.js";
  *   stays done), queued work for the bots is cancelled, and the bots take no new work: messages, routines,
  *   webhooks, scans, suggestions, the reflection and questions from other bots are skipped or refused
  *   with the reason owner_inactive;
+ * - questions, hand-overs, approval cards and colleagues' Slack questions waiting for their decision close
+ *   now as cancelled, with the reason (step A2), instead of waiting for their deadline;
  * - their Slack connections stop and show "off" (reason given); `enabled` is kept;
  * - nothing is deleted: bots, threads, memory, routines and connections stay as they are.
  * Reactivating clears the flag and starts their enabled Slack connections again; routines continue at their

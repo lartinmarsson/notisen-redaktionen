@@ -267,7 +267,9 @@ describe("Google sign-in (M7, U-01)", () => {
       expect(JSON.stringify(body)).not.toContain(email);
     }
     // Even an event wrongly tied to a bot is not shown in the bot log.
-    await t.hub.ctx.db.insert(events).values({ actorType: "system", type: "auth.login_refused", botId: own[0]!.id, payload: { method: "google", email } });
+    await t.hub.ctx.db
+      .insert(events)
+      .values({ actorType: "system", type: "auth.login_refused", botId: own[0]!.id, payload: { method: "google", email } });
     expect(JSON.stringify(await (await member(`/bots/${own[0]!.id}/events?limit=200`)).json())).not.toContain(email);
 
     // An admin sees it in /admin/events.

@@ -312,7 +312,12 @@ export class SlackService {
     return this.exclusive(bot.id, () => this.saveTokens(user, bot, input, auth));
   }
 
-  private async saveTokens(user: UserRow, bot: BotRow, input: ConnectSlackRequest, auth: Awaited<ReturnType<SlackApi["authTest"]>>): Promise<SlackConnection> {
+  private async saveTokens(
+    user: UserRow,
+    bot: BotRow,
+    input: ConnectSlackRequest,
+    auth: Awaited<ReturnType<SlackApi["authTest"]>>,
+  ): Promise<SlackConnection> {
     const { db, config } = this.app;
     await this.stop(bot.id);
     const values = {

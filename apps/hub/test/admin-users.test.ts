@@ -3,7 +3,18 @@ import { type Bot, SLACK_STRANGER_LINE, type ToolCall, type User } from "@redakt
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { botBlockReason } from "../src/services/bots.js";
-import { approvals, bots, events, exchanges, routines as routinesTable, runs, sessions, slackConnections, slackRequests, users } from "../src/db/schema.js";
+import {
+  approvals,
+  bots,
+  events,
+  exchanges,
+  routines as routinesTable,
+  runs,
+  sessions,
+  slackConnections,
+  slackRequests,
+  users,
+} from "../src/db/schema.js";
 import { type FakeSlack, startFakeSlack } from "../src/slack/fake/server.js";
 import { Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -231,7 +242,11 @@ describe("/admin/users (M7)", () => {
     // Closed now, not at the deadline, with the reason; the asker's run continued with that result.
     for (const id of [ex!.id, hand!.id]) {
       const view = (await martin.get(`/exchanges/${id}`)).body.exchange;
-      expect(view).toMatchObject({ status: "cancelled", errorCode: "ask_bot_owner_inactive", statusMessage: "Ägaren är avstängd och kan inte svara." });
+      expect(view).toMatchObject({
+        status: "cancelled",
+        errorCode: "ask_bot_owner_inactive",
+        statusMessage: "Ägaren är avstängd och kan inte svara.",
+      });
     }
     expect((await martin.waitForRun(runId!)).status).toBe("completed");
     const calls = (await martin.get(`/runs/${runId}`)).body.toolCalls as ToolCall[];
@@ -279,7 +294,12 @@ describe("/admin/users (M7)", () => {
     const [after] = await t.hub.ctx.db.select().from(approvals).where(eq(approvals.id, card!.id));
     // Closed by the stop of the run (the stop closes its cards), never left pending.
     expect(after).toMatchObject({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut." });
-    expect(await t.hub.ctx.db.select().from(approvals).where(and(eq(approvals.ownerId, p.id), eq(approvals.status, "pending")))).toHaveLength(0);
+    expect(
+      await t.hub.ctx.db
+        .select()
+        .from(approvals)
+        .where(and(eq(approvals.ownerId, p.id), eq(approvals.status, "pending"))),
+    ).toHaveLength(0);
   });
 
   it("a deactivated person is hidden from the people list, colleagues' bots, the team directory and ask-access lists; history keeps the name", async () => {
@@ -383,7 +403,9 @@ describe("/admin/users (M7)", () => {
 
     // Back, and now the colleague is deactivated: in Slack they are no longer a person in Redaktionen.
     await martin.patch(`/admin/users/${p.id}`, { active: true });
-    await until(async () => (await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id)))[0]!.status === "connected");
+    await until(
+      async () => (await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id)))[0]!.status === "connected",
+    );
     await martin.patch(`/admin/users/${q.id}`, { active: false });
     const ts2 = await say(`<@${app.botUserId}> hallå?`);
     const replies = (await ctl<{ messages: { text: string; user: string }[] }>("GET", `/_fake/messages?channel=${channel}&threadTs=${ts2}`)).messages;
