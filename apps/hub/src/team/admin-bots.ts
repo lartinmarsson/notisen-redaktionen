@@ -45,7 +45,16 @@ const extra = {
     and r.created_at >= (date_trunc('day', now() at time zone 'Europe/Stockholm') at time zone 'Europe/Stockholm'))`,
 };
 
-type Joined = { bot: BotRow; sortName: string; ownerName: string; ownerDeactivatedAt: Date | null; modelName: string | null; lastActivityAt: Date | null; cost30d: string; costToday: string };
+type Joined = {
+  bot: BotRow;
+  sortName: string;
+  ownerName: string;
+  ownerDeactivatedAt: Date | null;
+  modelName: string | null;
+  lastActivityAt: Date | null;
+  cost30d: string;
+  costToday: string;
+};
 
 function blockedReason(r: Joined, emergency: boolean): BotBlockedReason | null {
   if (emergency) return "emergency";

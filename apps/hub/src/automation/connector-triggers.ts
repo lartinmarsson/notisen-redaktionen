@@ -474,6 +474,21 @@ export class ConnectorTriggerService {
     for (const r of rows) await this.publish(r);
   }
 
+  /**
+   * M8 step A (U-08): the bot moved to a new owner. Its triggers go with it and from now on poll through the new
+   * owner's connections; each starts over from a baseline (what the old owner's account saw is not "new" to the new
+   * owner's). A trigger whose connector the new owner has not connected waits for that connection.
+   */
+  async moveBot(botId: string, toUserId: string): Promise<number> {
+    const rows = await this.app.db
+      .update(connectorTriggers)
+      .set({ ownerId: toUserId, baselineNeeded: true, nextPollAt: this.now(), updatedAt: new Date() })
+      .where(eq(connectorTriggers.botId, botId))
+      .returning();
+    for (const r of rows) await this.publish(r);
+    return rows.length;
+  }
+
   private async log(
     row: ConnectorTriggerRow,
     type:

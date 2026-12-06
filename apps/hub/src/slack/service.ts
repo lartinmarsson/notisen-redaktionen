@@ -1572,7 +1572,11 @@ export class SlackService {
     return this.requestView(fresh!);
   }
 
-  private async afterRequest(r: SlackRequestRow, ownerName: string, cancelledBecause: "owner_inactive" | "transferred" = "owner_inactive"): Promise<void> {
+  private async afterRequest(
+    r: SlackRequestRow,
+    ownerName: string,
+    cancelledBecause: "owner_inactive" | "transferred" = "owner_inactive",
+  ): Promise<void> {
     const { db } = this.app;
     const live = this.live.get(r.botId) ?? (await this.offlineLive(r.botId));
     const bot = await findBot(db, r.botId);

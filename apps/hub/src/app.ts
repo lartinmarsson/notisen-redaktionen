@@ -160,7 +160,14 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
-      return reply.code(err.statusCode).send({ error: { code: err.code, message: err.message, ...(err.fields ? { fields: err.fields } : {}) } });
+      return reply.code(err.statusCode).send({
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.fields ? { fields: err.fields } : {}),
+          ...(err.nameConflicts ? { nameConflicts: err.nameConflicts } : {}),
+        },
+      });
     }
     const e = err as { statusCode?: number; code?: string; message?: string };
     if (e.code === "FST_ERR_CTP_BODY_TOO_LARGE" && req.url.startsWith("/workspace/file")) {

@@ -165,7 +165,10 @@ export class SubstituteService {
 
   async view(row: SubstituteRow): Promise<Substitute> {
     const ids = [row.ownerId, row.substituteId];
-    const people = await this.app.db.select({ id: users.id, name: users.name, deactivatedAt: users.deactivatedAt }).from(users).where(inArray(users.id, ids));
+    const people = await this.app.db
+      .select({ id: users.id, name: users.name, deactivatedAt: users.deactivatedAt })
+      .from(users)
+      .where(inArray(users.id, ids));
     const byId = new Map(people.map((p) => [p.id, p]));
     const [bot] = row.botId ? await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, row.botId)) : [];
     const sub = byId.get(row.substituteId);

@@ -26,6 +26,10 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "improvement.updated",
   "tool_wish.updated",
   "slack_request.updated",
+  // M8 step A (G-04): a substitute's cards and settings.
+  "substitute_approval.updated",
+  "substitute.updated",
+  "substitute.deleted",
 ]);
 
 /**

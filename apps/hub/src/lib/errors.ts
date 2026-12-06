@@ -8,6 +8,8 @@ export class AppError extends Error {
     message: string,
     /** Field-level validation errors (JSON pointer + Swedish message), sent as `error.fields`. */
     readonly fields?: { path: string; message: string }[],
+    /** M8 step A: `bot_name_taken` only: sent as `error.nameConflicts`. */
+    readonly nameConflicts?: { botId: string; name: string; suggestedName: string }[],
   ) {
     super(message);
     this.name = "AppError";
