@@ -58,6 +58,19 @@ import type {
   UpdateToolRuleRequest,
   AskAccessResponse,
   AskEntryRule,
+  AssignBoardPostResponse,
+  BoardCommentResponse,
+  BoardPostKind,
+  BoardPostResponse,
+  BoardPostsResponse,
+  BoardPostStatus,
+  CreateBoardPostRequest,
+  CreateGroupRequest,
+  GroupResponse,
+  GroupsResponse,
+  SendGroupMessageResponse,
+  UpdateBoardPostRequest,
+  UpdateGroupRequest,
   AskPolicy,
   CreateAskEntryRequest,
   DecideExchangePermissionRequest,
@@ -74,6 +87,10 @@ import type {
 const BASE = "/api";
 
 export const MESSAGES_PAGE_SIZE = 50;
+export const BOARD_PAGE_SIZE = 30;
+
+/** Filters on the board's list (GET /board). */
+export type BoardFilters = { status?: BoardPostStatus; kind?: BoardPostKind; area?: string; q?: string };
 
 /** Where a page of the thread starts: the newest messages ({}), or before / after / around an id. */
 export type MessagesPageParam = { before?: string; after?: string; around?: string };
@@ -195,7 +212,7 @@ export const api = {
   exchange: (id: string) => get<ExchangeResponse>(`/exchanges/${id}`),
   decideExchange: (id: string, body: DecideExchangePermissionRequest) =>
     post<ExchangeResponse>(`/exchanges/${id}/permission`, body),
-  botExchanges: (botId: string, params: { direction?: "incoming" | "outgoing"; before?: string }) =>
+  botExchanges: (botId: string, params: { direction?: "incoming" | "outgoing"; kind?: "ask" | "handoff"; before?: string }) =>
     get<ExchangesResponse>(`/bots/${botId}/exchanges${qs({ ...params, limit: 30 })}`),
   askAccess: (botId: string) => get<AskAccessResponse>(`/bots/${botId}/ask-access`),
   setAskPolicy: (botId: string, policy: AskPolicy) => put<AskAccessResponse>(`/bots/${botId}/ask-access`, { policy }),
@@ -206,6 +223,32 @@ export const api = {
   deleteAskEntry: (botId: string, entryId: string) =>
     del<AskAccessResponse>(`/bots/${botId}/ask-access/entries/${entryId}`),
   inbox: () => get<InboxResponse>("/inbox"),
+
+  // the board (anslagstavlan): one for the whole team
+  board: (params: BoardFilters & { before?: string }) =>
+    get<BoardPostsResponse>(`/board${qs({ ...params, limit: BOARD_PAGE_SIZE })}`),
+  boardPost: (id: string) => get<BoardPostResponse>(`/board/${id}`),
+  createBoardPost: (body: CreateBoardPostRequest) => post<BoardPostResponse>("/board", body),
+  commentBoardPost: (id: string, text: string) => post<BoardCommentResponse>(`/board/${id}/comments`, { text }),
+  updateBoardPost: (id: string, body: UpdateBoardPostRequest) => patch<BoardPostResponse>(`/board/${id}`, body),
+  deleteBoardPost: (id: string) => del<OkResponse>(`/board/${id}`),
+  assignBoardPost: (id: string, botId: string) => post<AssignBoardPostResponse>(`/board/${id}/assign`, { botId }),
+
+  // group chats: one person and 2–6 of their own bots
+  groups: () => get<GroupsResponse>("/groups"),
+  group: (id: string) => get<GroupResponse>(`/groups/${id}`),
+  createGroup: (body: CreateGroupRequest) => post<GroupResponse>("/groups", body),
+  updateGroup: (id: string, body: UpdateGroupRequest) => patch<GroupResponse>(`/groups/${id}`, body),
+  deleteGroup: (id: string) => del<OkResponse>(`/groups/${id}`),
+  addGroupMember: (id: string, botId: string) => post<GroupResponse>(`/groups/${id}/members`, { botId }),
+  removeGroupMember: (id: string, botId: string) => del<GroupResponse>(`/groups/${id}/members/${botId}`),
+  groupMessages: (id: string, page: MessagesPageParam = {}) =>
+    get<MessagesResponse>(`/groups/${id}/messages${qs({ ...page, limit: MESSAGES_PAGE_SIZE })}`),
+  searchGroupMessages: (id: string, q: string) =>
+    get<SearchMessagesResponse>(`/groups/${id}/messages/search${qs({ q, limit: 30 })}`),
+  sendGroupMessage: (id: string, body: SendMessageRequest) => post<SendGroupMessageResponse>(`/groups/${id}/messages`, body),
+  markGroupRead: (id: string) => post<GroupResponse>(`/groups/${id}/read`),
+  stopGroup: (id: string) => post<GroupResponse>(`/groups/${id}/stop`),
 
   // connectors ("Koppla appar"): every connector with your own status
   connectors: () => get<ConnectorsResponse>("/connectors"),

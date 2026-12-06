@@ -1,8 +1,8 @@
 "use client";
 
-import type { Exchange, ExchangeStatus } from "@redaktionen/shared";
-import { Ban, Check, CircleAlert, Clock, Square } from "lucide-react";
-import { askReason, EXCHANGE_STATUS_LABELS, exchangeTone, partyName } from "@/lib/labels";
+import type { Exchange, ExchangeKind, ExchangeStatus } from "@redaktionen/shared";
+import { Ban, Check, CircleAlert, Clock, FileText, Square } from "lucide-react";
+import { askReason, exchangeStatusLabel, exchangeTone, partyName } from "@/lib/labels";
 import { Spinner } from "../ui/spinner";
 import { Markdown } from "../chat/markdown";
 
@@ -15,14 +15,24 @@ const TONE_CLASSES = {
 } as const;
 
 /** The exchange's status with an icon, e.g. "✓ Svarade" or "Väntar på tillstånd". */
-export function ExchangeStatusText({ status, className = "" }: { status: ExchangeStatus; className?: string }) {
+export function ExchangeStatusText({
+  status,
+  kind = "ask",
+  className = "",
+}: {
+  status: ExchangeStatus;
+  kind?: ExchangeKind;
+  className?: string;
+}) {
   const tone = exchangeTone(status);
   const icon =
-    status === "running" ? (
+    status === "running" && kind === "handoff" ? (
+      <Clock className="size-3.5" aria-hidden />
+    ) : status === "running" ? (
       <Spinner className="size-3.5 text-accent" />
     ) : status === "awaiting_permission" ? (
       <Clock className="size-3.5" aria-hidden />
-    ) : status === "answered" ? (
+    ) : status === "answered" || status === "accepted" || status === "completed" ? (
       <Check className="size-3.5" aria-hidden />
     ) : status === "stopped" || status === "cancelled" ? (
       <Square className="size-3" aria-hidden />
@@ -34,16 +44,20 @@ export function ExchangeStatusText({ status, className = "" }: { status: Exchang
   return (
     <span className={`inline-flex items-center gap-1 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status}>
       {icon}
-      {EXCHANGE_STATUS_LABELS[status]}
+      {exchangeStatusLabel(kind, status)}
     </span>
   );
 }
 
 /** Why the exchange ended without an answer, in plain Swedish; null while open or when answered. */
 export function exchangeReason(ex: Exchange, meId: string | undefined): string | null {
-  if (ex.status === "answered" || ex.status === "running" || ex.status === "awaiting_permission") return null;
+  if (["answered", "running", "awaiting_permission", "accepted", "completed"].includes(ex.status)) return null;
+  const handoff = ex.kind === "handoff";
   if (ex.status === "cancelled") return "Frågan avbröts eftersom uppdraget som ställde den stoppades.";
-  if (ex.status === "stopped") return `${ex.target.botName}s uppdrag stoppades innan det hann svara.`;
+  if (ex.status === "stopped")
+    return handoff ? `${ex.target.botName}s uppdrag stoppades.` : `${ex.target.botName}s uppdrag stoppades innan det hann svara.`;
+  if (handoff && ex.status === "expired") return "Ingen gav tillstånd i tid, så överlämningen gick ut.";
+  if (handoff && ex.status === "failed") return `${ex.target.botName}s uppdrag misslyckades.`;
   const target = partyName(ex.target, meId);
   return askReason(ex.errorCode, target, ex.target.ownerName, ex.declineReason) ?? ex.statusMessage;
 }
@@ -81,5 +95,24 @@ export function ExchangeAnswer({ text }: { text: string }) {
     <ExchangeBlock label="Svar" testId="exchange-answer">
       <Markdown text={text} />
     </ExchangeBlock>
+  );
+}
+
+/** The files handed over, as paths in the recipient's workspace. */
+export function HandoffFiles({ files }: { files: string[] }) {
+  return (
+    <div>
+      <p className="mb-1 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Filer</p>
+      <ul className="flex flex-col gap-0.5 text-[13px]" data-testid="handoff-files">
+        {files.map((f) => (
+          <li key={f} className="flex min-w-0 items-center gap-1.5">
+            <FileText className="size-3.5 shrink-0 text-text-3" aria-hidden />
+            <code className="truncate font-mono text-[12.5px]" title={f}>
+              {f}
+            </code>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

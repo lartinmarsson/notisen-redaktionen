@@ -43,7 +43,8 @@ reconnect after the hub restarts.
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
   colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar),
-  `/fraga/[id]` (one question from a bot to another bot).
+  `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
+  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat).
   `?installningar=<allmant|om-dig|admin|kopplingar|utkorg>` on any page opens that settings
   section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
@@ -94,6 +95,27 @@ and a running exchange's steps are also refetched every 3 s (they are not pushed
 has a Samarbete tab (`details/collaboration-tab.tsx`: who may ask, and the list of colleagues/bots
 with Tillåt or Fråga varje gång); the Logg tab lists questions asked and received.
 
+**Hand-over, board and groups (milestone 3).** A `hand_off` call is an `exchanges/handoff-row.tsx` row
+at the sender ("Ekonomi lämnade över till Sälj", summary, what remains, files, status from
+`exchangeStatusLabel`); the recipient's thread starts with a `kind: "handoff"` message
+(`chat/special-messages.tsx`). A colleague's hand-over waiting for permission uses the ask card with
+hand-over wording, and the Logg tab separates Frågor and Överlämningar. `components/board/` is the
+board: filters (status, type, area, text), 30 per page with "Visa fler",
+live through `board.*` events, "Innehåll utifrån" on tainted posts and comments. Actions on a post are
+shown only where the hub would allow them (`boardRights` in `board-parts.tsx`: take when open;
+release/done/reopen for the author, the taker or an admin; delete for the author or an admin; give to
+a bot). A post given to a bot appears in its thread as a `board_post` card. `components/groups/` is
+group chat: the sidebar lists groups with unread count and who is answering, the new-group dialog
+takes 2–6 bots and an editable suggested name, the thread (`useGroupMessages`, same paging as a DM)
+shows the speaker per message, system rows, who answers and why (`Message.addressing`) and the
+queue; the composer has an @ list (arrow keys, Enter/Tab, Escape) and Stopp empties the queue.
+Runs, tool calls and cards with a `groupId` are routed to the group thread, never to a DM
+(`runThreadKey` in `queries.ts`); group approval cards in Väntar på dig link to the group.
+Settings: rename or back to the suggested name, add/remove members within 2–6, archive, delete.
+Connectors with auth `none` or `shared_secret` are shared: they are connected for everyone and show
+no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
+(`""`) or Eget prefix.
+
 ## Tests
 
 ```bash
@@ -115,4 +137,8 @@ called even when not offered, to test the hub's refusals); test 24 uses the hub'
 The bot-asks-bot tests (31–34) use the demo model's "fråga <bot>: <fråga>" and, for context and a
 writing tool inside an exchange, `fejk-verktyg` ("anropa ask_bot {…}", "anropa send_email {…}"),
 with Martin and Fredrik in two browser contexts.
+Tests 35–37 use the demo model: "lämna över till <bot>: <sammanfattning> återstår: <rest>" (a summary
+containing "avböj" makes the recipient decline), "anslå <rubrik>: <text>", and in a group
+"skicka vidare till <bot>" / "bolla med <bot>" (the loop guard stops after 6 turns) and
+"radera fil <x>" for an approval card.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

@@ -39,9 +39,11 @@ test("command connector: added in the form, its tools listed, env value never sh
     await card.getByRole("button", { name: "Avbryt" }).click();
     await page.keyboard.press("Escape");
 
+    // No login: connected for everyone, nothing to click.
     await page.goto("/kopplingar");
-    await connectorCard(page, name).getByTestId("connect").click();
     await expect(connectorCard(page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    await expect(connectorCard(page, name).getByTestId("connector-shared")).toBeVisible();
+    await expect(connectorCard(page, name).getByTestId("connect")).toHaveCount(0);
     const { connectors } = (await (await page.request.get("/api/connectors")).json()) as { connectors: { id: string; name: string }[] };
     const connectorId = connectors.find((c) => c.name === name)!.id;
     await reviewTool(page.request, connectorId, "hello", "read");

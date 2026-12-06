@@ -8,6 +8,7 @@ import { useMe } from "@/lib/queries";
 import { useRealtime } from "@/lib/realtime";
 import { CreateBotDialog } from "../dialogs/create-bot-dialog";
 import { DeleteBotDialog } from "../dialogs/delete-bot-dialog";
+import { CreateGroupDialog } from "../groups/create-group-dialog";
 import { ProviderNotice } from "../dialogs/provider-notice";
 import { RenameBotDialog } from "../dialogs/rename-bot-dialog";
 import { SettingsDialog } from "../settings/settings-dialog";
@@ -32,6 +33,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const connection = useRealtime(me.data !== undefined, onUnauthorized);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [renameBot, setRenameBot] = useState<Bot | null>(null);
   const [deleteBot, setDeleteBot] = useState<Bot | null>(null);
@@ -79,6 +81,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               setSidebarOpen(false);
               setCreateOpen(true);
             },
+            openCreateGroup: () => {
+              setSidebarOpen(false);
+              setCreateGroupOpen(true);
+            },
             openSettings: (section = "general") => {
               setSidebarOpen(false);
               setSettings(section);
@@ -124,6 +130,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
       <CreateBotDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
       <SettingsDialog section={settings} onSectionChange={setSettings} />
       {renameBot && <RenameBotDialog bot={renameBot} onClose={() => setRenameBot(null)} />}
       {deleteBot && <DeleteBotDialog bot={deleteBot} onClose={() => setDeleteBot(null)} />}

@@ -43,13 +43,14 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(admin.getByTestId("sync-result")).toContainText("0 nya, 0 ändrade, 0 borttagna. 3 verktyg totalt.");
     await page.keyboard.press("Escape");
 
-    // The person connects on Koppla appar (none: one click).
+    // Koppla appar: a connector without login is shared and connected for everyone, no button.
     await page.getByTestId("connectors-link").click();
     await expect(page).toHaveURL(/\/kopplingar$/);
     const card = connectorCard(page, name);
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
-    await card.getByTestId("connect").click();
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    await expect(card.getByTestId("connector-shared")).toBeVisible();
+    await expect(card.getByTestId("connect")).toHaveCount(0);
+    await expect(card.getByTestId("disconnect")).toHaveCount(0);
 
     // A bot on the tool-calling model gets Läs och skriv in its Verktyg tab.
     const modelId = await addToolModel(page.request, openai.baseUrl);

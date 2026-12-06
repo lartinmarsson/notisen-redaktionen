@@ -1,15 +1,27 @@
 "use client";
 
-import type { Bot, Message } from "@redaktionen/shared";
+import type { Message } from "@redaktionen/shared";
 import { ArrowUp, Square, X } from "lucide-react";
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
 import { Button } from "../ui/button";
 
 export type ComposerHandle = { focus: () => void };
 
+/** One choice in the @ list of a group's composer. */
+export type MentionOption = { id: string; name: string; hint?: string };
+
 type Props = {
-  bot: Bot;
+  /** Where the draft is kept between visits (a bot's or a group's id). */
+  draftKey: string;
+  /** Who you write to: "Sälj", or the group's name. */
+  targetName: string;
+  /** Group chats: typing @ opens a list of these (members and @alla). */
+  mentions?: MentionOption[];
+  /** Placeholder while nothing runs (default "Skriv till <namn> …"). */
+  placeholder?: string;
+  /** What the stop button stops (default "Stoppa uppdraget"). */
+  stopLabel?: string;
   working: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
@@ -21,23 +33,58 @@ type Props = {
 
 /** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { bot, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", working, replyTo, onCancelReply, onSend, onStop, stopping, error },
   ref,
 ) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
+  // The @ list: the query typed after "@" at the caret, and the highlighted option.
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [active, setActive] = useState(0);
+  const listId = useId();
 
   useImperativeHandle(ref, () => ({ focus: () => area.current?.focus() }), []);
 
-  // Drafts survive switching bots.
+  // Drafts survive switching bots and groups.
   useEffect(() => {
-    setText(sessionStorage.getItem(`redaktionen:draft:${bot.id}`) ?? "");
-  }, [bot.id]);
+    setText(sessionStorage.getItem(`redaktionen:draft:${draftKey}`) ?? "");
+  }, [draftKey]);
   useEffect(() => {
-    if (text) sessionStorage.setItem(`redaktionen:draft:${bot.id}`, text);
-    else sessionStorage.removeItem(`redaktionen:draft:${bot.id}`);
-  }, [text, bot.id]);
+    if (text) sessionStorage.setItem(`redaktionen:draft:${draftKey}`, text);
+    else sessionStorage.removeItem(`redaktionen:draft:${draftKey}`);
+  }, [text, draftKey]);
+
+  const options = useMemo(() => {
+    if (!mentions || !mention) return [];
+    const q = mention.query.toLowerCase();
+    return mentions.filter((m) => m.name.toLowerCase().startsWith(q));
+  }, [mentions, mention]);
+  const listOpen = options.length > 0;
+
+  /** Looks for "@query" right before the caret (at the start or after a space). */
+  const findMention = (value: string, caret: number) => {
+    if (!mentions) return setMention(null);
+    const m = value.slice(0, caret).match(/(^|\s)@([^\s@]*)$/);
+    if (!m) return setMention(null);
+    setMention({ start: caret - m[2]!.length - 1, query: m[2]! });
+    setActive(0);
+  };
+
+  const pick = (option: MentionOption) => {
+    if (!mention) return;
+    const el = area.current;
+    const caret = el?.selectionStart ?? text.length;
+    const insert = `@${option.name} `;
+    const next = text.slice(0, mention.start) + insert + text.slice(caret);
+    setText(next);
+    setMention(null);
+    const pos = mention.start + insert.length;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(pos, pos);
+    });
+  };
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -76,21 +123,77 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </button>
             </div>
           )}
-          <div className="flex items-end gap-2 p-2 pl-3.5">
+          <div className="relative flex items-end gap-2 p-2 pl-3.5">
+            {listOpen && (
+              <ul
+                id={listId}
+                role="listbox"
+                aria-label="Nämn en bot"
+                className="absolute bottom-full left-2 z-30 mb-2 max-h-64 w-64 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-pop"
+                data-testid="mention-list"
+              >
+                {options.map((o, i) => (
+                  <li
+                    key={o.id}
+                    id={`${listId}-${i}`}
+                    role="option"
+                    aria-selected={i === active}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pick(o);
+                    }}
+                    onMouseEnter={() => setActive(i)}
+                    className={`flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-[13.5px] ${i === active ? "bg-surface-3" : ""}`}
+                    data-testid="mention-option"
+                  >
+                    <span className="font-medium">@{o.name}</span>
+                    {o.hint && <span className="truncate text-xs text-text-3">{o.hint}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
             <textarea
               ref={area}
               rows={1}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              role={mentions ? "combobox" : undefined}
+              aria-expanded={mentions ? listOpen : undefined}
+              aria-controls={mentions && listOpen ? listId : undefined}
+              aria-autocomplete={mentions ? "list" : undefined}
+              aria-activedescendant={listOpen ? `${listId}-${active}` : undefined}
+              onChange={(e) => {
+                setText(e.target.value);
+                findMention(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) => findMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onBlur={() => setMention(null)}
               onKeyDown={(e) => {
+                if (listOpen) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    const step = e.key === "ArrowDown" ? 1 : -1;
+                    setActive((a) => (a + step + options.length) % options.length);
+                    return;
+                  }
+                  if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    pick(options[Math.min(active, options.length - 1)]!);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMention(null);
+                    return;
+                  }
+                }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void submit();
                 }
                 if (e.key === "Escape" && replyTo) onCancelReply();
               }}
-              aria-label={working ? `Styr ${bot.name}s pågående uppdrag` : `Meddelande till ${bot.name}`}
-              placeholder={working ? "Styr uppdraget …" : `Skriv till ${bot.name} …`}
+              aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
+              placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
               className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
               data-testid="composer-input"
             />
@@ -100,7 +203,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 className="h-9"
                 onClick={onStop}
                 disabled={stopping}
-                aria-label="Stoppa uppdraget"
+                aria-label={stopLabel}
                 data-testid="stop-button"
               >
                 <Square className="size-3 fill-current" aria-hidden />
@@ -120,7 +223,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </div>
         </div>
         <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:block">
-          Enter skickar · Shift+Enter ny rad{working ? " · ett meddelande nu styr det pågående uppdraget" : ""}
+          Enter skickar · Shift+Enter ny rad{mentions ? " · @ nämner en bot" : ""}
+          {working ? " · ett meddelande nu styr det pågående uppdraget" : ""}
         </p>
       </div>
     </div>

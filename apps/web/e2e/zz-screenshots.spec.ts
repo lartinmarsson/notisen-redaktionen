@@ -339,3 +339,118 @@ test("screenshots: ask bot", async ({ browser }) => {
     await openai.close();
   }
 });
+
+/** Milestone 3, the rest: the hand-over row and card, the board and a post, a group with several speakers, a new group. */
+test("screenshots: handoff, board, groups", async ({ browser }) => {
+  const martin = await personPage(browser, "Martin", "light", "desktop");
+  const fredrik = await personPage(browser, "Fredrik", "light", "desktop");
+  const mk = async (page: Page, name: string, label: string) => {
+    const res = await page.request.post("/api/bots", { data: { name, label } });
+    expect(res.status(), await res.text()).toBe(201);
+    return ((await res.json()) as { bot: { id: string } }).bot.id;
+  };
+  try {
+    const kassor = await mk(martin.page, "Kassören", "Budget och fakturor");
+    const saljare = await mk(martin.page, "Säljaren", "Annonser och kunder");
+    const fakta = await mk(martin.page, "Faktakollen", "Källor och siffror");
+
+    // 1. A hand-over between Martin's own bots.
+    await martin.page.goto(`/bot/${kassor}`);
+    await send(
+      martin.page,
+      "lämna över till Säljaren: Offerten till Bygg AB är klar för granskning, priset är 42 000 kr återstår: Skicka den till kunden före fredag",
+    );
+    await expect(martin.page.getByTestId("handoff-row").last()).toHaveAttribute("data-status", "completed", { timeout: 30_000 });
+
+    // 2. The board: a bot's finding, a person's question with comments, one taken and one done.
+    await martin.page.goto(`/bot/${fakta}`);
+    await send(martin.page, "anslå Nya befolkningssiffror för Luleå: SCB har publicerat kvartalets siffror, Luleå växer med 0,8 %.");
+    await expect(martin.page.locator('[data-testid="tool-row"][data-tool="board_post"]').last()).toHaveAttribute("data-outcome", "ok", {
+      timeout: 20_000,
+    });
+    const post = async (page: Page, data: Record<string, string>) =>
+      ((await (await page.request.post("/api/board", { data })).json()) as { post: { id: string } }).post.id;
+    const question = await post(fredrik.page, {
+      title: "Vem har kontakt med tryckeriet i Boden?",
+      body: "Vi behöver flytta tryckningen av helgnumret en timme. Någon som har ett direktnummer?",
+      area: "Produktion",
+      kind: "question",
+    });
+    await fredrik.page.request.post(`/api/board/${question}/comments`, { data: { text: "Jag tror Kristoffer pratade med dem i somras." } });
+    await martin.page.request.post(`/api/board/${question}/comments`, { data: { text: "Jag kollar i min telefon och återkommer." } });
+    const taken = await post(martin.page, { title: "Annonsplats i helgnumret saknar bild", area: "Sälj", kind: "question" });
+    await fredrik.page.request.patch(`/api/board/${taken}`, { data: { status: "taken" } });
+    const done = await post(fredrik.page, { title: "Faktura 1043 dubbelbokad", area: "Ekonomi", kind: "finding" });
+    await fredrik.page.request.patch(`/api/board/${done}`, { data: { status: "done", result: "Krediterad i dag." } });
+
+    // 3. A group with several speakers and a hand-over of the floor.
+    const groupId = (
+      (await (
+        await martin.page.request.post("/api/groups", { data: { botIds: [kassor, saljare, fakta], name: "Morgonmötet" } })
+      ).json()) as { group: { id: string } }
+    ).group.id;
+    await martin.page.goto(`/grupp/${groupId}`);
+    await send(martin.page, "@alla god morgon, vad står på agendan i dag?");
+    await expect(martin.page.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(3, { timeout: 30_000 });
+    await expect(martin.page.getByTestId("stop-button")).toBeHidden({ timeout: 20_000 });
+    await send(martin.page, "@Kassören skicka vidare till Säljaren");
+    await expect(martin.page.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(5, { timeout: 30_000 });
+    await expect(martin.page.getByTestId("stop-button")).toBeHidden({ timeout: 20_000 });
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const device of ["desktop", "phone"] as const) {
+        const m = await personPage(browser, "Martin", scheme, device);
+        const p = m.page;
+        await p.goto(`/bot/${kassor}`);
+        const row = p.getByTestId("handoff-row").last();
+        await row.getByRole("button", { name: /lämnade över/ }).click();
+        await expect(row.getByTestId("handoff-summary")).toBeVisible();
+        await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-40-overlamning-rad.png` });
+
+        await p.goto(`/bot/${saljare}`);
+        await expect(p.getByTestId("handoff-message")).toBeVisible();
+        await p.getByTestId("handoff-message").evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-41-overlamning-kort.png` });
+
+        await p.goto("/anslagstavla");
+        await expect(p.getByTestId("board-post").first()).toBeVisible();
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-42-anslagstavla.png` });
+
+        await p.goto(`/anslagstavla/${question}`);
+        await expect(p.getByTestId("board-comment")).toHaveCount(2);
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-43-inlagg.png`, fullPage: device === "phone" });
+
+        await p.goto(`/grupp/${groupId}`);
+        await expect(p.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(5);
+        await p.waitForTimeout(500);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-44-grupp.png` });
+
+        await p.getByTestId("composer-input").fill("Kan @");
+        await expect(p.getByTestId("mention-list")).toBeVisible();
+        await p.waitForTimeout(200);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-45-grupp-namna.png` });
+        await p.getByTestId("composer-input").fill("");
+
+        if (device === "phone") {
+          await p.getByTestId("open-sidebar").click();
+          await p.getByRole("dialog", { name: "Sidopanel" }).getByTestId("new-group").click();
+        } else {
+          await p.getByTestId("new-group").click();
+        }
+        const form = p.getByTestId("create-group-form");
+        for (const name of ["Kassören", "Faktakollen"]) await form.locator(`[data-testid="group-pick"][data-bot-name="${name}"]`).check();
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-46-ny-grupp.png` });
+        await m.context.close();
+      }
+    }
+  } finally {
+    await martin.context.close();
+    await fredrik.context.close();
+  }
+});

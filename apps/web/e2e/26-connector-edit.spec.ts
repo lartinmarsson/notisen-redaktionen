@@ -3,7 +3,7 @@ import {
   addConnector,
   addToolModel,
   adminConnector,
-  connectNoAuth,
+  connectWithKey,
   connectorCard,
   connectorName,
   createBotOnModel,
@@ -18,18 +18,20 @@ import { newSignedInPage, signIn, unique } from "./helpers";
 test("edit a connector: the warning names how many are affected; a new address disconnects everyone", async ({ page, browser }) => {
   test.setTimeout(120_000);
   const openai = await startFakeOpenAI();
-  const first = await startFakeMcp();
-  const second = await startFakeMcp();
+  // Per-person connections only exist for personal keys (none/shared_secret are shared by all).
+  const keys = { "nyckel-martin": "martin", "nyckel-fredrik": "fredrik" };
+  const first = await startFakeMcp({ auth: "keys", keys });
+  const second = await startFakeMcp({ auth: "keys", keys });
   try {
     await signIn(page, "Martin");
     const name = connectorName("Flyttbar");
-    const { id } = await addConnector(page.request, { name, url: first.mcpUrl });
-    await connectNoAuth(page.request, id);
+    const { id } = await addConnector(page.request, { name, url: first.mcpUrl, auth: { mode: "user_secret" } });
+    await connectWithKey(page.request, id, "nyckel-martin");
     const botName = unique("Flyttboten");
     const botId = await createBotOnModel(page.request, botName, await addToolModel(page.request, openai.baseUrl));
     await setAccess(page.request, botId, id, "read_write");
     const fredrik = await newSignedInPage(browser, "Fredrik");
-    await connectNoAuth(fredrik.page.request, id);
+    await connectWithKey(fredrik.page.request, id, "nyckel-fredrik");
 
     const settings = await openConnectorsAdmin(page);
     const card = adminConnector(page, name);
@@ -65,12 +67,12 @@ test("edit a connector: the warning names how many are affected; a new address d
 
 /** Deleting: the confirmation says how many people and bots lose it. */
 test("delete a connector: the confirmation counts who is affected, then it is gone for everyone", async ({ page }) => {
-  const mcp = await startFakeMcp();
+  const mcp = await startFakeMcp({ auth: "keys", keys: { "nyckel-martin": "martin" } });
   try {
     await signIn(page, "Martin");
     const name = connectorName("Borttagen");
-    const { id } = await addConnector(page.request, { name, url: mcp.mcpUrl });
-    await connectNoAuth(page.request, id);
+    const { id } = await addConnector(page.request, { name, url: mcp.mcpUrl, auth: { mode: "user_secret" } });
+    await connectWithKey(page.request, id, "nyckel-martin");
     await openConnectorsAdmin(page);
     const card = adminConnector(page, name);
     await card.getByRole("button", { name: "Ta bort", exact: true }).click();

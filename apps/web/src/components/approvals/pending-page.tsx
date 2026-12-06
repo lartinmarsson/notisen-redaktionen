@@ -1,11 +1,11 @@
 "use client";
 
 import type { Approval, Bot, InboxItem } from "@redaktionen/shared";
-import { ArrowUpRight, Inbox, MessagesSquare, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Inbox, MessagesSquare, RefreshCw, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { useBots, useInbox } from "@/lib/queries";
+import { useBots, useGroups, useInbox } from "@/lib/queries";
 import { ApprovalCard } from "../chat/approval-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
@@ -26,9 +26,12 @@ function itemKey(item: InboxItem): string {
 /** Above an approval: the bot, and where the card lives (its chat, or the exchange view). */
 function ApprovalContext({ approval, bot }: { approval: Approval; bot: Bot | undefined }) {
   const inExchange = approval.exchangeId !== null;
+  const groups = useGroups();
+  const group = approval.groupId ? groups.data?.find((g) => g.id === approval.groupId) : undefined;
+  const inGroup = approval.groupId !== null;
   return (
     <Link
-      href={inExchange ? `/fraga/${approval.exchangeId}` : `/bot/${approval.botId}`}
+      href={inExchange ? `/fraga/${approval.exchangeId}` : inGroup ? `/grupp/${approval.groupId}` : `/bot/${approval.botId}`}
       className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
       data-testid="inbox-item-link"
     >
@@ -40,8 +43,13 @@ function ApprovalContext({ approval, bot }: { approval: Approval; bot: Bot | und
           svarar på en fråga från en annan bot
         </span>
       )}
+      {inGroup && (
+        <span className="inline-flex items-center gap-1 text-text-2" data-testid="inbox-group">
+          <UsersRound className="size-3.5" aria-hidden />i gruppen {group?.name ?? ""}
+        </span>
+      )}
       <span className="text-text-3">· {formatWhen(approval.createdAt)}</span>
-      <span className="ml-auto text-accent-text">{inExchange ? "Öppna frågan" : "Öppna chatten"}</span>
+      <span className="ml-auto text-accent-text">{inExchange ? "Öppna frågan" : inGroup ? "Öppna gruppen" : "Öppna chatten"}</span>
     </Link>
   );
 }
@@ -130,14 +138,18 @@ export function PendingPage() {
                     exchange={item.exchange}
                     context={
                       <Link
-                        href={`/fraga/${item.exchange.id}`}
+                        href={item.exchange.kind === "handoff" ? `/bot/${item.exchange.target.botId}` : `/fraga/${item.exchange.id}`}
                         className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
                         data-testid="inbox-item-link"
                       >
                         {bot && <BotAvatar avatar={bot.avatar} size={20} />}
                         <span className="font-medium">{item.exchange.target.botName}</span>
-                        <span className="text-text-3">· fråga från en kollegas bot</span>
-                        <span className="ml-auto text-accent-text">Öppna frågan</span>
+                        <span className="text-text-3">
+                          · {item.exchange.kind === "handoff" ? "överlämning från en kollegas bot" : "fråga från en kollegas bot"}
+                        </span>
+                        <span className="ml-auto text-accent-text">
+                          {item.exchange.kind === "handoff" ? "Öppna tråden" : "Öppna frågan"}
+                        </span>
                       </Link>
                     }
                   />

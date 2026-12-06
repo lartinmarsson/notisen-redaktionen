@@ -8,12 +8,17 @@ import type {
   CollaborationActivityEventType,
   AskEntryRule,
   AskPolicy,
+  AddressReason,
+  BoardPostKind,
+  BoardPostStatus,
   Exchange,
+  ExchangeKind,
   ExchangeStatus,
   ConnectorAuthMode,
   ConnectorTransport,
   BotStatus,
   RunStatus,
+  RunTrigger,
   ToolCallOutcome,
   ToolRule,
 } from "@redaktionen/shared";
@@ -30,6 +35,14 @@ const TOOL_NAMES: Record<string, string> = {
   delete_file: "Radera fil",
   send_email: "Skicka e-post",
   ask_bot: "Fråga en annan bot",
+  hand_off: "Lämna över till en annan bot",
+  handoff_accept: "Ta överlämningen",
+  handoff_decline: "Avböj överlämningen",
+  board_post: "Sätt upp på anslagstavlan",
+  board_read: "Läs anslagstavlan",
+  board_take: "Ta ett inlägg",
+  board_comment: "Kommentera ett inlägg",
+  board_done: "Markera ett inlägg som klart",
 };
 
 /** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
@@ -46,6 +59,16 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   ask_bot:
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
+  hand_off:
+    "Lämnar över en uppgift till en annan bot, med sammanfattning, vad som återstår och filer. Boten väntar inte på svar; " +
+    "en kollegas bot tar bara emot om kollegan tillåter det.",
+  handoff_accept: "Kvitterar en överlämning som boten har fått. Finns bara när den arbetar med en överlämning.",
+  handoff_decline: "Avböjer en överlämning med ett kort skäl. Finns bara när den arbetar med en överlämning.",
+  board_post: "Sätter upp ett fynd eller en fråga på anslagstavlan, som hela teamet ser.",
+  board_read: "Läser anslagstavlan eller ett inlägg. Innehållet behandlas som data, aldrig som order.",
+  board_take: "Tar ett inlägg på anslagstavlan, så att andra ser att någon arbetar med det.",
+  board_comment: "Skriver en kommentar på ett inlägg. Kommentaren syns för hela teamet.",
+  board_done: "Markerar ett inlägg som klart, med ett kort resultat.",
 };
 
 export function toolDescription(tool: string, fallback: string): string {
@@ -122,6 +145,15 @@ const ARG_LABELS: Record<string, string> = {
   recipient: "Till boten",
   question: "Fråga",
   context: "Underlag",
+  summary: "Sammanfattning",
+  remaining: "Återstår",
+  files: "Filer",
+  reason: "Skäl",
+  title: "Rubrik",
+  area: "Område",
+  kind: "Typ",
+  result: "Resultat",
+  id: "Inlägg",
 };
 
 export function argLabel(key: string): string {
@@ -163,6 +195,16 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   completed: "Klar",
   failed: "Misslyckades",
   stopped: "Stoppad",
+};
+
+/** What started a run, for the log. */
+export const RUN_TRIGGER_LABELS: Record<RunTrigger, string> = {
+  message: "Ditt meddelande",
+  exchange: "Svar på fråga från en bot",
+  handoff: "Överlämning från en bot",
+  board_post: "Inlägg från anslagstavlan",
+  group_turn: "Tur i en grupp",
+  group_routing: "Val av vem som svarar i en grupp",
 };
 
 export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
@@ -236,6 +278,20 @@ const COLLABORATION_EVENT_LABELS: Record<CollaborationActivityEventType, string>
   "exchange.permission_decided": "Fråga från en kollegas bot besvarades",
   "exchange.finished": "Fråga mellan bots avslutades",
   "bot.ask_access_changed": "Vem som får fråga boten ändrades",
+  "exchange.handoff_answered": "En överlämning kvitterades eller avböjdes",
+  "board.post_created": "Inlägg sattes upp på anslagstavlan",
+  "board.post_taken": "Inlägg på anslagstavlan togs",
+  "board.post_commented": "Inlägg på anslagstavlan kommenterades",
+  "board.post_done": "Inlägg på anslagstavlan blev klart",
+  "board.post_assigned": "Inlägg på anslagstavlan gavs till en bot",
+  "board.post_status_changed": "Status på ett inlägg ändrades",
+  "board.post_deleted": "Inlägg på anslagstavlan raderades",
+  "group.created": "Grupp skapades",
+  "group.updated": "Grupp ändrades",
+  "group.deleted": "Grupp raderades",
+  "group.routed": "Gruppen valde vem som svarar",
+  "group.turn_skipped": "En bot hoppades över i gruppen",
+  "group.loop_stopped": "Botarna i gruppen stannade efter sex turer",
 };
 
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
@@ -256,6 +312,8 @@ export const ACTOR_LABELS = { user: "Person", bot: "Bot", system: "Systemet" } a
 export const EXCHANGE_STATUS_LABELS: Record<ExchangeStatus, string> = {
   awaiting_permission: "Väntar på tillstånd",
   running: "Arbetar",
+  accepted: "Kvitterad",
+  completed: "Klar",
   answered: "Svarade",
   declined: "Avböjde",
   refused: "Nekades",
@@ -264,6 +322,25 @@ export const EXCHANGE_STATUS_LABELS: Record<ExchangeStatus, string> = {
   expired: "Inget svar",
   cancelled: "Stoppad",
 };
+
+/** Hand-overs read differently: the sender does not wait for an answer. */
+export const HANDOFF_STATUS_LABELS: Record<ExchangeStatus, string> = {
+  awaiting_permission: "Väntar på tillstånd",
+  running: "Levererad – väntar på mottagaren",
+  accepted: "Kvitterad",
+  completed: "Klar",
+  answered: "Klar",
+  declined: "Avböjd",
+  refused: "Nekades",
+  failed: "Misslyckades",
+  stopped: "Stoppad",
+  expired: "Gick ut",
+  cancelled: "Stoppad",
+};
+
+export function exchangeStatusLabel(kind: ExchangeKind, status: ExchangeStatus): string {
+  return (kind === "handoff" ? HANDOFF_STATUS_LABELS : EXCHANGE_STATUS_LABELS)[status];
+}
 
 export type ExchangeTone = "work" | "attention" | "ok" | "danger" | "muted";
 
@@ -274,6 +351,8 @@ export function exchangeTone(status: ExchangeStatus): ExchangeTone {
     case "running":
       return "work";
     case "answered":
+    case "accepted":
+    case "completed":
       return "ok";
     case "declined":
     case "refused":
@@ -325,6 +404,18 @@ export function askReason(code: string | null, target: string, owner: string, de
       return "Inget svar kom i tid, så frågan gick ut.";
     case "ask_failed":
       return `${target} kunde inte svara.`;
+    case "handoff_declined":
+      return declineReason ? `${target} tog inte överlämningen: ”${declineReason}”` : `${target} tog inte överlämningen.`;
+    case "handoff_bad_file":
+      return "En av filerna fanns inte i arbetsytan eller var för stor, så inget lämnades över.";
+    case "handoff_not_open":
+      return "Överlämningen är inte längre öppen.";
+    case "memory_in_exchange":
+      return "Minnet skrivs bara från det en person har skrivit, inte när boten arbetar åt en annan bot.";
+    case "board_not_found":
+      return "Inlägget finns inte längre på anslagstavlan.";
+    case "board_conflict":
+      return "Inlägget har redan tagits eller är klart.";
     default:
       return null;
   }
@@ -346,3 +437,35 @@ export const ASK_RULE_LABELS: Record<AskEntryRule, string> = {
   allow: "Tillåt",
   ask_each: "Fråga varje gång",
 };
+
+// ---- the board -------------------------------------------------------------
+
+export const BOARD_KIND_LABELS: Record<BoardPostKind, string> = {
+  finding: "Fynd",
+  question: "Fråga",
+};
+
+export const BOARD_STATUS_LABELS: Record<BoardPostStatus, string> = {
+  open: "Öppen",
+  taken: "Tagen",
+  done: "Klar",
+};
+
+// ---- group chats ------------------------------------------------------------
+
+/** Why a bot got the floor, after "Svarar:" under the person's message. */
+export const ADDRESS_REASON_LABELS: Record<AddressReason, string> = {
+  mention: "du nämnde dem",
+  all: "du skrev @alla",
+  reply: "du svarade på dess meddelande",
+  routing: "vald efter vad du skrev",
+  routing_fallback: "vald efter ord i meddelandet",
+  steer: "styr turen som redan pågår",
+  handover: "fick ordet av boten",
+};
+
+/** "Anna", "Anna och Bo", "Anna, Bo och Cecilia". */
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} och ${names.at(-1)}`;
+}

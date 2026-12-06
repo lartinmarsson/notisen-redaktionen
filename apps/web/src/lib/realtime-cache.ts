@@ -1,8 +1,14 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
+  addBoardComment,
   type MessagesData,
   qk,
+  removeBoardPost,
+  removeGroup,
+  type ThreadKey,
+  upsertBoardPost,
+  upsertGroup,
   upsertApproval,
   upsertBot,
   upsertColleagueBot,
@@ -17,7 +23,11 @@ import {
  * not be loaded; paging forward fetches them).
  */
 export function upsertMessage(qc: QueryClient, botId: string, message: Message): void {
-  qc.setQueryData<MessagesData>(qk.messages(botId), (old) => {
+  upsertMessageIn(qc, qk.messages(botId), message);
+}
+
+export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Message): void {
+  qc.setQueryData<MessagesData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
     let found = false;
     const pages = old.pages.map((p) => {
@@ -39,8 +49,8 @@ export function upsertMessage(qc: QueryClient, botId: string, message: Message):
   });
 }
 
-function appendDelta(qc: QueryClient, botId: string, messageId: string, delta: string): void {
-  qc.setQueryData<MessagesData>(qk.messages(botId), (old) => {
+function appendDelta(qc: QueryClient, key: ThreadKey, messageId: string, delta: string): void {
+  qc.setQueryData<MessagesData>(key, (old) => {
     if (!old) return old;
     const pages = old.pages.map((p) => {
       const i = p.messages.findIndex((m) => m.id === messageId);
@@ -65,7 +75,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       upsertMessage(qc, event.botId, event.message);
       return;
     case "message.delta":
-      appendDelta(qc, event.botId, event.messageId, event.delta);
+      appendDelta(qc, qk.messages(event.botId), event.messageId, event.delta);
       return;
     case "run.updated":
       upsertRun(qc, event.run);
@@ -148,6 +158,48 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       qc.setQueryData<InboxResponse>(qk.inbox, (old) => (old ? { ...old, count: event.count } : old));
       void qc.invalidateQueries({ queryKey: qk.inbox });
       return;
+    // The board: one for everyone.
+    case "board.updated":
+      upsertBoardPost(qc, event.post);
+      return;
+    case "board.deleted":
+      removeBoardPost(qc, event.postId);
+      return;
+    case "board.comment_created":
+      addBoardComment(qc, event.postId, event.comment);
+      return;
+    // Group chats: only ever into the group's own cache entries, never a DM's.
+    case "group.updated":
+      upsertGroup(qc, event.group);
+      return;
+    case "group.deleted":
+      removeGroup(qc, event.groupId);
+      return;
+    case "group.message.created":
+    case "group.message.completed":
+      upsertMessageIn(qc, qk.groupMessages(event.groupId), event.message);
+      return;
+    case "group.message.delta":
+      appendDelta(qc, qk.groupMessages(event.groupId), event.messageId, event.delta);
+      return;
+    case "group.run.updated":
+      upsertRun(qc, event.run.groupId ? event.run : { ...event.run, groupId: event.groupId });
+      if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+        void qc.invalidateQueries({ queryKey: qk.run(event.run.id) });
+        void qc.invalidateQueries({ queryKey: qk.events(event.botId) });
+      }
+      return;
+    case "group.tool_call.started":
+    case "group.tool_call.finished":
+      upsertToolCall(qc, event.botId, event.toolCall, event.groupId);
+      return;
+    case "group.approval.created":
+    case "group.approval.resolved":
+      upsertApproval(qc, event.approval.groupId ? event.approval : { ...event.approval, groupId: event.groupId });
+      if (event.type === "group.approval.resolved" && event.approval.status === "allowed_always") {
+        void qc.invalidateQueries({ queryKey: qk.tools(event.botId) });
+      }
+      return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>
         old ? { ...old, settings: { ...old.settings, emergencyStop: event.active } } : old,
@@ -155,5 +207,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       void qc.invalidateQueries({ queryKey: qk.settings });
       void qc.invalidateQueries({ queryKey: qk.admin.settings });
       return;
+    default:
+      event satisfies never;
   }
 }

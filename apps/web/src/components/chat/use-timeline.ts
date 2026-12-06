@@ -2,13 +2,15 @@
 
 import type { Approval, Message, ToolCall } from "@redaktionen/shared";
 import { useMemo } from "react";
-import { useMessages } from "@/lib/queries";
+import { type ThreadQuery, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
   | { kind: "message"; id: string; at: string; message: Message; steered: boolean }
   | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
   /** ask_bot: the question to another bot, shown as an exchange row. */
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
+  /** hand_off: the task handed to another bot, shown as a hand-over row. */
+  | { kind: "handoff"; id: string; at: string; toolCall: ToolCall }
   | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined };
 
 /**
@@ -17,7 +19,11 @@ export type TimelineItem =
  * is ordered by time, so approval cards and tool rows land exactly where they happened.
  */
 export function useTimeline(botId: string) {
-  const messagesQuery = useMessages(botId);
+  return useThreadTimeline(useMessages(botId));
+}
+
+/** The same for any thread loaded as pages of MessagesResponse (a DM or a group). */
+export function useThreadTimeline(messagesQuery: ThreadQuery) {
   const { data, hasPreviousPage, hasNextPage } = messagesQuery;
 
   const messages = useMemo(() => (data?.pages ?? []).flatMap((p) => p.messages), [data]);
@@ -44,6 +50,8 @@ export function useTimeline(botId: string) {
       // An ask_bot call that needed approval first gets its row once the exchange exists.
       if (t.tool === "ask_bot" && (t.exchangeId || !t.approvalId)) {
         if (inRange(t.createdAt)) out.push({ kind: "exchange", id: `x-${t.id}`, at: t.createdAt, toolCall: t });
+      } else if (t.tool === "hand_off" && (t.exchangeId || !t.approvalId)) {
+        if (inRange(t.createdAt)) out.push({ kind: "handoff", id: `h-${t.id}`, at: t.createdAt, toolCall: t });
       } else if (t.approvalId) continue;
       else if (inRange(t.createdAt)) out.push({ kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t });
     }

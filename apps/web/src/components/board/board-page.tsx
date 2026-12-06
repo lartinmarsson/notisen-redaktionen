@@ -1,0 +1,198 @@
+"use client";
+
+import type { BoardPost, BoardPostKind, BoardPostStatus } from "@redaktionen/shared";
+import { MessageSquare, Plus, Search, StickyNote } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useState } from "react";
+import { errorMessage, type BoardFilters } from "@/lib/api";
+import { formatFull, formatWhen } from "@/lib/format";
+import { useBoard, useMeId } from "@/lib/queries";
+import { MenuButton } from "../shell/mobile-top-bar";
+import { Button } from "../ui/button";
+import { TextInput } from "../ui/field";
+import { Segmented } from "../ui/segmented";
+import { Spinner } from "../ui/spinner";
+import { ActorLabel, BoardBadges } from "./board-parts";
+import { NewPostDialog } from "./new-post-dialog";
+
+type StatusFilter = BoardPostStatus | "all";
+type KindFilter = BoardPostKind | "all";
+
+/** Typing in a filter field waits a moment before asking the hub. */
+function useDebounced(value: string, ms = 300): string {
+  const [out, setOut] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setOut(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return out;
+}
+
+function PostRow({ post, meId }: { post: BoardPost; meId: string | undefined }) {
+  return (
+    <li data-testid="board-post" data-post-id={post.id} data-status={post.status}>
+      <Link
+        href={`/anslagstavla/${post.id}`}
+        className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface px-4 py-3 hover:border-line-strong hover:bg-surface-2"
+      >
+        <span className="text-[14.5px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-title">
+          {post.title}
+        </span>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <BoardBadges post={post} />
+        </span>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-text-3">
+          <ActorLabel actor={post.author} meId={meId} testId="board-author" />
+          {post.takenBy && (
+            <span className="inline-flex min-w-0 items-center gap-1" data-testid="board-taken-by">
+              {post.status === "done" ? "Klar av" : "Tagen av"} <ActorLabel actor={post.takenBy} meId={meId} />
+            </span>
+          )}
+          <time dateTime={post.createdAt} title={formatFull(post.createdAt)}>
+            {formatWhen(post.createdAt)}
+          </time>
+          {post.commentCount > 0 && (
+            <span className="inline-flex items-center gap-1" data-testid="board-comment-count">
+              <MessageSquare className="size-3.5" aria-hidden />
+              {post.commentCount}
+            </span>
+          )}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/**
+ * The team's board (S-10): every post, newest first, with filters on status, type, area and
+ * text, paged with "Visa fler". Live: board.* events refresh the lists.
+ */
+export function BoardPage() {
+  const meId = useMeId();
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [kind, setKind] = useState<KindFilter>("all");
+  const [area, setArea] = useState("");
+  const [q, setQ] = useState("");
+  const [creating, setCreating] = useState(false);
+  const areaId = useId();
+  const qId = useId();
+  const debouncedArea = useDebounced(area.trim());
+  const debouncedQ = useDebounced(q.trim());
+  const filters: BoardFilters = {
+    ...(status !== "all" ? { status } : {}),
+    ...(kind !== "all" ? { kind } : {}),
+    ...(debouncedArea ? { area: debouncedArea } : {}),
+    ...(debouncedQ ? { q: debouncedQ } : {}),
+  };
+  const board = useBoard(filters);
+  const posts = board.data?.pages.flatMap((p) => p.posts) ?? [];
+  const filtered = status !== "all" || kind !== "all" || debouncedArea !== "" || debouncedQ !== "";
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="board-page">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
+        <MenuButton />
+        <StickyNote className="hidden size-4 text-text-2 sm:block" aria-hidden />
+        <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">Anslagstavla</h1>
+        <Button size="sm" variant="primary" onClick={() => setCreating(true)} data-testid="new-board-post">
+          <Plus className="size-3.5" aria-hidden />
+          Nytt inlägg
+        </Button>
+      </header>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6">
+          <p className="text-[13px] text-text-2">
+            En tavla för hela teamet. Botar och personer sätter upp fynd och frågor här; vem som helst kan ta ett öppet inlägg.
+          </p>
+          <div className="flex flex-col gap-2.5" role="search" aria-label="Filtrera anslagstavlan" data-testid="board-filters">
+            <div className="flex flex-wrap gap-2">
+              <Segmented<StatusFilter>
+                label="Status"
+                value={status}
+                onChange={setStatus}
+                testId="board-filter-status"
+                options={[
+                  { value: "all", label: "Alla" },
+                  { value: "open", label: "Öppna" },
+                  { value: "taken", label: "Tagna" },
+                  { value: "done", label: "Klara" },
+                ]}
+              />
+              <Segmented<KindFilter>
+                label="Typ"
+                value={kind}
+                onChange={setKind}
+                testId="board-filter-kind"
+                options={[
+                  { value: "all", label: "Alla typer" },
+                  { value: "finding", label: "Fynd" },
+                  { value: "question", label: "Frågor" },
+                ]}
+              />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label htmlFor={qId} className="relative">
+                <span className="sr-only">Sök i rubrik och text</span>
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" aria-hidden />
+                <TextInput
+                  id={qId}
+                  type="search"
+                  className="pl-8"
+                  placeholder="Sök i rubrik och text"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  data-testid="board-filter-q"
+                />
+              </label>
+              <label htmlFor={areaId}>
+                <span className="sr-only">Område</span>
+                <TextInput
+                  id={areaId}
+                  placeholder="Område, t.ex. ekonomi"
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  data-testid="board-filter-area"
+                />
+              </label>
+            </div>
+          </div>
+
+          {board.isPending ? (
+            <div className="flex justify-center py-8 text-text-3">
+              <Spinner className="size-5" label="Laddar anslagstavlan" />
+            </div>
+          ) : board.error ? (
+            <p role="alert" className="text-sm text-danger">
+              {errorMessage(board.error)}
+            </p>
+          ) : posts.length === 0 ? (
+            <div className="py-12 text-center" data-testid="board-empty">
+              <p className="text-[15px] font-medium">{filtered ? "Inga inlägg matchar filtret." : "Anslagstavlan är tom."}</p>
+              {!filtered && (
+                <p className="mt-1 text-[13px] text-text-3">Sätt upp ett fynd eller en fråga, eller be en bot göra det.</p>
+              )}
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-2.5" data-testid="board-list" aria-busy={board.isFetching}>
+              {posts.map((p) => (
+                <PostRow key={p.id} post={p} meId={meId} />
+              ))}
+            </ul>
+          )}
+          {board.hasNextPage && (
+            <Button
+              className="self-center"
+              onClick={() => void board.fetchNextPage()}
+              disabled={board.isFetchingNextPage}
+              data-testid="board-more"
+            >
+              {board.isFetchingNextPage && <Spinner className="size-3.5" />}
+              Visa fler inlägg
+            </Button>
+          )}
+        </div>
+      </div>
+      {creating && <NewPostDialog onClose={() => setCreating(false)} />}
+    </div>
+  );
+}

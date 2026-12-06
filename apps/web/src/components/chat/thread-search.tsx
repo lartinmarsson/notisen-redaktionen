@@ -18,25 +18,33 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-const who = (m: Message, botName: string) => (m.senderType === "user" ? "Du" : m.senderType === "bot" ? botName : "System");
+const who = (m: Message, botName: (m: Message) => string) =>
+  m.senderType === "user" ? "Du" : m.senderType === "bot" ? botName(m) : "System";
 
-/** Full-text search in this bot's thread (Swedish stemming on the hub). */
+/**
+ * Full-text search in a thread (Swedish stemming on the hub): a bot's DM by default, or a
+ * group's thread when `groupId` is given (then `nameOf` names each speaking bot).
+ */
 export function ThreadSearch({
   botId,
   botName,
+  groupId,
+  nameOf,
   onPick,
   onClose,
 }: {
-  botId: string;
+  botId?: string;
   botName: string;
+  groupId?: string;
+  nameOf?: (m: Message) => string;
   onPick: (id: string) => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
   const query = useDebounced(q.trim(), 250);
   const results = useQuery({
-    queryKey: ["search", botId, query],
-    queryFn: () => api.searchMessages(botId, query),
+    queryKey: ["search", groupId ? `group:${groupId}` : botId, query],
+    queryFn: () => (groupId ? api.searchGroupMessages(groupId, query) : api.searchMessages(botId!, query)),
     enabled: query.length > 0,
     staleTime: 10_000,
   });
@@ -83,7 +91,7 @@ export function ThreadSearch({
                       data-testid="search-result"
                     >
                       <span className="text-[11.5px] text-text-3">
-                        {who(m, botName)} · {formatWhen(m.createdAt)}
+                        {who(m, nameOf ?? (() => botName))} · {formatWhen(m.createdAt)}
                       </span>
                       <span className="text-[13px]">{excerpt(m.text, 180)}</span>
                     </button>

@@ -1,20 +1,29 @@
 "use client";
 
-import type { Bot, Message } from "@redaktionen/shared";
+import type { Message } from "@redaktionen/shared";
+import type { ThreadKey } from "@/lib/queries";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
 import { formatDay, sameDay } from "@/lib/format";
 import { Spinner } from "../ui/spinner";
 import { ApprovalCard } from "./approval-card";
-import { EmptyThreadHint } from "./empty-thread-hint";
-import { MessageItem } from "./message-item";
+import { MessageItem, type Speaker } from "./message-item";
 import { ToolRow } from "./tool-row";
 import { ExchangeRow } from "../exchanges/exchange-row";
+import { HandoffRow } from "../exchanges/handoff-row";
 import type { TimelineItem } from "./use-timeline";
 
 export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrollToBottom: () => void };
 
 type Props = {
-  bot: Bot;
+  /** The log's accessible name ("Samtal med Sälj"). */
+  label: string;
+  /** Who wrote a bot message: the DM's bot, or a group member. */
+  speakerFor: (m: Message) => Speaker;
+  /** Shown when the thread is empty. */
+  empty: React.ReactNode;
+  /** Group chats: member names for who got the floor; the thread's cache entry. */
+  groupNames?: Map<string, string>;
+  threadKey?: ThreadKey;
   items: TimelineItem[];
   messages: Message[];
   loading: boolean;
@@ -42,7 +51,11 @@ const NEAR_BOTTOM_PX = 120;
  */
 export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcript(
   {
-    bot,
+    label,
+    speakerFor,
+    empty,
+    groupNames,
+    threadKey,
     items,
     messages,
     loading,
@@ -161,7 +174,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
       data-testid="transcript"
       role="log"
-      aria-label={`Samtal med ${bot.name}`}
+      aria-label={label}
       aria-busy={loading}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-6 sm:px-6">
@@ -189,7 +202,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             {error}
           </p>
         )}
-        {!loading && !error && items.length === 0 && <EmptyThreadHint bot={bot} />}
+        {!loading && !error && items.length === 0 && empty}
         {items.map((item, i) => {
           const prev = items[i - 1];
           const newDay = !prev || !sameDay(prev.at, item.at);
@@ -198,7 +211,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             item.kind === "message" &&
             item.message.senderType === "bot" &&
             prev?.kind === "message" &&
-            prev.message.senderType === "bot";
+            prev.message.senderType === "bot" &&
+            prev.message.kind === "chat" &&
+            prev.message.senderBotId === item.message.senderBotId;
           return (
             <div key={item.id} className="flex flex-col gap-3">
               {newDay && (
@@ -211,7 +226,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
               {item.kind === "message" ? (
                 <MessageItem
                   message={item.message}
-                  bot={bot}
+                  bot={speakerFor(item.message)}
+                  groupNames={groupNames}
+                  threadKey={threadKey}
                   steered={item.steered}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
@@ -223,6 +240,8 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                 <ToolRow toolCall={item.toolCall} />
               ) : item.kind === "exchange" ? (
                 <ExchangeRow toolCall={item.toolCall} />
+              ) : item.kind === "handoff" ? (
+                <HandoffRow toolCall={item.toolCall} />
               ) : (
                 <div className="sm:pl-9">
                   <ApprovalCard approval={item.approval} toolCall={item.toolCall} />

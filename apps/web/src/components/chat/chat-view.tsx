@@ -10,6 +10,7 @@ import { DetailsPanel } from "../details/details-panel";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { Composer, type ComposerHandle } from "./composer";
+import { EmptyThreadHint } from "./empty-thread-hint";
 import { ThreadSearch } from "./thread-search";
 import { Transcript, type TranscriptHandle } from "./transcript";
 import { useTimeline } from "./use-timeline";
@@ -163,7 +164,9 @@ export function ChatView({ bot }: { bot: Bot }) {
         )}
         <Transcript
           ref={transcript}
-          bot={bot}
+          label={`Samtal med ${bot.name}`}
+          speakerFor={() => bot}
+          empty={<EmptyThreadHint bot={bot} />}
           items={items}
           messages={messages}
           loading={messagesQuery.isPending}
@@ -181,7 +184,8 @@ export function ChatView({ bot }: { bot: Bot }) {
         />
         <Composer
           ref={composer}
-          bot={bot}
+          draftKey={bot.id}
+          targetName={bot.name}
           working={activeRun !== undefined}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

@@ -180,7 +180,12 @@ export function ApprovalCard({
       }
       setError(message);
       if (!(err instanceof ApiError && err.status === 400)) {
-        void qc.invalidateQueries({ queryKey: approval.exchangeId ? qk.exchange(approval.exchangeId) : qk.messages(approval.botId) });
+        void qc.invalidateQueries({ queryKey: approval.exchangeId
+            ? qk.exchange(approval.exchangeId)
+            : approval.groupId
+              ? qk.groupMessages(approval.groupId)
+              : qk.messages(approval.botId),
+        });
         void qc.invalidateQueries({ queryKey: qk.inbox });
       }
     } finally {

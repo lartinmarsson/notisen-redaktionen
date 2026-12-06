@@ -2,15 +2,18 @@
 
 import type { Bot, Message } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import { CircleAlert, CornerDownRight, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
 import { memo, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatFull, formatTime } from "@/lib/format";
-import { upsertMessage } from "@/lib/realtime-cache";
+import { ADDRESS_REASON_LABELS, joinNames } from "@/lib/labels";
+import { qk, type ThreadKey } from "@/lib/queries";
+import { upsertMessageIn } from "@/lib/realtime-cache";
 import { BotAvatar } from "../ui/avatar";
 import { Button, IconButton } from "../ui/button";
 import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
+import { BoardPostMessageCard, HandoffMessageCard } from "./special-messages";
 
 function Quote({ target, onJump }: { target: Message | undefined; onJump: (id: string) => void }) {
   if (!target) {
@@ -28,7 +31,7 @@ function Quote({ target, onJump }: { target: Message | undefined; onJump: (id: s
   );
 }
 
-function FeedbackControls({ message, botId }: { message: Message; botId: string }) {
+function FeedbackControls({ message, threadKey }: { message: Message; threadKey: ThreadKey }) {
   const qc = useQueryClient();
   const [commenting, setCommenting] = useState(false);
   const [comment, setComment] = useState("");
@@ -39,8 +42,8 @@ function FeedbackControls({ message, botId }: { message: Message; botId: string 
     setError(null);
     try {
       const res = await api.feedback(message.id, { rating: r, comment: text?.trim() ? text.trim() : null });
-      upsertMessage(qc, botId, res.message);
-      if (res.followUp) upsertMessage(qc, botId, res.followUp);
+      upsertMessageIn(qc, threadKey, res.message);
+      if (res.followUp) upsertMessageIn(qc, threadKey, res.followUp);
       setCommenting(false);
       setComment("");
     } catch (err) {
@@ -123,9 +126,12 @@ function StatusMarker({ status }: { status: Message["status"] }) {
   return null;
 }
 
+/** Who speaks in a bot message: the DM's bot, or the member that wrote it in a group. */
+export type Speaker = Pick<Bot, "id" | "name" | "avatar">;
+
 type Props = {
   message: Message;
-  bot: Bot;
+  bot: Speaker;
   steered: boolean;
   replyTarget: Message | undefined;
   highlighted: boolean;
@@ -135,7 +141,25 @@ type Props = {
   onJump: (id: string) => void;
   /** Outside the DM (an exchange view): no feedback or reply controls. */
   readOnly?: boolean;
+  /** In a group: member names by bot id, for who got the floor and why. */
+  groupNames?: Map<string, string>;
+  /** The thread's cache entry (default: the bot's DM). */
+  threadKey?: ThreadKey;
 };
+
+/** Under the person's message in a group, discreetly: who got the floor and why. */
+function Addressing({ message, names }: { message: Message; names: Map<string, string> }) {
+  const a = message.addressing;
+  if (!a || a.botIds.length === 0) return null;
+  const who = joinNames(a.botIds.map((id) => names.get(id) ?? "en bot som inte är med längre"));
+  return (
+    <span className="flex items-center gap-1" data-testid="addressing" data-reason={a.reason}>
+      <CornerDownRight className="size-3" aria-hidden />
+      {a.reason === "steer" ? `Till ${who}, som redan svarar` : `Svarar: ${who}`}
+      <span className="text-text-3/80">· {ADDRESS_REASON_LABELS[a.reason]}</span>
+    </span>
+  );
+}
 
 export const MessageItem = memo(function MessageItem({
   message,
@@ -147,9 +171,14 @@ export const MessageItem = memo(function MessageItem({
   onReply,
   onJump,
   readOnly = false,
+  groupNames,
+  threadKey,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
+
+  if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} />;
+  if (message.kind === "board_post") return <BoardPostMessageCard message={message} anchor={anchor} ring={ring} />;
 
   if (message.senderType === "system") {
     return (
@@ -171,7 +200,8 @@ export const MessageItem = memo(function MessageItem({
             {message.text}
           </div>
         </div>
-        <div className="mt-0.5 flex items-center gap-2 pr-1 text-[11.5px] text-text-3">
+        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[11.5px] text-text-3">
+          {groupNames && <Addressing message={message} names={groupNames} />}
           {steered && (
             <span className="flex items-center gap-1 text-accent-text" data-testid="steered-marker">
               <Navigation className="size-3" aria-hidden />
@@ -188,12 +218,20 @@ export const MessageItem = memo(function MessageItem({
 
   const streaming = message.status === "streaming";
   return (
-    <div {...anchor} className={`group flex gap-2.5 ${continued ? "" : "mt-1"}`} data-testid="bot-message" data-status={message.status}>
+    <div
+      {...anchor}
+      className={`group flex gap-2.5 ${continued ? "" : "mt-1"}`}
+      data-testid="bot-message"
+      data-status={message.status}
+      data-bot-id={bot.id}
+    >
       <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={26} />}</div>
       <div className={`min-w-0 flex-1 ${ring}`}>
         {!continued && (
           <div className="mb-0.5 flex items-baseline gap-2">
-            <span className="text-[13px] font-semibold">{bot.name}</span>
+            <span className="text-[13px] font-semibold" data-testid="message-sender">
+              {bot.name}
+            </span>
             <time className="text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
               {formatTime(message.createdAt)}
             </time>
@@ -205,9 +243,15 @@ export const MessageItem = memo(function MessageItem({
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
         <StatusMarker status={message.status} />
+        {groupNames && message.addressing && message.addressing.botIds.length > 0 && (
+          <p className="mt-1 flex items-center gap-1 text-[11.5px] text-text-3" data-testid="handover" data-reason={message.addressing.reason}>
+            <CornerDownRight className="size-3" aria-hidden />
+            Gav ordet till {joinNames(message.addressing.botIds.map((id) => groupNames.get(id) ?? "en bot"))}
+          </p>
+        )}
         {!streaming && !readOnly && (
           <div className="mt-0.5 -ml-1.5 flex flex-wrap items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100">
-            <FeedbackControls message={message} botId={bot.id} />
+            <FeedbackControls message={message} threadKey={threadKey ?? qk.messages(bot.id)} />
             <IconButton size="sm" label="Svara på meddelandet" onClick={() => onReply(message)}>
               <CornerUpLeft className="size-3.5" aria-hidden />
             </IconButton>

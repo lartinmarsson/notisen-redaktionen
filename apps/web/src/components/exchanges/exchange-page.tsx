@@ -15,7 +15,7 @@ import { ToolRow } from "../chat/tool-row";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { Spinner } from "../ui/spinner";
 import { AskPermissionCard } from "./ask-permission-card";
-import { ExchangeAnswer, ExchangeBlock, exchangeReason, ExchangeStatusText } from "./exchange-parts";
+import { ExchangeAnswer, ExchangeBlock, exchangeReason, ExchangeStatusText, HandoffFiles } from "./exchange-parts";
 import { ExchangeRow } from "./exchange-row";
 
 type Step =
@@ -110,9 +110,11 @@ export function ExchangePage() {
         <MenuButton />
         <MessagesSquare className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold" data-testid="exchange-heading">
-          {ex ? `${partyName(ex.asker, meId)} frågar ${partyName(ex.target, meId)}` : "Fråga mellan bots"}
+          {ex
+            ? `${partyName(ex.asker, meId)} ${ex.kind === "handoff" ? "lämnar över till" : "frågar"} ${partyName(ex.target, meId)}`
+            : "Fråga mellan bots"}
         </h1>
-        {ex && <ExchangeStatusText status={ex.status} className="text-[13px]" />}
+        {ex && <ExchangeStatusText status={ex.status} kind={ex.kind} className="text-[13px]" />}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-6">
@@ -154,9 +156,15 @@ export function ExchangePage() {
                     </time>
                     {detail && " · skrivet av en bot, behandlas som en fråga och inte som order"}
                   </p>
-                  <ExchangeBlock label="Fråga" testId="exchange-question" tone="quoted">
+                  <ExchangeBlock label={ex.kind === "handoff" ? "Sammanfattning" : "Fråga"} testId="exchange-question" tone="quoted">
                     {ex.question}
                   </ExchangeBlock>
+                  {ex.remaining && (
+                    <ExchangeBlock label="Återstår" testId="exchange-remaining" tone="quoted">
+                      {ex.remaining}
+                    </ExchangeBlock>
+                  )}
+                  {ex.files.length > 0 && <HandoffFiles files={ex.files} />}
                   {ex.context && (
                     <ExchangeBlock label="Underlag" testId="exchange-context" tone="quoted">
                       {ex.context}

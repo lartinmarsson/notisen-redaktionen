@@ -1,16 +1,17 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { ChevronRight, Inbox, Plug, Plus } from "lucide-react";
+import { ChevronRight, Inbox, Plug, Plus, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
-import { useBots, useColleagueBots, useConnectors, useInbox } from "@/lib/queries";
+import { useBots, useColleagueBots, useConnectors, useGroups, useInbox } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
-import { Button } from "../ui/button";
+import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { AccountMenu } from "./account-menu";
 import { BotRow, ColleagueBotRow } from "./bot-row";
+import { GroupRow } from "./group-row";
 
 /** Arrow keys move between bot links (the lists are also plain tab stops). */
 function onListKeyDown(e: React.KeyboardEvent<HTMLElement>) {
@@ -68,7 +69,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const inbox = useInbox();
   const connectors = useConnectors();
   const needsSignIn = (connectors.data ?? []).filter((c) => c.status === "needs_auth").length;
-  const activeId = params.id ?? null;
+  // /bot/[id] and /grupp/[id] share the param name.
+  const inGroup = pathname.startsWith("/grupp/");
+  const activeId = inGroup ? null : (params.id ?? null);
+  const groupId = inGroup ? (params.id ?? null) : null;
+  const groups = useGroups();
+  const activeGroups = (groups.data ?? []).filter((g) => !g.archived);
+  const archivedGroups = (groups.data ?? []).filter((g) => g.archived);
 
   const all = (bots.data ?? []).slice().sort(ownOrder);
   const visible = all.filter((b) => !b.hidden && !b.archived);
@@ -115,21 +122,33 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname === "/kopplingar" ? "page" : undefined}
           data-testid="connectors-link"
-          className={`-mt-2 mb-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
+          className={`-mt-2 mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
             pathname === "/kopplingar" ? "bg-surface-3" : "hover:bg-surface-2"
           }`}
         >
-          <Plug className="size-4 text-text-2" aria-hidden />
-          Koppla appar
+          <Plug className="size-4 shrink-0 text-text-2" aria-hidden />
+          <span className="min-w-0 truncate">Koppla appar</span>
           {needsSignIn > 0 && (
             <span
-              className="ml-auto flex items-center gap-1 text-xs font-semibold text-attention"
+              className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap text-attention"
               data-testid="connectors-needs-auth"
             >
               <span className="size-1.5 rounded-full bg-attention" aria-hidden />
-              {needsSignIn === 1 ? "Behöver inloggning" : `${needsSignIn} behöver inloggning`}
+              {needsSignIn === 1 ? "Behöver inloggning" : `${needsSignIn} behöver logga in`}
             </span>
           )}
+        </Link>
+        <Link
+          href="/anslagstavla"
+          onClick={onNavigate}
+          aria-current={pathname.startsWith("/anslagstavla") ? "page" : undefined}
+          data-testid="board-link"
+          className={`-mt-2 mb-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
+            pathname.startsWith("/anslagstavla") ? "bg-surface-3" : "hover:bg-surface-2"
+          }`}
+        >
+          <StickyNote className="size-4 shrink-0 text-text-2" aria-hidden />
+          Anslagstavla
         </Link>
 
         <h2 className="px-2 pb-1 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
@@ -148,6 +167,45 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             ))}
             {visible.length === 0 && <li className="px-2 py-2 text-[13px] text-text-3">Inga synliga bots.</li>}
           </ul>
+        )}
+
+        <div className="mt-4 flex items-center justify-between pr-1 pl-2">
+          <h2 className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Grupper</h2>
+          <IconButton size="sm" label="Ny grupp" onClick={shell.openCreateGroup} data-testid="new-group">
+            <Plus className="size-3.5" aria-hidden />
+          </IconButton>
+        </div>
+        {groups.isPending ? null : groups.error ? (
+          <p role="alert" className="px-2 text-[13px] text-danger">
+            Kunde inte ladda dina grupper.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-px" data-testid="groups">
+            {activeGroups.map((g) => (
+              <GroupRow key={g.id} group={g} bots={all} active={g.id === groupId} onNavigate={onNavigate} />
+            ))}
+            {activeGroups.length === 0 && (
+              <li className="px-2 py-1.5 text-[12.5px] text-text-3">
+                <button type="button" onClick={shell.openCreateGroup} className="text-left hover:text-text-2">
+                  Samla flera bots i en tråd …
+                </button>
+              </li>
+            )}
+          </ul>
+        )}
+        {archivedGroups.length > 0 && (
+          <Section
+            title="Arkiverade grupper"
+            count={archivedGroups.length}
+            defaultOpen={archivedGroups.some((g) => g.id === groupId)}
+            testId="archived-groups"
+          >
+            <ul className="flex flex-col gap-px">
+              {archivedGroups.map((g) => (
+                <GroupRow key={g.id} group={g} bots={all} active={g.id === groupId} onNavigate={onNavigate} />
+              ))}
+            </ul>
+          </Section>
         )}
 
         {hidden.length > 0 && (

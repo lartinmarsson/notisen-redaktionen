@@ -42,11 +42,12 @@ test("shared secret: the admin's key is used for everyone, never shown, and the 
     await adminConnector(page, name).getByRole("button", { name: "Avbryt" }).click();
     await page.keyboard.press("Escape");
 
-    // The person connects with one click: no key is asked for.
+    // Shared for everyone: connected without a click, and no key is asked for.
     await page.goto("/kopplingar");
     const card = connectorCard(page, name);
-    await card.getByTestId("connect").click();
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    await expect(card.getByTestId("connector-shared")).toBeVisible();
+    await expect(card.getByTestId("connect")).toHaveCount(0);
     await expect(card.locator('input[type="password"]')).toHaveCount(0);
 
     const { connectors } = (await (await page.request.get("/api/connectors")).json()) as { connectors: { id: string; name: string }[] };
