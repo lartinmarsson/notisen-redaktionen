@@ -21,6 +21,7 @@ import { paramId, parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import {
   activeBotCount,
+  assertTierSettings,
   assertUsableModel,
   createBot,
   isUniqueViolation,
@@ -93,6 +94,10 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const input = parse(UpdateBotRequestSchema, req.body);
     if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
+    await assertTierSettings(db, input);
+    // One lock at a time: setting one clears the other.
+    if (input.lockedTier) input.lockedModelId = null;
+    if (input.lockedModelId) input.lockedTier = null;
     let updated: BotRow;
     try {
       updated = await db.transaction(async (tx) => {

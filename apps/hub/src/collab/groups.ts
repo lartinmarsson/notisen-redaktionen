@@ -11,9 +11,10 @@ import {
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, groups, messages, models, providers, runQueue, runs, threadParticipants, threads, users } from "../db/schema.js";
+import { bots, groups, messages, runQueue, runs, threadParticipants, threads, users } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
+import { loadUsableModel, tierModelId } from "../engine/tiers.js";
 import { DemoProvider } from "../providers/demo.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
@@ -499,6 +500,9 @@ export class GroupService {
           status: "completed",
           modelId: resolved.model.id,
           modelName: resolved.model.displayName,
+          tier: "light",
+          tierReason: "light_task",
+          tierNote: "Att välja vem som svarar är en lätt uppgift",
           steps: 1,
           tokensIn: usage.inputTokens,
           tokensOut: usage.outputTokens,
@@ -515,21 +519,17 @@ export class GroupService {
     }
   }
 
+  /** Routing is a light task (B-05): the bot's Lätt model, or Standard when it has none (or it is unusable). */
   private async routerModel(bot: BotRow) {
     const { db } = this.app;
     if (!bot.modelId || bot.paused || bot.archived) return null;
     if ((await getSettings(db)).emergencyStop) return null;
     if (bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, bot.id)) >= bot.dailyBudgetUsd) return null;
-    const [row] = await db
-      .select({ model: models, provider: providers })
-      .from(models)
-      .innerJoin(providers, eq(providers.id, models.providerId))
-      .where(eq(models.id, bot.modelId));
-    if (!row || !row.model.enabled || !row.provider.enabled) return null;
-    const provider = this.app.providers.resolve(row.provider, row.model);
-    if (provider instanceof DemoProvider) return null;
-    return { model: row.model, provider };
+    const resolved = (await loadUsableModel(this.app, tierModelId(bot, "light"))) ?? (await loadUsableModel(this.app, bot.modelId));
+    if (!resolved || resolved.provider instanceof DemoProvider) return null;
+    return resolved;
   }
+
 
   /**
    * The fixed rule: the member whose name, label or area has the most words (four letters or more, not

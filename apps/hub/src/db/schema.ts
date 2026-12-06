@@ -43,6 +43,9 @@ import type {
   AddressReason,
   BoardPostKind,
   BoardPostStatus,
+  ModelTier,
+  SelfCheckMode,
+  TierReason,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -135,6 +138,18 @@ export const bots = pgTable(
     dailyBudgetUsd: money("daily_budget_usd"),
     /** Who among colleagues' bots may ask this bot (S-03): ask | listed | none. */
     askPolicy: text("ask_policy").$type<AskPolicy>().notNull().default("ask"),
+    /** Model tiers (B-04): modelId is Standard; null light/heavy uses Standard. */
+    lightModelId: uuid("light_model_id").references(() => models.id, { onDelete: "set null" }),
+    heavyModelId: uuid("heavy_model_id").references(() => models.id, { onDelete: "set null" }),
+    /** Fallback per tier (B-07). */
+    lightFallbackModelId: uuid("light_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
+    standardFallbackModelId: uuid("standard_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
+    heavyFallbackModelId: uuid("heavy_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
+    /** Lock (B-08): a tier or one model for every task. */
+    lockedTier: text("locked_tier").$type<ModelTier>(),
+    lockedModelId: uuid("locked_model_id").references(() => models.id, { onDelete: "set null" }),
+    /** Self-check before delivery (L-01). */
+    selfCheck: text("self_check").$type<SelfCheckMode>().notNull().default("scheduled"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -208,6 +223,15 @@ export const runs = pgTable(
     error: text("error"),
     modelId: uuid("model_id").references(() => models.id, { onDelete: "set null" }),
     modelName: text("model_name"),
+    /** Lock from the person's message or the routine (B-08), applied when the run starts. */
+    requestedTier: text("requested_tier").$type<ModelTier>(),
+    requestedModelId: uuid("requested_model_id"),
+    /** The chosen tier and why (B-05). */
+    tier: text("tier").$type<ModelTier>(),
+    tierReason: text("tier_reason").$type<TierReason>(),
+    tierNote: text("tier_note"),
+    /** The model that failed when the fallback took over (B-07). */
+    fallbackFromModelName: text("fallback_from_model_name"),
     steps: integer("steps").notNull().default(0),
     tokensIn: integer("tokens_in").notNull().default(0),
     tokensOut: integer("tokens_out").notNull().default(0),

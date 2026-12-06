@@ -205,6 +205,37 @@ export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<vo
   }
 }
 
+/**
+ * Tier models, fallbacks and locks (B-04, B-07, B-08): every model given must be usable, and a
+ * bot is locked to a tier or a model, not both.
+ */
+export async function assertTierSettings(
+  db: DbOrTx,
+  input: {
+    lightModelId?: string | null;
+    heavyModelId?: string | null;
+    lightFallbackModelId?: string | null;
+    standardFallbackModelId?: string | null;
+    heavyFallbackModelId?: string | null;
+    lockedTier?: string | null;
+    lockedModelId?: string | null;
+  },
+): Promise<void> {
+  if (input.lockedTier && input.lockedModelId) {
+    throw new AppError(400, "bad_request", "Lås boten till en nivå eller en modell, inte båda.");
+  }
+  for (const id of [
+    input.lightModelId,
+    input.heavyModelId,
+    input.lightFallbackModelId,
+    input.standardFallbackModelId,
+    input.heavyFallbackModelId,
+    input.lockedModelId,
+  ]) {
+    if (id) await assertUsableModel(db, id);
+  }
+}
+
 /** The model for new bots: the admin's default, else the demo model, else any enabled model. */
 export async function defaultModelId(db: DbOrTx): Promise<string | null> {
   const s = await getSettings(db);
@@ -240,6 +271,7 @@ export async function createBot(
   }
   const modelId = input.modelId ?? (await defaultModelId(ctx.db));
   if (modelId) await assertUsableModel(ctx.db, modelId);
+  await assertTierSettings(ctx.db, input);
   const name = input.name.trim();
 
   try {
@@ -262,6 +294,14 @@ export async function createBot(
           hidden: input.hidden ?? false,
           notifications: input.notifications ?? true,
           dailyBudgetUsd: input.dailyBudgetUsd ?? null,
+          lightModelId: input.lightModelId ?? null,
+          heavyModelId: input.heavyModelId ?? null,
+          lightFallbackModelId: input.lightFallbackModelId ?? null,
+          standardFallbackModelId: input.standardFallbackModelId ?? null,
+          heavyFallbackModelId: input.heavyFallbackModelId ?? null,
+          lockedTier: input.lockedTier ?? null,
+          lockedModelId: input.lockedModelId ?? null,
+          selfCheck: input.selfCheck ?? "scheduled",
         })
         .returning();
       const [thread] = await tx.insert(threads).values({ type: "private" }).returning();

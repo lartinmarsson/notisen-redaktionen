@@ -1,6 +1,31 @@
 import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
+import { ModelTierSchema } from "./bots.js";
+
+/**
+ * Why a task got its tier (B-05, B-08):
+ * - message_lock / routine_lock / bot_lock: locked by the message, the routine or the bot;
+ * - classified: a person's message, classified by a short call on the Lätt model;
+ * - classify_failed: the classification answer was unusable (or the call failed): Standard;
+ * - single_model: the bot has fewer than two different models: Standard, no classification;
+ * - demo_model: the classifying model is the demo model: Standard;
+ * - default: the default for the kind of task (routines and triggers without a tier, a question
+ *   from another bot, a hand-over, a board post, a bot's turn in a group): Standard;
+ * - light_task: a light task by kind (group routing): Lätt.
+ */
+export const TierReasonSchema = z.enum([
+  "message_lock",
+  "routine_lock",
+  "bot_lock",
+  "classified",
+  "classify_failed",
+  "single_model",
+  "demo_model",
+  "default",
+  "light_task",
+]);
+export type TierReason = z.infer<typeof TierReasonSchema>;
 
 /** message: the owner wrote in the bot's thread. exchange: another bot asked (ask_bot). */
 /**
@@ -12,7 +37,11 @@ import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
  * group_turn: a turn in a group chat started by another bot's @Namn (no person's text: no memory writes).
  * group_routing: the short model call choosing who answers in a group (always completed; only cost).
  */
-export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing"]);
+/**
+ * routine: a routine's run in the bot's own thread (the owner's own text, trusted; no memory tools).
+ * webhook: a webhook trigger's run in the bot's own thread (event data is untrusted; tainted).
+ */
+export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing", "routine", "webhook"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum([
@@ -180,8 +209,22 @@ export const RunSchema = z.object({
   statusLine: z.string().nullable(),
   /** Swedish error text when status is "failed". */
   error: z.string().nullable(),
+  /** The model the task runs on now (the fallback's, once one was used). */
   modelId: IdSchema.nullable(),
   modelName: z.string().nullable(),
+  /**
+   * The task's tier and why (B-05). null for runs from before tiers existed, and for a task
+   * locked to a model that is none of the bot's tiers.
+   */
+  tier: ModelTierSchema.nullable(),
+  tierReason: TierReasonSchema.nullable(),
+  /** Swedish one-line explanation of the choice, e.g. "Klassad som planering eller analys". */
+  tierNote: z.string().nullable(),
+  /**
+   * Set when the tier's model did not answer and the fallback took over (B-07): the model that
+   * failed. A system row in the thread says the same.
+   */
+  fallbackFromModelName: z.string().nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

@@ -43,6 +43,8 @@ const EnvSchema = z.object({
   MCP_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   MCP_SESSION_IDLE_MS: z.coerce.number().int().positive().default(5 * 60_000),
   MCP_RESULT_MAX_CHARS: z.coerce.number().int().positive().default(20_000),
+  /** B-07: wait before the one retry on the same model (then the tier's fallback). */
+  PROVIDER_RETRY_DELAY_MS: z.coerce.number().int().min(0).default(1500),
 });
 
 export interface Config {
@@ -64,6 +66,8 @@ export interface Config {
   devAuthAllowRemote: boolean;
   logLevel: string;
   connectors: ConnectorConfig;
+  /** B-07: wait before retrying a model that did not answer. */
+  providerRetryDelayMs: number;
 }
 
 export interface ConnectorConfig {
@@ -129,6 +133,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
+    providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
     connectors: {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
       returnUrl: new URL(e.CONNECTOR_RETURN_URL ?? "/kopplingar", e.WEB_ORIGIN).href,

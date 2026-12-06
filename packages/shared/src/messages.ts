@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema, TimestampSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
+import { ModelTierSchema } from "./bots.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 
 export const SenderTypeSchema = z.enum(["user", "bot", "system"]);
@@ -75,6 +76,12 @@ export type Message = z.infer<typeof MessageSchema>;
 export const SendMessageRequestSchema = z.object({
   text: z.string().trim().min(1, "Meddelandet är tomt").max(20000),
   replyToId: IdSchema.optional(),
+  /**
+   * Lock this message's task to a tier or a model (B-08); beats the bot's lock and the automatic
+   * choice. At most one. Ignored when the message steers a run that is already active.
+   */
+  tier: ModelTierSchema.optional(),
+  modelId: IdSchema.optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 

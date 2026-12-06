@@ -3,7 +3,15 @@ import { and, asc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm"
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
-import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
+import {
+  ProviderError,
+  estimateMessagesTokens,
+  estimateTokens,
+  isTransientProviderError,
+  type ChatMessage,
+  type ModelToolCall,
+  type ModelTurn,
+} from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { isUniqueViolation, privateThreadId, publishBot, recomputeBotStatus, spentTodayUsd } from "../services/bots.js";
 import { activeNotesForBot } from "../services/memory.js";
@@ -15,7 +23,7 @@ import {
 } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
-import { within } from "../lib/time.js";
+import { sleep, within } from "../lib/time.js";
 import { buildHistory } from "./history.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
@@ -24,7 +32,21 @@ import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
-import type { AgentEngine, HandleMessageResult } from "./types.js";
+import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
+import {
+  CLASSIFIED_NOTE,
+  classifyTask,
+  costOf,
+  distinctTierModels,
+  fallbackModelId,
+  isDemoModel,
+  loadUsableModel,
+  type ResolvedModel,
+  TIER_LABEL,
+  type TierChoice,
+  tierModelId,
+  tierOfModel,
+} from "./tiers.js";
 
 export const MAX_STEPS = 25;
 
@@ -38,11 +60,6 @@ interface ActiveLoop {
   done: Promise<void>;
 }
 
-interface ResolvedModel {
-  model: ModelRow;
-  provider: ModelProvider;
-}
-
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx {
   run: RunRow;
@@ -50,6 +67,8 @@ interface RunCtx {
   bot: BotRow;
   owner: UserRow;
   signal: AbortSignal;
+  /** The model the loop calls (the tier's; the fallback's once one took over). */
+  model?: ResolvedModel;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -75,7 +94,7 @@ export class RunEngine implements AgentEngine {
   async handleUserMessage(
     user: UserRow,
     bot: BotRow,
-    input: { text: string; replyToId?: string | null },
+    input: UserMessageInput,
   ): Promise<HandleMessageResult> {
     const { db } = this.app;
     const threadId = await privateThreadId(db, bot.id);
@@ -115,7 +134,16 @@ export class RunEngine implements AgentEngine {
           const modelName = await this.modelDisplayName(tx, bot.modelId!);
           const [run] = await tx
             .insert(runs)
-            .values({ botId: bot.id, threadId, trigger: "message", status: "queued", modelId: bot.modelId, modelName })
+            .values({
+              botId: bot.id,
+              threadId,
+              trigger: "message",
+              status: "queued",
+              modelId: bot.modelId,
+              modelName,
+              requestedTier: input.tier ?? null,
+              requestedModelId: input.modelId ?? null,
+            })
             .returning();
           const message = await insertMessageRow(tx, { ...base, runId: run!.id });
           await tx.update(runs).set({ triggerMessageId: message.id }).where(eq(runs.id, run!.id));
@@ -477,6 +505,7 @@ export class RunEngine implements AgentEngine {
     try {
       if (fresh) {
         await this.initState(rc);
+        await this.chooseTier(rc);
         await logActivity(db, {
           actorType: "bot",
           actorId: bot.id,
@@ -485,18 +514,18 @@ export class RunEngine implements AgentEngine {
           objectId: runId,
           botId: bot.id,
           ownerId: owner.id,
-          payload: { trigger: claimed.trigger, modelId: claimed.modelId },
+          payload: { trigger: claimed.trigger, modelId: rc.run.modelId, tier: rc.run.tier, tierReason: rc.run.tierReason },
         });
       }
-      const model = await this.resolveModel(rc.run.modelId);
+      rc.model = await this.resolveModel(rc.run.modelId);
       if (rc.state.pending && (await this.resumePending(rc))) return;
-      await this.loop(rc, model);
+      await this.loop(rc);
     } catch (err) {
       await this.handleError(rc, err);
     }
   }
 
-  private async loop(rc: RunCtx, model: ResolvedModel): Promise<void> {
+  private async loop(rc: RunCtx): Promise<void> {
     for (;;) {
       rc.signal.throwIfAborted();
       await this.injectUserMessages(rc);
@@ -507,7 +536,7 @@ export class RunEngine implements AgentEngine {
         );
       }
       await this.updateRun(rc, { statusLine: "Tänker …" });
-      const turn = await this.callModel(rc, model);
+      const turn = await this.callModel(rc);
 
       if (turn.toolCalls.length === 0) {
         rc.state.turns.push({ role: "assistant", content: turn.text });
@@ -667,11 +696,113 @@ export class RunEngine implements AgentEngine {
     if (!row.model.enabled || !row.provider.enabled) {
       throw new RunFailure(`Modellen ${row.model.displayName} är avstängd. Välj en annan modell eller be en admin aktivera den.`);
     }
-    return { model: row.model, provider: this.app.providers.resolve(row.provider, row.model) };
+    return { model: row.model, providerRow: row.provider, provider: this.app.providers.resolve(row.provider, row.model) };
+  }
+
+  // ---------------------------------------------------------------- model tiers (B-04, B-05, B-08)
+
+  /** Picks the fresh run's tier and model and records them (and why) on the run. */
+  private async chooseTier(rc: RunCtx): Promise<void> {
+    const choice = await this.pickTier(rc);
+    const modelName = choice.modelId ? await this.modelDisplayName(this.app.db, choice.modelId) : null;
+    await this.updateRun(rc, {
+      tier: choice.tier,
+      tierReason: choice.reason,
+      tierNote: choice.note,
+      modelId: choice.modelId,
+      modelName: modelName ?? rc.run.modelName,
+    });
+  }
+
+  /**
+   * A lock beats the automatic choice: the message's or routine's lock, then the bot's. Otherwise
+   * a person's message is classified on the Lätt model (when the bot has two or more different
+   * models); every other task runs on Standard (B-05).
+   */
+  private async pickTier(rc: RunCtx): Promise<TierChoice> {
+    const { bot, run } = rc;
+    const byRoutine = run.trigger === "routine";
+    const lockReason = byRoutine ? "routine_lock" : "message_lock";
+    const who = byRoutine ? "Rutinen" : "Meddelandet";
+    if (run.requestedModelId) {
+      return { tier: tierOfModel(bot, run.requestedModelId), modelId: run.requestedModelId, reason: lockReason, note: `${who} är låst till en modell` };
+    }
+    if (run.requestedTier) {
+      const tier = run.requestedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: lockReason, note: `${who} är låst till nivån ${TIER_LABEL[tier]}` };
+    }
+    if (bot.lockedModelId) {
+      return { tier: tierOfModel(bot, bot.lockedModelId), modelId: bot.lockedModelId, reason: "bot_lock", note: "Boten är låst till en modell" };
+    }
+    if (bot.lockedTier) {
+      const tier = bot.lockedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: "bot_lock", note: `Boten är låst till nivån ${TIER_LABEL[tier]}` };
+    }
+    const standard = (reason: TierChoice["reason"], note: string): TierChoice => ({ tier: "standard", modelId: bot.modelId, reason, note });
+    if (run.trigger !== "message") return standard("default", "Standard för den här sortens uppgift");
+    if (distinctTierModels(bot) < 2) return standard("single_model", "Boten har bara en modell");
+    const classifier = await loadUsableModel(this.app, tierModelId(bot, "light"));
+    if (!classifier) return standard("classify_failed", "Lätt-modellen gick inte att använda, så Standard valdes");
+    if (isDemoModel(classifier)) return standard("demo_model", "Demomodellen klassar inte uppgifter, så Standard valdes");
+    const text = await this.taskText(rc);
+    try {
+      const c = await classifyTask(classifier, text, rc.signal);
+      await this.updateRun(rc, {
+        tokensIn: rc.run.tokensIn + c.usage.inputTokens,
+        tokensOut: rc.run.tokensOut + c.usage.outputTokens,
+        costUsd: rc.run.costUsd + c.costUsd,
+        costEstimated: rc.run.costEstimated || c.estimated,
+      });
+      if (!c.tier) return standard("classify_failed", "Klassningen gav inget användbart svar, så Standard valdes");
+      return { tier: c.tier, modelId: tierModelId(bot, c.tier), reason: "classified", note: CLASSIFIED_NOTE[c.tier] };
+    } catch (err) {
+      if (rc.signal.aborted) throw err;
+      return standard("classify_failed", "Klassningen misslyckades, så Standard valdes");
+    }
+  }
+
+  /** The person's message that started the run (for classification). */
+  private async taskText(rc: RunCtx): Promise<string> {
+    if (rc.run.triggerMessageId) {
+      const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, rc.run.triggerMessageId));
+      if (m) return m.text;
+    }
+    const last = [...rc.state.turns].reverse().find((t) => t.role === "user");
+    return last && typeof last.content === "string" ? last.content : "";
+  }
+
+  /**
+   * B-07: the model did not answer (network, 5xx, 429 after one retry) before anything streamed:
+   * the tier's fallback takes over for the rest of the run, with a system row in the thread.
+   * Returns null when there is no usable fallback (or one was already used).
+   */
+  private async switchToFallback(rc: RunCtx, err: ProviderError): Promise<ResolvedModel | null> {
+    if (rc.run.fallbackFromModelName) return null;
+    const fbId = fallbackModelId(rc.bot, rc.run.tier);
+    if (!fbId || fbId === rc.model?.model.id) return null;
+    const fb = await loadUsableModel(this.app, fbId);
+    if (!fb) return null;
+    const failed = rc.model?.model.displayName ?? rc.run.modelName ?? "Modellen";
+    const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
+    const text = `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
+    const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
+    publishMessageCreated(this.app, rc.bot, row);
+    await this.updateRun(rc, { modelId: fb.model.id, modelName: fb.model.displayName, fallbackFromModelName: failed });
+    await logActivity(this.app.db, {
+      actorType: "system",
+      type: "run.fallback",
+      objectType: "run",
+      objectId: rc.run.id,
+      botId: rc.bot.id,
+      ownerId: rc.owner.id,
+      payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind },
+    });
+    return fb;
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
-  private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
+  private async callModel(rc: RunCtx): Promise<ModelTurn> {
+    let { model, provider } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
     let notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
@@ -738,16 +869,36 @@ export class RunEngine implements AgentEngine {
       publishMessageCompleted(this.app, rc.bot, updated!);
     };
 
-    let turn: ModelTurn;
-    try {
-      turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
-    } catch (err) {
-      const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
+    let turn!: ModelTurn;
+    let retried = false;
+    for (;;) {
+      try {
+        turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
+        break;
+      } catch (err) {
+        // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
+        if (!created && !rc.signal.aborted && isTransientProviderError(err)) {
+          if (!retried) {
+            retried = true;
+            await sleep(this.app.config.providerRetryDelayMs, rc.signal).catch(() => undefined);
+            rc.signal.throwIfAborted();
+            continue;
+          }
+          const fb = await this.switchToFallback(rc, err);
+          if (fb) {
+            rc.model = fb;
+            ({ model, provider } = fb);
+            retried = false;
+            continue;
+          }
+        }
+        const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
       await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
       if (partial) {
-        await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
+          await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
+        }
+        throw err;
       }
-      throw err;
     }
     const estimated = turn.usage === null;
     const usage = turn.usage ?? {
@@ -765,7 +916,7 @@ export class RunEngine implements AgentEngine {
     usage: { inputTokens: number; outputTokens: number },
     estimated: boolean,
   ): Promise<void> {
-    const cost = (usage.inputTokens * model.inputPricePerMTok + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
+    const cost = costOf(model, usage);
     await this.updateRun(rc, {
       steps: rc.run.steps + 1,
       tokensIn: rc.run.tokensIn + usage.inputTokens,

@@ -21,6 +21,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     CONNECTOR_COMMANDS_ENABLED: "true",
     MCP_TOOL_TIMEOUT_MS: "3000",
     MCP_CONNECT_TIMEOUT_MS: "5000",
+    PROVIDER_RETRY_DELAY_MS: "20",
   });
   return { ...base, ...overrides };
 }
