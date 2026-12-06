@@ -8,9 +8,9 @@ import {
   FORBIDDEN_CATEGORIES,
   type ToolClass,
 } from "@redaktionen/shared";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Lock, Quote } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { CATEGORY_LABELS } from "@/lib/labels";
 import { qk, useConnectorTools } from "@/lib/queries";
@@ -39,36 +39,12 @@ function sameDraft(a: Draft, b: Draft): boolean {
 
 const isForbidden = (c: ActionCategory) => (FORBIDDEN_CATEGORIES as readonly string[]).includes(c);
 
-/**
- * Tools whose description, schema or annotations changed since an admin reviewed them. The
- * tool itself carries no marker (the hub clears the review), so this reads the
- * `connector.tool_changed` events (payload.wasReviewed) from the admin log.
- */
-function useChangedSinceReview(connectorId: string, extra: string[]): Set<string> {
-  const events = useQuery({ queryKey: ["admin", "events", "recent"], queryFn: () => api.admin.events(200) });
-  return useMemo(() => {
-    const out = new Set(extra);
-    const seen = new Set<string>();
-    // Newest first: the latest event per tool decides.
-    for (const e of events.data?.events ?? []) {
-      if (e.objectId !== connectorId) continue;
-      if (e.type !== "connector.tool_changed" && e.type !== "connector.tool_reviewed") continue;
-      const tool = typeof e.payload.tool === "string" ? e.payload.tool : null;
-      if (!tool || seen.has(tool)) continue;
-      seen.add(tool);
-      if (e.type === "connector.tool_changed" && e.payload.wasReviewed === true) out.add(tool);
-    }
-    return out;
-  }, [events.data, connectorId, extra]);
-}
-
 function ReviewRow({
   tool,
   draft,
   onDraft,
   selected,
   onSelect,
-  changed,
   onSave,
   saving,
 }: {
@@ -77,7 +53,6 @@ function ReviewRow({
   onDraft: (d: Draft) => void;
   selected: boolean;
   onSelect: (v: boolean) => void;
-  changed: boolean;
   onSave: () => void;
   saving: boolean;
 }) {
@@ -93,7 +68,7 @@ function ReviewRow({
     ? { tone: "neutral" as const, text: "Erbjuds inte längre" }
     : tool.reviewed
       ? { tone: "ok" as const, text: "Granskad" }
-      : changed
+      : tool.changedSinceReview
         ? { tone: "attention" as const, text: "Ändrad – granska igen" }
         : { tone: "attention" as const, text: "Inte granskad" };
 
@@ -102,6 +77,7 @@ function ReviewRow({
       className={`flex flex-col gap-2 py-3 ${selected ? "bg-accent-soft/40" : ""}`}
       data-testid="review-row"
       data-tool={tool.name}
+      data-tool-id={tool.id}
       data-reviewed={tool.reviewed}
     >
       <div className="flex items-start gap-2.5">
@@ -131,6 +107,17 @@ function ReviewRow({
             <blockquote className="mt-0.5 line-clamp-4 text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]" title={tool.description}>
               {tool.description || "(ingen beskrivning)"}
             </blockquote>
+            {tool.changedSinceReview && tool.previousDescription !== null && tool.previousDescription !== tool.description && (
+              <div className="mt-1.5 border-t border-line pt-1.5" data-testid="previous-description">
+                <span className="text-[11px] font-medium tracking-wide text-text-3 uppercase">När den granskades senast</span>
+                <p className="mt-0.5 line-clamp-4 text-[12.5px] leading-snug text-text-3 line-through [overflow-wrap:anywhere]">
+                  {tool.previousDescription || "(ingen beskrivning)"}
+                </p>
+              </div>
+            )}
+            {tool.changedSinceReview && tool.previousDescription === tool.description && (
+              <p className="mt-1 text-xs text-text-3">Beskrivningen är densamma; servern ändrade argumenten eller sina egna angivelser.</p>
+            )}
           </figure>
           <p className="mt-1 text-xs text-text-3">
             Servern föreslår: {tool.suggestedClass === "read" ? "Läs" : "Skriv"}
@@ -144,7 +131,16 @@ function ReviewRow({
             label={`Klass för ${tool.name}`}
             value={draft.toolClass}
             options={CLASS_OPTIONS}
-            onChange={(v) => onDraft({ ...draft, toolClass: v })}
+            onChange={(v) =>
+              onDraft({
+                toolClass: v,
+                // Skriv starts with "sends outside" chosen; the admin can untick it.
+                categories:
+                  v === "write" && !draft.categories.some((c) => !isForbidden(c))
+                    ? [...draft.categories, "send_external"]
+                    : draft.categories,
+              })
+            }
             testId="review-class"
           />
           <div className="flex flex-wrap gap-1" role="group" aria-label={`Kategorier för ${tool.name}`}>
@@ -162,6 +158,11 @@ function ReviewRow({
             <CategoryChip key={c} category={c} on={draft.categories.includes(c)} onToggle={() => toggle(c)} danger />
           ))}
         </div>
+        {draft.toolClass === "write" && !draft.categories.some((c) => !isForbidden(c)) && !forbidden && (
+          <p className="text-xs text-attention" data-testid="no-category-note">
+            Utan kategori körs verktyget utan att fråga.
+          </p>
+        )}
         {forbidden && (
           <p className="text-xs font-medium text-danger" role="status">
             Ett verktyg i en aldrig tillåten kategori körs aldrig, oavsett regel eller godkännande.
@@ -199,6 +200,7 @@ function CategoryChip({
     <button
       type="button"
       aria-pressed={on}
+      data-chip={category}
       onClick={onToggle}
       className={`h-6 rounded-md border px-1.5 text-[11.5px] font-medium ${
         on
@@ -214,10 +216,11 @@ function CategoryChip({
 }
 
 /** Per-tool review: class and categories, one at a time or in bulk for selected rows. */
-export function ToolReview({ connector, changedTools }: { connector: AdminConnector; changedTools: string[] }) {
+export function ToolReview({ connector }: { connector: AdminConnector }) {
   const qc = useQueryClient();
   const tools = useConnectorTools(connector.id);
-  const changed = useChangedSinceReview(connector.id, changedTools);
+  // After a row is saved and leaves the list, keyboard focus moves on to the next row.
+  const [focusNext, setFocusNext] = useState<string | null>(null);
   const [filter, setFilter] = useState<"todo" | "all">(connector.unreviewedCount > 0 ? "todo" : "all");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -232,7 +235,16 @@ export function ToolReview({ connector, changedTools }: { connector: AdminConnec
     ? draftOf(selectedTools[0]!).toolClass
     : null;
 
-  const save = async (list: ConnectorTool[]) => {
+  useEffect(() => {
+    if (!focusNext || saving.size > 0) return;
+    const el = document.querySelector<HTMLElement>(`[data-testid="review-row"][data-tool-id="${focusNext}"] [role="radio"][aria-checked="true"]`);
+    if (el) {
+      el.focus();
+      setFocusNext(null);
+    }
+  });
+
+  const save = async (list: ConnectorTool[], next: string | null = null) => {
     setError(null);
     setSaving(new Set(list.map((t) => t.id)));
     try {
@@ -246,13 +258,13 @@ export function ToolReview({ connector, changedTools }: { connector: AdminConnec
         return next;
       });
       setSelected(new Set());
+      setFocusNext(next);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setSaving(new Set());
       void qc.invalidateQueries({ queryKey: qk.admin.connectorTools(connector.id) });
       void qc.invalidateQueries({ queryKey: qk.admin.connectors });
-      void qc.invalidateQueries({ queryKey: ["admin", "events", "recent"] });
     }
   };
 
@@ -333,8 +345,11 @@ export function ToolReview({ connector, changedTools }: { connector: AdminConnec
                 else next.delete(t.id);
                 setSelected(next);
               }}
-              changed={changed.has(t.name)}
-              onSave={() => void save([t])}
+              onSave={() => {
+                const i = shown.indexOf(t);
+                const next = filter === "todo" ? (shown[i + 1] ?? shown[i - 1]) : t;
+                void save([t], next?.id ?? null);
+              }}
               saving={saving.has(t.id)}
             />
           ))}

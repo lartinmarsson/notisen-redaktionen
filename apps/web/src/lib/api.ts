@@ -47,6 +47,8 @@ import type {
   SendMessageRequest,
   SendMessageResponse,
   SettingsResponse,
+  CreateConnectorResponse,
+  ConnectorUsageResponse,
   StopRunResponse,
   SyncModelsResponse,
   UpdateBotRequest,
@@ -72,6 +74,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Validation errors on tool arguments: JSON pointer per problem ("/message/subject"). */
+    readonly fields: { path: string; message: string }[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -106,7 +110,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   }
   if (!res.ok) {
-    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message);
+    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields ?? []);
     if (res.status >= 500) {
       throw new ApiError(res.status, "unreachable", "Hubben svarar inte just nu. Försök igen om en stund.");
     }
@@ -202,9 +206,9 @@ export const api = {
     syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
     models: () => get<ModelsResponse>("/admin/models"),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
-    events: (limit = 200) => get<ActivityResponse>(`/admin/events${qs({ limit })}`),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),
-    createConnector: (body: CreateConnectorRequest) => post<AdminConnectorResponse>("/admin/connectors", body),
+    createConnector: (body: CreateConnectorRequest) => post<CreateConnectorResponse>("/admin/connectors", body),
+    connectorUsage: (id: string) => get<ConnectorUsageResponse>(`/admin/connectors/${id}/usage`),
     updateConnector: (id: string, body: UpdateConnectorRequest) =>
       patch<AdminConnectorResponse>(`/admin/connectors/${id}`, body),
     deleteConnector: (id: string) => del<OkResponse>(`/admin/connectors/${id}`),

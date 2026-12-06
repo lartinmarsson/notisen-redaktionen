@@ -1,11 +1,12 @@
 "use client";
 
-import type { ToolCall } from "@redaktionen/shared";
-import { Ban, Check, ChevronRight, CircleAlert, Wrench } from "lucide-react";
+import type { ToolCall, ToolCallErrorCode } from "@redaktionen/shared";
+import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Wrench } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { formatDuration } from "@/lib/format";
 import { displayToolName, OUTCOME_LABELS } from "@/lib/labels";
-import { useConnectors } from "@/lib/queries";
+import { findBotTool, useTools } from "@/lib/queries";
 import { Spinner } from "../ui/spinner";
 import { ArgumentsView } from "./arguments-view";
 
@@ -29,19 +30,52 @@ function preview(t: ToolCall): string {
   return typeof v === "string" ? v : "";
 }
 
+/** What the owner can do about a connector call that could not run, from its error code. */
+function ConnectorAction({ code, connectorId, connectorName }: { code: ToolCallErrorCode | null; connectorId: string; connectorName: string }) {
+  const href = `/kopplingar#koppling-${connectorId}`;
+  const link = (label: string, icon: React.ReactNode) => (
+    <Link
+      href={href}
+      data-testid="tool-row-action"
+      data-code={code ?? undefined}
+      className="mt-1 ml-6 inline-flex h-8 items-center gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 text-[13px] font-medium text-attention hover:opacity-90"
+    >
+      {icon}
+      {label}
+    </Link>
+  );
+  switch (code) {
+    case "connector_needs_auth":
+      return link(`Logga in igen hos ${connectorName}`, <RefreshCw className="size-3.5" aria-hidden />);
+    case "connector_not_connected":
+      return link(`Koppla ${connectorName}`, <Plug className="size-3.5" aria-hidden />);
+    case "connector_disabled":
+      return (
+        <p className="mt-0.5 ml-6 text-xs text-text-3" data-testid="tool-row-action" data-code={code}>
+          En admin har stängt av {connectorName}. Fråga en admin om den behövs.
+        </p>
+      );
+    default:
+      return null;
+  }
+}
+
 /** Compact inline row for a tool the bot used; expands to arguments and outcome. */
 export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
   const [open, setOpen] = useState(false);
-  const connectors = useConnectors();
-  // ToolCall carries only connectorId: the name comes from the connector list.
-  const connectorName = toolCall.connectorId
-    ? (connectors.data?.find((c) => c.id === toolCall.connectorId)?.name ?? "App")
-    : null;
-  const name = displayToolName(toolCall.tool, connectorName);
+  const tools = useTools(toolCall.botId);
+  const connectorName = toolCall.connectorId ? (toolCall.connectorName ?? "App") : null;
+  const name = displayToolName(toolCall.tool, connectorName, findBotTool(tools.data, toolCall.tool)?.title);
   const p = preview(toolCall);
   const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
   return (
-    <div className="pl-9" data-testid="tool-row" data-tool={toolCall.tool} data-outcome={toolCall.outcome}>
+    <div
+      className="pl-9"
+      data-testid="tool-row"
+      data-tool={toolCall.tool}
+      data-outcome={toolCall.outcome}
+      data-error-code={toolCall.errorCode ?? undefined}
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -62,6 +96,9 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
       </button>
       {failed && toolCall.error && !open && (
         <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]">{toolCall.error}</p>
+      )}
+      {failed && toolCall.connectorId && connectorName && (
+        <ConnectorAction code={toolCall.errorCode} connectorId={toolCall.connectorId} connectorName={connectorName} />
       )}
       {open && (
         <div className="mt-1 mb-2 ml-6 flex flex-col gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">

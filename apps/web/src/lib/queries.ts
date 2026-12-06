@@ -52,6 +52,8 @@ export const qk = {
   admin: {
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
+    /** Under admin.connectors, so refreshing the list refreshes the counts too. */
+    connectorUsage: (id: string) => ["admin", "connectors", id, "usage"] as const,
     settings: ["admin", "settings"] as const,
     providers: ["admin", "providers"] as const,
     models: ["admin", "models"] as const,
@@ -86,6 +88,15 @@ export function useSettings() {
 /** The hub's login mode, from GET /settings. */
 export function useAuthMode() {
   return useQuery({ queryKey: qk.settings, queryFn: api.settings, select: (d) => d.authMode });
+}
+
+/** Admins only (absent for others): command connectors allowed, and the hub's OAuth redirect URL. */
+export function useConnectorHubInfo() {
+  return useQuery({
+    queryKey: qk.settings,
+    queryFn: api.settings,
+    select: (d) => ({ commandsEnabled: d.connectorCommandsEnabled ?? false, oauthRedirectUri: d.oauthRedirectUri ?? null }),
+  });
 }
 
 export function useModels() {

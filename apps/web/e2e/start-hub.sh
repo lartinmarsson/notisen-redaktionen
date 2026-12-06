@@ -15,6 +15,8 @@ export HOST=127.0.0.1
 export WEB_ORIGIN="http://localhost:3100"
 export DATA_DIR="$(pwd)/apps/web/.e2e-data"
 export LOG_LEVEL=warn
+# The command-connector test starts e2e/fake-mcp-stdio.mjs through the hub.
+export CONNECTOR_COMMANDS_ENABLED=true
 rm -rf "$DATA_DIR"
 
 pnpm --silent --filter hub db:migrate

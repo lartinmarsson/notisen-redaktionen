@@ -1,0 +1,86 @@
+import { expect, test } from "@playwright/test";
+import {
+  addConnector,
+  addToolModel,
+  adminConnector,
+  connectNoAuth,
+  connectorCard,
+  connectorName,
+  createBotOnModel,
+  openConnectorsAdmin,
+  setAccess,
+} from "./connector-helpers";
+import { startFakeMcp } from "./fake-mcp";
+import { startFakeOpenAI } from "./fake-openai";
+import { newSignedInPage, signIn, unique } from "./helpers";
+
+/** Changing the address: the warning counts who is affected, and afterwards everyone is disconnected. */
+test("edit a connector: the warning names how many are affected; a new address disconnects everyone", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const openai = await startFakeOpenAI();
+  const first = await startFakeMcp();
+  const second = await startFakeMcp();
+  try {
+    await signIn(page, "Martin");
+    const name = connectorName("Flyttbar");
+    const { id } = await addConnector(page.request, { name, url: first.mcpUrl });
+    await connectNoAuth(page.request, id);
+    const botName = unique("Flyttboten");
+    const botId = await createBotOnModel(page.request, botName, await addToolModel(page.request, openai.baseUrl));
+    await setAccess(page.request, botId, id, "read_write");
+    const fredrik = await newSignedInPage(browser, "Fredrik");
+    await connectNoAuth(fredrik.page.request, id);
+
+    const settings = await openConnectorsAdmin(page);
+    const card = adminConnector(page, name);
+    await card.getByRole("button", { name: "Ändra" }).click();
+    const form = card.getByTestId("connector-form");
+    await expect(form.getByTestId("reset-warning")).toHaveCount(0);
+    // Renaming alone is harmless: no warning.
+    await form.getByLabel("Beskrivning").fill("Flyttad till en ny server.");
+    await expect(form.getByTestId("reset-warning")).toHaveCount(0);
+    await form.getByLabel("Serverns adress (MCP)").fill(second.mcpUrl);
+    const warning = form.getByTestId("reset-warning");
+    await expect(warning).toBeVisible();
+    await expect(warning.getByTestId("connector-usage")).toContainText("2 personer har kopplat sitt konto och 1 bot har åtkomst.");
+    await expect(warning.getByTestId("connector-usage")).toContainText(`${botName} (Martin)`);
+    await form.getByRole("button", { name: "Spara" }).click();
+    await expect(card.getByTestId("connector-form")).toHaveCount(0);
+    await expect(card).toContainText(second.mcpUrl);
+    await expect(settings).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Both people are disconnected.
+    await page.goto("/kopplingar");
+    await expect(connectorCard(page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await fredrik.page.goto("/kopplingar");
+    await expect(connectorCard(fredrik.page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await fredrik.context.close();
+  } finally {
+    await first.stop();
+    await second.stop();
+    await openai.close();
+  }
+});
+
+/** Deleting: the confirmation says how many people and bots lose it. */
+test("delete a connector: the confirmation counts who is affected, then it is gone for everyone", async ({ page }) => {
+  const mcp = await startFakeMcp();
+  try {
+    await signIn(page, "Martin");
+    const name = connectorName("Borttagen");
+    const { id } = await addConnector(page.request, { name, url: mcp.mcpUrl });
+    await connectNoAuth(page.request, id);
+    await openConnectorsAdmin(page);
+    const card = adminConnector(page, name);
+    await card.getByRole("button", { name: "Ta bort", exact: true }).click();
+    await expect(card.getByTestId("connector-usage")).toContainText("1 person har kopplat sitt konto och 0 bots har åtkomst.");
+    await card.getByTestId("confirm-delete-connector").click();
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.goto("/kopplingar");
+    await expect(connectorCard(page, name)).toHaveCount(0);
+  } finally {
+    await mcp.stop();
+  }
+});

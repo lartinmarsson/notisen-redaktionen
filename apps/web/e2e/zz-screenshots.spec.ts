@@ -145,6 +145,12 @@ async function shootConnectors(browser: Browser, scheme: "light" | "dark", botId
     await form.getByLabel("Klienthemlighet (valfritt)").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
     await page.screenshot({ path: p("21b-admin-connector-form-oauth") });
+    await form.getByTestId("connector-kind").getByRole("radio", { name: "Kommando på hubben (stdio)" }).click();
+    await form.getByLabel("Kommando", { exact: true }).fill("npx");
+    await form.getByLabel("Argument (ett per rad)").fill("-y\n@exempel/mcp-arkiv");
+    await form.getByTestId("command-fields").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: p("21c-admin-connector-form-command") });
     await form.getByRole("button", { name: "Avbryt" }).click();
 
     const admin = settings.locator('[data-testid="admin-connector"][data-connector-name="Anteckningar"]');

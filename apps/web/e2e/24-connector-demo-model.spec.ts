@@ -18,7 +18,7 @@ test("demo model: använd <tool> asks for an unreviewed connector tool and runs 
     await send(page, "använd list_notes {}");
     const card = page.getByTestId("approval-card").last();
     await expect(card).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
-    await expect(card.getByTestId("approval-tool")).toHaveText(`${name} · list_notes`);
+    await expect(card.getByTestId("approval-tool")).toHaveText(`${name} · Lista anteckningar`);
     await card.getByRole("button", { name: "Tillåt en gång" }).click();
     await expect(card).toHaveAttribute("data-status", "allowed_once");
     await expect(card).toContainText("Utfört.");
