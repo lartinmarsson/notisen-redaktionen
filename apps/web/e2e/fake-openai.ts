@@ -2,7 +2,54 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 
 /** What the fake server was asked, for assertions. */
-export type FakeCall = { path: string; authorization: string | undefined; model?: string; stream?: boolean };
+export type FakeCall = {
+  path: string;
+  authorization: string | undefined;
+  model?: string;
+  stream?: boolean;
+  tool?: string;
+  arguments?: string;
+};
+
+/**
+ * The model that calls tools: a user message "anropa <verktyg> {json}" makes it call the tool
+ * whose name is <verktyg> or ends in "__<verktyg>" (connector tools are `<slug>__<tool>`), with
+ * those arguments. After the tool's result it answers with what came back.
+ */
+export const TOOL_MODEL = "fejk-verktyg";
+
+type ChatMessage = { role: string; content?: string | { type: string; text?: string }[] | null };
+type ChatBody = {
+  model?: string;
+  stream?: boolean;
+  messages?: ChatMessage[];
+  tools?: { type: string; function: { name: string } }[];
+};
+
+function textOf(m: ChatMessage | undefined): string {
+  if (!m?.content) return "";
+  return typeof m.content === "string" ? m.content : m.content.map((p) => p.text ?? "").join("");
+}
+
+function words(s: string): string[] {
+  return s.match(/\S+\s*/g) ?? [s];
+}
+
+function toolTurn(body: ChatBody): { text: string[]; call: { name: string; arguments: string } | null } {
+  const messages = body.messages ?? [];
+  const last = messages.at(-1);
+  if (last?.role === "tool") {
+    const result = textOf(last).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+    return { text: words(`Verktyget svarade: ${result}`), call: null };
+  }
+  const userText = textOf([...messages].reverse().find((m) => m.role === "user"));
+  const m = /anropa\s+([A-Za-z0-9_-]+)(?:\s+(\{[\s\S]*\}))?/.exec(userText);
+  if (!m) return { text: words("Jag är fejkmodellen. Skriv anropa <verktyg> {argument}."), call: null };
+  const wanted = m[1]!;
+  const tool = (body.tools ?? []).map((t) => t.function.name).find((n) => n === wanted || n.endsWith(`__${wanted}`));
+  if (!tool) return { text: words(`Jag har inget verktyg som heter ${wanted}.`), call: null };
+  return { text: [], call: { name: tool, arguments: m[2] ?? "{}" } };
+}
 
 export const FAKE_KEY = "fejk-nyckel-7f3a9c";
 export const FAKE_REPLY = ["Hej ", "från ", "fejkservern ", "i e2e-testet."];
@@ -29,19 +76,43 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeC
       if (req.method === "GET" && req.url === "/v1/models") {
         calls.push({ path: "/v1/models", authorization });
         if (!authorized) return json(401, { error: { message: "Incorrect API key provided" } });
-        return json(200, { object: "list", data: [{ id: "fejk-snabb", object: "model" }, { id: "fejk-stor", object: "model" }] });
+        return json(200, {
+          object: "list",
+          data: [
+            { id: "fejk-snabb", object: "model" },
+            { id: "fejk-stor", object: "model" },
+            { id: TOOL_MODEL, object: "model" },
+          ],
+        });
       }
       if (req.method === "POST" && req.url === "/v1/chat/completions") {
-        const body = JSON.parse(raw || "{}") as { model?: string; stream?: boolean };
+        const body = JSON.parse(raw || "{}") as ChatBody;
         calls.push({ path: "/v1/chat/completions", authorization, model: body.model, stream: body.stream });
         if (!authorized) return json(401, { error: { message: "Incorrect API key provided" } });
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         const chunk = (choices: unknown[], extra: Record<string, unknown> = {}) =>
           `data: ${JSON.stringify({ id: "chatcmpl-fejk", object: "chat.completion.chunk", model: body.model, choices, ...extra })}\n\n`;
+        const turn = body.model === TOOL_MODEL ? toolTurn(body) : { text: FAKE_REPLY, call: null };
+        if (turn.call) calls.push({ path: "tool_call", authorization, model: body.model, tool: turn.call.name, arguments: turn.call.arguments });
         const parts = [
           chunk([{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }]),
-          ...FAKE_REPLY.map((t) => chunk([{ index: 0, delta: { content: t }, finish_reason: null }])),
-          chunk([{ index: 0, delta: {}, finish_reason: "stop" }]),
+          ...turn.text.map((t) => chunk([{ index: 0, delta: { content: t }, finish_reason: null }])),
+          ...(turn.call
+            ? [
+                chunk([
+                  {
+                    index: 0,
+                    delta: {
+                      tool_calls: [
+                        { index: 0, id: `call_${calls.length}`, type: "function", function: { name: turn.call.name, arguments: turn.call.arguments } },
+                      ],
+                    },
+                    finish_reason: null,
+                  },
+                ]),
+                chunk([{ index: 0, delta: {}, finish_reason: "tool_calls" }]),
+              ]
+            : [chunk([{ index: 0, delta: {}, finish_reason: "stop" }])]),
           chunk([], { usage: { ...FAKE_USAGE, total_tokens: FAKE_USAGE.prompt_tokens + FAKE_USAGE.completion_tokens } }),
           "data: [DONE]\n\n",
         ];

@@ -1,0 +1,53 @@
+import { expect, test } from "@playwright/test";
+import { addConnector, addToolModel, connectorCard, connectorName, createBotOnModel, setAccess } from "./connector-helpers";
+import { startFakeMcp } from "./fake-mcp";
+import { startFakeOpenAI } from "./fake-openai";
+import { lastBotMessage, PHONE, send, signIn, unique } from "./helpers";
+
+test.use(PHONE);
+
+/** Scenario 8: on a phone, connect an app from the drawer and approve a connector tool call. */
+test("on a phone: Koppla appar from the drawer, connect, approve a connector tool call", async ({ page }) => {
+  test.setTimeout(180_000);
+  const openai = await startFakeOpenAI();
+  const mcp = await startFakeMcp();
+  try {
+    await signIn(page, "Martin");
+    const name = connectorName("Mobilappen");
+    const { id: connectorId } = await addConnector(page.request, { name, url: mcp.mcpUrl });
+    const modelId = await addToolModel(page.request, openai.baseUrl);
+    const botName = unique("Mobilboten");
+    const botId = await createBotOnModel(page.request, botName, modelId);
+
+    await page.getByTestId("open-sidebar").click();
+    const drawer = page.getByRole("dialog", { name: "Sidopanel" });
+    await drawer.getByTestId("connectors-link").click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(/\/kopplingar$/);
+    const card = connectorCard(page, name);
+    const connect = card.getByTestId("connect");
+    expect((await connect.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    await connect.tap();
+    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    // Nothing is wider than the screen.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    await setAccess(page.request, botId, connectorId, "read_write");
+    await page.goto(`/bot/${botId}`);
+    await expect(page.getByTestId("chat-title")).toHaveText(botName);
+    await send(page, 'anropa send_message {"to":"mobil@example.com","message":{"subject":"Från mobilen","body":"Hej","tags":["mobil"]},"priority":1}');
+    const approval = page.getByTestId("approval-card").last();
+    await expect(approval).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
+    await expect(approval.getByTestId("approval-tool")).toHaveText(`${name} · send_message`);
+    const allow = approval.getByRole("button", { name: "Tillåt en gång" });
+    expect((await allow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await allow.tap();
+    await expect(approval).toHaveAttribute("data-status", "allowed_once");
+    await expect(lastBotMessage(page)).toContainText("Skickat till mobil@example.com", { timeout: 20_000 });
+    expect(mcp.calls.filter((c) => c.tool === "send_message")).toHaveLength(1);
+  } finally {
+    await mcp.stop();
+    await openai.close();
+  }
+});

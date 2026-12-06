@@ -85,13 +85,13 @@ function Value({ name, value, depth }: { name: string; value: unknown; depth: nu
       </ol>
     );
   }
-  const entries = Object.entries(value);
+  const entries = orderedEntries(value as JsonObject);
   if (entries.length === 0) return <span className="text-text-3">(tomt)</span>;
   return (
-    <dl className="grid grid-cols-[minmax(56px,auto)_1fr] gap-x-3 gap-y-1.5 border-l-2 border-line pl-3">
+    <dl className="grid grid-cols-1 gap-x-3 gap-y-1.5 border-l-2 border-line pl-3 sm:grid-cols-[minmax(56px,auto)_1fr]">
       {entries.map(([k, v]) => (
         <div key={k} className="contents">
-          <dt className="pt-px text-text-3 [overflow-wrap:anywhere]">{argLabel(k)}</dt>
+          <dt className="pt-px text-text-3 [overflow-wrap:anywhere] max-sm:-mb-1 max-sm:text-xs">{argLabel(k)}</dt>
           <dd className="min-w-0" data-arg={k}>
             <Value name={k} value={v} depth={depth + 1} />
           </dd>

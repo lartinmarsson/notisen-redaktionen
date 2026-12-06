@@ -75,7 +75,7 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
             )}
           </div>
           <p className="mt-0.5 text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]">
-            {fromConnector ? tool.description : toolDescription(tool.name, tool.description)}
+            {fromConnector ? withoutConnectorPrefix(tool.description, tool.connectorName) : toolDescription(tool.name, tool.description)}
           </p>
           {tool.categories.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
@@ -127,6 +127,12 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   );
 }
 
+/** The hub prefixes connector tool descriptions with "[Connector] " for the model; the group already says it. */
+function withoutConnectorPrefix(description: string, connectorName: string | null): string {
+  const prefix = connectorName ? `[${connectorName}] ` : null;
+  return prefix && description.startsWith(prefix) ? description.slice(prefix.length) : description;
+}
+
 const ACCESS_OPTIONS: { value: ConnectorAccess; label: string }[] = (["off", "read", "read_write"] as const).map((v) => ({
   value: v,
   label: ACCESS_LABELS[v],
@@ -144,6 +150,9 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   const [error, setError] = useState<string | null>(null);
   const { connector, access, tools } = group;
   const connected = connector.status === "connected";
+  // Under Läs only reviewed read tools are offered to the model (the hub lists them all).
+  const visible = access === "read" ? tools.filter((t) => t.reviewed && t.toolClass === "read") : tools;
+  const hidden = access === "read" ? tools.length - visible.length : 0;
 
   const setAccess = async (next: ConnectorAccess) => {
     setBusy(true);
@@ -202,22 +211,28 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
           onChange={(v) => void setAccess(v)}
           disabled={busy}
           testId="connector-access"
+          className="self-start"
         />
         <p className="text-xs text-text-3">{ACCESS_HELP[access]}</p>
       </div>
       <ErrorText error={error} />
       {access !== "off" &&
-        (tools.length === 0 ? (
+        (visible.length === 0 ? (
           <p className="text-[12.5px] text-text-3">
             {access === "read" ? "Inga granskade läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
           </p>
         ) : (
           <ul className="divide-y divide-line" aria-label={`Verktyg från ${connector.name}`}>
-            {tools.map((t) => (
+            {visible.map((t) => (
               <ToolItem key={t.name} bot={bot} tool={t} />
             ))}
           </ul>
         ))}
+      {hidden > 0 && (
+        <p className="text-xs text-text-3" data-testid="hidden-tools">
+          {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är granskade används inte med Läs.
+        </p>
+      )}
     </section>
   );
 }

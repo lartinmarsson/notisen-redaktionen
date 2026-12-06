@@ -42,7 +42,9 @@ reconnect after the hub restarts.
 ## Structure
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
-  colleague's bot → public profile), `/vantar` (Väntar på dig).
+  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar).
+  `?installningar=<allmant|om-dig|admin|kopplingar|utkorg>` on any page opens that settings
+  section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
   Swedish message.
 - `src/lib/queries.ts` — the data layer: TanStack Query hooks and cache keys for all server state.
@@ -60,6 +62,13 @@ Realtime writes into those pages; a copy of a run with an older `updatedAt` than
 ignored, whether it comes from an event or a fetch. Markdown images in bot text are never loaded:
 they become a plain link with the alt text.
 
+**Connectors (milestone 2).** `components/connectors/` is Koppla appar (status per person, connect,
+reconnect, disconnect; the OAuth return `?connector=&connection=&reason=` lands on `/` and is
+forwarded to `/kopplingar`, shown, and removed from the URL). `settings/connectors-admin.tsx`,
+`connector-form.tsx` and `tool-review.tsx` are Admin → Kopplingar. The bot's Verktyg tab groups
+tools per connector with the access level. `connector.changed` / `connection.updated` events
+patch or invalidate the connector and tool queries. Secrets are write-only in every form.
+
 ## Tests
 
 ```bash
@@ -72,5 +81,8 @@ Only PostgreSQL must be running. The run starts its own hub on `:4100` against a
 database `redaktionen_e2e` (`e2e/start-hub.sh`) and a production build of the app on
 `http://localhost:3100` (`e2e/start-web.sh`), so a dev setup on 3000/4000 is not touched.
 The e2e hub runs under a restart loop so the reconnect test can kill it (`e2e/hub-control.ts`);
-the provider test runs its own fake OpenAI-compatible server (`e2e/fake-openai.ts`).
+the provider test runs its own fake OpenAI-compatible server (`e2e/fake-openai.ts`). The connector
+tests (19–24) run fake MCP servers built on `@modelcontextprotocol/sdk` (`e2e/fake-mcp.ts`: no
+auth, per-person keys, or OAuth 2.1 with a consent page) and drive tool calls through the fake
+provider's `fejk-verktyg` model ("anropa <verktyg> {json}"); test 24 uses the hub's demo model.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

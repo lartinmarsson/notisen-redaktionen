@@ -1,0 +1,99 @@
+import { type APIRequestContext, expect, type Locator, type Page } from "@playwright/test";
+import { FAKE_KEY, TOOL_MODEL } from "./fake-openai";
+import { unique } from "./helpers";
+
+/**
+ * Setup through the hub's API (as the signed-in person) for what a test does not itself test.
+ * Everything a test asserts on goes through the UI.
+ */
+
+async function ok<T>(res: Promise<import("@playwright/test").APIResponse>, status = 200): Promise<T> {
+  const r = await res;
+  const text = await r.text();
+  expect(r.status(), text).toBe(status);
+  return JSON.parse(text) as T;
+}
+
+/** Admin: adds the fake OpenAI-compatible provider and returns the id of its tool-calling model. */
+export async function addToolModel(request: APIRequestContext, baseUrl: string): Promise<string> {
+  const { provider } = await ok<{ provider: { id: string } }>(
+    request.post("/api/admin/providers", { data: { name: unique("Fejk"), baseUrl, apiKey: FAKE_KEY } }),
+    201,
+  );
+  const { models } = await ok<{ models: { id: string; name: string }[] }>(
+    request.post(`/api/admin/providers/${provider.id}/sync-models`),
+  );
+  const model = models.find((m) => m.name === TOOL_MODEL);
+  expect(model, "the fake's tool model").toBeTruthy();
+  return model!.id;
+}
+
+/** Creates a bot on the given model and returns its id. */
+export async function createBotOnModel(request: APIRequestContext, name: string, modelId: string): Promise<string> {
+  const { bot } = await ok<{ bot: { id: string } }>(request.post("/api/bots", { data: { name, modelId } }), 201);
+  return bot.id;
+}
+
+export type ConnectorInput = {
+  name: string;
+  url: string;
+  auth?: Record<string, unknown>;
+};
+
+/** Admin: adds a remote connector (none/shared_secret are synced right away by the hub). */
+export async function addConnector(request: APIRequestContext, input: ConnectorInput): Promise<{ id: string; slug: string }> {
+  const { connector } = await ok<{ connector: { id: string; slug: string } }>(
+    request.post("/api/admin/connectors", {
+      data: { name: input.name, kind: "remote", url: input.url, auth: input.auth ?? { mode: "none" } },
+    }),
+    201,
+  );
+  return connector;
+}
+
+export async function connectNoAuth(request: APIRequestContext, connectorId: string): Promise<void> {
+  await ok(request.post(`/api/connectors/${connectorId}/connect`, { data: {} }));
+}
+
+export async function setAccess(request: APIRequestContext, botId: string, connectorId: string, access: "off" | "read" | "read_write") {
+  await ok(request.put(`/api/bots/${botId}/connectors/${connectorId}`, { data: { access } }));
+}
+
+/** Admin: marks a tool reviewed with the given class (no categories). */
+export async function reviewTool(request: APIRequestContext, connectorId: string, tool: string, toolClass: "read" | "write") {
+  const { tools } = await ok<{ tools: { id: string; name: string }[] }>(request.get(`/api/admin/connectors/${connectorId}/tools`));
+  const t = tools.find((x) => x.name === tool);
+  expect(t, `tool ${tool}`).toBeTruthy();
+  await ok(
+    request.patch(`/api/admin/connectors/${connectorId}/tools/${t!.id}`, {
+      data: { toolClass, categories: toolClass === "write" ? ["send_external"] : [], reviewed: true },
+    }),
+  );
+}
+
+/** Opens Admin → Kopplingar in the settings dialog. */
+export async function openConnectorsAdmin(page: Page) {
+  // On a phone the account menu is in the sidebar drawer.
+  if (!(await page.getByTestId("account-menu").first().isVisible())) await page.getByTestId("open-sidebar").click();
+  await page.locator('[data-testid="account-menu"]:visible').click();
+  await page.getByRole("menuitem", { name: "Inställningar" }).click();
+  const dialog = page.getByTestId("settings-dialog");
+  await dialog.getByTestId("settings-nav-connectors").click();
+  await expect(dialog.getByTestId("connectors-admin")).toBeVisible();
+  return dialog;
+}
+
+export function adminConnector(page: Page | Locator, name: string) {
+  return page.locator(`[data-testid="admin-connector"][data-connector-name="${name}"]`);
+}
+
+export function connectorCard(page: Page | Locator, name: string) {
+  return page.locator(`[data-testid="connector-card"][data-connector-name="${name}"]`);
+}
+
+export function connectorGroup(page: Page | Locator, name: string) {
+  return page.locator(`[data-testid="connector-group"][data-connector-name="${name}"]`);
+}
+
+/** Connector names: letters and spaces only, unique per run. */
+export const connectorName = (prefix: string) => `${prefix} ${Math.random().toString(36).replace(/[^a-z]/g, "").slice(0, 4)}`;

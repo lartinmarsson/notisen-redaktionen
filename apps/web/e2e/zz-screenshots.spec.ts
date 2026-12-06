@@ -1,4 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { addConnector, addToolModel, connectNoAuth, connectorGroup, createBotOnModel, openConnectorsAdmin, setAccess } from "./connector-helpers";
+import { startFakeMcp } from "./fake-mcp";
+import { startFakeOpenAI } from "./fake-openai";
 import { createBot, lastBotMessage, openDetails, openSettings, PHONE, send, signIn } from "./helpers";
 
 /**
@@ -109,4 +112,99 @@ test("screenshots", async ({ page, browser }) => {
   await setUp(page);
   await shoot(browser, "light");
   await shoot(browser, "dark");
+});
+
+/** Koppla appar, the admin form, tool review, the Verktyg tab and a connector approval card. */
+async function shootConnectors(browser: Browser, scheme: "light" | "dark", botId: string) {
+  for (const device of ["desktop", "phone"] as const) {
+    const context = await browser.newContext({
+      ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
+      baseURL: "http://localhost:3100",
+      colorScheme: scheme,
+      locale: "sv-SE",
+      timezoneId: "Europe/Stockholm",
+    });
+    const page = await context.newPage();
+    const p = (name: string) => `${dir}/${scheme}-${device}-${name}.png`;
+    await signIn(page, "Martin");
+
+    await page.goto("/kopplingar");
+    await expect(page.getByTestId("connector-card").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: p("20-koppla-appar"), fullPage: device === "phone" });
+
+    const settings = await openConnectorsAdmin(page);
+    await settings.getByTestId("add-connector").click();
+    const form = settings.getByTestId("connector-form");
+    await form.getByLabel("Namn", { exact: true }).fill("Kalender");
+    await form.getByLabel("Serverns adress (MCP)").fill("https://mcp.exempel.se/kalender/mcp");
+    await form.getByTestId("auth-mode").selectOption("oauth");
+    await form.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: p("21-admin-connector-form") });
+    await form.getByLabel("Klienthemlighet (valfritt)").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: p("21b-admin-connector-form-oauth") });
+    await form.getByRole("button", { name: "Avbryt" }).click();
+
+    const admin = settings.locator('[data-testid="admin-connector"][data-connector-name="Anteckningar"]');
+    await admin.getByTestId("review-tools").click();
+    await expect(settings.getByTestId("tool-review")).toBeVisible();
+    await settings.getByTestId("review-row").nth(0).getByRole("checkbox").check();
+    await settings.getByTestId("review-row").nth(1).getByRole("checkbox").check();
+    await settings.getByTestId("review-row").nth(0).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: p("22-tool-review") });
+    await page.keyboard.press("Escape");
+
+    await page.goto(`/bot/${botId}`);
+    await expect(page.getByTestId("approval-card").last()).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: p("24-connector-approval") });
+    const panel = await openDetails(page, "Verktyg");
+    const group = connectorGroup(panel, "Anteckningar");
+    await group.getByRole("heading", { name: "Anteckningar" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: p("23-verktyg-tab") });
+    await context.close();
+  }
+}
+
+test("screenshots: connectors", async ({ page, browser }) => {
+  const openai = await startFakeOpenAI();
+  const notes = await startFakeMcp({ extraTools: 30 });
+  const keyed = await startFakeMcp({ auth: "keys", keys: { "k": "martin" } });
+  try {
+    await signIn(page, "Martin");
+    const { id: notesId } = await addConnector(page.request, { name: "Anteckningar", url: notes.mcpUrl });
+    await page.request.patch(`/api/admin/connectors/${notesId}`, {
+      data: { description: "Redaktionens gemensamma anteckningar och rapporter.", icon: { initial: "A", color: "#0F766E" } },
+    });
+    await connectNoAuth(page.request, notesId);
+    const { id: keyId } = await addConnector(page.request, {
+      name: "Arkivet",
+      url: keyed.mcpUrl,
+      auth: { mode: "user_secret", secretLabel: "API-nyckel till Arkivet" },
+    });
+    await page.request.patch(`/api/admin/connectors/${keyId}`, { data: { description: "Sök i tidningens arkiv sedan 1998." } });
+    const { id: offId } = await addConnector(page.request, { name: "Bildbanken", url: `${notes.baseUrl}/mcp?b` });
+    await page.request.patch(`/api/admin/connectors/${offId}`, { data: { enabled: false, description: "Bilder och rättigheter." } });
+
+    const modelId = await addToolModel(page.request, openai.baseUrl);
+    const botId = await createBotOnModel(page.request, "Assistenten", modelId);
+    await setAccess(page.request, botId, notesId, "read_write");
+    await page.goto(`/bot/${botId}`);
+    await send(
+      page,
+      'anropa send_message {"to":"nyhetschef@notisen.se","message":{"subject":"Budgeten i Luleå","body":"Kommunfullmäktige tar upp budgeten på måndag. Jag bevakar och skickar en text före kl. 16.","tags":["kommun","budget"]},"priority":2}',
+    );
+    await expect(page.getByTestId("approval-card").last()).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
+
+    await shootConnectors(browser, "light", botId);
+    await shootConnectors(browser, "dark", botId);
+  } finally {
+    await notes.stop();
+    await keyed.stop();
+    await openai.close();
+  }
 });
