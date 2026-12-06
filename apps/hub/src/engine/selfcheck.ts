@@ -17,10 +17,15 @@ export function selfCheckApplies(mode: SelfCheckMode, run: RunRow): boolean {
   return false;
 }
 
+/** R-10: a run using a skill is always checked – except the kinds of task that never are. */
+export function skillCheckApplies(run: RunRow): boolean {
+  return run.trigger !== "group_routing" && run.trigger !== "scan" && run.trigger !== "brief";
+}
+
 const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n)} …[avkortat]`);
 
 /** One self-contained review request (no tools): the task, what the tools returned, the draft. */
-export function reviewMessages(turns: ChatMessage[], draft: string): ChatMessage[] {
+export function reviewMessages(turns: ChatMessage[], draft: string, skill: { name: string; requirements: string[] } | null = null): ChatMessage[] {
   const task = turns.filter((t) => t.role === "user").map((t) => t.content as string);
   const sources: string[] = [];
   let budget = 12_000;
@@ -39,6 +44,9 @@ export function reviewMessages(turns: ChatMessage[], draft: string): ChatMessage
         "1. Fakta stämmer med underlaget (verktygsresultat, data) – inget är påhittat.",
         "2. Siffror och summor är rätt räknade.",
         "3. Inget som uppgiften bad om är utelämnat.",
+        ...(skill?.requirements.length
+          ? [`4. Kraven i ägarens färdighet "${skill.name}" är uppfyllda:`, ...skill.requirements.map((r) => `   - ${r}`)]
+          : []),
         'Svara bara med JSON: {"ok": true} om utkastet håller, annars {"ok": false, "problems": ["kort beskrivning", …]}.',
       ].join("\n"),
     },

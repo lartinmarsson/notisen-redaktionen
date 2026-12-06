@@ -210,6 +210,28 @@ export const ToolCallErrorCodeSchema = z.enum([
   "vault_not_allowed",
   /** Vault: the page has no login fields to fill. */
   "vault_no_fields",
+  /** Vault: the page or the frame with the login fields is not https (only the tests' own origins are exempt). */
+  "vault_insecure_page",
+  /**
+   * web_fetch / browser_open in a scan after outside content: the address is in no person's message
+   * and in nothing the run has read, and nobody can be asked (the leak guard).
+   */
+  "address_unverified",
+  /** use_skill: no enabled skill with that name for this bot. */
+  "skill_not_found",
+  /** use_skill: the run already uses another skill. */
+  "skill_in_use",
+  /** run_code: the code threw or did not compile (the message and line are in the result). */
+  "code_failed",
+  /** run_code: the code ran longer than the time limit. */
+  "code_timeout",
+  /** run_code: the code used more memory than the limit. */
+  "code_memory_limit",
+  /**
+   * write_file, run_code (files it writes) and the hand-over copy: the owner's workspace would exceed
+   * WORKSPACE_MAX_TOTAL_BYTES (default 1 GB, all their bots together). Nothing was written.
+   */
+  "workspace_full",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -271,6 +293,13 @@ export const RunSchema = z.object({
   /** A scan or morning brief started with "Kör nu". */
   manual: z.boolean(),
   /**
+   * The skill the run uses (R-10): attached from the start (POST /bots/:id/skills/:id/run, a
+   * routine's or trigger's skill) or by the bot with use_skill. The version is the one used.
+   */
+  skillId: IdSchema.nullable(),
+  skillName: z.string().nullable(),
+  skillVersion: z.number().int().nullable(),
+  /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").
    */
@@ -297,6 +326,11 @@ export const RunSchema = z.object({
   fallbackFromModelName: z.string().nullable(),
   /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
   selfCheck: RunSelfCheckSchema.nullable(),
+  /**
+   * M5 step C: the tier that produced the delivered answer: the correction round's tier when the self-check
+   * corrected the answer (selfCheck.status "corrected"), otherwise `tier`. null when `tier` is null.
+   */
+  answerTier: ModelTierSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

@@ -22,6 +22,7 @@ import type { SuggestionService } from "./proactive/suggestions.js";
 import type { BrowserLoginService } from "./browser/logins.js";
 import type { BrowserService } from "./browser/service.js";
 import type { VaultService } from "./browser/vault.js";
+import type { SkillService } from "./skills/service.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -50,6 +51,8 @@ export interface AppContext {
   browser: BrowserService;
   browserLogins: BrowserLoginService;
   vault: VaultService;
+  /** Milestone 5 step B: skills (R-09, R-10). */
+  skills: SkillService;
   /** Scheduler and webhook time (tests control it). */
   clock: Clock;
 }

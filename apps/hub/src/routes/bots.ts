@@ -14,6 +14,7 @@ import {
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
+import { ruleAllowed } from "../gateway/gateway.js";
 import type { AppContext } from "../context.js";
 import { bots, threadParticipants, threads, users } from "../db/schema.js";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
@@ -227,6 +228,13 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const tool = await ctx.gateway.lookupTool(name);
     if (!tool) throw notFound("Verktyget");
     const patch = parse(UpdateToolRuleRequestSchema, req.body);
+    if (patch.rule && !ruleAllowed(tool, patch.rule)) {
+      throw badRequest(
+        tool.browser
+          ? "Webbläsarens klick, skrivning och tangenter kan inte tillåtas överallt. Tillåt dem per sajt i stället (Tillåt alltid på den här sajten på ett godkännandekort)."
+          : "Den regeln kan inte väljas för det här verktyget.",
+      );
+    }
     await ctx.gateway.setRule(bot.id, tool.name, patch);
     await log(user, bot, "bot.updated", { tool: tool.name, ...patch });
     return { tool: await ctx.gateway.describe(bot.id, tool) };

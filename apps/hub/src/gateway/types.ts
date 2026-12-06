@@ -2,6 +2,7 @@ import type { ActionCategory, BrowserApproval, ToolCallErrorCode, ToolClass, Too
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
+import type { SkillSnapshot } from "../skills/service.js";
 
 export interface ToolContext {
   app: AppContext;
@@ -20,12 +21,18 @@ export interface ToolContext {
   approval: { id: string; browser: BrowserApproval | null } | null;
   /** Browser: the call needed no card because a site rule covers this domain (re-checked before acting). */
   siteRuleDomain: string | null;
+  /** R-10: the skill the run uses, if any. */
+  skill: SkillSnapshot | null;
 }
 
 /** A tool result with images (browser_screenshot): ids of stored screenshots. */
 export interface ToolOutput {
   text: string;
   imageIds: string[];
+  /** use_skill: the run uses this skill from now on (the engine attaches it). */
+  skill?: SkillSnapshot;
+  /** The result carries outside content although the tool does not always (run_code that read a file). */
+  external?: boolean;
 }
 
 /** approvalPolicy's answer: allow (a site rule covers it), ask (always a card), rule (the bot's rule decides). */
@@ -83,6 +90,21 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   precheck?(args: z.infer<S>, ctx: ToolContext): Promise<string | null>;
   /** Overrides the default rule derived from class and categories. */
   defaultRule?: ToolRule;
+  /** The rules the owner may store (default: all). A stored rule outside this list counts as the default. */
+  allowedRules?: ToolRule[];
+  /**
+   * The argument holding an address the tool opens (web_fetch, browser_open). In a tainted run the
+   * address must have been seen (a person's message, or content the run read); otherwise it asks.
+   */
+  addressArg?: string;
+  /** Links in the tool's result count as read by the run (web pages; not files or posts the bot can write). */
+  yieldsLinks?: boolean;
+  /** Never in a scan (use_skill). */
+  notInScan?: boolean;
+  /** Not offered, and refused, when the run answers or works for another owner's bot (propose_skill). */
+  notForOtherOwners?: boolean;
+  /** alwaysAsk tools: in a tainted run the card says so first (reason external_content), with this note. */
+  taintNote?: string;
 }
 
 /** A tool with its argument type erased, as stored in the registry. */
@@ -106,6 +128,15 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   reviewed?: boolean;
   /** Overrides the default rule derived from class and categories. */
   defaultRule?: ToolRule;
+  /** See ToolDefinition.allowedRules. */
+  allowedRules?: ToolRule[];
+  /** See ToolDefinition.addressArg. */
+  addressArg?: string;
+  /** See ToolDefinition.yieldsLinks (always true for connector tools). */
+  yieldsLinks?: boolean;
+  notInScan?: boolean;
+  notForOtherOwners?: boolean;
+  taintNote?: string;
   /** The server's display title (connector tools). */
   title?: string | null;
   /**
@@ -146,6 +177,12 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     ...(def.alwaysAsk ? { alwaysAsk: true } : {}),
     ...(def.browser ? { browser: true } : {}),
     ...(def.defaultRule ? { defaultRule: def.defaultRule } : {}),
+    ...(def.allowedRules ? { allowedRules: def.allowedRules } : {}),
+    ...(def.addressArg ? { addressArg: def.addressArg } : {}),
+    ...(def.yieldsLinks ? { yieldsLinks: true } : {}),
+    ...(def.notInScan ? { notInScan: true } : {}),
+    ...(def.notForOtherOwners ? { notForOtherOwners: true } : {}),
+    ...(def.taintNote ? { taintNote: def.taintNote } : {}),
     ...(def.approvalPolicy
       ? { approvalPolicy: (args: Record<string, unknown>, ctx: ToolContext) => def.approvalPolicy!(args as z.infer<S>, ctx) }
       : {}),

@@ -76,6 +76,36 @@ const EnvSchema = z.object({
    * they are on loopback. Never the hub itself. Empty in production.
    */
   BROWSER_TEST_ALLOW_ORIGINS: z.string().default(""),
+  /**
+   * Chromium's own sandbox. auto (default): on unless the hub runs as root (Chromium refuses to
+   * start sandboxed as root). Production should not run the hub as root.
+   */
+  BROWSER_SANDBOX: z.enum(["auto", "on", "off"]).default("auto"),
+  /** V-07: largest file a person can upload to their workspace. */
+  WORKSPACE_UPLOAD_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 1024 * 1024),
+  /** M5 step C: the most a person's whole workspace (all their bots) may hold. Default 1 GB. */
+  WORKSPACE_MAX_TOTAL_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1024 * 1024 * 1024),
+  /** V-06, run_code: wall time, memory, source and output limits. */
+  CODE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  CODE_MEMORY_MB: z.coerce.number().int().positive().default(64),
+  CODE_MAX_SOURCE_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100 * 1024),
+  CODE_MAX_OUTPUT_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(256 * 1024),
 });
 
 export interface Config {
@@ -104,6 +134,17 @@ export interface Config {
   /** Base of webhook URLs, without a trailing slash. */
   publicUrl: string;
   browser: BrowserConfig;
+  /** V-07: the workspace's upload limit. */
+  workspace: { uploadMaxBytes: number; maxTotalBytes: number };
+  /** V-06: run_code's limits. */
+  code: CodeConfig;
+}
+
+export interface CodeConfig {
+  timeoutMs: number;
+  memoryBytes: number;
+  maxSourceBytes: number;
+  maxOutputBytes: number;
 }
 
 export interface BrowserConfig {
@@ -115,6 +156,8 @@ export interface BrowserConfig {
   testAllowOrigins: string[];
   /** Tests: how often a waiting task looks again whether the holder's run has ended. */
   staleCheckMs: number;
+  /** Chromium's sandbox (BROWSER_SANDBOX resolved: auto = on unless running as root). */
+  sandbox: boolean;
 }
 
 export interface ConnectorConfig {
@@ -195,6 +238,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
         .filter(Boolean)
         .map((o) => new URL(o).origin),
       staleCheckMs: 2000,
+      sandbox: resolveSandbox(e.BROWSER_SANDBOX),
+    },
+    workspace: { uploadMaxBytes: e.WORKSPACE_UPLOAD_MAX_BYTES, maxTotalBytes: e.WORKSPACE_MAX_TOTAL_BYTES },
+    code: {
+      timeoutMs: e.CODE_TIMEOUT_MS,
+      memoryBytes: e.CODE_MEMORY_MB * 1024 * 1024,
+      maxSourceBytes: e.CODE_MAX_SOURCE_BYTES,
+      maxOutputBytes: e.CODE_MAX_OUTPUT_BYTES,
     },
     connectors: {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
@@ -209,4 +260,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       maxSchemaChars: 32_000,
     },
   };
+}
+
+/** BROWSER_SANDBOX: on/off as given; auto = on unless the hub runs as root. */
+export function resolveSandbox(
+  mode: "auto" | "on" | "off",
+  uid: number | null = typeof process.getuid === "function" ? process.getuid() : null,
+): boolean {
+  if (mode === "on") return true;
+  if (mode === "off") return false;
+  return uid !== 0;
 }

@@ -3,6 +3,7 @@ import { IdSchema, TimestampSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
 import { ModelTierSchema } from "./bots.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { MessageFileSchema } from "./files.js";
 
 export const SenderTypeSchema = z.enum(["user", "bot", "system"]);
 export type SenderType = z.infer<typeof SenderTypeSchema>;
@@ -87,6 +88,11 @@ export const MessageSchema = z.object({
    * follows in the same run, and that one is what is delivered.
    */
   superseded: z.boolean(),
+  /**
+   * Files attached to the message (V-07): a person's upload, or a file a bot handed over with
+   * share_file. Paths in the bot owner's workspace; [] when none.
+   */
+  files: z.array(MessageFileSchema),
   /** The requesting user's own feedback on this message, if any. */
   feedback: z.object({ rating: FeedbackRatingSchema, comment: z.string().nullable() }).nullable(),
   createdAt: TimestampSchema,
@@ -104,6 +110,12 @@ export const SendMessageRequestSchema = z.object({
    */
   tier: ModelTierSchema.optional(),
   modelId: IdSchema.optional(),
+  /**
+   * Files to attach: paths in the sender's workspace ("/workspace/…" or relative), uploaded first
+   * with PUT /workspace/file. The bot is told about them and reads them with read_file (outside
+   * content: the run becomes tainted when it does).
+   */
+  files: z.array(z.string().min(1).max(500)).max(10).optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 

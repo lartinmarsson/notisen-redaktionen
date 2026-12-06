@@ -9,12 +9,14 @@ import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { SkillSchema } from "./skills.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import {
   BoardTriggerEventSchema,
   BoardTriggerSchema,
   BriefSchema,
   NotificationSchema,
+  NotificationSettingsSchema,
   ScanSettingsSchema,
   SuggestionRuleSchema,
   SuggestionSchema,
@@ -119,13 +121,23 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("webhook.updated"), botId: IdSchema, webhook: WebhookSchema }),
   z.object({ type: z.literal("webhook.deleted"), botId: IdSchema, webhookId: IdSchema }),
   z.object({ type: z.literal("webhook.event.updated"), botId: IdSchema, event: WebhookEventSchema }),
-  /** Milestone 4 step B. A scan's own run/message events are never sent (it runs in a hidden thread). */
+  /**
+   * Milestone 4 step B. A scan runs in a hidden thread: its message.*, tool_call.* and approval.* events are never
+   * sent. Since M5 step C its run IS sent as run.updated, with `run.trigger === "scan"` as the marker (and
+   * `run.threadId` the scan's thread, not the DM): an app that keys run.updated into the DM must skip those, and
+   * can use them to show "söker igenom just nu" live.
+   */
   z.object({ type: z.literal("scan.updated"), botId: IdSchema, scan: ScanSettingsSchema }),
   z.object({ type: z.literal("suggestion.updated"), botId: IdSchema, suggestion: SuggestionSchema }),
   z.object({ type: z.literal("suggestion_rule.updated"), botId: IdSchema, rule: SuggestionRuleSchema }),
   z.object({ type: z.literal("suggestion_rule.deleted"), botId: IdSchema, ruleId: IdSchema }),
   /** A notification reached you (N-01); `unreadCount` is the new count. */
   z.object({ type: z.literal("notification.created"), notification: NotificationSchema, unreadCount: z.number().int() }),
+  /**
+   * M5 step C: your notification settings changed (personal or one bot's kinds), in this or another session.
+   * Same shape as GET /notifications/settings. To you only, every session.
+   */
+  z.object({ type: z.literal("notification_settings.updated"), settings: NotificationSettingsSchema }),
   /** Notifications were marked read (`ids` null = all). */
   z.object({ type: z.literal("notification.read"), ids: z.array(IdSchema).nullable(), unreadCount: z.number().int() }),
   z.object({ type: z.literal("brief.updated"), brief: BriefSchema }),
@@ -138,6 +150,8 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
   /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */
   z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
+  /** A bot's skill was created, changed, restored or deleted (owner only), or its stats changed. */
+  z.object({ type: z.literal("skill.updated"), botId: IdSchema, skill: SkillSchema, deleted: z.boolean() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

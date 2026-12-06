@@ -52,6 +52,8 @@ import type {
   WorkHours,
   BrowserApproval,
   BrowserLoginStatus,
+  MessageFile,
+  SkillVersionChange,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -267,6 +269,10 @@ export const runs = pgTable(
     boardTriggerEventId: uuid("board_trigger_event_id"),
     /** A scan or brief the owner started with "Kör nu". */
     manual: boolean("manual").notNull().default(false),
+    /** The skill the run uses (R-10) and the version used; set at start or by use_skill. */
+    skillId: uuid("skill_id"),
+    skillName: text("skill_name"),
+    skillVersion: integer("skill_version"),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -303,6 +309,7 @@ export const runs = pgTable(
   },
   (t) => [
     index("runs_bot_created_idx").on(t.botId, t.createdAt),
+    index("runs_skill_idx").on(t.skillId),
     // Never two active runs in one thread.
     uniqueIndex("runs_one_active_per_thread_uq")
       .on(t.threadId)
@@ -340,6 +347,8 @@ export const messages = pgTable(
     /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
     addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
     addressedReason: text("addressed_reason").$type<AddressReason>(),
+    /** V-07: files attached (a person's upload, or a file a bot handed over with share_file). */
+    files: jsonb("files").$type<MessageFile[]>().notNull().default([]),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -918,6 +927,10 @@ export const routines = pgTable(
     nextRunAt: ts("next_run_at"),
     lastRunAt: ts("last_run_at"),
     proposedByBot: boolean("proposed_by_bot").notNull().default(false),
+    /** R-10: the bot's skill every run uses; a deleted or disabled skill fails the run. */
+    skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -981,6 +994,10 @@ export const webhooks = pgTable(
     paused: boolean("paused").notNull().default(false),
     maxPerHour: integer("max_per_hour").notNull().default(60),
     lastEventAt: ts("last_event_at"),
+    /** R-10: the bot's skill every event's run uses. */
+    skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1143,6 +1160,10 @@ export const boardTriggers = pgTable(
     filter: jsonb("filter").$type<BoardTriggerFilter>().notNull(),
     paused: boolean("paused").notNull().default(false),
     lastEventAt: ts("last_event_at"),
+    /** R-10: the bot's skill every matching post's run uses. */
+    skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1303,4 +1324,65 @@ export const vaultUsage = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("vault_usage_owner_idx").on(t.ownerId, t.createdAt)],
+);
+
+// ------------------------------------------------------------------ skills (R-09, R-10, milestone 5)
+
+/**
+ * A bot's skills. A deleted skill keeps its row (deletedAt) so its versions, its runs and the
+ * routines/triggers that named it still know what it was – and such a run fails instead of
+ * running without it. Names are unique per bot among skills that are not deleted.
+ */
+export const skills = pgTable(
+  "skills",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    steps: jsonb("steps").$type<string[]>().notNull(),
+    requirements: jsonb("requirements").$type<string[]>().notNull(),
+    askTools: jsonb("ask_tools").$type<string[]>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    /** The owner's own grouping (a short name), null = none; not part of the versioned content. */
+    group: text("group_name"),
+    deletedAt: ts("deleted_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("skills_bot_idx").on(t.botId),
+    uniqueIndex("skills_bot_name_uq")
+      .on(t.botId, sql`lower(${t.name})`)
+      .where(sql`${t.deletedAt} is null`),
+  ],
+);
+
+/** Every version of a skill (L-06): a change or a restore adds one; none is ever changed. */
+export const skillVersions = pgTable(
+  "skill_versions",
+  {
+    id: id(),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    steps: jsonb("steps").$type<string[]>().notNull(),
+    requirements: jsonb("requirements").$type<string[]>().notNull(),
+    askTools: jsonb("ask_tools").$type<string[]>().notNull(),
+    enabled: boolean("enabled").notNull(),
+    change: text("change").$type<SkillVersionChange>().notNull(),
+    restoredFrom: integer("restored_from"),
+    author: text("author").$type<"owner" | "bot">().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("skill_versions_skill_version_uq").on(t.skillId, t.version)],
 );

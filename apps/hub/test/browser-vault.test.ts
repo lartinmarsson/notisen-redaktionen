@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserScreenshots, models, toolCalls, vaultUsage } from "../src/db/schema.js";
+import { browserScreenshots, browserSiteRules, models, toolCalls, vaultUsage } from "../src/db/schema.js";
 import { browserBot, lastTool, startBrowserHub } from "./support/browser.js";
 import { type FakeSite, startFakeSite } from "./support/fake-site.js";
 import type { Client, TestHub } from "./support/harness.js";
@@ -107,7 +107,8 @@ describe("browser: the vault", () => {
     const events = await martin.ws();
     const bot = await browserBot(t, martin);
     expect((await martin.put(`/vault/logins/${loginId}/access`, { access: [{ botId: bot.id, requireApproval: true }] })).status).toBe(200);
-    expect((await martin.put(`/bots/${bot.id}/tools/browser_key`, { rule: "allow" })).status).toBe(200);
+    // Enter needs no card on this site: a site rule (a blanket allow for browser_key is not possible).
+    await t.hub.ctx.db.insert(browserSiteRules).values({ botId: bot.id, domain: host(), createdBy: martin.user.id });
     fillScript();
     t.script.push(
       { toolCalls: [{ name: "browser_read", args: {} }] },
@@ -187,6 +188,38 @@ describe("browser: the vault", () => {
       domain: host(),
     });
     await t.hub.ctx.engine.idle();
+  });
+
+  it("fills only over https: an http page outside the tests' own origins is refused and logged", async () => {
+    const bot = await browserBot(t, martin);
+    const alt = new URL(site.altOrigin);
+    const login = await martin.post("/vault/logins", {
+      title: "Alt-sajten",
+      site: alt.host,
+      username: "martin",
+      password: "Alt-Losen-9",
+      access: [{ botId: bot.id, requireApproval: false }],
+    });
+    const allowed = t.hub.ctx.config.browser.testAllowOrigins;
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.altOrigin}/login` } }] },
+      () => {
+        // The page is loaded; from now on its origin is an ordinary http origin (no test exception).
+        allowed.splice(allowed.indexOf(site.altOrigin), 1);
+        return { toolCalls: [{ name: "browser_fill_login", args: { login: login.body.login.id } }] };
+      },
+      { text: "Ok." },
+    );
+    try {
+      const run = await martin.waitForRun((await martin.send(bot.id, "Logga in")).runId!, undefined, 20000);
+      const call = (await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, run.id))).find((c) => c.tool === "browser_fill_login")!;
+      expect(call).toMatchObject({ outcome: "refused", errorCode: "vault_insecure_page" });
+      expect(call.error).toContain("https");
+      expect(lastTool(t.script.requests.at(-1)!)).toContain("bara i på sidor med krypterad anslutning (https)");
+      expect((await t.hub.ctx.db.select().from(vaultUsage).where(eq(vaultUsage.runId, run.id)))[0]).toMatchObject({ outcome: "refused" });
+    } finally {
+      if (!allowed.includes(site.altOrigin)) allowed.push(site.altOrigin);
+    }
   });
 
   it("screenshots for the model mask fields, and reach a model that takes images", async () => {

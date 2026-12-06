@@ -1,9 +1,13 @@
 import {
+  AutomationsQuerySchema,
+  type AutomationsResponse,
   CreateRoutineRequestSchema,
   CreateWebhookRequestSchema,
   type OkResponse,
   ParseRoutineRequestSchema,
   type ParseRoutineResponse,
+  PreviewRoutineRequestSchema,
+  type PreviewRoutineResponse,
   type RoutineResponse,
   type RoutineRunResponse,
   RoutineRunsQuerySchema,
@@ -20,6 +24,7 @@ import {
 } from "@redaktionen/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
+import { automationsFor } from "../automation/overview.js";
 import { WEBHOOK_MAX_BODY_BYTES } from "../automation/webhooks.js";
 import type { AppContext } from "../context.js";
 import { paramId, parse } from "../lib/validate.js";
@@ -29,12 +34,25 @@ import { loadOwnedBot } from "../services/bots.js";
 export function registerAutomationRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db, routines, webhooks } = ctx;
 
+  // ------------------------------------------------------------------ everything automatic (M5 step C)
+
+  app.get("/automations", async (req): Promise<AutomationsResponse> => {
+    const user = requireUser(req);
+    const { days } = parse(AutomationsQuerySchema, req.query);
+    return automationsFor(ctx, user, days);
+  });
+
   // ------------------------------------------------------------------ routines
 
   app.post("/bots/:id/routines/parse", async (req): Promise<ParseRoutineResponse> => {
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
     const { text } = parse(ParseRoutineRequestSchema, req.body);
     return { proposal: await routines.propose(bot, text) };
+  });
+
+  app.post("/bots/:id/routines/preview", async (req): Promise<PreviewRoutineResponse> => {
+    await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
+    return routines.preview(parse(PreviewRoutineRequestSchema, req.body).schedule);
   });
 
   app.get("/bots/:id/routines", async (req): Promise<RoutinesResponse> => {

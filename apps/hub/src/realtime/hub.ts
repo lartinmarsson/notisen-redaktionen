@@ -230,7 +230,8 @@ export class RealtimeHub {
       case "message.delta":
         return this.hiddenThreads.has(event.threadId) || this.scanThreads.has(event.threadId);
       case "run.updated":
-        return event.run.trigger === "exchange" || event.run.trigger === "scan" || this.hiddenRuns.has(event.run.id);
+        // A scan's run is sent (M5 step C), marked by run.trigger "scan"; its thread's events stay hidden.
+        return event.run.trigger === "exchange" || this.hiddenRuns.has(event.run.id);
       case "tool_call.started":
       case "tool_call.finished":
         return this.hiddenRuns.has(event.toolCall.runId) || this.scanRuns.has(event.toolCall.runId);

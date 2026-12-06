@@ -94,7 +94,7 @@ describe("the scan (P-01, P-02, P-03)", () => {
     const off = (await martin.get(`/bots/${bot.id}/scan`)).body.scan as ScanSettings;
     expect(off).toMatchObject({ enabled: false, nextScanAt: null, dailyBudgetUsd: 1, urgentRule: null });
     expect(off.schedule).toEqual({ kind: "weekly", days: [1, 2, 3, 4, 5], times: ["07:00", "11:00", "15:00", "19:00"] });
-    expect(off.description).toContain("07.00");
+    expect(off.description).toContain("07:00");
 
     const on = (await martin.patch(`/bots/${bot.id}/scan`, { enabled: true })).body.scan as ScanSettings;
     expect(on.enabled).toBe(true);
@@ -192,7 +192,7 @@ describe("the scan (P-01, P-02, P-03)", () => {
     expect(nd.toolCalls[0]).toMatchObject({ tool: "create_suggestion", outcome: "refused", errorCode: "scan_only" });
   });
 
-  it("runs in a hidden thread of its own: nothing in the DM and no DM-shaped events; always tainted", async () => {
+  it("runs in a hidden thread of its own: nothing in the DM, no message or tool events, its run marked as a scan; always tainted", async () => {
     const bot = await newBot();
     const ws = await martin.ws();
     try {
@@ -211,9 +211,13 @@ describe("the scan (P-01, P-02, P-03)", () => {
       for (const e of ws.events) {
         if (e.type === "message.created" || e.type === "message.completed") expect(e.message.threadId).not.toBe(run.threadId);
         if (e.type === "message.delta") expect(e.threadId).not.toBe(run.threadId);
-        if (e.type === "run.updated") expect(e.run.id).not.toBe(run.id);
         if (e.type === "tool_call.started" || e.type === "tool_call.finished") expect(e.toolCall.runId).not.toBe(run.id);
       }
+      // Its run IS sent (M5 step C), marked by trigger "scan" and the scan's own thread.
+      const scanRunEvents = ws.ofType("run.updated").filter((e) => e.run.id === run.id);
+      expect(scanRunEvents.length).toBeGreaterThan(0);
+      for (const e of scanRunEvents) expect(e.run).toMatchObject({ trigger: "scan", threadId: run.threadId });
+      expect(scanRunEvents.at(-1)!.run.status).toBe("completed");
       expect(ws.ofType("scan.updated").some((e) => e.botId === bot.id)).toBe(true);
       // The bot's list of runs in the DM does not show the scan either: it is listed under /scans.
       expect((await martin.get(`/bots/${bot.id}/scans`)).body.scans[0].runId).toBe(run.id);
@@ -421,7 +425,10 @@ describe("suggestions (P-04–P-07)", () => {
     await scan(bot.id, suggest("Ring tillbaka till annonsören"), { text: "Klart." });
     const [s] = await suggestionsOf(bot.id);
     const res = await martin.post(`/suggestions/${s!.id}/snooze`, {});
-    expect(res.body.suggestion).toMatchObject({ status: "snoozed", snoozedUntil: "2026-03-24T06:00:00.000Z", delivered: false });
+    expect(res.body.suggestion).toMatchObject({ status: "snoozed", snoozedUntil: "2026-03-24T06:00:00.000Z", delivered: true });
+    // The snooze keeps when it was delivered (M5 step C).
+    expect(res.body.suggestion.deliveredAt).toBe(s!.deliveredAt);
+    expect(res.body.suggestion.deliveredAt).not.toBeNull();
     const inInbox = async () =>
       (await martin.get("/inbox")).body.items.some(
         (i: { kind: string; suggestion?: Suggestion }) => i.kind === "suggestion" && i.suggestion!.id === s!.id,
@@ -436,6 +443,7 @@ describe("suggestions (P-04–P-07)", () => {
     await t.hub.ctx.suggestions.wake();
     const back = (await martin.get(`/suggestions/${s!.id}`)).body.suggestion as Suggestion;
     expect(back).toMatchObject({ status: "open", delivered: true, snoozedUntil: null });
+    expect(back.deliveredAt).toBe("2026-03-24T06:00:30.000Z");
     expect(await inInbox()).toBe(true);
     const notes = (await martin.get("/notifications")).body.notifications as Notification[];
     expect(notes.find((n) => n.link?.id === s!.id && n.title.startsWith("Påminnelse"))).toBeTruthy();
@@ -471,6 +479,18 @@ describe("suggestions (P-04–P-07)", () => {
       (await martin.post(`/bots/${bot.id}/routines`, { name: "x", task: "y", schedule: res.body.proposal.schedule, suggestionId: s!.id })).status,
     ).toBe(409);
     await martin.del(`/routines/${created.body.routine.id}`);
+  });
+
+  it("Gör till rutin on an action that says nothing about when: its own error code", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Följ upp fakturorna"), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    t.script.push({ text: "Jag vet inte när." }); // the Lätt model finds no time either
+    const res = await martin.post(`/suggestions/${s!.id}/routine`);
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe("suggestion_no_schedule");
+    expect(res.body.error.message).toMatch(/säger inte när/);
+    expect((await martin.get(`/suggestions/${s!.id}`)).body.suggestion.status).toBe("open");
   });
 
   it("only the owner sees and decides", async () => {

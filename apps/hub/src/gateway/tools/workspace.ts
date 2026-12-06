@@ -1,10 +1,11 @@
 import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
-const MAX_READ_BYTES = 256 * 1024;
-const MAX_WRITE_CHARS = 1_000_000;
+export const MAX_READ_BYTES = 256 * 1024;
+export const MAX_WRITE_CHARS = 1_000_000;
 
 /** One workspace per user, shared by all of that user's bots (like Grok Bot's /workspace). */
 export function workspaceRoot(dataDir: string, userId: string): string {
@@ -113,6 +114,16 @@ export const writeFileTool = defineTool({
     const root = await ensureRoot(ctx);
     const file = await resolveInWorkspace(root, args.path);
     if (file === root) throw new ToolError("Ange ett filnamn.");
+    const bytes = Buffer.byteLength(args.content);
+    const existing = await stat(file).catch(() => null);
+    const room = await checkRoom(
+      ctx.app.config.dataDir,
+      ctx.ownerId,
+      ctx.app.config.workspace.maxTotalBytes,
+      bytes,
+      existing?.isFile() ? existing.size : 0,
+    );
+    if (!room.ok) throw new ToolError(workspaceFullMessage(room.used, bytes, room.limit), { code: "workspace_full" });
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, args.content, "utf8");
     return `Skrev ${display(root, file)} (${Buffer.byteLength(args.content)} byte).`;

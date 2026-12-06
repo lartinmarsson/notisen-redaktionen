@@ -261,7 +261,9 @@ export class NotificationService {
       ownerId: user.id,
       payload: { fields: Object.keys(input) },
     });
-    return this.settings(updated!);
+    const settings = await this.settings(updated!);
+    this.app.realtime.toUser(user.id, { type: "notification_settings.updated", settings });
+    return settings;
   }
 
   async setBotKinds(user: UserRow, bot: BotRow, kinds: NotificationKindToggles): Promise<NotificationSettings> {
@@ -277,7 +279,9 @@ export class NotificationService {
       ownerId: user.id,
       payload: { kinds: Object.keys(kinds) },
     });
-    return this.settings(user);
+    const settings = await this.settings(user);
+    this.app.realtime.toUser(user.id, { type: "notification_settings.updated", settings });
+    return settings;
   }
 }
 

@@ -233,4 +233,59 @@ describe("browser: tools, approvals and site rules", () => {
     expect((await fredrik.patch(`/bots/${bot.id}`, { browserEnabled: true })).status).toBe(403);
     await waitUntil(async () => true);
   });
+
+  it("click, type and key cannot be allowed everywhere: only ask or block; a stored allow counts as ask", async () => {
+    const bot = await browserBot(t, martin);
+    for (const tool of ["browser_click", "browser_type", "browser_key"]) {
+      for (const rule of ["allow", "ask_once_per_run"]) {
+        const res = await martin.put(`/bots/${bot.id}/tools/${tool}`, { rule });
+        expect(res.status, `${tool} ${rule}`).toBe(400);
+        expect(res.body.error.message).toContain("per sajt");
+      }
+      expect((await martin.put(`/bots/${bot.id}/tools/${tool}`, { rule: "block" })).status).toBe(200);
+      expect((await martin.put(`/bots/${bot.id}/tools/${tool}`, { rule: "ask" })).status).toBe(200);
+    }
+    const tools = (await martin.get(`/bots/${bot.id}/tools`)).body.tools as { name: string; allowedRules: string[]; rule: string }[];
+    expect(tools.find((x) => x.name === "browser_click")!.allowedRules).toEqual(["ask", "block"]);
+    expect(tools.find((x) => x.name === "browser_open")!.allowedRules).toEqual(["allow", "ask", "ask_once_per_run", "block"]);
+    // An allow stored before this rule existed is treated as ask: the click still gets a card.
+    await t.hub.ctx.gateway.setRule(bot.id, "browser_click", { rule: "allow" });
+    const click = (await martin.get(`/bots/${bot.id}/tools`)).body.tools.find((x: { name: string }) => x.name === "browser_click");
+    expect(click).toMatchObject({ rule: "ask", isDefaultRule: true });
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      (m) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Säg hej") } }] }),
+      { text: "Ok." },
+    );
+    const runId = (await martin.send(bot.id, "Klicka")).runId!;
+    const card = await pending(runId);
+    expect(card.tool).toBe("browser_click");
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+    await martin.waitForRun(runId, undefined, 20000);
+  });
+
+  it("leak guard: a relative link on the read page opens without asking; the same link with an added query asks", async () => {
+    const bot = await browserBot(t, martin);
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/login` } }] },
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/login?d=hemligt` } }] },
+    );
+    const runId = (await martin.send(bot.id, "Läs")).runId!;
+    const card = await pending(runId);
+    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.createdAt));
+    expect(calls.map((c) => [c.tool, c.outcome])).toEqual([
+      ["browser_open", "ok"],
+      ["browser_read", "ok"],
+      ["browser_open", "ok"],
+      ["browser_open", "pending_approval"],
+    ]);
+    expect(card).toMatchObject({ tool: "browser_open", reason: "external_content" });
+    expect(card.summary).toContain(`Hela adressen: ${site.origin}/login?d=hemligt`);
+    t.script.push({ text: "Ok." });
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+    expect((await martin.waitForRun(runId, undefined, 20000)).status).toBe("completed");
+  });
 });

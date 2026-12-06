@@ -15,7 +15,7 @@ const schema = z.object({
     .trim()
     .min(3)
     .max(4000)
-    .describe('Rutinen i klartext på svenska: när, kolon, vad. T.ex. "varje fredag 15.00: sammanställ veckans annonsintäkter".'),
+    .describe('Rutinen i klartext på svenska: när, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
   delivery: RoutineDeliverySchema.optional().describe(
     "Var svaret ska hamna: thread (din tråd, standard), board (anslagstavlan) eller email (mejl till ägaren).",
   ),
@@ -31,7 +31,7 @@ export const proposeRoutineTool: RegisteredTool = {
     description:
       "Föreslå en rutin för din ägare: en uppgift som du ska utföra regelbundet på ett schema (svensk tid). " +
       "Ägaren får ett kort och rutinen sparas först när ägaren säger ja – du kan aldrig schemalägga något själv. " +
-      'Skriv schemat som ägaren skulle göra, till exempel "varje fredag 15.00: …", "vardagar kl 8: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".',
+      'Skriv schemat som ägaren skulle göra, till exempel "varje fredag 15:00: …", "vardagar kl 8: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".',
     schema,
     toolClass: "write",
     categories: [],
