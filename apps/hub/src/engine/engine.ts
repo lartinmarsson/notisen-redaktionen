@@ -5,7 +5,7 @@ import type { DbOrTx } from "../db/client.js";
 import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
 import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
-import { isUniqueViolation, privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
+import { isUniqueViolation, privateThreadId, publishBot, recomputeBotStatus, spentTodayUsd } from "../services/bots.js";
 import { activeNotesForBot } from "../services/memory.js";
 import {
   insertMessageRow,
@@ -454,11 +454,16 @@ export class RunEngine implements AgentEngine {
   private async drive(runId: string, signal: AbortSignal): Promise<void> {
     const { db } = this.app;
     // Claim the run: only one place ever drives it.
-    const [claimed] = await db
-      .update(runs)
-      .set({ status: "running", startedAt: sql`coalesce(${runs.startedAt}, now())`, statusLine: "Tänker …" })
-      .where(and(eq(runs.id, runId), inArray(runs.status, ["queued", "waiting_approval"])))
-      .returning();
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(runs)
+        .set({ status: "running", startedAt: sql`coalesce(${runs.startedAt}, now())`, statusLine: "Tänker …" })
+        .where(and(eq(runs.id, runId), inArray(runs.status, ["queued", "waiting_approval"])))
+        .returning();
+      // The bot's status in the same commit (working, or waiting if a card waits elsewhere).
+      if (row) await recomputeBotStatus(tx, row.botId, "working");
+      return row;
+    });
     if (!claimed) return;
     const [bot] = await db.select().from(bots).where(eq(bots.id, claimed.botId));
     const [owner] = bot ? await db.select().from(users).where(eq(users.id, bot.ownerId)) : [];
@@ -467,7 +472,7 @@ export class RunEngine implements AgentEngine {
     const fresh = claimed.state === null;
     const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal };
     this.publishRun(rc);
-    await setBotStatus(this.app, bot.id, "working");
+    await publishBot(this.app, bot.id);
 
     try {
       if (fresh) {
@@ -795,12 +800,11 @@ export class RunEngine implements AgentEngine {
       }
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
-        await this.updateRun(rc, {
-          status: "waiting_approval",
-          statusLine: "Väntar på ditt godkännande",
-          state: rc.state,
-        });
-        await setBotStatus(this.app, rc.bot.id, "waiting");
+        await this.updateRun(
+          rc,
+          { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state },
+          "waiting",
+        );
         return true;
       }
       rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
@@ -886,8 +890,7 @@ export class RunEngine implements AgentEngine {
     if (pending.exchangeId) return this.resumeExchange(rc);
     const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId!));
     if (!approval || approval.status === "pending") {
-      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" });
-      await setBotStatus(this.app, rc.bot.id, "waiting");
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" }, "waiting");
       return true;
     }
     const call = pending.calls[pending.index]!;
@@ -921,12 +924,14 @@ export class RunEngine implements AgentEngine {
         .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null })
         .where(eq(runs.id, rc.run.id))
         .returning();
+      // The bot's status changes in the same commit as the run's end.
+      await recomputeBotStatus(tx, rc.bot.id, "idle");
       return row!;
     });
     if (!done) return false;
     rc.run = done;
     this.publishRun(rc);
-    await setBotStatus(this.app, rc.bot.id, "idle");
+    await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
     const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
     await this.app.exchanges.runEnded(done, {
@@ -1024,33 +1029,43 @@ export class RunEngine implements AgentEngine {
     },
   ): Promise<void> {
     const { db, realtime } = this.app;
-    const [row] = await db
-      .update(runs)
-      .set({ status: end.status, statusLine: end.statusLine, error: end.error, endedAt: new Date(), state: null })
-      .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE)))
-      .returning();
-    if (!row) return; // already ended elsewhere
-    // Close what the run left open: approval cards, tool calls, a half-written message.
-    const cancelled = await db
-      .update(approvals)
-      .set({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut.", decidedAt: new Date() })
-      .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")))
-      .returning();
+    // One commit: the run's end, what it left open, its system message and the bot's status. Whoever
+    // sees the run as ended (GET /runs/:id, run.updated) also sees the rest.
+    const out = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(runs)
+        .set({ status: end.status, statusLine: end.statusLine, error: end.error, endedAt: new Date(), state: null })
+        .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE)))
+        .returning();
+      if (!row) return null; // already ended elsewhere
+      // Close what the run left open: approval cards, tool calls, a half-written message.
+      const cancelled = await tx
+        .update(approvals)
+        .set({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut.", decidedAt: new Date() })
+        .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")))
+        .returning();
+      await tx
+        .update(toolCalls)
+        .set({ outcome: "aborted", error: "Uppdraget avslutades innan verktyget hann bli klart.", finishedAt: new Date() })
+        .where(and(eq(toolCalls.runId, run.id), inArray(toolCalls.outcome, ["running", "pending_approval"])));
+      const streaming = await tx
+        .update(messages)
+        .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
+        .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
+        .returning();
+      const system = end.systemMessage
+        ? await insertMessageRow(tx, { threadId: run.threadId, senderType: "system", text: end.systemMessage, runId: run.id })
+        : null;
+      if (end.botStatus) await recomputeBotStatus(tx, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
+      return { row, cancelled, streaming, system };
+    });
+    if (!out) return;
+    const { row, cancelled, streaming, system } = out;
     for (const a of cancelled) realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
-    await db
-      .update(toolCalls)
-      .set({ outcome: "aborted", error: "Uppdraget avslutades innan verktyget hann bli klart.", finishedAt: new Date() })
-      .where(and(eq(toolCalls.runId, run.id), inArray(toolCalls.outcome, ["running", "pending_approval"])));
-    const streaming = await db
-      .update(messages)
-      .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
-      .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
-      .returning();
     for (const m of streaming) publishMessageCompleted(this.app, bot, m);
-
     realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(row) });
-    if (end.systemMessage) await postSystemMessage(this.app, bot, run.threadId, end.systemMessage, run.id);
-    if (end.botStatus) await setBotStatus(this.app, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
+    if (system) publishMessageCreated(this.app, bot, system);
+    if (end.botStatus) await publishBot(this.app, bot.id);
     await this.logFinished(row, bot, end.status, end.reason);
     // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
     await this.app.exchanges.runEnded(row, { status: end.status });
@@ -1123,10 +1138,16 @@ export class RunEngine implements AgentEngine {
     await this.app.db.update(runs).set({ state: rc.state }).where(eq(runs.id, rc.run.id));
   }
 
-  private async updateRun(rc: RunCtx, patch: Partial<typeof runs.$inferInsert>): Promise<void> {
-    const [row] = await this.app.db.update(runs).set(patch).where(eq(runs.id, rc.run.id)).returning();
+  /** With `botStatus`, the bot's status is recomputed in the same commit (e.g. parking on a card). */
+  private async updateRun(rc: RunCtx, patch: Partial<typeof runs.$inferInsert>, botStatus?: "waiting"): Promise<void> {
+    const row = await this.app.db.transaction(async (tx) => {
+      const [r] = await tx.update(runs).set(patch).where(eq(runs.id, rc.run.id)).returning();
+      if (botStatus) await recomputeBotStatus(tx, rc.bot.id, botStatus);
+      return r;
+    });
     if (row) rc.run = row;
     this.publishRun(rc);
+    if (botStatus) await publishBot(this.app, rc.bot.id);
   }
 
   private publishRun(rc: RunCtx): void {

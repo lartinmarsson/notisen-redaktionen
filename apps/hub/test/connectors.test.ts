@@ -431,7 +431,11 @@ describe("lifecycle", () => {
       const connector = await addConnector(admin, server);
       // The admin sync opened a session for the admin.
       expect(idle.hub.ctx.connectors.pool.has(connector.id, admin.user.id)).toBe(true);
-      await new Promise((r) => setTimeout(r, 1600));
+      // The sweeper runs every second: wait for it to drop the session (not a fixed delay).
+      const deadline = Date.now() + 8000;
+      while (idle.hub.ctx.connectors.pool.has(connector.id, admin.user.id) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
       expect(idle.hub.ctx.connectors.pool.has(connector.id, admin.user.id)).toBe(false);
       await server.stop();
     } finally {

@@ -147,11 +147,19 @@ export async function setBotStatus(
   status: BotStatus,
   errorMessage: string | null = null,
 ): Promise<void> {
+  await ctx.db.transaction((tx) => recomputeBotStatus(tx, botId, status, errorMessage));
+  await publishBot(ctx, botId);
+}
+
+/**
+ * setBotStatus inside the caller's transaction (no event: the caller publishes after commit).
+ * Used where the status must change in the same commit as what caused it (a run ending).
+ */
+export async function recomputeBotStatus(tx: DbOrTx, botId: string, status: BotStatus, errorMessage: string | null = null): Promise<void> {
   const fallback = status === "error" ? "error" : status === "idle" ? "idle" : "keep";
-  await ctx.db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`bot-status:${botId}`}, 0))`);
-    // A new statement after the lock: it sees every change committed before it.
-    await tx.execute(sql`
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`bot-status:${botId}`}, 0))`);
+  // A new statement after the lock: it sees every change committed before it (and the caller's own).
+  await tx.execute(sql`
       update bots b set
         status = s.status,
         error_message = case when s.status = 'error' then coalesce(${errorMessage}, b.error_message) else null end,
@@ -173,8 +181,6 @@ export async function setBotStatus(
         from bots bb where bb.id = ${botId}
       ) s
       where b.id = ${botId}`);
-  });
-  await publishBot(ctx, botId);
 }
 
 /** The bot cap counts non-archived bots. */

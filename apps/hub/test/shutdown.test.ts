@@ -40,7 +40,13 @@ describe("shutdown", () => {
     const a = await martin.send(thinking.id, "Tänk länge");
     const b = await martin.send(stuckBot.id, "Kör verktyget");
     await martin.waitForRun(a.runId!, ["running"]);
-    await new Promise((r) => setTimeout(r, 200));
+    // Wait until the second run is inside the stuck tool.
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const calls = (await martin.get(`/runs/${b.runId}`)).body.toolCalls as { outcome: string }[];
+      if (calls.some((c) => c.outcome === "running")) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
 
     // A client whose socket stops reading: it never answers the close handshake.
     const socket = new WebSocket(`${t.baseUrl.replace("http", "ws")}/ws`, { headers: { cookie: martin.cookie } });
