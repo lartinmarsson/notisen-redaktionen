@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
 import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
 import type { Config } from "./config.js";
+import { within } from "./lib/time.js";
 import type { AppContext } from "./context.js";
 import { BoardService } from "./collab/board.js";
 import { ExchangeService } from "./collab/exchanges.js";
@@ -73,7 +74,26 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   });
   await app.register(cors, { origin: config.webOrigin, credentials: true, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"] });
   await app.register(cookie);
-  await app.register(websocket);
+  await app.register(websocket, {
+    // Shutdown: say goodbye (1001) and cut the socket shortly after. The default waits for every
+    // client's close handshake (up to 30 s), which kept the hub alive when a client did not answer.
+    preClose(done) {
+      const server = (this as unknown as FastifyInstance).websocketServer;
+      for (const client of server.clients) {
+        try {
+          client.close(1001, "Hubben startas om");
+        } catch {
+          // already closing
+        }
+      }
+      const cut = setTimeout(() => {
+        for (const client of server.clients) client.terminate();
+      }, 300);
+      cut.unref();
+      server.close(() => undefined);
+      done();
+    },
+  });
 
   app.decorateRequest("user", null);
   app.addHook("onRequest", async (req) => {
@@ -123,10 +143,14 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     await ctx.engine.recover();
     ctx.engine.startExpiryTimer();
   });
-  app.addHook("onClose", async () => {
+  // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
+  // this process (bounded), close MCP sessions (bounded), then the database.
+  app.addHook("preClose", async () => {
     await ctx.engine.shutdown();
+  });
+  app.addHook("onClose", async () => {
     await ctx.connectors.pool.shutdown();
-    await database.close();
+    await within(database.close(), 2000);
   });
 
   return { app, ctx, database };

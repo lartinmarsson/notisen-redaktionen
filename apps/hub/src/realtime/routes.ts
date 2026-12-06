@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { SESSION_COOKIE, userFromToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
+import type { UserRow } from "../services/serialize.js";
 
 /**
  * GET /ws — one socket per logged-in session, authenticated by the session cookie.
@@ -8,6 +9,7 @@ import type { AppContext } from "../context.js";
  * before the upgrade, so other sites cannot ride on the cookie. No Origin (curl, scripts) is allowed.
  */
 export function registerRealtimeRoutes(app: FastifyInstance, ctx: AppContext): void {
+  const users = new WeakMap<FastifyRequest, UserRow | null>();
   const preValidation = async (req: FastifyRequest, reply: FastifyReply) => {
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== ctx.config.webOrigin) {
@@ -15,9 +17,14 @@ export function registerRealtimeRoutes(app: FastifyInstance, ctx: AppContext): v
         .code(403)
         .send({ error: { code: "forbidden", message: "Anslutningen kommer från en otillåten webbplats." } });
     }
+    // Resolved before the upgrade, so the handler below can subscribe without awaiting anything.
+    users.set(req, await userFromToken(ctx, req.cookies[SESSION_COOKIE]));
   };
-  app.get("/ws", { websocket: true, preValidation }, async (socket, req) => {
-    const user = await userFromToken(ctx, req.cookies[SESSION_COOKIE]);
+  // Synchronous on purpose: the socket is subscribed in the same tick as the upgrade completes,
+  // before the client can see "open", and before "hello". A client that fetches state after
+  // "hello" (or even after "open") cannot miss an event.
+  app.get("/ws", { websocket: true, preValidation }, (socket, req) => {
+    const user = users.get(req) ?? null;
     if (!user) {
       socket.close(4401, "Inte inloggad");
       return;

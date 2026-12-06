@@ -56,29 +56,32 @@ export async function decideApproval(
   // A memory write after outside content, or an action for a colleague's bot (asked_by_other),
   // is always asked: "allow always" covers this call only.
   const storesRule = req.decision === "allow_always" && approval.reason === "rule";
-  const [updated] = await ctx.db
-    .update(approvals)
-    .set({
-      status,
-      editedArguments: edited,
-      decidedBy: user.id,
-      decidedAt: new Date(),
-      ...(req.decision === "allow_always" && !storesRule
-        ? {
-            resolutionNote:
-              approval.reason === "asked_by_other"
-                ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
-                : "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid.",
-          }
-        : {}),
-    })
-    .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
-    .returning();
-  if (!updated) throw conflict("Godkännandet är redan avgjort.");
+  // The decision and the stored rule commit together: whoever sees the card decided "allow
+  // always" (GET /approvals, approval.resolved, the response) also sees the rule.
+  const updated = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(approvals)
+      .set({
+        status,
+        editedArguments: edited,
+        decidedBy: user.id,
+        decidedAt: new Date(),
+        ...(req.decision === "allow_always" && !storesRule
+          ? {
+              resolutionNote:
+                approval.reason === "asked_by_other"
+                  ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
+                  : "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid.",
+            }
+          : {}),
+      })
+      .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
+      .returning();
+    if (!row) throw conflict("Godkännandet är redan avgjort.");
+    if (storesRule) await ctx.gateway.setRule(row.botId, row.tool, { rule: "allow" }, tx);
+    return row;
+  });
 
-  if (storesRule) {
-    await ctx.gateway.setRule(updated.botId, updated.tool, { rule: "allow" });
-  }
   await logActivity(ctx.db, {
     actorType: "user",
     actorId: user.id,

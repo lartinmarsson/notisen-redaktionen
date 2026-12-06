@@ -90,7 +90,13 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 | GET | `/bots/:id/tools` | → `BotToolsResponse` | Owner. Every tool with class, categories, JSON-schema parameters and the bot's effective rule. |
 | PUT | `/bots/:id/tools/:tool` | `UpdateToolRuleRequest` → `BotToolResponse` | Owner. `rule`: `allow` \| `ask` \| `ask_once_per_run` \| `block`; `enabled`. Never-allowed categories stay refused whatever is stored. |
 
-`Bot.attention` is true while the bot waits for approval or is in error. `Bot.spentTodayUsd`
+`Bot.status` is computed from everything the bot has open, in every thread (its DM, the
+threads of exchanges it answers, group chats): `waiting` if an approval card or a colleague's
+question/hand-over waits for its owner; otherwise `working` if a task of it is queued, running,
+parked or waits in the run queue (not counted while paused or archived); otherwise `error` after
+a failed task (until a task completes) or `idle`. It is recomputed (and `bot.updated` sent)
+whenever one of those changes, so one task ending never hides a card waiting elsewhere.
+`Bot.attention` is true while the bot waits for its owner or is in error. `Bot.spentTodayUsd`
 is today's cost (calendar day, Europe/Stockholm). `Bot.unreadCount` (owner only) is the number
 of bot and system messages after the owner's read marker for the thread; every new bot or
 system message emits `bot.updated` with the new count, and `POST /bots/:id/messages` and
@@ -215,7 +221,10 @@ of the note to be forgotten).
 
 One WebSocket per logged-in session, authenticated by the session cookie (closed with code
 4401 without one). A handshake with an `Origin` header other than `WEB_ORIGIN` is refused with
-HTTP 403 before the upgrade; a missing `Origin` (non-browser clients) is allowed. Server → client only; every message is one `RealtimeEvent`
+HTTP 403 before the upgrade; a missing `Origin` (non-browser clients) is allowed. The session is
+checked before the upgrade and the socket is subscribed in the same tick as the upgrade
+completes, before the client sees `open` and before `hello`: a client that loads state after
+`hello` cannot miss an event. Server → client only; every message is one `RealtimeEvent`
 (`RealtimeEventSchema`, discriminated on `type`):
 
 | type | Payload | Sent to |
@@ -235,6 +244,7 @@ HTTP 403 before the upgrade; a missing `Origin` (non-browser clients) is allowed
 | `connector.changed` | `connectorId`, `deleted` | everyone — a connector was added, changed, synced, had a tool reviewed or was deleted; refetch `GET /connectors` (and bot tool lists) |
 | `connection.updated` | `connectorId`, `status`, `statusMessage` | that person only — their own connection changed (`connected`, `needs_auth`, `not_connected`, `disabled`) |
 | `exchange.updated` | `botId`, `exchange` | the asker's owner and the recipient's owner (each sees their own view) |
+| `exchange.activity` | `exchangeId`, `botId` (the recipient) | the recipient's owner — something happened in the exchange's own thread (a message, streamed text, a tool call, the task changed); at most about four per second per exchange. Refetch `GET /exchanges/:id` instead of polling |
 | `inbox.updated` | `count` | you — the number of items in `GET /inbox` may have changed |
 | `board.updated` / `board.deleted` / `board.comment_created` | `post` / `postId` / `postId`, `comment` | everyone |
 | `group.updated` / `group.deleted` | `group` / `groupId` | the group's owner |
@@ -316,7 +326,10 @@ One board for the whole team; everyone sees every post. Bots use `board_post`, `
 ### Väntar på dig (`GET /inbox`, N-03)
 
 `GET /inbox` → `InboxResponse`: every approval card for your bots (`approval`, also cards from
-exchanges and group chats — `approval.exchangeId` / `approval.groupId` say where to open it),
+exchanges and group chats — `approval.exchangeId` / `approval.groupId` say where to open it;
+the item's `asker` (`{botId, botName, ownerId, ownerName}`) says which bot asked or handed over
+for a card in an exchange, and `group` (`{id, name}`) names the group for a card in a group chat;
+both null otherwise),
 colleagues' questions and hand-overs waiting for your permission (`ask_permission`), and
 connectors your bots use that need you to sign in again (`connector_auth`). `inbox.updated`
 carries the new count.
@@ -638,6 +651,16 @@ by the tool's own name when only one connector has it — with the JSON object a
 (none → `{}`), through the gateway as usual (rules, approval cards). An unknown tool gets a
 Swedish reply listing the tools the bot has; invalid JSON or a non-object a readable reply.
 After the result: "Klart, <verktyg> svarade: …".
+
+## Shutdown
+
+On SIGINT/SIGTERM the hub closes in order: it stops taking requests (503 while closing), stops
+starting work (no new runs, the queue and the minute timer stop), aborts the runs executing in
+this process (closed as interrupted; one stuck in a tool that ignores the abort is left after 3 s
+and closed by the next boot), says goodbye to WebSocket clients (1001, cut after 0.3 s even if they
+do not answer), closes MCP sessions (at most 2 s) and the database (at most 2 s). Parked runs and
+queued work stay in the database and continue after the restart. A hard limit of 10 s ends the
+process whatever happens; a second signal ends it at once.
 
 ## Commands
 

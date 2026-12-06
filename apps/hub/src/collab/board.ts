@@ -13,7 +13,7 @@ import { boardComments, boardPosts, bots, runQueue, users } from "../db/schema.j
 import { conflict, forbidden, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
-import { privateThreadId } from "../services/bots.js";
+import { privateThreadId, setBotStatus } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, UserRow } from "../services/serialize.js";
 
@@ -214,6 +214,7 @@ export class BoardService {
     publishMessageCreated(this.app, bot, message);
     const view = await this.changed(row, { type: "user", user }, "board.post_assigned", { assignedBotId: bot.id });
     await this.app.engine.drain(threadId);
+    await setBotStatus(this.app, bot.id, "working"); // queued behind a busy thread counts as working
     const [queued] = await this.app.db
       .select({ runId: runQueue.runId })
       .from(runQueue)

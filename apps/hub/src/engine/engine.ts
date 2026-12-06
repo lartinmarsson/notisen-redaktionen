@@ -15,6 +15,7 @@ import {
 } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
+import { within } from "../lib/time.js";
 import { buildHistory } from "./history.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
@@ -60,6 +61,8 @@ const usd = (n: number) => n.toFixed(2).replace(".", ",");
 export class RunEngine implements AgentEngine {
   private readonly loops = new Map<string, ActiveLoop>();
   private expiryTimer: NodeJS.Timeout | null = null;
+  /** Set by shutdown(): nothing new starts. */
+  private closing = false;
 
   constructor(private readonly app: AppContext) {}
 
@@ -267,10 +270,19 @@ export class RunEngine implements AgentEngine {
     }
   }
 
-  /** Aborts all loops in this process (used on shutdown). */
-  async shutdown(): Promise<void> {
+  /**
+   * Shutdown: no new runs start (launch and drain are no-ops from now on), the timer stops, and
+   * every loop in this process is aborted. A run that ends in time is closed as interrupted; a
+   * loop stuck in something that ignores the abort (a tool call) is left after `graceMs` – its
+   * run is still "running" in the database and the next boot marks it as interrupted. Parked
+   * runs and queued work stay in the database and continue after the restart.
+   */
+  async shutdown(graceMs = 3000): Promise<void> {
+    this.closing = true;
     if (this.expiryTimer) clearInterval(this.expiryTimer);
-    await Promise.all([...this.loops.keys()].map((id) => this.stop(id, "shutdown")));
+    this.expiryTimer = null;
+    const ids = [...this.loops.keys()];
+    await within(Promise.all(ids.map((id) => this.stop(id, "shutdown"))), graceMs);
   }
 
   /** Resolves when no loop is running in this process (tests). */
@@ -285,6 +297,7 @@ export class RunEngine implements AgentEngine {
    * has no active run and the bot may work. Items stay queued (and survive restarts) until then.
    */
   async drain(threadId: string): Promise<void> {
+    if (this.closing) return;
     const { db } = this.app;
     let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
     let cancelled: { exchangeId: string | null; reason: BlockReason } | null = null;
@@ -380,6 +393,7 @@ export class RunEngine implements AgentEngine {
 
   /** drain() for every thread with something queued. */
   async drainAll(): Promise<void> {
+    if (this.closing) return;
     const rows = await this.app.db
       .selectDistinct({ threadId: runQueue.threadId })
       .from(runQueue)
@@ -429,7 +443,7 @@ export class RunEngine implements AgentEngine {
   // ---------------------------------------------------------------- the loop
 
   private launch(runId: string, botId: string): void {
-    if (this.loops.has(runId)) return;
+    if (this.closing || this.loops.has(runId)) return;
     const controller = new AbortController();
     const done = this.drive(runId, controller.signal)
       .catch((err) => console.error(`run ${runId} crashed`, err))

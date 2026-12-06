@@ -66,6 +66,12 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
    * the owner's DM); refetch GET /exchanges/:id instead.
    */
   z.object({ type: z.literal("exchange.updated"), botId: IdSchema, exchange: ExchangeSchema }),
+  /**
+   * Something happened inside an exchange's own thread (the recipient wrote, streamed, ran a
+   * tool, its task changed). To the recipient's owner only; at most about four per second per
+   * exchange. Refetch GET /exchanges/:id (its `detail`) instead of polling.
+   */
+  z.object({ type: z.literal("exchange.activity"), exchangeId: IdSchema, botId: IdSchema }),
   /** Your "Väntar på dig" count changed (approvals, colleagues' questions, connectors needing sign-in). */
   z.object({ type: z.literal("inbox.updated"), count: z.number().int() }),
   /** The board changed: a post was created, taken, set to done, given to a bot or edited. To everyone. */

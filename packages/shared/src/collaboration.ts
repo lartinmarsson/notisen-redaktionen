@@ -195,8 +195,18 @@ export type UpdateAskEntryRequest = z.infer<typeof UpdateAskEntryRequestSchema>;
 // Väntar på dig (N-03)
 
 export const InboxItemSchema = z.discriminatedUnion("kind", [
-  /** An approval card for one of your bots (also those in exchanges: approval.exchangeId). */
-  z.object({ kind: z.literal("approval"), approval: ApprovalSchema }),
+  /**
+   * An approval card for one of your bots (also those in exchanges: approval.exchangeId, and in
+   * group chats: approval.groupId). `asker`: for a card in an exchange (a question or a
+   * hand-over), the bot that asked and its owner; null otherwise. `group`: for a card in a group
+   * chat, the group's id and name; null otherwise.
+   */
+  z.object({
+    kind: z.literal("approval"),
+    approval: ApprovalSchema,
+    asker: ExchangePartySchema.nullable(),
+    group: z.object({ id: IdSchema, name: z.string() }).nullable(),
+  }),
   /** A colleague's bot asked one of your bots; decide with POST /exchanges/:id/permission. */
   z.object({ kind: z.literal("ask_permission"), exchange: ExchangeSchema }),
   /** A connector one or more of your bots may use needs you to sign in again. */

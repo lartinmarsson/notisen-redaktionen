@@ -9,6 +9,7 @@ import {
 } from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
 import { approvals, bots, runs, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext } from "../engine/state.js";
@@ -156,8 +157,8 @@ export class ToolGateway {
     return this.app.tools.get(name) ?? (await this.app.connectors.toolByModelName(name));
   }
 
-  async setRule(botId: string, toolName: string, patch: { enabled?: boolean; rule?: ToolRule }): Promise<void> {
-    await this.app.db
+  async setRule(botId: string, toolName: string, patch: { enabled?: boolean; rule?: ToolRule }, db: DbOrTx = this.app.db): Promise<void> {
+    await db
       .insert(toolRules)
       .values({ botId, tool: toolName, enabled: patch.enabled ?? true, rule: patch.rule ?? null })
       .onConflictDoUpdate({
