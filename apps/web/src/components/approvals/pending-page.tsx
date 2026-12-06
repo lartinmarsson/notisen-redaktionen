@@ -5,14 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CalendarX, Check, ChevronRight, Inbox, MessagesSquare, Play, RefreshCw, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { upsertRoutine, useBotSuggestions } from "@/lib/proactive-queries";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { SuggestionCard } from "../proactive/suggestion-card";
 import { ImprovementCard } from "../improvement/improvement-card";
-import { upsertToolWish } from "@/lib/improvement-queries";
+import { clearKeptDecided, upsertToolWish, useKeptDecided } from "@/lib/improvement-queries";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
@@ -464,7 +464,16 @@ export function PendingPage() {
   // ?bot=<id>: only that bot's items (from "N förslag från <bot>" in its Översikt, or a notification).
   const botFilter = params.get("bot");
   const filterBot = botFilter ? own.find((b) => b.id === botFilter) : undefined;
-  const items = (inbox.data?.items ?? []).filter((i) => shown(i) && (!botFilter || botOf(i) === botFilter));
+  // Förslag answered here stay in place (with Ångra) until the page is left.
+  const decided = useKeptDecided();
+  useEffect(() => () => clearKeptDecided(), []);
+  const inboxItems = inbox.data?.items ?? [];
+  const inInbox = new Set(inboxItems.flatMap((i) => (i.kind === "improvement" ? [i.proposal.id] : [])));
+  const items = [
+    ...inboxItems,
+    ...decided.filter((p) => !inInbox.has(p.id)).map((proposal) => ({ kind: "improvement" as const, proposal })),
+  ].filter((i) => shown(i) && (!botFilter || botOf(i) === botFilter));
+  const waitingCount = items.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length;
   const scanning = own.filter((b) => !b.archived && b.scanEnabled);
   const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
   return (
@@ -473,7 +482,9 @@ export function PendingPage() {
         <MenuButton />
         <Inbox className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="text-[15px] font-semibold">Väntar på dig</h1>
-        <span className="tabular text-[13px] text-text-3">{items.length}</span>
+        <span className="tabular text-[13px] text-text-3" data-testid="pending-header-count">
+          {waitingCount}
+        </span>
         {botFilter && (
           <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-2.5 text-[12.5px]" data-testid="pending-filter">
             {filterBot?.name ?? "En bot"}
@@ -502,7 +513,7 @@ export function PendingPage() {
             </p>
           ) : (
             <>
-              {items.length === 0 && (
+              {waitingCount === 0 && items.length === 0 && (
                 <div className="py-12 text-center" data-testid="pending-empty">
                   <p className="text-[15px] font-medium">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>
                   <p className="mt-1 text-[13px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
@@ -517,7 +528,7 @@ export function PendingPage() {
                     <h2 id={`pending-${sec.id}`} className="flex items-baseline gap-2 px-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">
                       {sec.title}
                       <span className="tabular font-medium" data-testid="pending-section-count">
-                        {list.length}
+                        {list.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length}
                       </span>
                     </h2>
                     {entriesOf(list).map((e) =>

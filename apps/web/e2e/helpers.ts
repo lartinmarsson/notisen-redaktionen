@@ -74,6 +74,7 @@ const GROUPS = {
   "Modell och nivåer": "group-model",
   "Verktyg och appar": "group-tools",
   Webbläsare: "group-browser",
+  Veckoreflektion: "group-reflection",
   Samarbete: "group-collaboration",
   Notiser: "group-notifications",
   Budget: "group-budget",

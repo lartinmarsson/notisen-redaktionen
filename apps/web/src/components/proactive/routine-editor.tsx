@@ -217,7 +217,8 @@ export function RoutineEditor({
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Leverans" htmlFor={`${id}-delivery`} hint="Svaret hamnar alltid i tråden; här väljer du om det också ska ut.">
           <Select id={`${id}-delivery`} value={delivery} onChange={(e) => setDelivery(e.target.value as RoutineDelivery)} data-testid="routine-delivery">
-            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).map((d) => (
+            {/* Slack needs a channel, chosen once the Slack bridge is built; a routine that has it keeps it. */}
+            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).filter((d) => d !== "slack" || delivery === "slack").map((d) => (
               <option key={d} value={d}>
                 {DELIVERY_LABELS[d]}
               </option>

@@ -2,6 +2,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import type {
   ImprovementProposal,
   ImprovementsResponse,
@@ -71,6 +72,41 @@ export function upsertReflection(qc: QueryClient, reflection: Reflection): void 
 
 const waiting = (p: ImprovementProposal) => p.status === "open";
 
+/**
+ * Förslag answered from a card stay where they were (with their new status, and Ångra after Godta)
+ * until the person leaves Väntar på dig, though the inbox no longer holds them. Only ids answered
+ * here; kept up to date by upsertImprovement.
+ */
+const kept = new Map<string, ImprovementProposal>();
+const keptListeners = new Set<() => void>();
+let keptVersion = 0;
+const bumpKept = () => {
+  keptVersion++;
+  for (const l of keptListeners) l();
+};
+export function keepDecided(proposal: ImprovementProposal): void {
+  const held = kept.get(proposal.id);
+  if (held && held.updatedAt > proposal.updatedAt) return;
+  kept.set(proposal.id, proposal);
+  bumpKept();
+}
+export function clearKeptDecided(): void {
+  if (kept.size === 0) return;
+  kept.clear();
+  bumpKept();
+}
+export function useKeptDecided(): ImprovementProposal[] {
+  useSyncExternalStore(
+    (l) => {
+      keptListeners.add(l);
+      return () => keptListeners.delete(l);
+    },
+    () => keptVersion,
+    () => 0,
+  );
+  return [...kept.values()];
+}
+
 export function useImprovements(botId: string, enabled = true) {
   const qc = useQueryClient();
   return useQuery({
@@ -95,6 +131,7 @@ export function useImprovements(botId: string, enabled = true) {
  * in Väntar på dig, where only open ones wait (a snoozed one comes back as open at its time).
  */
 export function upsertImprovement(qc: QueryClient, proposal: ImprovementProposal): void {
+  if (kept.has(proposal.id)) keepDecided(proposal);
   const key = qk.improvements(proposal.botId);
   refetchIfFirstLoad(qc, key);
   let stale = false;

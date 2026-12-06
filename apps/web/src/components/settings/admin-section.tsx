@@ -13,6 +13,7 @@ import { useSyncedDraft } from "../details/use-synced-draft";
 import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
 import { DefaultReviewModelField } from "./review-settings";
+import { ToolWishesAdmin } from "./tool-wishes-admin";
 
 function setSettingsCache(qc: ReturnType<typeof useQueryClient>, settings: Settings) {
   qc.setQueryData(qk.admin.settings, { settings });
@@ -163,6 +164,7 @@ export function AdminSection() {
       <GeneralAdmin settings={settings.data.settings} />
       <ProvidersAdmin />
       <BlockedDomainsAdmin />
+      <ToolWishesAdmin />
     </div>
   );
 }

@@ -333,7 +333,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               }}
               aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
               placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
-              className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
+              className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
               data-testid="composer-input"
             />
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}

@@ -38,7 +38,7 @@ function figures(m: MetricFigures): Figure[] {
     },
     {
       key: "cost",
-      label: "Kostnad per uppdrag",
+      label: "Per uppdrag",
       value: m.cost.perRunUsd === null ? "–" : formatUsd(m.cost.perRunUsd),
       detail: `${formatUsd(m.cost.totalUsd)} totalt`,
       title: "Allt boten kört under perioden, delat med antalet körningar.",

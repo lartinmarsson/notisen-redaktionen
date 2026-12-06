@@ -1,4 +1,5 @@
 import type {
+  ImprovementStatus,
   ImprovementActivityEventType,
   SlackActivityEventType,
   ActionCategory,
@@ -771,6 +772,15 @@ export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
 };
 
 /** ISO weekdays, Monday first. */
+/** A förslag from the weekly reflection, as a short status. */
+export const IMPROVEMENT_STATUS_LABELS: Record<ImprovementStatus, string> = {
+  open: "Väntar",
+  snoozed: "Senare",
+  accepted: "Godtaget",
+  dismissed: "Avfärdat",
+  undone: "Ångrat",
+};
+
 export const WEEKDAYS: { day: number; short: string; long: string }[] = [
   { day: 1, short: "Mån", long: "måndag" },
   { day: 2, short: "Tis", long: "tisdag" },
@@ -792,6 +802,8 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   skill_in_use: "Uppdraget använder redan en annan färdighet. En färdighet per uppdrag.",
   code_timeout: "Koden tog för lång tid och stoppades.",
   code_memory_limit: "Koden använde för mycket minne och stoppades.",
+  reflection_read_only: "Under veckoreflektionen får boten bara läsa.",
+  reflection_only: "Förbättringsförslag lämnas bara under veckoreflektionen.",
 };
 
 /**

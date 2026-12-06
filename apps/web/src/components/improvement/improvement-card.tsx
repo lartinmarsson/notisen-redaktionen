@@ -6,8 +6,8 @@ import { CalendarClock, Check, Clock, FileText, GraduationCap, Pencil, ShieldAle
 import { useId, useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatAhead, formatWhen } from "@/lib/format";
-import { upsertImprovement } from "@/lib/improvement-queries";
-import { useMe } from "@/lib/queries";
+import { keepDecided, upsertImprovement } from "@/lib/improvement-queries";
+import { qk, refresh, useMe } from "@/lib/queries";
 import { describeDraft } from "../proactive/schedule-editor";
 import { type RoutineDraft, RoutineEditor, useSchedulePreview } from "../proactive/routine-editor";
 import { SnoozePanel } from "../proactive/suggestion-card";
@@ -350,9 +350,8 @@ function EditView({ proposal, onAccept, onCancel }: { proposal: ImprovementPropo
 
 /** The hub's refusals in words, with what the person can do. */
 function problemText(err: unknown): string {
-  if (err instanceof ApiError && err.code === "proposal_outdated") {
-    return `${err.message} Det förslaget ändrar har ändrats sedan förslaget gjordes, så det kan inte godtas som det står. Avfärda det, eller gör ändringen själv.`;
-  }
+  // The hub's text says what changed and what to do ("… har ändrats sedan förslaget gjordes … Avfärda det …").
+  if (err instanceof ApiError && err.code === "proposal_outdated") return err.message;
   if (err instanceof ApiError && err.code === "undo_conflict") {
     return `${err.message} Ändra själv om du vill ha det som det var.`;
   }
@@ -397,6 +396,16 @@ function StatusLine({ proposal }: { proposal: ImprovementProposal }) {
 
 type Panel = "edit" | "dismiss" | "snooze" | null;
 
+/** Built on a week that may hold content from outside: the hub's note, shown before accepting (quietly). */
+function OutsideNote({ note }: { note: string | null | undefined }) {
+  return (
+    <p role="note" className="flex items-start gap-2 text-[12.5px] leading-relaxed text-text-2" data-testid="improvement-outside">
+      <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
+      <span>{note ?? "Förslaget bygger på en vecka där boten läste innehåll utifrån. Läs ändringen noga innan du godtar."}</span>
+    </p>
+  );
+}
+
 export function ImprovementCard({ proposal, context }: { proposal: ImprovementProposal; context?: React.ReactNode }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -414,11 +423,14 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
     setError(null);
     try {
       const res = await call();
+      keepDecided(res.proposal);
       upsertImprovement(qc, res.proposal);
       setPanel(null);
       if (done) toast.info(done);
     } catch (err) {
       setError(problemText(err));
+      // Outdated or no longer undoable: fetch the förslag as the hub has it now.
+      if (err instanceof ApiError && err.status === 409) void refresh(qc, { queryKey: qk.improvements(proposal.botId) });
     } finally {
       setBusy(false);
     }
@@ -428,6 +440,7 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
   const acceptEdited = async (change: ImprovementChange) => {
     try {
       const res = await api.acceptImprovement(proposal.id, change);
+      keepDecided(res.proposal);
       upsertImprovement(qc, res.proposal);
       setPanel(null);
       setError(null);
@@ -451,7 +464,7 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
         <span className="font-medium text-text-2" data-testid="improvement-kind">
           {kindLabel(proposal)}
         </span>
-        <span>· förslag från {proposal.botName}</span>
+        {!context && <span>· förslag från {proposal.botName}</span>}
         <span className="ml-auto">{formatWhen(proposal.createdAt)}</span>
       </header>
       <div className="flex flex-col gap-3 px-4 py-3">
@@ -464,16 +477,7 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
           </p>
         </div>
 
-        {proposal.fromOutsideContent && answerable && (
-          <p
-            role="note"
-            className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13px] text-text"
-            data-testid="improvement-outside"
-          >
-            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
-            <span>{proposal.outsideContentNote ?? "Förslaget bygger på en vecka där boten läste innehåll utifrån. Läs ändringen noga innan du godtar."}</span>
-          </p>
-        )}
+        {proposal.fromOutsideContent && answerable && <OutsideNote note={proposal.outsideContentNote} />}
 
         {panel === "edit" ? (
           <div className="rounded-lg border border-accent/40 p-3" data-testid="improvement-editor">

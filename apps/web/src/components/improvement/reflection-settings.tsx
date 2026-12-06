@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot, Reflection } from "@redaktionen/shared";
+import type { Bot, ImprovementProposal, Reflection } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Play } from "lucide-react";
 import Link from "next/link";
@@ -15,7 +15,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { TimeInput } from "../ui/time-input";
 import { useOpenRun } from "../details/use-open-run";
-import { kindLabel } from "./improvement-card";
+import { ImprovementCard, kindLabel } from "./improvement-card";
 
 /** The summary line under Inställningar → Veckoreflektion. */
 export function useReflectionSummary(bot: Bot): string {
@@ -180,12 +180,35 @@ function ReflectionRow({ bot, reflection: r, open, onToggle }: { bot: Bot; refle
             </span>
             {r.manual && <span className="text-[12px] text-text-3">Kört för hand</span>}
           </span>
-          <span className={`block text-[12.5px] text-text-2 ${open ? "" : "truncate"}`} data-testid="reflection-summary">
-            {open ? STATUS_TEXT[r.status] : short}
-          </span>
+          {/* Opened, the summary is below in full; only a status other than Klar is said here. */}
+          {(!open || r.status !== "done") && (
+            <span className={`block text-[12.5px] text-text-2 ${open ? "" : "truncate"}`} data-testid="reflection-summary">
+              {open ? STATUS_TEXT[r.status] : short}
+            </span>
+          )}
         </span>
       </button>
       {open && <ReflectionDetail bot={bot} reflection={r} />}
+    </li>
+  );
+}
+
+/** One förslag of the reflection: a line that opens to its card (where an accepted one can be undone). */
+function ProposalRow({ proposal: p }: { proposal: ImprovementProposal }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li data-testid="reflection-proposal" data-status={p.status} data-kind={p.kind}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-baseline gap-2 rounded px-1 text-left hover:bg-surface-2" data-testid="reflection-proposal-toggle">
+        <ChevronRight className={`size-3 shrink-0 self-center text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+        <span className="shrink-0 text-[12px] text-text-3">{kindLabel(p)}</span>
+        <span className="min-w-0 flex-1 truncate">{p.title}</span>
+        <span className="shrink-0 text-[12px] text-text-3">{IMPROVEMENT_STATUS_LABELS[p.status]}</span>
+      </button>
+      {open && (
+        <div className="mt-1.5 mb-1">
+          <ImprovementCard proposal={p} />
+        </div>
+      )}
     </li>
   );
 }
@@ -201,11 +224,7 @@ function ReflectionDetail({ bot, reflection: r }: { bot: Bot; reflection: Reflec
       {mine.length > 0 && (
         <ul className="flex flex-col gap-1" data-testid="reflection-proposals">
           {mine.map((p) => (
-            <li key={p.id} className="flex items-baseline gap-2" data-testid="reflection-proposal" data-status={p.status}>
-              <span className="shrink-0 text-[12px] text-text-3">{kindLabel(p.kind)}</span>
-              <span className="min-w-0 flex-1 truncate">{p.title}</span>
-              <span className="shrink-0 text-[12px] text-text-3">{IMPROVEMENT_STATUS_LABELS[p.status]}</span>
-            </li>
+            <ProposalRow key={p.id} proposal={p} />
           ))}
         </ul>
       )}

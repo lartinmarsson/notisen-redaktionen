@@ -22,8 +22,10 @@ export function codeOutcomeText(t: ToolCall): string | null {
 
 /** A run_code call: the code (collapsed unless it failed on a line), the outcome, output, value and written files. */
 export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
-  // An error on a known line opens the code at that line; otherwise the code stays collapsed.
-  const [showCode, setShowCode] = useState(() => (toolCall.code?.errorLine ?? null) !== null);
+  // An error on a known line opens the code at that line (also when the result arrives after the
+  // row was shown); otherwise the code stays collapsed. The person's own toggle wins.
+  const [toggled, setShowCode] = useState<boolean | null>(null);
+  const showCode = toggled ?? (toolCall.code?.errorLine ?? null) !== null;
   const code = typeof toolCall.arguments.code === "string" ? toolCall.arguments.code : "";
   const r = toolCall.code;
   const outcome = codeOutcomeText(toolCall);

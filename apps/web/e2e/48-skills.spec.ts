@@ -57,7 +57,9 @@ test("a skill in Kunskap: create, change the steps, versions and restore, run wi
   await expect(detail.getByTestId("skill-detail-description")).toHaveText("När veckans siffror ska sammanfattas");
   await expect(stepItems(page)).toHaveText(["Läs veckans siffror", "Skriv en sammanfattning", "Skicka den till mig"]);
   await expect(detail.getByTestId("skill-detail-requirements")).toContainText("Högst fem meningar");
-  await expect(detail.getByTestId("skill-ask-item")).toHaveText("write_file");
+  // The tool's title, never its raw name (that is only the tooltip).
+  await expect(detail.getByTestId("skill-ask-item")).toHaveText("Skriv fil");
+  await expect(detail.getByTestId("skill-ask-item")).toHaveAttribute("data-tool", "write_file");
   await expect(detail.getByTestId("skill-detail-group")).toHaveText(`Egen grupp: ${group}`);
   await expect(detail.getByTestId("skill-detail-uses")).toContainText("Aldrig använd");
 
@@ -151,7 +153,8 @@ test("a skill attached to a routine is shown on its row; its tools always ask, w
   const card = page.getByTestId("approval-card").last();
   await expect(card).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
   await expect(card.getByTestId("skill-ask-note")).toContainText(`färdigheten ”${skill.name}”`);
-  await expect(card.getByTestId("skill-ask-note")).toContainText("write_file");
+  await expect(card.getByTestId("skill-ask-note")).toContainText("för Skriv fil varje gång");
+  await expect(card.getByTestId("skill-ask-note")).not.toContainText("write_file");
   await expect(card.getByTestId("approval-allow-always")).toHaveCount(0);
   await expect(card.getByTestId("approval-hint")).toHaveText("Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”.");
   await card.getByRole("button", { name: "Tillåt en gång" }).click();
