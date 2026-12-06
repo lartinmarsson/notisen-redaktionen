@@ -33,8 +33,11 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
  */
 export class RealtimeHub {
   private sockets = new Map<string, Set<RealtimeSocket>>();
-  private readonly hiddenThreads = new Set<string>();
-  private readonly hiddenRuns = new Set<string>();
+  /** Exchange threads and the recipients' runs in them → exchangeId (their DM-shaped events are not sent). */
+  private readonly hiddenThreads = new Map<string, string>();
+  private readonly hiddenRuns = new Map<string, string>();
+  /** exchange.activity throttle: `${userId}:${exchangeId}` → pending timer. */
+  private readonly activityTimers = new Map<string, NodeJS.Timeout>();
   /** Group threads and the runs in them → groupId. */
   private readonly groupThreads = new Map<string, string>();
   private readonly groupRuns = new Map<string, string>();
@@ -54,10 +57,13 @@ export class RealtimeHub {
     };
   }
 
-  /** Marks an exchange's thread and run: their DM-style events are not delivered. */
-  hideExchange(threadId: string | null, runId: string | null): void {
-    if (threadId) this.hiddenThreads.add(threadId);
-    if (runId) this.hiddenRuns.add(runId);
+  /**
+   * Marks an exchange's thread and run: their DM-style events are not delivered; the recipient's
+   * owner gets a throttled `exchange.activity` instead.
+   */
+  hideExchange(threadId: string | null, runId: string | null, exchangeId: string): void {
+    if (threadId) this.hiddenThreads.set(threadId, exchangeId);
+    if (runId) this.hiddenRuns.set(runId, exchangeId);
   }
 
   /** Marks a thread as a group's: its DM-shaped events are sent as group.* events. */
@@ -77,7 +83,11 @@ export class RealtimeHub {
 
   toUser(userId: string, event: RealtimeEvent): void {
     if (INBOX_EVENTS.has(event.type)) this.scheduleInbox(userId);
-    if (this.hidden(event)) return;
+    if (this.hidden(event)) {
+      const exchangeId = this.exchangeOf(event);
+      if (exchangeId && "botId" in event && typeof event.botId === "string") this.scheduleActivity(userId, exchangeId, event.botId);
+      return;
+    }
     const set = this.sockets.get(userId);
     if (!set) return;
     const data = JSON.stringify(this.groupForm(event) ?? event);
@@ -155,6 +165,48 @@ export class RealtimeHub {
       default:
         return null;
     }
+  }
+
+  /** The exchange a hidden event belongs to, if known. */
+  private exchangeOf(event: RealtimeEvent): string | null {
+    switch (event.type) {
+      case "message.created":
+      case "message.completed":
+        return this.hiddenThreads.get(event.message.threadId) ?? null;
+      case "message.delta":
+        return this.hiddenThreads.get(event.threadId) ?? null;
+      case "run.updated":
+        return this.hiddenRuns.get(event.run.id) ?? (event.run.trigger === "exchange" ? event.run.exchangeId : null);
+      case "tool_call.started":
+      case "tool_call.finished":
+        return this.hiddenRuns.get(event.toolCall.runId) ?? null;
+      default:
+        return null;
+    }
+  }
+
+  /** exchange.activity at once, then at most one more per 250 ms while events keep coming. */
+  private scheduleActivity(userId: string, exchangeId: string, botId: string): void {
+    const key = `${userId}:${exchangeId}`;
+    const pending = this.activityTimers.get(key);
+    if (pending) {
+      (pending as NodeJS.Timeout & { again?: boolean }).again = true;
+      return;
+    }
+    this.sendRaw(userId, { type: "exchange.activity", exchangeId, botId });
+    const timer = setTimeout(() => {
+      this.activityTimers.delete(key);
+      if ((timer as NodeJS.Timeout & { again?: boolean }).again) this.scheduleActivity(userId, exchangeId, botId);
+    }, 250);
+    timer.unref();
+    this.activityTimers.set(key, timer);
+  }
+
+  private sendRaw(userId: string, event: RealtimeEvent): void {
+    const set = this.sockets.get(userId);
+    if (!set) return;
+    const data = JSON.stringify(event);
+    for (const s of set) if (s.readyState === OPEN) s.send(data);
   }
 
   private hidden(event: RealtimeEvent): boolean {

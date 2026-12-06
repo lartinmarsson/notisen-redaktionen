@@ -1,3 +1,4 @@
+import { within } from "../lib/time.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -104,9 +105,10 @@ export class McpPool {
     await Promise.all(victims.map((s) => this.drop(s)));
   }
 
-  async shutdown(): Promise<void> {
+  /** Closes every session; a server (an MCP process) that does not let go in time is left behind. */
+  async shutdown(graceMs = 2000): Promise<void> {
     clearInterval(this.sweeper);
-    await this.close();
+    await within(this.close(), graceMs);
   }
 
   // ------------------------------------------------------------------ internals

@@ -17,7 +17,7 @@ import { iso, isoOrNull } from "../lib/time.js";
 import { DemoProvider } from "../providers/demo.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
-import { markThreadRead, spentTodayUsd, unreadCount } from "../services/bots.js";
+import { markThreadRead, setBotStatus, spentTodayUsd, unreadCount } from "../services/bots.js";
 import { insertMessageRow } from "../services/messages.js";
 import { type BotRow, type MessageRow, type RunRow, toMessage, type UserRow } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
@@ -260,6 +260,7 @@ export class GroupService {
       .update(runQueue)
       .set({ status: "cancelled" })
       .where(and(eq(runQueue.threadId, row.threadId), eq(runQueue.botId, botId), eq(runQueue.status, "waiting")));
+    await setBotStatus(this.app, botId, "working");
     return this.membersChanged(user, row, { removed: botId });
   }
 
@@ -293,15 +294,17 @@ export class GroupService {
 
   private async halt(row: GroupRow): Promise<void> {
     // Empty the queue first: a stopped turn would otherwise start the next one.
-    await this.app.db
+    const dropped = await this.app.db
       .update(runQueue)
       .set({ status: "cancelled" })
-      .where(and(eq(runQueue.threadId, row.threadId), eq(runQueue.status, "waiting")));
+      .where(and(eq(runQueue.threadId, row.threadId), eq(runQueue.status, "waiting")))
+      .returning({ botId: runQueue.botId });
     const active = await this.app.db
       .select({ id: runs.id })
       .from(runs)
       .where(and(eq(runs.threadId, row.threadId), inArray(runs.status, ACTIVE)));
     for (const r of active) await this.app.engine.stop(r.id, "user");
+    for (const botId of new Set(dropped.map((d) => d.botId))) await setBotStatus(this.app, botId, "working");
   }
 
   async markRead(user: UserRow, id: string): Promise<Group> {
@@ -379,6 +382,7 @@ export class GroupService {
       this.publishMessage(row, steered.message);
       // An open card in the turn is closed as declined and the turn continues with the message (as in a DM).
       await this.app.engine.interruptApprovals(row.threadId, steered.run.botId);
+      for (const botId of (addressing?.botIds ?? []).filter((b) => b !== steered.run.botId)) await setBotStatus(this.app, botId, "working");
       await this.publish(row);
       return { message: steered.message, runId: steered.run.id, steered: true, group: await this.view(row) };
     }
@@ -402,6 +406,8 @@ export class GroupService {
       await db.insert(runQueue).values({ botId, threadId: row.threadId, trigger: "message", messageId: message.id });
     }
     await this.app.engine.drain(row.threadId);
+    // Members whose turn waits in the queue count as working.
+    for (const botId of addressing.botIds) await setBotStatus(this.app, botId, "working");
     const [started] = await db
       .select({ runId: runQueue.runId })
       .from(runQueue)
@@ -667,6 +673,7 @@ export class GroupService {
       .where(eq(messages.id, reply.id))
       .returning();
     this.publishMessage(row, updated!, "completed");
+    for (const botId of take) await setBotStatus(this.app, botId, "working");
     if (take.length < ids.length) await this.loopStopped(row, run.botId, ids.slice(take.length));
     await this.publish(row);
   }

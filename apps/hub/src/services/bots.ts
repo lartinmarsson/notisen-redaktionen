@@ -129,17 +129,58 @@ export async function publishBot(ctx: AppContext, botId: string): Promise<void> 
   });
 }
 
+/**
+ * Recomputes the bot's status from everything it has open, in every thread (DM, exchanges,
+ * groups), and publishes it:
+ * - `waiting` if an approval card or a colleague's question/hand-over waits for its owner;
+ * - otherwise `working` if a task of it is active (queued, running, parked) or waits in the run
+ *   queue (unless the bot is paused or archived);
+ * - otherwise the outcome the caller reports: `error` (a task failed, with `errorMessage`),
+ *   `idle` (a task completed or stopped: clears an earlier error); for `working` / `waiting`
+ *   hints an earlier error is kept.
+ * One bot at a time (advisory lock), so concurrent ends in different threads cannot leave a
+ * stale status behind. `status` is only a hint for the fallback; the open work decides.
+ */
 export async function setBotStatus(
   ctx: AppContext,
   botId: string,
   status: BotStatus,
   errorMessage: string | null = null,
 ): Promise<void> {
-  await ctx.db
-    .update(bots)
-    .set({ status, errorMessage, updatedAt: new Date() })
-    .where(eq(bots.id, botId));
+  await ctx.db.transaction((tx) => recomputeBotStatus(tx, botId, status, errorMessage));
   await publishBot(ctx, botId);
+}
+
+/**
+ * setBotStatus inside the caller's transaction (no event: the caller publishes after commit).
+ * Used where the status must change in the same commit as what caused it (a run ending).
+ */
+export async function recomputeBotStatus(tx: DbOrTx, botId: string, status: BotStatus, errorMessage: string | null = null): Promise<void> {
+  const fallback = status === "error" ? "error" : status === "idle" ? "idle" : "keep";
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`bot-status:${botId}`}, 0))`);
+  // A new statement after the lock: it sees every change committed before it (and the caller's own).
+  await tx.execute(sql`
+      update bots b set
+        status = s.status,
+        error_message = case when s.status = 'error' then coalesce(${errorMessage}, b.error_message) else null end,
+        updated_at = case when b.status is distinct from s.status then now() else b.updated_at end
+      from (
+        select case
+          when exists (select 1 from approvals a where a.bot_id = ${botId} and a.status = 'pending')
+            or exists (select 1 from exchanges e where e.target_bot_id = ${botId} and e.status = 'awaiting_permission')
+            then 'waiting'
+          when exists (select 1 from runs r where r.bot_id = ${botId} and r.status in ('queued', 'running', 'waiting_approval'))
+            or (exists (select 1 from run_queue q where q.bot_id = ${botId} and q.status = 'waiting')
+                and not bb.paused and not bb.archived)
+            then 'working'
+          when ${fallback} = 'error' then 'error'
+          when ${fallback} = 'idle' then 'idle'
+          when bb.status = 'error' then 'error'
+          else 'idle'
+        end as status
+        from bots bb where bb.id = ${botId}
+      ) s
+      where b.id = ${botId}`);
 }
 
 /** The bot cap counts non-archived bots. */

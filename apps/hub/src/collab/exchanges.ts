@@ -15,6 +15,7 @@ import {
   botAskEntries,
   botConnectors,
   bots,
+  groups,
   connectorConnections,
   connectors,
   exchanges,
@@ -30,7 +31,7 @@ import {
 import type { ExchangeRunContext } from "../engine/state.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "../services/activity.js";
-import { privateThreadId, spentTodayUsd } from "../services/bots.js";
+import { privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import {
   type BotRow,
@@ -506,7 +507,7 @@ export class ExchangeService {
       return updated!;
     });
     if (!created) return;
-    this.app.realtime.hideExchange(created.threadId, created.targetRunId);
+    this.app.realtime.hideExchange(created.threadId, created.targetRunId, created.id);
     this.app.engine.resume(created.targetRunId!, target.bot.id);
     await this.publish(created);
   }
@@ -647,7 +648,7 @@ export class ExchangeService {
     // A hand-over admitted but not yet in the recipient's thread (the hub stopped in between).
     for (const ex of all) if (ex.kind === "handoff" && ex.status === "running" && !ex.threadId) await this.deliverHandoff(ex);
     const open = all.filter((ex) => ex.kind === "ask");
-    for (const ex of open) this.app.realtime.hideExchange(ex.threadId, ex.targetRunId);
+    for (const ex of open) this.app.realtime.hideExchange(ex.threadId, ex.targetRunId, ex.id);
     for (const ex of open) {
       if (ex.status !== "running" || ex.targetRunId || !ex.askerRunId) continue;
       if (await this.askerParkedOn(ex)) await this.launchTarget(ex);
@@ -924,7 +925,34 @@ export class ExchangeService {
         )
         .orderBy(asc(connectors.name)),
     ]);
-    const items: InboxItem[] = approvalRows.map((a) => ({ kind: "approval", approval: toApproval(a) }));
+    // Who asked (cards in an exchange) and which group (cards in a group chat).
+    const exIds = [...new Set(approvalRows.map((a) => a.exchangeId).filter((id): id is string => !!id))];
+    const groupIds = [...new Set(approvalRows.map((a) => a.groupId).filter((id): id is string => !!id))];
+    const [exRows, groupRows] = await Promise.all([
+      exIds.length ? db.select().from(exchanges).where(inArray(exchanges.id, exIds)) : Promise.resolve([]),
+      groupIds.length ? db.select({ id: groups.id, name: groups.name }).from(groups).where(inArray(groups.id, groupIds)) : Promise.resolve([]),
+    ]);
+    const nameIds = [...new Set(exRows.flatMap((e) => [e.askerBotId, e.askerOwnerId]))];
+    const [botNames, userNames] = nameIds.length
+      ? await Promise.all([
+          db.select({ id: bots.id, name: bots.name }).from(bots).where(inArray(bots.id, nameIds)),
+          db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, nameIds)),
+        ])
+      : [[], []];
+    const names = new Map([...botNames, ...userNames].map((r) => [r.id, r.name]));
+    const askers = new Map(
+      exRows.map((e) => [
+        e.id,
+        { botId: e.askerBotId, botName: names.get(e.askerBotId) ?? "okänd bot", ownerId: e.askerOwnerId, ownerName: names.get(e.askerOwnerId) ?? "okänd" },
+      ]),
+    );
+    const groupById = new Map(groupRows.map((g) => [g.id, g]));
+    const items: InboxItem[] = approvalRows.map((a) => ({
+      kind: "approval",
+      approval: toApproval(a),
+      asker: (a.exchangeId && askers.get(a.exchangeId)) || null,
+      group: (a.groupId && groupById.get(a.groupId)) || null,
+    }));
     for (const exchange of await this.views(askRows, user)) items.push({ kind: "ask_permission", exchange });
     const byConnector = new Map<string, Extract<InboxItem, { kind: "connector_auth" }>>();
     for (const r of connRows) {
@@ -1163,8 +1191,10 @@ export class ExchangeService {
     }
   }
 
-  /** exchange.updated to both owners, each with their own view. */
+  /** exchange.updated to both owners, each with their own view; the recipient's status follows. */
   async publish(ex: ExchangeRow): Promise<void> {
+    // A permission card for the recipient's owner opened or closed: "Behöver dig" follows it.
+    await setBotStatus(this.app, ex.targetBotId, "working");
     const owners = [...new Set([ex.askerOwnerId, ex.targetOwnerId])];
     for (const ownerId of owners) {
       const [viewer] = await this.app.db.select().from(users).where(eq(users.id, ownerId));
