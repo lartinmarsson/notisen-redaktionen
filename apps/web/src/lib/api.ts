@@ -202,6 +202,7 @@ export const api = {
     syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
     models: () => get<ModelsResponse>("/admin/models"),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
+    events: (limit = 200) => get<ActivityResponse>(`/admin/events${qs({ limit })}`),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),
     createConnector: (body: CreateConnectorRequest) => post<AdminConnectorResponse>("/admin/connectors", body),
     updateConnector: (id: string, body: UpdateConnectorRequest) =>

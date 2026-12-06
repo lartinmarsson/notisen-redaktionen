@@ -45,6 +45,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Settings can be opened by link: ?installningar=<section> (e.g. kopplingar). Sections a
+  // person may not see (admin ones for members) fall back to Allmänt in the dialog.
+  useEffect(() => {
+    if (!me.data) return;
+    const params = new URLSearchParams(window.location.search);
+    const wanted = params.get("installningar");
+    if (!wanted) return;
+    const map: Record<string, SettingsSection> = {
+      allmant: "general",
+      "om-dig": "about",
+      admin: "admin",
+      kopplingar: "connectors",
+      utkorg: "outbox",
+    };
+    setSettings(map[wanted] ?? "general");
+    params.delete("installningar");
+    const rest = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+  }, [me.data]);
+
   const setDetailsOpen = useCallback((open: boolean) => {
     setDetailsOpenState(open);
     if (window.matchMedia("(min-width: 1280px)").matches) localStorage.setItem(DETAILS_KEY, open ? "1" : "0");
