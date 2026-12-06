@@ -403,6 +403,8 @@ export const BoardTriggerSchema = z.object({
   filter: BoardTriggerFilterSchema,
   paused: z.boolean(),
   lastEventAt: TimestampSchema.nullable(),
+  /** The bot's skill each matching post's run uses (R-10); a deleted or disabled skill makes the run fail. */
+  skillId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -412,6 +414,8 @@ export const CreateBoardTriggerRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
   task: z.string().trim().min(1).max(4000),
   filter: BoardTriggerFilterSchema.partial().optional(),
+  /** One of the same bot's skills, attached to every run (null: none). */
+  skillId: IdSchema.nullable().optional(),
 });
 export type CreateBoardTriggerRequest = z.infer<typeof CreateBoardTriggerRequestSchema>;
 export const UpdateBoardTriggerRequestSchema = CreateBoardTriggerRequestSchema.partial();

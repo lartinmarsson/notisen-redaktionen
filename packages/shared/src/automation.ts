@@ -80,6 +80,8 @@ export const RoutineSchema = z.object({
   lastRunAt: TimestampSchema.nullable(),
   /** True when the bot proposed it (propose_routine) and the owner confirmed. */
   proposedByBot: z.boolean(),
+  /** The bot's skill each run uses (R-10); a deleted or disabled skill makes the run fail. */
+  skillId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -118,6 +120,8 @@ export const CreateRoutineRequestSchema = z.object({
   delivery: RoutineDeliverySchema.optional(),
   /** Made from a suggestion ("Gör till rutin", P-05): the suggestion is marked as made into a routine. */
   suggestionId: IdSchema.optional(),
+  /** One of the same bot's skills, attached to every run (null: none). */
+  skillId: IdSchema.nullable().optional(),
 });
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 
@@ -220,6 +224,8 @@ export const WebhookSchema = z.object({
   lastEventAt: TimestampSchema.nullable(),
   /** When the secret was created or last rotated. */
   secretCreatedAt: TimestampSchema,
+  /** The bot's skill each event's run uses (R-10); a deleted or disabled skill makes the run fail. */
+  skillId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -230,6 +236,8 @@ export const CreateWebhookRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
   task: z.string().trim().min(1).max(4000),
   maxPerHour: z.number().int().min(1).max(1000).optional(),
+  /** One of the same bot's skills, attached to every event's run (null: none). */
+  skillId: IdSchema.nullable().optional(),
 });
 export type CreateWebhookRequest = z.infer<typeof CreateWebhookRequestSchema>;
 export const UpdateWebhookRequestSchema = CreateWebhookRequestSchema.partial();

@@ -9,6 +9,7 @@ import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { SkillSchema } from "./skills.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import {
   BoardTriggerEventSchema,
@@ -138,6 +139,8 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
   /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */
   z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
+  /** A bot's skill was created, changed, restored or deleted (owner only), or its stats changed. */
+  z.object({ type: z.literal("skill.updated"), botId: IdSchema, skill: SkillSchema, deleted: z.boolean() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

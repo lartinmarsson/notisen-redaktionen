@@ -66,6 +66,12 @@ export const BotToolSchema = z.object({
    * connected an account and the bot's access covers it (under `read` only reviewed read tools).
    */
   offered: z.boolean(),
+  /**
+   * The rules the owner may choose for this tool (milestone 5). Browser click/type/key: only
+   * "ask" and "block" – allowing is only per site (a site rule), never for the whole tool.
+   * Missing in older hubs: all four.
+   */
+  allowedRules: z.array(ToolRuleSchema).optional(),
 });
 export type BotTool = z.infer<typeof BotToolSchema>;
 

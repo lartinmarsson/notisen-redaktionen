@@ -28,7 +28,11 @@ export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
  * confirm: a tool that only ever proposes (propose_routine): always a card, whatever the rule, and
  * "allow always" acts as "allow once" and stores no rule — a bot never schedules work without a yes.
  */
-export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm"]);
+/**
+ * skill (milestone 5): the run uses a skill whose askTools lists this tool – it asks every call,
+ * whatever the rule; "allow always" covers this call only.
+ */
+export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm", "skill"]);
 export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
 
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);

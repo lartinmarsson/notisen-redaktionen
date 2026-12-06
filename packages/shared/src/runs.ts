@@ -210,6 +210,23 @@ export const ToolCallErrorCodeSchema = z.enum([
   "vault_not_allowed",
   /** Vault: the page has no login fields to fill. */
   "vault_no_fields",
+  /** Vault: the page or the frame with the login fields is not https (only the tests' own origins are exempt). */
+  "vault_insecure_page",
+  /**
+   * web_fetch / browser_open in a scan after outside content: the address is in no person's message
+   * and in nothing the run has read, and nobody can be asked (the leak guard).
+   */
+  "address_unverified",
+  /** use_skill: no enabled skill with that name for this bot. */
+  "skill_not_found",
+  /** use_skill: the run already uses another skill. */
+  "skill_in_use",
+  /** run_code: the code threw or did not compile (the message and line are in the result). */
+  "code_failed",
+  /** run_code: the code ran longer than the time limit. */
+  "code_timeout",
+  /** run_code: the code used more memory than the limit. */
+  "code_memory_limit",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -270,6 +287,13 @@ export const RunSchema = z.object({
   boardTriggerEventId: IdSchema.nullable(),
   /** A scan or morning brief started with "Kör nu". */
   manual: z.boolean(),
+  /**
+   * The skill the run uses (R-10): attached from the start (POST /bots/:id/skills/:id/run, a
+   * routine's or trigger's skill) or by the bot with use_skill. The version is the one used.
+   */
+  skillId: IdSchema.nullable(),
+  skillName: z.string().nullable(),
+  skillVersion: z.number().int().nullable(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").

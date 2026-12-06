@@ -48,6 +48,9 @@ import { registerProactiveRoutes } from "./routes/proactive.js";
 import { BrowserLoginService } from "./browser/logins.js";
 import { hubAddressOf, PlaywrightBrowserService } from "./browser/service.js";
 import { VaultService } from "./browser/vault.js";
+import { SkillService } from "./skills/service.js";
+import { registerWorkspaceRoutes } from "./routes/workspace.js";
+import { registerSkillRoutes } from "./routes/skills.js";
 import { registerBrowserRoutes } from "./routes/browser.js";
 export interface BuildOptions {
   config: Config;
@@ -94,6 +97,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.proactive = new ProactiveScheduler(ctx);
   ctx.browserLogins = new BrowserLoginService(ctx);
   ctx.vault = new VaultService(ctx);
+  ctx.skills = new SkillService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -134,6 +138,10 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
       return reply.code(err.statusCode).send({ error: { code: err.code, message: err.message, ...(err.fields ? { fields: err.fields } : {}) } });
     }
     const e = err as { statusCode?: number; code?: string; message?: string };
+    if (e.code === "FST_ERR_CTP_BODY_TOO_LARGE" && req.url.startsWith("/workspace/file")) {
+      const mb = Math.round((config.workspace.uploadMaxBytes / 1024 / 1024) * 10) / 10;
+      return reply.code(413).send({ error: { code: "file_too_large", message: `Filen är för stor. Största tillåtna storlek är ${mb} MB.` } });
+    }
     if (e.statusCode && e.statusCode < 500) {
       // Fastify's own client errors (bad JSON, body too large, …).
       const message =
@@ -166,6 +174,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerProactiveRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
   registerBrowserRoutes(app, ctx);
+  registerWorkspaceRoutes(app, ctx);
+  registerSkillRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();

@@ -112,6 +112,7 @@ export class RoutineService {
       nextRuns: upcoming.map(iso),
       lastRunAt: isoOrNull(r.lastRunAt),
       proposedByBot: r.proposedByBot,
+      skillId: r.skillId,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -274,6 +275,7 @@ export class RoutineService {
     const schedule = normalizeSchedule(input.schedule);
     // "Gör till rutin" (P-07): the suggestion must be this bot's and still open.
     if (input.suggestionId) await this.app.suggestions.assertConvertible(bot, input.suggestionId);
+    await this.app.skills.assertOwn(bot.id, input.skillId);
     const now = this.now();
     const row = await db.transaction(async (tx) => {
       // One at a time per bot, so the limit holds.
@@ -298,6 +300,7 @@ export class RoutineService {
           tier: input.tier ?? null,
           modelId: input.modelId ?? null,
           delivery: input.delivery ?? "thread",
+          skillId: input.skillId ?? null,
           nextRunAt: nextOccurrence(schedule, now, now),
           proposedByBot: opts.proposedByBot ?? false,
         })
@@ -316,6 +319,7 @@ export class RoutineService {
 
   async update(row: RoutineRow, input: UpdateRoutineRequest): Promise<Routine> {
     if (input.modelId) await assertUsableModel(this.app.db, input.modelId);
+    await this.app.skills.assertOwn(row.botId, input.skillId);
     const now = this.now();
     const patch: Partial<RoutineRow> = { updatedAt: new Date() };
     if (input.name !== undefined) patch.name = input.name.trim();
@@ -324,6 +328,7 @@ export class RoutineService {
     if (input.tier !== undefined) patch.tier = input.tier;
     if (input.modelId !== undefined) patch.modelId = input.modelId;
     if (input.delivery !== undefined) patch.delivery = input.delivery;
+    if (input.skillId !== undefined) patch.skillId = input.skillId;
     if (input.schedule) {
       patch.schedule = normalizeSchedule(input.schedule);
       patch.anchorAt = now;
@@ -563,6 +568,7 @@ export class RoutineService {
       routineRunId,
       requestedTier: row.routine.tier,
       requestedModelId: row.routine.modelId,
+      skillId: row.routine.skillId,
     };
   }
 

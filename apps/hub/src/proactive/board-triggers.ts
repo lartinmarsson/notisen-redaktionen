@@ -64,6 +64,7 @@ export class BoardTriggerService {
       filter: r.filter,
       paused: r.paused,
       lastEventAt: isoOrNull(r.lastEventAt),
+      skillId: r.skillId,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -137,9 +138,17 @@ export class BoardTriggerService {
   // ------------------------------------------------------------------ owner's actions
 
   async create(bot: BotRow, input: CreateBoardTriggerRequest): Promise<BoardTrigger> {
+    await this.app.skills.assertOwn(bot.id, input.skillId);
     const [row] = await this.app.db
       .insert(boardTriggers)
-      .values({ botId: bot.id, ownerId: bot.ownerId, name: input.name.trim(), task: input.task.trim(), filter: normalizeFilter(input.filter) })
+      .values({
+        botId: bot.id,
+        ownerId: bot.ownerId,
+        name: input.name.trim(),
+        task: input.task.trim(),
+        filter: normalizeFilter(input.filter),
+        skillId: input.skillId ?? null,
+      })
       .returning();
     await this.log(row!, "board_trigger.created");
     this.publish(row!);
@@ -147,12 +156,14 @@ export class BoardTriggerService {
   }
 
   async update(row: BoardTriggerRow, input: UpdateBoardTriggerRequest): Promise<BoardTrigger> {
+    await this.app.skills.assertOwn(row.botId, input.skillId);
     const [updated] = await this.app.db
       .update(boardTriggers)
       .set({
         ...(input.name !== undefined ? { name: input.name.trim() } : {}),
         ...(input.task !== undefined ? { task: input.task.trim() } : {}),
         ...(input.filter !== undefined ? { filter: normalizeFilter({ ...row.filter, ...input.filter }) } : {}),
+        ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(boardTriggers.id, row.id))
@@ -301,9 +312,13 @@ export class BoardTriggerService {
   // ------------------------------------------------------------------ the engine's hooks
 
   async runValues(tx: DbOrTx, eventId: string) {
-    const [row] = await tx.select({ triggerId: boardTriggerEvents.triggerId }).from(boardTriggerEvents).where(eq(boardTriggerEvents.id, eventId));
+    const [row] = await tx
+      .select({ triggerId: boardTriggerEvents.triggerId, skillId: boardTriggers.skillId })
+      .from(boardTriggerEvents)
+      .innerJoin(boardTriggers, eq(boardTriggers.id, boardTriggerEvents.triggerId))
+      .where(eq(boardTriggerEvents.id, eventId));
     if (!row) return null;
-    return { boardTriggerId: row.triggerId, boardTriggerEventId: eventId };
+    return { boardTriggerId: row.triggerId, boardTriggerEventId: eventId, skillId: row.skillId };
   }
 
   async markStarted(tx: DbOrTx, eventId: string, runId: string): Promise<void> {

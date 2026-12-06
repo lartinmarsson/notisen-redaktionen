@@ -82,6 +82,7 @@ export class WebhookService {
       maxPerHour: r.maxPerHour,
       lastEventAt: isoOrNull(r.lastEventAt),
       secretCreatedAt: iso(r.secretCreatedAt),
+      skillId: r.skillId,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -161,6 +162,7 @@ export class WebhookService {
   }
 
   async create(bot: BotRow, input: CreateWebhookRequest): Promise<{ webhook: Webhook; secret: string }> {
+    await this.app.skills.assertOwn(bot.id, input.skillId);
     const { secret, secretEnc } = this.newSecret();
     const [row] = await this.app.db
       .insert(webhooks)
@@ -172,6 +174,7 @@ export class WebhookService {
         secretEnc,
         secretCreatedAt: new Date(),
         maxPerHour: input.maxPerHour ?? 60,
+        skillId: input.skillId ?? null,
       })
       .returning();
     await this.log(row!, "webhook.created");
@@ -180,12 +183,14 @@ export class WebhookService {
   }
 
   async update(row: WebhookRow, input: UpdateWebhookRequest): Promise<Webhook> {
+    await this.app.skills.assertOwn(row.botId, input.skillId);
     const [updated] = await this.app.db
       .update(webhooks)
       .set({
         ...(input.name !== undefined ? { name: input.name.trim() } : {}),
         ...(input.task !== undefined ? { task: input.task.trim() } : {}),
         ...(input.maxPerHour !== undefined ? { maxPerHour: input.maxPerHour } : {}),
+        ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(webhooks.id, row.id))
@@ -414,9 +419,13 @@ export class WebhookService {
   // ------------------------------------------------------------------ the engine's hooks
 
   async runValues(tx: DbOrTx, webhookEventId: string) {
-    const [row] = await tx.select({ webhookId: webhookEvents.webhookId }).from(webhookEvents).where(eq(webhookEvents.id, webhookEventId));
+    const [row] = await tx
+      .select({ webhookId: webhookEvents.webhookId, skillId: webhooks.skillId })
+      .from(webhookEvents)
+      .innerJoin(webhooks, eq(webhooks.id, webhookEvents.webhookId))
+      .where(eq(webhookEvents.id, webhookEventId));
     if (!row) return null;
-    return { webhookId: row.webhookId, webhookEventId };
+    return { webhookId: row.webhookId, webhookEventId, skillId: row.skillId };
   }
 
   async markStarted(tx: DbOrTx, webhookEventId: string, runId: string): Promise<void> {

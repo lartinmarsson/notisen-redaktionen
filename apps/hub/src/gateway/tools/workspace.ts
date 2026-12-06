@@ -3,8 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
-const MAX_READ_BYTES = 256 * 1024;
-const MAX_WRITE_CHARS = 1_000_000;
+export const MAX_READ_BYTES = 256 * 1024;
+export const MAX_WRITE_CHARS = 1_000_000;
 
 /** One workspace per user, shared by all of that user's bots (like Grok Bot's /workspace). */
 export function workspaceRoot(dataDir: string, userId: string): string {

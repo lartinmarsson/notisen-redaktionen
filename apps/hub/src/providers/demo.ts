@@ -216,6 +216,41 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     return { text: "", toolCalls: [call("ask_bot", { recipient: m[1]!.trim(), question: m[2]!.trim() })] };
   }
 
+  // Milestone 5, step B. "kör kod: <js>": run_code (checked early: the code may contain other trigger words).
+  if ((m = t.match(/^kör kod\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("run_code", { code: m[1]!.trim() })] };
+  }
+  // "använd färdigheten <namn>": use_skill.
+  if ((m = t.match(/^använd färdighet(?:en)?\s+"?(.+?)"?[.!]*$/i))) {
+    return { text: "", toolCalls: [call("use_skill", { name: m[1]!.trim() })] };
+  }
+  // "föreslå färdighet <namn>: steg 1; steg 2 [krav: a; b] [fråga först: verktyg, verktyg]": propose_skill.
+  if ((m = t.match(/^föreslå färdighet\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
+    let rest = m[2]!.trim();
+    let askTools: string[] = [];
+    let requirements: string[] = [];
+    const ask = rest.match(/\s*fråga först:\s*(.+)$/i);
+    if (ask) {
+      askTools = ask[1]!.split(/[,\s]+/).filter(Boolean);
+      rest = rest.slice(0, ask.index).trim();
+    }
+    const req = rest.match(/\s*krav:\s*(.+)$/i);
+    if (req) {
+      requirements = req[1]!.split(";").map((x) => x.trim()).filter(Boolean);
+      rest = rest.slice(0, req.index).trim();
+    }
+    const steps = rest.split(";").map((x) => x.trim()).filter(Boolean);
+    const name = m[1]!.trim();
+    return {
+      text: "",
+      toolCalls: [call("propose_skill", { name, description: `När du vill: ${name.toLowerCase()}`, steps, requirements, askTools })],
+    };
+  }
+  // "dela fil <sökväg>": share_file.
+  if ((m = t.match(/^dela fil(?:en)?\s+(\S+)/i))) {
+    return { text: "", toolCalls: [call("share_file", { path: m[1]! })] };
+  }
+
   // "använd <verktyg> {json}" / "anropa <verktyg> {json}": calls any tool the bot is offered,
   // e.g. a connector tool (slug__tool). Checked first: the JSON may contain other trigger words.
   if ((m = t.match(/^(?:använd|anropa)\s+([^\s{]+)\s*([\s\S]*)$/i))) {
@@ -288,7 +323,8 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
       `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
       `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>", ` +
-      `"rutin: varje fredag 15.00: <uppgift>" eller "använd <verktyg> {…}" ` +
+      `"rutin: varje fredag 15.00: <uppgift>", "kör kod: <javascript>", "dela fil <sökväg>", ` +
+      `"föreslå färdighet <namn>: steg 1; steg 2 krav: …", "använd färdigheten <namn>" eller "använd <verktyg> {…}" ` +
       `(med självgranskning på "alltid" underkänns ett utkast när meddelandet innehåller "underkänn") ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],

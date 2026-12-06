@@ -41,7 +41,9 @@ import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postS
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
 import { sleep, within } from "../lib/time.js";
-import { buildHistory } from "./history.js";
+import { AppError } from "../lib/errors.js";
+import { buildHistory, withFileNote } from "./history.js";
+import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
 import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
@@ -66,7 +68,8 @@ import {
   tierOfModel,
   tierUp,
 } from "./tiers.js";
-import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies } from "./selfcheck.js";
+import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
+import type { SkillSnapshot } from "../skills/service.js";
 
 export const MAX_STEPS = 25;
 
@@ -130,6 +133,7 @@ export class RunEngine implements AgentEngine {
             senderUserId: user.id,
             text: input.text,
             replyToId: input.replyToId ?? null,
+            files: input.files ?? [],
           };
           const [active] = await tx
             .select()
@@ -137,6 +141,8 @@ export class RunEngine implements AgentEngine {
             .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)))
             .for("update");
           if (active) {
+            // A skill's run starts fresh with the skill attached; it never steers another run.
+            if (input.skillId) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
             const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
             return { message, runId: active.id, steered: true, blocked: null, start: false };
           }
@@ -157,6 +163,7 @@ export class RunEngine implements AgentEngine {
               modelName,
               requestedTier: input.tier ?? null,
               requestedModelId: input.modelId ?? null,
+              skillId: input.skillId ?? null,
             })
             .returning();
           const message = await insertMessageRow(tx, { ...base, runId: run!.id });
@@ -568,6 +575,25 @@ export class RunEngine implements AgentEngine {
     try {
       if (fresh) {
         await this.initState(rc);
+        // R-10: a run that starts with a skill (a skill's run, a routine's or trigger's skill).
+        if (rc.run.skillId) {
+          const found = await this.app.skills.forRunStart(rc.run.skillId);
+          if ("problem" in found) throw new RunFailure(found.problem);
+          await this.attachSkill(rc, found.skill, "start");
+          const line = await insertMessageRow(db, {
+            threadId: rc.run.threadId,
+            senderType: "system",
+            text: `Använder färdigheten "${found.skill.name}" (version ${found.skill.version}).`,
+            runId: rc.run.id,
+          });
+          publishMessageCreated(this.app, rc.bot, line);
+        }
+        // The task the hub gave the run (a routine's task, a webhook event, a hand-over …) has been read.
+        const given = rc.state.turns.flatMap((t) => (t.role === "user" && typeof t.content === "string" ? extractLinks(t.content) : []));
+        if (given.length) {
+          this.rememberLinks(rc, given);
+          await this.saveState(rc);
+        }
         await this.chooseTier(rc);
         await logActivity(db, {
           actorType: "bot",
@@ -769,7 +795,7 @@ export class RunEngine implements AgentEngine {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
       const prefix = m.id === rc.run.triggerMessageId ? "" : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
       const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
-      rc.state.turns.push({ role: "user", content: `${prefix}${quote}${m.text}` });
+      rc.state.turns.push({ role: "user", content: `${prefix}${quote}${withFileNote(m.text, m.files ?? [], true)}` });
       rc.state.injectedMessageIds.push(m.id);
       rc.state.humanSourceMessageId = m.id;
     }
@@ -900,12 +926,13 @@ export class RunEngine implements AgentEngine {
    * model) should follow. A failed review delivers the draft unchecked (status "error").
    */
   private async selfCheck(rc: RunCtx, draft: string): Promise<boolean> {
-    if (rc.state.checked || !selfCheckApplies(rc.bot.selfCheck, rc.run)) return false;
+    // R-10: a run using a skill is always checked, against the skill's requirements too.
+    if (rc.state.checked || !(selfCheckApplies(rc.bot.selfCheck, rc.run) || (rc.state.skill && skillCheckApplies(rc.run)))) return false;
     rc.state.checked = true;
     await this.saveState(rc);
     await this.updateRun(rc, { statusLine: "Granskar svaret …" });
     const reviewer = rc.model!;
-    const chat = reviewMessages(rc.state.turns.slice(0, -1), draft);
+    const chat = reviewMessages(rc.state.turns.slice(0, -1), draft, rc.state.skill ? { name: rc.state.skill.name, requirements: rc.state.skill.requirements } : null);
     let verdict: ReviewVerdict = null;
     let cost = 0;
     let failure: string | null = null;
@@ -1065,6 +1092,8 @@ export class RunEngine implements AgentEngine {
       scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
       brief: rc.run.trigger === "brief",
       trigger: rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" ? rc.run.trigger : null,
+      skills: rc.run.trigger === "scan" || rc.run.trigger === "brief" ? [] : await this.app.skills.promptList(rc.bot.id),
+      skill: rc.state.skill ?? null,
     });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null,
@@ -1072,6 +1101,7 @@ export class RunEngine implements AgentEngine {
       handoff: exchange?.kind === "handoff",
       scan: rc.run.trigger === "scan",
       noTools: rc.run.trigger === "brief",
+      crossOwner: exchange?.crossOwner === true,
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -1205,6 +1235,8 @@ export class RunEngine implements AgentEngine {
         exchange: rc.state.exchange ?? null,
         memoryBlocked: rc.state.memoryBlocked === true,
         scan: rc.run.trigger === "scan",
+        seenUrls: rc.state.seenUrls ?? [],
+        skill: rc.state.skill ?? null,
       });
       if (out.kind === "exchange_pending") {
         await this.parkOnExchange(rc, calls, i, out);
@@ -1221,6 +1253,8 @@ export class RunEngine implements AgentEngine {
       }
       rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
       if (out.externalContent) rc.state.tainted = true;
+      if (out.links?.length) this.rememberLinks(rc, out.links);
+      if (out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
       if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
         rc.state.approvedOnceTools.push(out.approvedOnceTool);
       }
@@ -1328,7 +1362,30 @@ export class RunEngine implements AgentEngine {
       exchange: rc.state.exchange ?? null,
       memoryBlocked: rc.state.memoryBlocked === true,
       scan: rc.run.trigger === "scan",
+      seenUrls: rc.state.seenUrls ?? [],
+      skill: rc.state.skill ?? null,
     };
+  }
+
+  /**
+   * R-10: the run uses a skill from now on – recorded on the run (name and version), in its state
+   * (askTools, requirements; survives parking) and in the log. Links in the owner's skill text
+   * count as read (they are the owner's own instructions).
+   */
+  private async attachSkill(rc: RunCtx, skill: SkillSnapshot, how: "start" | "use_skill"): Promise<void> {
+    if (rc.state.skill?.id === skill.id) return; // use_skill again for the skill already in use
+    rc.state.skill = skill;
+    this.rememberLinks(rc, extractLinks([...skill.steps, ...skill.requirements].join("\n")));
+    await this.saveState(rc);
+    await this.updateRun(rc, { skillId: skill.id, skillName: skill.name, skillVersion: skill.version });
+    await this.app.skills.logUsed(rc.bot, skill, rc.run.id, how);
+    await this.app.skills.publishById(skill.id);
+  }
+
+  /** Leak guard: links in what the run read, minus addresses the model itself wrote in a tool call. */
+  private rememberLinks(rc: RunCtx, links: readonly string[]): void {
+    const modelArgs = rc.state.turns.flatMap((t) => (t.role === "assistant" && t.toolCalls ? t.toolCalls.map((c) => c.arguments) : []));
+    rc.state.seenUrls = mergeSeen(rc.state.seenUrls ?? [], links, modelArgs);
   }
 
   /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
@@ -1359,6 +1416,8 @@ export class RunEngine implements AgentEngine {
       ...(out.kind === "result" && out.imageIds?.length ? { imageIds: out.imageIds } : {}),
     });
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
+    if (out.kind === "result" && out.links?.length) this.rememberLinks(rc, out.links);
+    if (out.kind === "result" && out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
     await this.saveState(rc);
@@ -1579,6 +1638,8 @@ export class RunEngine implements AgentEngine {
         costEstimated: run.costEstimated,
       },
     });
+    // R-10: the skill's stats (run count, last run, how it ended) changed.
+    if (run.skillId) await this.app.skills.publishById(run.skillId).catch((err) => console.error("skill publish failed", err));
   }
 
   /** Group chat steering: open cards in the thread close as declined and their turn continues. */

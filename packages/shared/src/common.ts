@@ -33,6 +33,14 @@ export const ErrorCodeSchema = z.enum([
   "webhook_paused",
   /** POST /hooks/:id: more events this hour than the trigger's maxPerHour (429). */
   "rate_limited",
+  /** POST /bots/:id/skills (PATCH, restore): another skill of the bot has that name (409). */
+  "skill_name_taken",
+  /** POST /bots/:id/skills/:id/run: the skill is turned off (409). */
+  "skill_disabled",
+  /** POST /bots/:id/skills/:id/run: a run is already active in the bot's thread (409). */
+  "bot_busy",
+  /** PUT /workspace/file: the file is larger than WORKSPACE_UPLOAD_MAX_BYTES (413). */
+  "file_too_large",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

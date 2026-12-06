@@ -227,3 +227,19 @@ describe("browser: not installed", () => {
     }
   });
 });
+
+describe("browser: Chromium's sandbox (BROWSER_SANDBOX)", () => {
+  it("auto is on unless the hub runs as root; on and off are as given; it reaches the launch", async () => {
+    const { resolveSandbox, configFromEnv } = await import("../src/config.js");
+    expect(resolveSandbox("auto", 1000)).toBe(true);
+    expect(resolveSandbox("auto", 0)).toBe(false);
+    expect(resolveSandbox("on", 0)).toBe(true);
+    expect(resolveSandbox("off", 1000)).toBe(false);
+    const base = { DATABASE_URL: "postgres://x/y", SECRETS_KEY: Buffer.alloc(32).toString("base64"), AUTH_MODE: "dev" };
+    expect(configFromEnv({ ...base, BROWSER_SANDBOX: "on" }).browser.sandbox).toBe(true);
+    expect(configFromEnv({ ...base, BROWSER_SANDBOX: "off" }).browser.sandbox).toBe(false);
+    expect(() => configFromEnv({ ...base, BROWSER_SANDBOX: "kanske" })).toThrow();
+    const source = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/browser/service.ts", import.meta.url), "utf8"));
+    expect(source).toContain("chromiumSandbox: this.app.config.browser.sandbox");
+  });
+});
