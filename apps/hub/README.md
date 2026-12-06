@@ -158,6 +158,9 @@ increasing at millisecond resolution). It is in every `Run` payload, including `
 copy older than the one a client holds is stale and can be discarded.
 
 Run statuses: `queued` → `running` ⇄ `waiting_approval` → `completed` \| `failed` \| `stopped`.
+A run's status change and its consequences commit together: when a run is seen as ended (or
+parked, or started) its system message, closed cards and tool calls, and the bot's status are
+already there.
 A failed run sets the bot to `error` and posts `Uppdraget misslyckades: …`; the next completed
 run clears it.
 
