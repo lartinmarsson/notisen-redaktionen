@@ -182,7 +182,9 @@ describe("OAuth connectors", () => {
     const connector = await addConnector(martin, fake, { mode: "oauth" });
     const cb = await signInAtProvider(martin, connector.id, "martin@konto");
     const [state] = await t.hub.ctx.db.select().from(connectorOAuthStates).where(eq(connectorOAuthStates.connectorId, connector.id));
-    expect(state!.expiresAt.getTime() - state!.createdAt.getTime()).toBe(10 * 60_000);
+    // createdAt is set by the database and expiresAt by the hub, so allow a small clock difference.
+    const ttlMs = state!.expiresAt.getTime() - state!.createdAt.getTime();
+    expect(Math.abs(ttlMs - 10 * 60_000)).toBeLessThan(2000);
     await t.hub.ctx.db
       .update(connectorOAuthStates)
       .set({ expiresAt: new Date(Date.now() - 1) })
