@@ -24,6 +24,7 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
     case "suggestion":
       return "/vantar";
     case "routine":
+    case "connector_trigger":
       return bot ? `/bot/${bot}?flik=automatik` : "/vantar";
     case "run":
       return bot ? `/bot/${bot}?flik=aktivitet&uppdrag=${n.link.id}` : "/vantar";

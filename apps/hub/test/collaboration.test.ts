@@ -150,10 +150,10 @@ describe("ask_bot between one person's own bots (S-02)", () => {
     );
     expect(leaked).toHaveLength(0);
     // Status line while parked, and the exchange events.
-    expect(
-      ws.ofType("run.updated").some((e) => e.run.id === runId && e.run.statusLine === `Väntar på ${salj.name}` && e.run.waitingForExchangeId === call.exchangeId),
-    ).toBe(true);
-    expect(ws.ofType("exchange.updated").some((e) => e.exchange.id === call.exchangeId && e.exchange.status === "answered")).toBe(true);
+    await ws.waitFor(
+      (e) => e.type === "run.updated" && e.run.id === runId && e.run.statusLine === `Väntar på ${salj.name}` && e.run.waitingForExchangeId === call.exchangeId,
+    );
+    await ws.waitFor((e) => e.type === "exchange.updated" && e.exchange.id === call.exchangeId && e.exchange.status === "answered");
     ws.close();
   });
 
@@ -423,7 +423,7 @@ describe("the recipient works with its own owner's tools and approvals (S-05, S-
     expect(mws.ofType("exchange.updated").every((e) => e.exchange.threadId === null && e.exchange.runId === null)).toBe(true);
     expect(fws.events.some((e) => e.type === "approval.created" && e.approval.id === card.id)).toBe(true);
     expect(fws.events.some((e) => e.type === "message.created" && e.message.threadId === full.exchange.threadId)).toBe(false);
-    expect(fws.ofType("exchange.updated").some((e) => e.exchange.id === ex.id && e.exchange.runId === full.exchange.runId)).toBe(true);
+    await fws.waitFor((e) => e.type === "exchange.updated" && e.exchange.id === ex.id && e.exchange.runId === full.exchange.runId);
     mws.close();
     fws.close();
   });

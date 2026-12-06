@@ -17,6 +17,7 @@ import { draftFromRoutine, RoutineEditor } from "../proactive/routine-editor";
 import { RoutineHistory } from "../proactive/routines-tab";
 import { Rules, ScanSettingsForm } from "../proactive/suggestions-tab";
 import { BoardTriggerHistory, SecretReveal, WebhookHistory } from "../proactive/triggers-tab";
+import { ConnectorPollLog, ConnectorTriggerFacts, ConnectorTriggerForm, ConnectorTriggerHistory } from "../proactive/connector-trigger-parts";
 import { OpenRunDone } from "../details/use-open-run";
 import { statusOf } from "./automation-row";
 import { useAutomationActions } from "./use-automation-actions";
@@ -28,7 +29,7 @@ function BriefDetailLoaded() {
   return data ? <BriefDetail settings={data} /> : null;
 }
 import { api } from "@/lib/api";
-import { upsertBoardTrigger, upsertWebhook } from "@/lib/proactive-queries";
+import { upsertBoardTrigger, upsertConnectorTrigger, upsertWebhook } from "@/lib/proactive-queries";
 import { useSkills } from "@/lib/skills-queries";
 import { GroupDialog } from "../ui/group-field";
 import { openSkill, SkillSelect } from "../skills/skill-parts";
@@ -78,6 +79,10 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
     );
   }
 
+  if (editing && s.kind === "connector" && bot) {
+    return <ConnectorTriggerForm bot={bot} kind={s.trigger.kind} trigger={s.trigger} onDone={() => setEditing(false)} />;
+  }
+
   const rotate =
     s.kind === "webhook"
       ? () =>
@@ -90,7 +95,8 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
             .catch((err: unknown) => toast.error(err))
       : null;
 
-  const menu = actions.menu(() => undefined, s.kind === "routine" ? () => setEditing(true) : null).filter((i) => i.key !== "open");
+  const editable = s.kind === "routine" || (s.kind === "connector" && !!bot);
+  const menu = actions.menu(() => undefined, editable ? () => setEditing(true) : null).filter((i) => i.key !== "open");
   if (rotate) {
     menu.splice(menu.length - 1, 0, {
       key: "rotate",
@@ -120,7 +126,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
             {a.status === "paused" ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
             {actions.toggleLabel}
           </Button>
-          {s.kind === "routine" && (
+          {editable && (
             <Button variant="ghost" onClick={() => setEditing(true)} data-testid="detail-edit">
               Ändra
             </Button>
@@ -165,6 +171,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           </>
         )}
         {s.kind === "webhook" && <Fact label="Gräns">{s.webhook.maxPerHour} event per timme</Fact>}
+        {s.kind === "connector" && <ConnectorTriggerFacts trigger={s.trigger} Fact={Fact} />}
         {actions.saveGroup && (
           <Fact label="Egen grupp">
             <span className="inline-flex flex-wrap items-center gap-2">
@@ -181,7 +188,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           </Fact>
         )}
       </dl>
-      {(s.kind === "webhook" || s.kind === "board") && (
+      {(s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
         <SkillSelect
           id="detail-skill"
           botId={a.botId}
@@ -189,19 +196,22 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           onChange={(skillId) =>
             void (s.kind === "webhook"
               ? api.updateWebhook(s.webhook.id, { skillId }).then((r) => upsertWebhook(qc, r.webhook))
-              : api.updateBoardTrigger(s.trigger.id, { skillId }).then((r) => upsertBoardTrigger(qc, r.trigger))
+              : s.kind === "board"
+                ? api.updateBoardTrigger(s.trigger.id, { skillId }).then((r) => upsertBoardTrigger(qc, r.trigger))
+                : api.updateConnectorTrigger(s.trigger.id, { skillId }).then((r) => upsertConnectorTrigger(qc, r.trigger))
             ).catch((err: unknown) => toast.error(err))
           }
         />
       )}
-      {(s.kind === "webhook" || s.kind === "board") && (
+      {(s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
         <SlackChannelSetting
           botId={a.botId}
           botName={bot?.name ?? "boten"}
           value={s.kind === "webhook" ? s.webhook.slackChannelId : s.trigger.slackChannelId}
           onSave={async (slackChannelId) => {
             if (s.kind === "webhook") upsertWebhook(qc, (await api.updateWebhook(s.webhook.id, { slackChannelId })).webhook);
-            else upsertBoardTrigger(qc, (await api.updateBoardTrigger(s.trigger.id, { slackChannelId })).trigger);
+            else if (s.kind === "board") upsertBoardTrigger(qc, (await api.updateBoardTrigger(s.trigger.id, { slackChannelId })).trigger);
+            else upsertConnectorTrigger(qc, (await api.updateConnectorTrigger(s.trigger.id, { slackChannelId })).trigger);
           }}
         />
       )}
@@ -232,14 +242,16 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
       {bot && s.kind === "scan" && <Rules bot={bot} />}
       {s.kind === "brief" && <BriefDetailLoaded />}
 
-      {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board") && (
+      {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
         <section className="flex flex-col gap-1.5">
           <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Historik</h3>
           <div className="rounded-lg border border-line px-3 py-1">
             {s.kind === "routine" && <RoutineHistory routine={s.routine} />}
             {s.kind === "webhook" && <WebhookHistory webhook={s.webhook} />}
             {s.kind === "board" && <BoardTriggerHistory trigger={s.trigger} />}
+            {s.kind === "connector" && <ConnectorTriggerHistory trigger={s.trigger} />}
           </div>
+          {s.kind === "connector" && <ConnectorPollLog trigger={s.trigger} />}
         </section>
       )}
       {s.kind === "routine" && (

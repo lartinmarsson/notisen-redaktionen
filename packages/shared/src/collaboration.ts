@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ApprovalSchema } from "./approvals.js";
 import { BrowserLoginRequestSchema } from "./browser.js";
 import { RoutineSchema } from "./automation.js";
+import { ConnectorTriggerSchema } from "./connector-triggers.js";
 import { SuggestionSchema } from "./proactive.js";
 import { ImprovementProposalSchema, ToolWishSchema } from "./improvement.js";
 import { IdSchema, TimestampSchema } from "./common.js";
@@ -255,6 +256,19 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tool_wish"), wish: ToolWishSchema }),
   /** M6 step B (X-05): a colleague asked one of your bots in Slack; allow or deny with POST /slack/requests/:id/decision. */
   z.object({ kind: z.literal("slack_request"), request: SlackRequestSchema }),
+  /**
+   * M7 step C: a connector trigger ("Nytt mejl", "Ny fil") that paused by itself — three failures in a row
+   * (`trigger.pausedReason` "failures") or a tool that can no longer be polled ("not_pollable"). Never for a
+   * pause the owner made. `reason` is the Swedish text to show; resume with `resume` (POST, no body), after
+   * fixing what `reason` says. Gone when the trigger is resumed or deleted.
+   */
+  z.object({
+    kind: z.literal("trigger_paused"),
+    trigger: ConnectorTriggerSchema,
+    botName: z.string(),
+    reason: z.string(),
+    resume: z.object({ method: z.literal("POST"), path: z.string() }),
+  }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 

@@ -38,16 +38,22 @@ test("tool search: Automatiskt searches with many tools; the search, the found t
     await expect(loading.getByTestId("tool-loading-now")).toHaveAttribute("data-effective", "search");
     await expect(loading.getByTestId("tool-loading-now")).toContainText(/^Just nu: vid behov – \d+ verktyg från kopplingar\. Vid behov när boten har fler än 25\.$/);
     await expect(loading).toContainText("Godkännanden gäller som vanligt.");
+    // On top of the tab, above the tool lists.
+    const above = (await loading.boundingBox())!.y < (await panel.getByTestId("builtin-tools").boundingBox())!.y;
+    expect(above).toBe(true);
 
     // The bot searches, then calls what it found.
     await send(page, `anropa search_tools {"query":"verktyg_07 rapport nummer 7"} sedan anropa ${slug}__verktyg_07 {}`);
     await expect(lastBotMessage(page)).toContainText("Rapport 7", { timeout: 20_000 });
     const search = page.locator('[data-testid="tool-row"][data-tool="search_tools"]').last();
     await expect(search.getByTestId("tool-search-row")).toHaveText(/Sökte bland verktygen: ”verktyg_07 rapport nummer 7”/);
-    // The hub does not send the hits yet: no count is made up.
-    await expect(search.getByTestId("tool-search-count")).toHaveCount(0);
+    // The hits (ToolCall.search): a count on the line, the names when opened.
+    await expect(search.getByTestId("tool-search-count")).toHaveText(/^ · (1 träff|\d+ träffar)$/);
     await search.getByTestId("tool-search-row").click();
     await expect(search.getByTestId("tool-search-detail")).toContainText("med samma regler och godkännanden");
+    const hit = search.getByTestId("tool-search-hit").filter({ hasText: "verktyg_07" });
+    await expect(hit).toHaveAttribute("data-reviewed", "true");
+    await expect(hit).not.toContainText("ej granskat");
     await expect(page.locator(`[data-testid="tool-row"][data-tool="${slug}__verktyg_07"][data-outcome="ok"]`).last()).toBeVisible();
     const info = page.getByTestId("run-info").last();
     await expect(info.getByTestId("run-info-tool-search")).toHaveText(" · verktyg via sökning");

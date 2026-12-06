@@ -10,7 +10,20 @@ import {
 } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { boardTriggerEvents, boardTriggers, bots, briefs, routineRuns, routines, runs, webhookEvents, webhooks } from "../db/schema.js";
+import {
+  boardTriggerEvents,
+  boardTriggers,
+  bots,
+  briefs,
+  connectors,
+  connectorTriggerEvents,
+  connectorTriggers,
+  routineRuns,
+  routines,
+  runs,
+  webhookEvents,
+  webhooks,
+} from "../db/schema.js";
 import type { UserRow } from "../services/serialize.js";
 import { iso } from "../lib/time.js";
 import { nextWorkDayAt } from "../proactive/notifications.js";
@@ -19,7 +32,7 @@ import { describeSchedule, nextOccurrence } from "./schedule.js";
 
 type LastRun = AutomationItem["lastRun"];
 
-const KIND_ORDER: AutomationKind[] = ["brief", "scan", "routine", "webhook", "board_trigger"];
+const KIND_ORDER: AutomationKind[] = ["brief", "scan", "routine", "webhook", "board_trigger", "connector_trigger"];
 
 /** A run's status as an automation outcome. */
 function outcomeOf(status: RunStatus): AutomationRunStatus {
@@ -201,6 +214,47 @@ export async function automationsFor(ctx: AppContext, user: UserRow, days: numbe
         state: b.paused ? "paused" : "active",
         pausedReason: b.paused ? "owner" : null,
         attention: attentionOf(lastRun),
+        lastRun,
+        nextRunAt: null,
+        runTimes: [],
+        runTimesCapped: false,
+      });
+    }
+
+    // ---- M7 step C: connector triggers (event-started: new mail or files, found by polling)
+    const connectorRows = await db
+      .select({ trigger: connectorTriggers, connectorName: connectors.name })
+      .from(connectorTriggers)
+      .innerJoin(connectors, eq(connectors.id, connectorTriggers.connectorId))
+      .where(inArray(connectorTriggers.botId, ids));
+    const lastConnectorEvents = connectorRows.length
+      ? await db
+          .selectDistinctOn([connectorTriggerEvents.triggerId])
+          .from(connectorTriggerEvents)
+          .where(and(inArray(connectorTriggerEvents.botId, ids), ne(connectorTriggerEvents.status, "skipped")))
+          .orderBy(connectorTriggerEvents.triggerId, desc(connectorTriggerEvents.createdAt))
+      : [];
+    const lastConnector = new Map(lastConnectorEvents.map((r) => [r.triggerId, r]));
+    for (const { trigger: c, connectorName } of connectorRows) {
+      const l = lastConnector.get(c.id);
+      const lastRun = last(l, l?.createdAt);
+      items.push({
+        kind: "connector_trigger",
+        id: c.id,
+        botId: c.botId,
+        botName: botName.get(c.botId) ?? null,
+        name: c.name,
+        group: c.group,
+        scheduled: false,
+        description: `${c.kind === "mail" ? "När ett nytt mejl" : "När en ny fil"} i ${connectorName} matchar (kollar var ${c.intervalMinutes}:e minut)`,
+        state: c.paused ? "paused" : "active",
+        pausedReason: c.paused ? (c.pausedReason ?? "owner") : null,
+        attention:
+          c.paused && c.pausedReason === "failures"
+            ? "paused_after_failures"
+            : c.paused && c.pausedReason === "not_pollable"
+              ? "paused_not_pollable"
+              : attentionOf(lastRun),
         lastRun,
         nextRunAt: null,
         runTimes: [],

@@ -5,14 +5,15 @@ import type {
   AutomationItem,
   BoardTrigger,
   Bot,
+  ConnectorTrigger,
   Routine,
   RoutineSchedule,
   ScanSettings,
   Webhook,
 } from "@redaktionen/shared";
 import { addDaysToKey, dayKeyOf, weekdayOfKey } from "./format";
-import { BOARD_KIND_LABELS } from "./labels";
-import { boardTriggersQuery, routinesQuery, scanQuery, useNotificationSettings, webhooksQuery } from "./proactive-queries";
+import { BOARD_KIND_LABELS, connectorPauseText } from "./labels";
+import { boardTriggersQuery, connectorTriggersQuery, routinesQuery, scanQuery, useNotificationSettings, webhooksQuery } from "./proactive-queries";
 import { useAutomationOverview } from "./skills-queries";
 
 /**
@@ -23,13 +24,15 @@ import { useAutomationOverview } from "./skills-queries";
  * the task, the Rytm grouping and the editors.
  */
 
-export type AutomationKind = "routine" | "webhook" | "board" | "scan" | "brief";
+/** mail and file: connector triggers ("Nytt mejl", "Ny fil", M7 step C). */
+export type AutomationKind = "routine" | "webhook" | "board" | "mail" | "file" | "scan" | "brief";
 export type Rhythm = "daily" | "weekly" | "monthly" | "event" | "other";
 
 export type AutomationSource =
   | { kind: "routine"; routine: Routine }
   | { kind: "webhook"; webhook: Webhook }
   | { kind: "board"; trigger: BoardTrigger }
+  | { kind: "connector"; trigger: ConnectorTrigger }
   | { kind: "scan"; scan: ScanSettings }
   | { kind: "brief" };
 
@@ -61,7 +64,7 @@ export type Automation = {
   lastRunId: string | null;
   /** Needs the owner: why, in one sentence. */
   attention: string | null;
-  attentionKind: "paused_after_failures" | "last_run_failed" | "budget" | null;
+  attentionKind: "paused_after_failures" | "paused_not_pollable" | "last_run_failed" | "budget" | null;
   schedule: RoutineSchedule | null;
   rhythm: Rhythm;
   /** The owner's own group (Egen grupp); null = none. Scans and the brief have none. */
@@ -76,6 +79,8 @@ const KIND: Record<AutomationItem["kind"], AutomationKind> = {
   routine: "routine",
   webhook: "webhook",
   board_trigger: "board",
+  // Mail or file: decided by the trigger itself (fromItem).
+  connector_trigger: "mail",
   scan: "scan",
   brief: "brief",
 };
@@ -88,7 +93,26 @@ function rhythmOf(s: RoutineSchedule): Rhythm {
 
 /** Kinds that can have an own group. */
 export function canGroup(a: Automation): boolean {
-  return a.kind === "routine" || a.kind === "webhook" || a.kind === "board";
+  return a.kind === "routine" || a.kind === "webhook" || a.kind === "board" || a.kind === "mail" || a.kind === "file";
+}
+
+/** How often a connector trigger polls, in words ("var 15:e minut", "en gång i timmen"). */
+export function intervalText(minutes: number): string {
+  const named: Record<number, string> = { 60: "en gång i timmen", 120: "varannan timme", 1440: "en gång om dygnet" };
+  return named[minutes] ?? (minutes % 60 === 0 ? `var ${minutes / 60}:e timme` : `var ${minutes}:e minut`);
+}
+
+/** "Nytt mejl från ”leverantor.se” med ”faktura” i ämnet": a connector trigger's filter in words. */
+export function connectorFilterText(t: ConnectorTrigger): string {
+  const f = t.filter;
+  const parts: string[] = [];
+  if (f.from) parts.push(`från ”${f.from}”`);
+  if (f.subject) parts.push(`med ”${f.subject}” i ämnet`);
+  if (f.words.length) parts.push(`med något av orden ${f.words.map((w) => `”${w}”`).join(", ")}`);
+  if (f.folder) parts.push(`i ”${f.folder}”`);
+  if (f.namePattern) parts.push(`som heter ”${f.namePattern}”`);
+  const what = t.kind === "mail" ? "Nytt mejl" : "Ny fil";
+  return `${what} i ${t.connectorName}${parts.length ? ` ${parts.join(", ")}` : ""} (kollar ${intervalText(t.intervalMinutes)})`;
 }
 
 export function boardFilterText(t: BoardTrigger): string {
@@ -106,7 +130,7 @@ const BRIEF_TASK = "En sammanfattning av vad dina bots har gjort och vad som vä
 const clean = (g: string | null | undefined): string | null => (g?.trim() ? g.trim() : null);
 
 function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: string): Automation {
-  const kind = KIND[it.kind];
+  const kind = source.kind === "connector" ? source.trigger.kind : KIND[it.kind];
   let attentionKind: Automation["attentionKind"] = it.attention ?? (it.pausedReason === "budget" ? "budget" : null);
   // A routine's own copy is fresher (realtime) and counts the failures in a row; resuming resets
   // them, while the overview keeps saying the latest run failed until the next one ends.
@@ -130,6 +154,13 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     ({ task, skillId } = { task: source.trigger.task, skillId: source.trigger.skillId });
     when = boardFilterText(source.trigger);
   }
+  if (source.kind === "connector") {
+    ({ task, skillId } = { task: source.trigger.task, skillId: source.trigger.skillId });
+    when = connectorFilterText(source.trigger);
+    // The trigger's own copy is fresher (realtime) and says why it paused.
+    const t = source.trigger;
+    attentionKind = !t.paused ? null : t.pausedReason === "failures" ? "paused_after_failures" : t.pausedReason === "not_pollable" ? "paused_not_pollable" : null;
+  }
   if (source.kind === "scan") ({ task, schedule } = { task: SCAN_TASK, schedule: source.scan.schedule });
   if (kind === "brief") task = BRIEF_TASK;
   return {
@@ -140,7 +171,7 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     name: it.name,
     task,
     when: when.charAt(0).toUpperCase() + when.slice(1),
-    status: it.state === "active" ? "active" : "paused",
+    status: source.kind === "connector" ? (source.trigger.paused ? "paused" : "active") : it.state === "active" ? "active" : "paused",
     off: it.state === "off",
     event: !it.scheduled,
     nextRunAt: it.nextRunAt,
@@ -150,7 +181,9 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     last: outcome === "completed" ? "ok" : outcome === "failed" ? "failed" : outcome === "running" || outcome === "queued" || outcome === "waiting" ? "running" : null,
     lastRunId: it.lastRun?.runId ?? null,
     attention:
-      attentionKind === "paused_after_failures"
+      source.kind === "connector" && attentionKind
+        ? connectorPauseText(source.trigger)
+        : attentionKind === "paused_after_failures"
         ? "Pausad efter tre misslyckade körningar i rad."
         : attentionKind === "last_run_failed"
           ? failures > 1
@@ -162,7 +195,15 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     attentionKind,
     schedule,
     rhythm: !it.scheduled ? "event" : schedule ? rhythmOf(schedule) : kind === "brief" ? "daily" : "other",
-    group: clean(source.kind === "routine" ? source.routine.group : source.kind === "webhook" ? source.webhook.group : source.kind === "board" ? source.trigger.group : it.group),
+    group: clean(
+      source.kind === "routine"
+        ? source.routine.group
+        : source.kind === "webhook"
+          ? source.webhook.group
+          : source.kind === "board" || source.kind === "connector"
+            ? source.trigger.group
+            : it.group,
+    ),
     skillId,
     source,
   };
@@ -179,6 +220,7 @@ export function useAutomations(bots: Bot[], { allScans = false }: { allScans?: b
   const routines = useQueries({ queries: bots.map((b) => routinesQuery(qc, b.id)) });
   const webhooks = useQueries({ queries: bots.map((b) => webhooksQuery(qc, b.id)) });
   const boards = useQueries({ queries: bots.map((b) => boardTriggersQuery(qc, b.id)) });
+  const connectors = useQueries({ queries: bots.map((b) => connectorTriggersQuery(qc, b.id)) });
   const scans = useQueries({ queries: bots.map((b) => scanQuery(b.id)) });
   // The brief's own settings (time, on/off) are edited from its detail.
   const settings = useNotificationSettings();
@@ -188,6 +230,7 @@ export function useAutomations(bots: Bot[], { allScans = false }: { allScans?: b
   for (const q of routines) for (const r of q.data?.routines ?? []) byId.set(`routine-${r.id}`, { kind: "routine", routine: r });
   for (const q of webhooks) for (const w of q.data?.webhooks ?? []) byId.set(`webhook-${w.id}`, { kind: "webhook", webhook: w });
   for (const q of boards) for (const t of q.data?.triggers ?? []) byId.set(`board_trigger-${t.id}`, { kind: "board", trigger: t });
+  for (const q of connectors) for (const t of q.data?.triggers ?? []) byId.set(`connector_trigger-${t.id}`, { kind: "connector", trigger: t });
   for (const q of scans) if (q.data?.scan) byId.set(`scan-${q.data.scan.botId}`, { kind: "scan", scan: q.data.scan });
 
   const items: Automation[] = [];
@@ -203,7 +246,7 @@ export function useAutomations(bots: Bot[], { allScans = false }: { allScans?: b
     if (it.kind === "scan" && !allScans && it.state === "off" && !it.lastRun) continue;
     items.push(fromItem(it, source, it.botId));
   }
-  const all = [overview, ...routines, ...webhooks, ...boards, ...scans];
+  const all = [overview, ...routines, ...webhooks, ...boards, ...connectors, ...scans];
   return {
     items,
     loading: all.some((q) => q.isPending) || settings.isPending,

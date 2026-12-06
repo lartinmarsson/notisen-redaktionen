@@ -19,6 +19,8 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "connection.updated",
   "routine.updated",
   "routine.deleted",
+  "connector_trigger.updated",
+  "connector_trigger.deleted",
   "suggestion.updated",
   "browser_login.updated",
   "improvement.updated",

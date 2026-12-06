@@ -1,4 +1,4 @@
-import { CalendarSync, Globe, Info, KeyRound, ScanSearch, StickyNote, Sunrise, Webhook } from "lucide-react";
+import { CalendarSync, FileText, Globe, Info, KeyRound, Mail, ScanSearch, StickyNote, Sunrise, Webhook } from "lucide-react";
 import { Popover } from "radix-ui";
 
 /**
@@ -28,12 +28,14 @@ export function StatusDot({ tone, label, className = "" }: { tone: StatusTone; l
 }
 
 /** The fixed icon per type of thing that runs or is stored. */
-export type ThingType = "routine" | "webhook" | "board" | "scan" | "brief" | "browser" | "login";
+export type ThingType = "routine" | "webhook" | "board" | "mail" | "file" | "scan" | "brief" | "browser" | "login";
 
 const ICONS: Record<ThingType, typeof Globe> = {
   routine: CalendarSync,
   webhook: Webhook,
   board: StickyNote,
+  mail: Mail,
+  file: FileText,
   scan: ScanSearch,
   brief: Sunrise,
   browser: Globe,
@@ -44,6 +46,8 @@ export const TYPE_LABELS: Record<ThingType, string> = {
   routine: "Rutin",
   webhook: "Webhook",
   board: "Tavelbevakning",
+  mail: "Nytt mejl",
+  file: "Ny fil",
   scan: "Genomsökning",
   brief: "Morgonbrief",
   browser: "Webbplats",

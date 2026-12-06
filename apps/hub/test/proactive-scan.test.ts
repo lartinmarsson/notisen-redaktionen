@@ -214,6 +214,8 @@ describe("the scan (P-01, P-02, P-03)", () => {
         if (e.type === "tool_call.started" || e.type === "tool_call.finished") expect(e.toolCall.runId).not.toBe(run.id);
       }
       // Its run IS sent (M5 step C), marked by trigger "scan" and the scan's own thread.
+      await ws.waitFor((e) => e.type === "run.updated" && e.run.id === run.id && e.run.status === "completed");
+      await ws.waitFor((e) => e.type === "scan.updated" && e.botId === bot.id);
       const scanRunEvents = ws.ofType("run.updated").filter((e) => e.run.id === run.id);
       expect(scanRunEvents.length).toBeGreaterThan(0);
       for (const e of scanRunEvents) expect(e.run).toMatchObject({ trigger: "scan", threadId: run.threadId });

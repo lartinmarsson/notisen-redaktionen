@@ -52,6 +52,7 @@ const TRIGGER_TEXT: Record<string, string> = {
   suggestion: "godtaget förslag",
   brief: "morgonbrief",
   board_trigger: "tavelbevakning",
+  connector_trigger: "mejl- eller filbevakning",
   reflection: "veckoreflektion",
 };
 const STATUS_TEXT: Record<string, string> = { completed: "klart", failed: "misslyckades", stopped: "stoppat" };

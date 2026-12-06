@@ -189,7 +189,9 @@ describe("hand_off between one person's own bots (S-07)", () => {
     // The sender is never woken by the receipt: one run, two model calls.
     expect(await runsOf(martin, ekonomi.id)).toHaveLength(1);
 
-    // The sender's owner saw the row move: running → accepted → completed.
+    // The sender's owner saw the row move: running → accepted → completed. The last event can reach the
+    // socket after the HTTP reads above, so wait for it before looking at the list.
+    await ws.waitFor((e) => e.type === "exchange.updated" && e.exchange.id === ex.id && e.exchange.status === "completed");
     const statuses = ws
       .ofType("exchange.updated")
       .filter((e) => e.exchange.id === ex.id)
@@ -197,8 +199,8 @@ describe("hand_off between one person's own bots (S-07)", () => {
     expect(statuses).toEqual(expect.arrayContaining(["running", "accepted", "completed"]));
     expect(statuses.indexOf("accepted")).toBeLessThan(statuses.lastIndexOf("completed"));
     // The recipient's DM got the row and the run over realtime (it is an ordinary DM run).
-    expect(ws.ofType("message.created").some((e) => e.message.id === row.id && e.message.kind === "handoff")).toBe(true);
-    expect(ws.ofType("run.updated").some((e) => e.run.id === handoffRun!.id && e.run.trigger === "handoff")).toBe(true);
+    await ws.waitFor((e) => e.type === "message.created" && e.message.id === row.id && e.message.kind === "handoff");
+    await ws.waitFor((e) => e.type === "run.updated" && e.run.id === handoffRun!.id && e.run.trigger === "handoff");
     ws.close();
 
     // Lists tell the kinds apart; the log has both sides.

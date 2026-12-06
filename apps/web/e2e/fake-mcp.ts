@@ -21,7 +21,24 @@ export type FakeMcpOptions = {
   keyPrefix?: string;
   /** Extra read-only tools verktyg_01 … verktyg_NN (for reviewing many tools at once). */
   extraTools?: number;
+  /** M7 step C: list_mail and list_files over the mutable `mailbox` and `files` (connector triggers). */
+  triggerTools?: boolean;
 };
+
+/** M7 step C: a mail in the fake mailbox (what list_mail returns). */
+export type FakeMail = {
+  id: string;
+  subject: string;
+  from: { name: string; email: string };
+  /** ISO time. */
+  date: string;
+  snippet: string;
+  folder: string;
+  webLink?: string;
+};
+
+/** M7 step C: a file in the fake drive (what list_files returns). */
+export type FakeFile = { fileId: string; name: string; modifiedTime: string; owner: string; folder: string; url?: string };
 
 export type McpCall = { tool: string; account: string | null; args: Record<string, unknown> };
 
@@ -31,6 +48,10 @@ type Code = { clientId: string; redirectUri: string; challenge: string; account:
 export class FakeMcp {
   readonly calls: McpCall[] = [];
   readonly revoked: string[] = [];
+  /** M7 step C (triggerTools): what list_mail / list_files read; "error" makes them answer with isError. */
+  mailbox: FakeMail[] = [];
+  files: FakeFile[] = [];
+  listMode: "structured" | "error" = "structured";
   baseUrl = "";
   private server!: http.Server;
   private readonly sockets = new Set<Socket>();
@@ -254,8 +275,58 @@ export class FakeMcp {
         ),
       );
     }
+    if (this.opts.triggerTools) this.registerTriggerTools(server, tools, record);
     this.live.push(tools);
     return server;
+  }
+
+  /** M7 step C: what a mail or file trigger polls (the hub README's worked example). */
+  private registerTriggerTools(
+    server: McpServer,
+    tools: Map<string, RegisteredTool>,
+    record: (tool: string, extra: { authInfo?: { token: string } }, args: Record<string, unknown>) => void,
+  ): void {
+    const answer = (key: string, list: unknown[]) => {
+      const json = { [key]: list, count: list.length };
+      if (this.listMode === "error") return { content: [{ type: "text" as const, text: "Tjänsten är nere." }], isError: true };
+      return { content: [{ type: "text" as const, text: JSON.stringify(json) }], structuredContent: json };
+    };
+    tools.set(
+      "list_mail",
+      server.registerTool(
+        "list_mail",
+        {
+          description: "Listar mejl i inkorgen, nyast först.",
+          inputSchema: { since: z.string().optional(), folder: z.string().optional(), query: z.string().optional() },
+          annotations: { readOnlyHint: true },
+        },
+        async (args, extra) => {
+          record("list_mail", extra, args);
+          const since = args.since ?? "";
+          const folder = args.folder || null;
+          const list = this.mailbox
+            .filter((m) => (!since || m.date >= since) && (!folder || m.folder === folder))
+            .sort((a, b) => b.date.localeCompare(a.date));
+          return answer("messages", list);
+        },
+      ),
+    );
+    tools.set(
+      "list_files",
+      server.registerTool(
+        "list_files",
+        {
+          description: "Listar filer som ändrats sedan en tidpunkt.",
+          inputSchema: { modifiedAfter: z.number().optional(), folder: z.string().optional() },
+          annotations: { readOnlyHint: true },
+        },
+        async (args, extra) => {
+          record("list_files", extra, args);
+          const after = typeof args.modifiedAfter === "number" ? args.modifiedAfter * 1000 : 0;
+          return answer("files", this.files.filter((f) => Date.parse(f.modifiedTime) >= after));
+        },
+      ),
+    );
   }
 
   // ---------------------------------------------------------------- OAuth 2.1

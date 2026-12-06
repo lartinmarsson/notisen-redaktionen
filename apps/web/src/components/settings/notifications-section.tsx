@@ -27,6 +27,7 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   brief: "När morgonbriefen är klar.",
   browser_login: "När en bot behöver att du loggar in åt den i webbläsaren.",
   improvement: "När veckoreflektionen har lämnat förbättringsförslag.",
+  trigger_paused: "När en mejl- eller filbevakning har pausats, efter tre fel i rad eller för att kopplingen inte längre går att kontrollera.",
 };
 
 function WorkHoursEditor({

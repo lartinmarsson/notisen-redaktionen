@@ -230,6 +230,8 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
   }
   if (reactivate) {
     await ctx.slack.resumeOwner(userId);
+    // M7 step C: connector triggers start over from now ("Bevakar från …"): nothing from the inactive time fires.
+    await ctx.connectorTriggers.rebaselineOwner(userId);
     await audit("user.reactivated");
   }
   await publishUserChange(ctx, row);

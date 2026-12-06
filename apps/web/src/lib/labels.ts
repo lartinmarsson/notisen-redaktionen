@@ -1,4 +1,6 @@
 import type {
+  ConnectorTriggerPausedReason,
+  ConnectorTriggerPollOutcome,
   AccountActivityEventType,
   ImprovementStatus,
   ImprovementActivityEventType,
@@ -278,6 +280,7 @@ export const RUN_TRIGGER_LABELS: Record<RunTrigger, string> = {
   suggestion: "Godtaget förslag",
   brief: "Morgonbrief",
   board_trigger: "Tavelbevakning",
+  connector_trigger: "Mejl- eller filbevakning",
   reflection: "Veckoreflektion",
   slack: "Slack",
 };
@@ -404,6 +407,15 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "board_trigger.paused": "Tavelbevakning pausades",
   "board_trigger.resumed": "Tavelbevakning återupptogs",
   "board_trigger.matched": "Ett inlägg matchade en tavelbevakning",
+  "connector_trigger.created": "Mejl- eller filbevakning skapades",
+  "connector_trigger.updated": "Mejl- eller filbevakning ändrades",
+  "connector_trigger.deleted": "Mejl- eller filbevakning raderades",
+  "connector_trigger.paused": "Mejl- eller filbevakning pausades",
+  "connector_trigger.resumed": "Mejl- eller filbevakning återupptogs",
+  "connector_trigger.polled": "Mejl- eller filbevakning kontrollerade kopplingen",
+  "connector_trigger.fired": "Nya mejl eller filer startade ett uppdrag",
+  "trigger_source.updated": "Källa för triggers sparades",
+  "trigger_source.deleted": "Källa för triggers togs bort",
   "browser.site_rule_created": "Sajt tilläts för boten",
   "browser.site_rule_deleted": "Tillåten sajt togs bort",
   "browser.domain_blocked": "Domän spärrades för alla bots",
@@ -779,6 +791,58 @@ export const AUTOMATION_STATUS_LABELS: Record<AutomationRunStatus, string> = {
   skipped: "Hoppades över",
 };
 
+/**
+ * Why a connector trigger is paused, in plain Swedish (M7 step C). The hub's `pauseNote` says what is
+ * wrong for not_pollable and the last error for failures; the owner's own pause needs no reason.
+ */
+export function connectorPauseText(t: { paused: boolean; pausedReason: ConnectorTriggerPausedReason | null; pauseNote: string | null; connectorName: string }): string | null {
+  if (!t.paused) return null;
+  switch (t.pausedReason) {
+    case "failures":
+      return `Pausad efter tre misslyckade försök i rad.${t.pauseNote ? ` Senast: ${t.pauseNote}` : ""}`;
+    case "not_pollable":
+      return `Pausad: ${t.connectorName} går inte att kontrollera just nu.${t.pauseNote ? ` ${t.pauseNote}` : ""}`;
+    case "owner":
+    case null:
+      return null;
+  }
+}
+
+/** One poll's outcome (Visa kontroller). */
+export const POLL_OUTCOME_LABELS: Record<ConnectorTriggerPollOutcome, string> = {
+  ok: "Kontrollerad",
+  baseline: "Började bevaka",
+  needs_auth: "Behöver inloggning",
+  refused: "Gick inte att kontrollera",
+  failed: "Misslyckades",
+};
+
+/** Items a poll skipped, by reason (counts only). */
+export const POLL_SKIP_LABELS: Record<string, string> = {
+  filtered: "matchade inte",
+  old: "fanns redan innan",
+  loop: "egen kedja",
+  over_limit: "över gränsen",
+  no_id: "saknade id",
+  baseline: "fanns redan",
+};
+
+/** A poll's error code in words; unknown codes are shown as they are (codes only, never the server's text). */
+export const POLL_ERROR_LABELS: Record<string, string> = {
+  needs_approval: "verktyget kräver godkännande",
+  tool_blocked: "verktyget är blockerat för boten",
+  not_reviewed: "verktyget är inte granskat av en admin",
+  changed_since_review: "verktyget har ändrats sedan granskningen",
+  not_read_tool: "verktyget är inte ett läsverktyg",
+  forbidden: "verktyget är spärrat",
+  connector_no_access: "boten har inte åtkomst till kopplingen",
+  no_source: "kopplingen har ingen källa för triggers",
+  needs_auth: "du behöver logga in i kopplingen igen",
+  no_items: "hittade ingen lista i svaret",
+  bad_result: "svaret gick inte att läsa",
+  connector_error: "kopplingen svarade med ett fel",
+};
+
 export const SKIP_REASON_LABELS: Record<AutomationSkipReason, string> = {
   previous_active: "förra körningen pågick fortfarande",
   missed: "hubben var nere när det var dags",
@@ -789,7 +853,8 @@ export const SKIP_REASON_LABELS: Record<AutomationSkipReason, string> = {
   no_model: "boten hade ingen modell",
   owner_inactive: "botens ägare var avstängd",
   cancelled: "körningen ställdes in",
-  loop: "inlägget kom från bevakningens egen kedja – det hade blivit en loop",
+  loop: "det kom från bevakningens egen kedja – det hade blivit en loop",
+  over_limit: "fler nya än bevakningen får ta på en gång (20 per kontroll, 100 per dygn)",
 };
 
 export const PROACTIVE_SKIP_LABELS: Record<ProactiveSkipReason, string> = {
@@ -827,6 +892,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   brief: "Morgonbrief",
   browser_login: "En bot ber dig logga in",
   improvement: "Förbättringsförslag från veckoreflektionen",
+  trigger_paused: "Mejl- och filbevakningar som pausats",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {

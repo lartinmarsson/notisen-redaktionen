@@ -4,15 +4,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Automation } from "@/lib/automations";
-import { PROACTIVE_SKIP_LABELS, SKIP_REASON_LABELS } from "@/lib/labels";
+import { POLL_ERROR_LABELS, PROACTIVE_SKIP_LABELS, SKIP_REASON_LABELS } from "@/lib/labels";
+import type { ConnectorTriggerPollResponse } from "@redaktionen/shared";
 import {
+  addConnectorTriggerPoll,
   removeBoardTrigger,
+  removeConnectorTrigger,
   removeRoutine,
   removeWebhook,
   setNotificationSettings,
   setScan,
   upsertBoardTrigger,
   upsertBrief,
+  upsertConnectorTrigger,
   upsertRoutine,
   upsertRoutineRun,
   upsertWebhook,
@@ -21,6 +25,23 @@ import {
 import { qk, refresh } from "@/lib/queries";
 import type { RowMenuItem } from "../ui/row-menu";
 import { useToast } from "../ui/toast";
+
+/** "Kolla nu": what the poll found, in one line. */
+function pollToast({ poll, trigger }: ConnectorTriggerPollResponse, word: string): string {
+  switch (poll.outcome) {
+    case "baseline":
+      return `Bevakar nu. ${poll.seen} ${word} som redan fanns startar inget.`;
+    case "ok":
+      return poll.fired > 0
+        ? `${poll.fired} ${poll.fired === 1 ? (word === "mejl" ? "nytt mejl" : "ny fil") : `nya ${word}`} – boten börjar arbeta.`
+        : `Inget nytt som matchar (${poll.seen} ${word} kollade).`;
+    case "needs_auth":
+      return `Du behöver logga in i ${trigger.connectorName} igen.`;
+    case "refused":
+    case "failed":
+      return `Kontrollen gick inte: ${(trigger.lastError ?? trigger.pauseNote ?? (poll.errorCode ? (POLL_ERROR_LABELS[poll.errorCode] ?? "okänt fel") : "okänt fel")).replace(/\.$/, "")}.`;
+  }
+}
 
 export type AutomationActions = {
   busy: boolean;
@@ -116,6 +137,32 @@ export function useAutomationActions(a: Automation, botName: string): Automation
       saveGroup = async (group) => upsertBoardTrigger(qc, (await api.updateBoardTrigger(s.trigger.id, { group })).trigger);
       delText = `Tavelbevakningen ”${s.trigger.name}” tas bort.`;
       break;
+    case "connector": {
+      const t = s.trigger;
+      const word = t.kind === "mail" ? "mejl" : "filer";
+      // The hub answers 409 while the trigger or the bot is paused: no button then.
+      runNow = paused
+        ? null
+        : () =>
+            act(async () => {
+              const res = await api.pollConnectorTrigger(t.id);
+              upsertConnectorTrigger(qc, res.trigger);
+              addConnectorTriggerPoll(qc, res.poll);
+              toast.info(pollToast(res, word));
+            });
+      toggle = () =>
+        act(async () => {
+          const res = paused ? await api.resumeConnectorTrigger(t.id) : await api.pauseConnectorTrigger(t.id);
+          upsertConnectorTrigger(qc, res.trigger);
+        });
+      del = async () => {
+        await api.deleteConnectorTrigger(t.id);
+        removeConnectorTrigger(qc, t.botId, t.id);
+      };
+      saveGroup = async (group) => upsertConnectorTrigger(qc, (await api.updateConnectorTrigger(t.id, { group })).trigger);
+      delText = `Bevakningen ”${t.name}” tas bort. Körningar som väntar avbryts.`;
+      break;
+    }
     case "scan":
       runNow = () =>
         act(async () => {

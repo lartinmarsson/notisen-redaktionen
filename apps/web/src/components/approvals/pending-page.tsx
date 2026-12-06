@@ -20,6 +20,7 @@ import { SlackRequestCard } from "../slack/slack-request-card";
 import { slackConversationHref, slackOrigin } from "../slack/slack-parts";
 import { LoginRequestCard } from "../browser/login-request-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
+import { ConnectorTriggerPausedCard } from "../proactive/connector-trigger-parts";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { BotAvatar } from "../ui/avatar";
 import { Spinner } from "../ui/spinner";
@@ -44,6 +45,8 @@ function itemKey(item: InboxItem): string {
       return `w-${item.wish.id}`;
     case "slack_request":
       return `k-${item.request.id}`;
+    case "trigger_paused":
+      return `t-${item.trigger.id}`;
   }
 }
 
@@ -250,6 +253,7 @@ function sectionOf(item: InboxItem): Section {
     case "slack_request":
       return "decide";
     case "routine_paused":
+    case "trigger_paused":
     case "connector_auth":
     case "tool_wish":
       return "fix";
@@ -270,6 +274,8 @@ function botOf(item: InboxItem): string | null {
       return item.login.botId;
     case "routine_paused":
       return item.routine.botId;
+    case "trigger_paused":
+      return item.trigger.botId;
     case "suggestion":
       return item.suggestion.botId;
     case "improvement":
@@ -287,6 +293,7 @@ const KIND_PLURAL: Record<InboxItem["kind"], string> = {
   ask_permission: "frågor från kollegors bots",
   browser_login: "inloggningar",
   routine_paused: "pausade rutiner",
+  trigger_paused: "pausade bevakningar",
   suggestion: "förslag",
   connector_auth: "appar",
   improvement: "förbättringsförslag",
@@ -367,6 +374,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
     );
   }
   if (item.kind === "routine_paused") return <RoutinePausedCard item={item} />;
+  if (item.kind === "trigger_paused") return <ConnectorTriggerPausedCard trigger={item.trigger} botName={item.botName} reason={item.reason} />;
   if (item.kind === "browser_login") {
     const bot = own.find((b) => b.id === item.login.botId);
     return (

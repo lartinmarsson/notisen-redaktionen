@@ -382,6 +382,7 @@ export class RunEngine implements AgentEngine {
       routineRunId: string | null;
       webhookEventId: string | null;
       boardTriggerEventId: string | null;
+      connectorTriggerEventId: string | null;
       suggestionId: string | null;
       briefId: string | null;
       reason: BlockReason;
@@ -422,6 +423,7 @@ export class RunEngine implements AgentEngine {
               routineRunId: item.routineRunId,
               webhookEventId: item.webhookEventId,
               boardTriggerEventId: item.boardTriggerEventId,
+              connectorTriggerEventId: item.connectorTriggerEventId,
               suggestionId: item.suggestionId,
               briefId: item.briefId,
               reason: blocked,
@@ -436,11 +438,13 @@ export class RunEngine implements AgentEngine {
             ? await this.app.webhooks.runValues(tx, item.webhookEventId)
             : item.boardTriggerEventId
               ? await this.app.boardTriggers.runValues(tx, item.boardTriggerEventId)
-              : item.suggestionId
-                ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
-                : item.briefId
-                  ? await this.app.briefs.runValues(tx, item.briefId)
-                  : {};
+              : item.connectorTriggerEventId
+                ? await this.app.connectorTriggers.runValues(tx, item.connectorTriggerEventId)
+                : item.suggestionId
+                  ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
+                  : item.briefId
+                    ? await this.app.briefs.runValues(tx, item.briefId)
+                    : {};
         if (!extra) {
           // The routine or trigger was deleted meanwhile.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
@@ -482,6 +486,7 @@ export class RunEngine implements AgentEngine {
         if (item.routineRunId) await this.app.routines.markStarted(tx, item.routineRunId, run!.id);
         if (item.webhookEventId) await this.app.webhooks.markStarted(tx, item.webhookEventId, run!.id);
         if (item.boardTriggerEventId) await this.app.boardTriggers.markStarted(tx, item.boardTriggerEventId, run!.id);
+        if (item.connectorTriggerEventId) await this.app.connectorTriggers.markStarted(tx, item.connectorTriggerEventId, run!.id);
         if (item.suggestionId) await this.app.suggestions.markStarted(tx, item.suggestionId, run!.id);
         if (item.briefId) await this.app.briefs.markStarted(tx, item.briefId, run!.id);
         return { started: { run: run!, bot, message } };
@@ -504,6 +509,7 @@ export class RunEngine implements AgentEngine {
       if (cancelled.routineRunId) await this.app.routines.queueCancelled(cancelled.routineRunId);
       if (cancelled.webhookEventId) await this.app.webhooks.queueCancelled(cancelled.webhookEventId);
       if (cancelled.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(cancelled.boardTriggerEventId);
+      if (cancelled.connectorTriggerEventId) await this.app.connectorTriggers.queueCancelled(cancelled.connectorTriggerEventId);
       if (cancelled.briefId) await this.app.briefs.queueCancelled(cancelled.briefId);
       return this.drain(threadId);
     }
@@ -519,6 +525,7 @@ export class RunEngine implements AgentEngine {
     if (run.routineRunId) await this.app.routines.publishRun(run.routineRunId);
     if (run.webhookEventId) await this.app.webhooks.publishEvent(run.webhookEventId);
     if (run.boardTriggerEventId) await this.app.boardTriggers.publishEvent(run.boardTriggerEventId);
+    if (run.connectorTriggerEventId) await this.app.connectorTriggers.publishEvent(run.connectorTriggerEventId);
     if (run.suggestionId) await this.app.suggestions.publishById(run.suggestionId);
     this.launch(run.id, bot.id);
     if (run.groupId) await this.app.groups.publishById(run.groupId);
@@ -687,6 +694,11 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "board_trigger") {
       const turn = await this.app.boardTriggers.runTurn(rc.run, rc.owner.name);
       if (!turn) throw new RunFailure("Tavelbevakningen finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
+    if (rc.run.trigger === "connector_trigger") {
+      const turn = await this.app.connectorTriggers.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Bevakningen finns inte längre.");
       return this.initFromTrigger(rc, turn);
     }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
@@ -1482,7 +1494,8 @@ export class RunEngine implements AgentEngine {
       scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
       brief: rc.run.trigger === "brief",
       reflection: rc.run.trigger === "reflection",
-      trigger: rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" ? rc.run.trigger : null,
+      trigger:
+        rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" || rc.run.trigger === "connector_trigger" ? rc.run.trigger : null,
       skills:
         rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
@@ -2039,6 +2052,7 @@ export class RunEngine implements AgentEngine {
       if (row.routineRunId) await this.app.routines.runEnded(row, end);
       if (row.webhookEventId) await this.app.webhooks.runEnded(row, end);
       if (row.boardTriggerEventId) await this.app.boardTriggers.runEnded(row, end);
+      if (row.connectorTriggerEventId) await this.app.connectorTriggers.runEnded(row, end);
       if (row.briefId) await this.app.briefs.runEnded(row, end);
       if (row.trigger === "scan") await this.app.scans.ended(row);
       if (row.trigger === "reflection") await this.app.reflections.ended(row);

@@ -23,13 +23,17 @@ import {
 import {
   addNotification,
   markReadInCache,
+  addConnectorTriggerPoll,
   removeBoardTrigger,
+  removeConnectorTrigger,
   removeRoutine,
   removeSuggestionRule,
   removeWebhook,
   setScan,
   upsertBoardTrigger,
   upsertBoardTriggerEvent,
+  upsertConnectorTrigger,
+  upsertConnectorTriggerEvent,
   upsertBrief,
   upsertRoutine,
   upsertRoutineRun,
@@ -118,7 +122,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       upsertRun(qc, event.run);
       if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
         // Its last-run outcome, and files it may have written.
-        if (["routine", "webhook", "board_trigger", "brief"].includes(event.run.trigger)) refreshAutomations(qc);
+        if (["routine", "webhook", "board_trigger", "connector_trigger", "brief"].includes(event.run.trigger)) refreshAutomations(qc);
         refreshWorkspace(qc);
         // The run is over: make sure the log tab is complete.
         void refresh(qc, { queryKey: qk.run(event.run.id) });
@@ -285,6 +289,22 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "board_trigger.event.updated":
       upsertBoardTriggerEvent(qc, event.event);
       refreshAutomations(qc);
+      return;
+    // Connector triggers (M7 step C): new mail, new file.
+    case "connector_trigger.updated":
+      upsertConnectorTrigger(qc, event.trigger);
+      refreshAutomations(qc);
+      return;
+    case "connector_trigger.deleted":
+      removeConnectorTrigger(qc, event.botId, event.triggerId);
+      refreshAutomations(qc);
+      return;
+    case "connector_trigger.event.updated":
+      upsertConnectorTriggerEvent(qc, event.event);
+      refreshAutomations(qc);
+      return;
+    case "connector_trigger.polled":
+      addConnectorTriggerPoll(qc, event.poll);
       return;
     case "scan.updated":
       // Also sent when a scan ends (its run has no events of its own: it runs in a hidden thread).

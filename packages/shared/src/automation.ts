@@ -205,6 +205,8 @@ export const AutomationSkipReasonSchema = z.enum([
   "cancelled",
   /** Board triggers: the post came from this trigger's own chain (a run it started posted it), so it would loop (R-08). */
   "loop",
+  /** M7 step C, connector triggers: more new items than 20 in one poll or 100 a day (also the loop guard's rate cap). */
+  "over_limit",
 ]);
 export type AutomationSkipReason = z.infer<typeof AutomationSkipReasonSchema>;
 

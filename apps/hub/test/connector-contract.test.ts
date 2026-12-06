@@ -226,6 +226,9 @@ describe("tool calls carry errorCode and connector name (1)", () => {
       const page = MessagesResponseSchema.parse((await fredrik.get(`/bots/${bot.id}/messages`)).body);
       const codes = page.toolCalls.map((c) => c.errorCode);
       expect(codes).toEqual(expect.arrayContaining(["connector_read_only", "unknown_tool", "connector_error", "connector_needs_auth", "tool_blocked"]));
+      // The events of the last runs can reach the socket after the HTTP reads above: wait for them.
+      await ws.waitFor((e) => e.type === "tool_call.finished" && e.toolCall.errorCode === "connector_read_only");
+      await ws.waitFor((e) => e.type === "tool_call.finished" && e.toolCall.runId === r5.id);
       const finished = ws.ofType("tool_call.finished").map((e) => e.toolCall);
       expect(finished.find((c) => c.errorCode === "connector_read_only")).toMatchObject({ connectorName: connector.name });
       expect(finished.find((c) => c.outcome === "ok")?.errorCode ?? null).toBeNull();

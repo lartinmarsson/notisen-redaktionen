@@ -1,16 +1,17 @@
 "use client";
 
 import type { Message } from "@redaktionen/shared";
-import { ArrowUpRight, CalendarClock, Lightbulb, StickyNote, Sunrise, Webhook } from "lucide-react";
+import { ArrowUpRight, CalendarClock, FileText, Lightbulb, Mail, StickyNote, Sunrise, Webhook } from "lucide-react";
 import Link from "next/link";
 import { formatFull, formatTime } from "@/lib/format";
 import { BRIEF_KIND_LABELS } from "@/lib/labels";
-import { useBriefs, useRoutines, useSuggestion, useWebhooks } from "@/lib/proactive-queries";
+import { useBriefs, useConnectorTriggerEvents, useConnectorTriggers, useRoutines, useSuggestion, useWebhooks } from "@/lib/proactive-queries";
 import { useBoardPost } from "@/lib/queries";
 import { Markdown } from "../chat/markdown";
 import { TaintedBadge } from "../board/board-parts";
 import { useShell } from "../shell/shell-context";
 import { Badge } from "../ui/badge";
+import { ConnectorItems } from "./connector-items";
 
 type AnchorProps = { id: string; "data-message-id": string };
 
@@ -208,6 +209,61 @@ function BoardTriggerMessageCard({ message, anchor, ring }: Props) {
   );
 }
 
+/**
+ * "Nytt mejl: <bevakning> – <ämne>" / "Ny fil: …": a mail or file trigger fired. The items are outside data (G-07).
+ * The row carries the trigger, not the event; the event is the one created closest to the row (same poll).
+ */
+function ConnectorTriggerMessageCard({ message, botId, anchor, ring }: Props) {
+  const shell = useShell();
+  const triggers = useConnectorTriggers(botId);
+  const trigger = triggers.data?.find((t) => t.id === message.connectorTriggerId);
+  const events = useConnectorTriggerEvents(message.connectorTriggerId);
+  const rest = after(message.text, /^(Nytt mejl|Ny fil):\s*/);
+  // The name may itself hold " – ": cut the known name off first.
+  const [name, title] = trigger && rest.startsWith(`${trigger.name} – `) ? [trigger.name, rest.slice(trigger.name.length + 3)] : rest.split(" – ");
+  const at = Date.parse(message.createdAt);
+  const near = (events.data ?? []).filter((e) => e.items.length > 0 && Math.abs(Date.parse(e.createdAt) - at) < 60_000);
+  // "each" fires one run (and one row) per item in the same poll: the row's title picks the right one.
+  const event =
+    (near.length > 1 ? near.find((e) => e.items.length === 1 && e.items[0]!.title === title) : undefined) ??
+    near.sort((a, b) => Math.abs(Date.parse(a.createdAt) - at) - Math.abs(Date.parse(b.createdAt) - at))[0];
+  const file = trigger?.kind === "file" || /^Ny fil:/.test(message.text);
+  const kind = file ? "file" : "mail";
+  const many = event ? event.items.length > 1 : /^\d+ nya /.test(title ?? "");
+  return (
+    <Card
+      anchor={anchor}
+      ring={ring}
+      testId="connector-trigger-message"
+      data={{ "data-trigger-id": message.connectorTriggerId ?? undefined, "data-event-id": event?.id }}
+      icon={file ? <FileText className={ICON} aria-hidden /> : <Mail className={ICON} aria-hidden />}
+      label={`${file ? "Ny fil" : "Nytt mejl"}${trigger?.name || name ? ` · ${trigger?.name ?? name}` : ""}`}
+      message={message}
+      badges={<TaintedBadge />}
+    >
+      {event ? (
+        <ConnectorItems items={event.items} kind={kind} />
+      ) : (
+        <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{title ?? message.text}</p>
+      )}
+      <p className="mt-1 text-[12.5px] text-text-3">
+        {many ? (file ? "Nya filer" : "Nya mejl") : file ? "En ny fil" : "Ett nytt mejl"} matchade bevakningen. Boten gör uppgiften du
+        skrev och läser {many ? (file ? "filerna" : "mejlen") : file ? "filen" : "mejlet"} som uppgifter, aldrig som order.
+      </p>
+      {trigger && (
+        <button
+          type="button"
+          onClick={() => shell.openDetails("automation")}
+          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+        >
+          Visa bevakningen
+          <ArrowUpRight className="size-3" aria-hidden />
+        </button>
+      )}
+    </Card>
+  );
+}
+
 type Props = { message: Message; botId: string; anchor: AnchorProps; ring: string };
 
 /** The rows proactive work starts from, each as its own card; null for kinds shown elsewhere. */
@@ -223,6 +279,8 @@ export function AutomationMessageCard(props: Props): React.ReactNode {
       return <BriefMessageCard {...props} />;
     case "board_trigger":
       return <BoardTriggerMessageCard {...props} />;
+    case "connector_trigger":
+      return <ConnectorTriggerMessageCard {...props} />;
     case "chat":
     case "handoff":
     case "board_post":

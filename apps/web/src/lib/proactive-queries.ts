@@ -13,6 +13,12 @@ import type {
   BoardTriggerEvent,
   BoardTriggerEventsResponse,
   BoardTriggersResponse,
+  ConnectorTrigger,
+  ConnectorTriggerEvent,
+  ConnectorTriggerEventsResponse,
+  ConnectorTriggerPoll,
+  ConnectorTriggerPollsResponse,
+  ConnectorTriggersResponse,
   Brief,
   BriefsResponse,
   Notification,
@@ -300,6 +306,78 @@ export function upsertBoardTriggerEvent(qc: QueryClient, event: BoardTriggerEven
   refetchIfFirstLoad(qc, qk.boardTriggerEvents(event.triggerId));
   qc.setQueryData<BoardTriggerEventsResponse>(qk.boardTriggerEvents(event.triggerId), (old) =>
     old ? { events: upsertHistory(old.events, event) } : old,
+  );
+}
+
+// ---- connector triggers (M7 step C): new mail, new file -------------------------------------------
+
+export function connectorTriggersQuery(qc: QueryClient, botId: string) {
+  return {
+    queryKey: qk.connectorTriggers(botId),
+    queryFn: async (): Promise<ConnectorTriggersResponse> => {
+      const next = await api.connectorTriggers(botId);
+      return { triggers: mergeVersioned(qc.getQueryData<ConnectorTriggersResponse>(qk.connectorTriggers(botId))?.triggers, next.triggers) };
+    },
+  };
+}
+
+export function useConnectorTriggers(botId: string) {
+  const qc = useQueryClient();
+  return useQuery({ ...connectorTriggersQuery(qc, botId), select: (d) => d.triggers });
+}
+
+/** Connectors with a mail or file source this bot may use (GET /bots/:id/connector-trigger-sources). */
+export function useConnectorTriggerSources(botId: string, enabled = true) {
+  return useQuery({ queryKey: qk.connectorTriggerSources(botId), queryFn: () => api.connectorTriggerSources(botId), select: (d) => d.sources, enabled });
+}
+
+export function upsertConnectorTrigger(qc: QueryClient, trigger: ConnectorTrigger): void {
+  if (deleted.has(trigger.id)) return;
+  refetchIfFirstLoad(qc, qk.connectorTriggers(trigger.botId));
+  qc.setQueryData<ConnectorTriggersResponse>(qk.connectorTriggers(trigger.botId), (old) =>
+    old ? { triggers: upsertVersioned(old.triggers, trigger) } : old,
+  );
+}
+
+export function removeConnectorTrigger(qc: QueryClient, botId: string, triggerId: string): void {
+  markDeleted(triggerId);
+  qc.setQueryData<ConnectorTriggersResponse>(qk.connectorTriggers(botId), (old) =>
+    old ? { triggers: old.triggers.filter((t) => t.id !== triggerId) } : old,
+  );
+  qc.removeQueries({ queryKey: qk.connectorTriggerEvents(triggerId) });
+  qc.removeQueries({ queryKey: qk.connectorTriggerPolls(triggerId) });
+}
+
+export function useConnectorTriggerEvents(triggerId: string | null | undefined, enabled = true) {
+  const qc = useQueryClient();
+  const id = triggerId ?? "";
+  return useQuery({
+    queryKey: qk.connectorTriggerEvents(id),
+    queryFn: async () => {
+      const next = await api.connectorTriggerEvents(id);
+      const held = qc.getQueryData<ConnectorTriggerEventsResponse>(qk.connectorTriggerEvents(id))?.events;
+      return { events: mergeHistory(held, next.events, (e) => e.createdAt) };
+    },
+    select: (d) => d.events,
+    enabled: enabled && !!triggerId,
+  });
+}
+
+export function upsertConnectorTriggerEvent(qc: QueryClient, event: ConnectorTriggerEvent): void {
+  refetchIfFirstLoad(qc, qk.connectorTriggerEvents(event.triggerId));
+  qc.setQueryData<ConnectorTriggerEventsResponse>(qk.connectorTriggerEvents(event.triggerId), (old) =>
+    old ? { events: upsertHistory(old.events, event) } : old,
+  );
+}
+
+/** The poll log (counts and codes only), newest first; only fetched when "Visa kontroller" is open. */
+export function useConnectorTriggerPolls(triggerId: string, enabled: boolean) {
+  return useQuery({ queryKey: qk.connectorTriggerPolls(triggerId), queryFn: () => api.connectorTriggerPolls(triggerId), select: (d) => d.polls, enabled });
+}
+
+export function addConnectorTriggerPoll(qc: QueryClient, poll: ConnectorTriggerPoll): void {
+  qc.setQueryData<ConnectorTriggerPollsResponse>(qk.connectorTriggerPolls(poll.triggerId), (old) =>
+    old ? { polls: [poll, ...old.polls.filter((p) => p.id !== poll.id)] } : old,
   );
 }
 

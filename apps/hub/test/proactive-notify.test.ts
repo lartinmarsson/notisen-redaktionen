@@ -149,6 +149,8 @@ describe("notifications (N-01, N-02)", () => {
       const { unreadCount } = await notes(martin);
       expect(unreadCount).toBeGreaterThanOrEqual(before + 7);
       expect((await martin.get("/notifications/unread-count")).body.unreadCount).toBe(unreadCount);
+      // The last notification event can arrive after the HTTP reads above.
+      await ws.waitFor((e) => e.type === "notification.created" && e.unreadCount === unreadCount);
       const created = ws.ofType("notification.created");
       expect(created.some((e) => e.notification.kind === "approval" && e.notification.link?.id === card.id)).toBe(true);
       expect(created.at(-1)!.unreadCount).toBe(unreadCount);
@@ -179,7 +181,7 @@ describe("notifications (N-01, N-02)", () => {
       const a = await newBot();
       await martin.patch("/notifications/settings", { kinds: { brief: false } });
       await martin.put(`/notifications/settings/bots/${a.id}`, { kinds: { suggestion: false } });
-      await new Promise((r) => setTimeout(r, 100));
+      await ws.waitFor((e) => e.type === "notification_settings.updated" && e.settings.bots.some((x) => x.botId === a.id));
       const events = ws.ofType("notification_settings.updated");
       expect(events).toHaveLength(2);
       expect(events[0]!.settings.kinds.brief).toBe(false);
@@ -196,7 +198,14 @@ describe("notifications (N-01, N-02)", () => {
   it("each person chooses what notifies, also per bot; approvals and errors cannot be turned off", async () => {
     const settings = (await martin.get("/notifications/settings")).body.settings as NotificationSettings;
     expect(settings.workHours).toEqual({ days: [1, 2, 3, 4, 5], from: "07:00", to: "19:00" });
-    expect(settings.mandatoryKinds.sort()).toEqual(["approval", "browser_login", "proactive_budget", "routine_paused", "run_failed"]);
+    expect(settings.mandatoryKinds.sort()).toEqual([
+      "approval",
+      "browser_login",
+      "proactive_budget",
+      "routine_paused",
+      "run_failed",
+      "trigger_paused",
+    ]);
     expect(settings.kinds.suggestion).toBe(true);
     expect(settings.brief).toMatchObject({ time: "07:00" });
 

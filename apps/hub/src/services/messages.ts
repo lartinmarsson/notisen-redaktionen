@@ -40,6 +40,7 @@ export interface NewMessage {
   suggestionId?: string | null;
   briefId?: string | null;
   boardTriggerId?: string | null;
+  connectorTriggerId?: string | null;
   addressedBotIds?: string[] | null;
   addressedReason?: AddressReason | null;
   /** V-07: attached files (paths in the bot owner's workspace). */
@@ -69,6 +70,7 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       suggestionId: m.suggestionId ?? null,
       briefId: m.briefId ?? null,
       boardTriggerId: m.boardTriggerId ?? null,
+      connectorTriggerId: m.connectorTriggerId ?? null,
       addressedBotIds: m.addressedBotIds ?? null,
       addressedReason: m.addressedReason ?? null,
       files: m.files ?? [],

@@ -115,6 +115,11 @@ export const qk = {
   webhookEvents: (webhookId: string) => ["webhookEvents", webhookId] as const,
   boardTriggers: (botId: string) => ["boardTriggers", botId] as const,
   boardTriggerEvents: (triggerId: string) => ["boardTriggerEvents", triggerId] as const,
+  // Connector triggers (M7 step C): new mail, new file.
+  connectorTriggers: (botId: string) => ["connectorTriggers", botId] as const,
+  connectorTriggerEvents: (triggerId: string) => ["connectorTriggerEvents", triggerId] as const,
+  connectorTriggerPolls: (triggerId: string) => ["connectorTriggerPolls", triggerId] as const,
+  connectorTriggerSources: (botId: string) => ["connectorTriggerSources", botId] as const,
   scan: (botId: string) => ["scan", botId] as const,
   scans: (botId: string) => ["scans", botId] as const,
   /** A bot's suggestions, newest first (paged): the day's shown ones and the rest. */
@@ -163,6 +168,7 @@ export const qk = {
     toolWishes: ["admin", "toolWishes"] as const,
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
+    triggerSources: (id: string) => ["admin", "triggerSources", id] as const,
     /** Under admin.connectors, so refreshing the list refreshes the counts too. */
     connectorUsage: (id: string) => ["admin", "connectors", id, "usage"] as const,
     settings: ["admin", "settings"] as const,

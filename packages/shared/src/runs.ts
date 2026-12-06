@@ -121,6 +121,8 @@ export const RunTriggerSchema = z.enum([
   "suggestion",
   "brief",
   "board_trigger",
+  /** M7 step C (R-08): new mail or a new file through a connector (a connector trigger). */
+  "connector_trigger",
   /** M6 (L-04): the bot's weekly reflection, in a hidden thread of its own (like a scan), Standard tier. */
   "reflection",
   /** M6 step B (X-03): a bot answering in Slack (in its Slack thread's hub thread: GET /slack/threads/:id). */
@@ -323,6 +325,22 @@ export const ToolCallCodeSchema = z.object({
 });
 export type ToolCallCode = z.infer<typeof ToolCallCodeSchema>;
 
+/** M7 step B: one tool a search_tools call found, as the model saw it. */
+export const ToolCallSearchHitSchema = z.object({
+  /** The model-facing name (what the model can call next). */
+  name: z.string(),
+  connectorName: z.string(),
+  /** The tool's title from the server, or null. */
+  title: z.string().nullable(),
+  /** False for a tool no admin has reviewed, or one changed since review (it asks the owner). */
+  reviewed: z.boolean(),
+});
+export type ToolCallSearchHit = z.infer<typeof ToolCallSearchHitSchema>;
+
+/** M7 step B: what a search_tools call found, in the order the model saw it (empty when nothing matched). */
+export const ToolCallSearchSchema = z.object({ hits: z.array(ToolCallSearchHitSchema) });
+export type ToolCallSearch = z.infer<typeof ToolCallSearchSchema>;
+
 export const ToolCallSchema = z.object({
   id: IdSchema,
   runId: IdSchema,
@@ -346,6 +364,8 @@ export const ToolCallSchema = z.object({
   exchangeId: IdSchema.nullable(),
   /** run_code: the structured result (see ToolCallCodeSchema); null for every other tool. */
   code: ToolCallCodeSchema.nullable(),
+  /** M7 step B, search_tools only: the hits the model saw; null (or absent) for every other tool and for a refused search. */
+  search: ToolCallSearchSchema.nullable().optional(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
 });
@@ -380,6 +400,9 @@ export const RunSchema = z.object({
   /** trigger "board_trigger": the trigger (GET /board-triggers/:id) and its event. */
   boardTriggerId: IdSchema.nullable(),
   boardTriggerEventId: IdSchema.nullable(),
+  /** trigger "connector_trigger" (M7 step C): the trigger (GET /connector-triggers/:id) and its event; null or absent elsewhere. */
+  connectorTriggerId: IdSchema.nullable().optional(),
+  connectorTriggerEventId: IdSchema.nullable().optional(),
   /** Started with "Kör nu": a scan, a morning brief, a weekly reflection or (M6 step C) a routine. */
   manual: z.boolean(),
   /**
