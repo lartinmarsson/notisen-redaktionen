@@ -12,7 +12,9 @@ med tre avsiktliga skillnader:
    kan se, ändra och radera den i en egen vy.
 3. **Flera personer från start.** Bots från olika ägare kan fråga varandra, med tillstånd.
 
-Projektspecen (PDF, "Projektspec: internt bot-team") är ett förslag på funktioner, inte ett kontrakt.
+**Börja med `docs/overlamning.md`**: läget, vilka grenar som är granskade, att göra-listan och användarens beslut.
+
+Projektspecen (PDF, "Projektspec: internt bot-team", som text i `docs/spec.txt`) är ett förslag på funktioner, inte ett kontrakt.
 Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits där de passar.
 
 ## Arbetssätt
@@ -81,6 +83,9 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
    morgonbrief, modellnivåer (Lätt/Standard/Tung).
 5. **Dator, webbläsare och valv** — live-vy, överlämning vid inloggning, skills.
 6. **Självförbättring och Slack** — oberoende granskning, veckoreflektion, Slack-brygga.
+7. **Drift** — Google-inloggning, personer och avstängning, härdning, Docker; verktygssökning; mejl- och filtriggers.
+8. **Team** — flytta botar, ersättare för godkännanden, duplicera bot, budgetnotiser, webbläsarprofil.
+9. **Delning och notiser** — dela bot (Användare/Redaktör), webbpush, loggrensning efter 12 månader.
 
 ## Köra lokalt
 

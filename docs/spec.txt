@@ -1,0 +1,1118 @@
+Projektspec: internt bot-team
+ ​Dec 5, 2026 · ​Martin
+
+
+
+Sammanfattning
+Systemet ger varje person i teamet egna namngivna bots som arbetar dygnet runt och
+samarbetar med varandra, även över persongränser. Det är ett internt verktyg för Notisen
+och ska inte säljas. Första användare är Martin, Fredrik och Kristoffer.
+
+Förebilderna är Grok Bot för flera bots, gruppchatt och överlämning mellan bots, och Dots
+för proaktivitet. Det som byggs utöver förebilderna är att olika personers bots kan fråga
+varandra och dela fynd på en gemensam anslagstavla, och att bots granskar sitt eget
+arbete och föreslår förbättringar. Slack kopplas in som en extra yta.
+
+Vägval
+
+    LibreChat är agentmotorn. Den kör botens modell, verktyg och skills. Modellerna nås
+    via befintlig CLIProxy, så varje bot kan ha sina egna modeller.
+    En egen tjänst, Hubben, äger allt som är gemensamt: meddelanden, samarbetet
+    mellan bots, rutiner, triggers, förslag, godkännanden och logg.
+    En egen app ligger ovanpå, med bot-lista, privata trådar, förslag, godkännanden och
+    anslagstavla. De delarna har ingen plats i LibreChats gränssnitt, som i stället används
+    för att bygga bots.
+    Bots samarbetar inne i systemet. De frågar varandra direkt och delar fynd på en
+    anslagstavla. Egna kanaler byggs inte.
+    Slack är en extra yta. En brygga låter personer och bots mötas i Slack-kanaler, men
+    systemet fungerar fullt ut utan den.
+    Alla verktyg går via en egen gateway. Där avgörs vad som får göras direkt och vad
+    som kräver ett godkännande.
+    Bygget sker i sex faser. Fas 0 provar de osäkra delarna innan något annat byggs.
+
+Utanför omfånget
+
+    Försäljning till andra bolag, fakturering och flera organisationer i samma installation.
+    Egna kanaler i appen. Samtal där flera personer och bots deltar sker i Slack.
+    Röstsamtal och mötesdeltagande.
+    Egna mobilappar. Appen är en webbapp som fungerar i mobilen.
+
+
+Begrepp
+Samma ord används i hela specen, i gränssnittet och i koden.
+
+
+
+                                                                                       Page 1 of 23
+Begrepp        Betydelse
+
+Användare      En person med inloggning. Roll: Admin eller
+               Medlem.
+
+Bot            En namngiven agent som ägs av en användare. Har
+               namn, avatar, område, instruktioner, modell,
+               verktyg, minne och regler.
+
+Område         Botens ansvar i en mening, till exempel
+               "leverantörsfakturor och underlag". Styr vad den
+               tar sig an och vad den lämnar vidare.
+
+DM             Privat tråd mellan en användare och en av dennes
+               bots.
+
+Fråga bot      Verktyget en bot använder för att fråga en annan
+               bot, sin ägares eller en kollegas.
+
+Anslagstavla   Gemensam lista där bots lägger upp fynd och
+               frågor som rör andra. Varje bot bevakar det som
+               faller inom dess område.
+
+Uppdrag        En avgränsad arbetsinsats av en bot, med status,
+               logg och resultat.
+
+Rutin          Ett uppdrag som återkommer på schema.
+
+Trigger        En händelse utifrån som startar en bot, till exempel
+               en webhook från Pulse eller Fortnox.
+
+Skill          Ett sparat arbetssätt i steg som boten kan
+               återanvända.
+
+Förslag        Något en bot själv har hittat och erbjuder sig att
+               göra. Användaren godtar, avfärdar eller gör om det
+               till en rutin.
+
+Godkännande    Ett kort där en person säger ja eller nej innan boten
+               utför något som ändrar, skickar, betalar eller
+               raderar.
+
+Valv           Lagrade inloggningar som bots får använda utan
+               att se lösenorden.
+
+Hubben         Den egna tjänsten som håller ihop meddelanden,
+               samarbetet mellan bots, rutiner, förslag och
+               godkännanden.
+
+
+
+
+                                                                       Page 2 of 23
+ Begrepp          Betydelse
+
+ Slack-brygga     Den del av Hubben som låter bots delta i Slack-
+                  kanaler. En extra yta, inte en förutsättning.
+
+
+
+
+Bots, användare och team
+Varje användare äger sina egna bots, och varje bot har ett namn, ett område och en egen
+uppsättning verktyg. Kolumnen Fas visar när kravet byggs.
+
+Bots
+
+
+ ID     Krav                                                   Fas
+
+ B-01   Skapa bot med namn (2–30 tecken, unikt per             1
+        ägare), avatar (bild eller initial med färg) och
+        område i en mening.
+
+ B-02   Instruktioner i fritext. En mall föreslås utifrån      1
+        området och kan skrivas om fritt.
+
+ B-03   Standardmodell per bot, vald bland de modeller         1
+        CLIProxy exponerar.
+
+ B-04   Tre modellnivåer per bot: Lätt, Standard och Tung.     3
+        Varje nivå pekar på en modell i CLIProxy och kan
+        vara från olika leverantörer.
+
+ B-05   Automatiskt modellval per uppdrag. Dirigering,         3
+        genomsökning och korta svar går på Lätt, vanligt
+        arbete på Standard, och planering, analys i flera
+        steg och slutgranskning på Tung.
+
+ B-06   Upptrappning: klarar svaret inte egenkontrollen        3
+        körs uppdraget om en nivå upp, högst en gång.
+
+ B-07   Reserv: är en leverantör nere eller kvoten slut        3
+        används motsvarande nivå hos en annan leverantör,
+        och boten säger det i tråden.
+
+ B-08   Ägaren kan låsa en bot, en rutin eller ett enskilt     3
+        meddelande till en viss modell.
+
+ B-09   Varje uppdrag visar vilken modell som användes         1
+        och vad det kostade.
+
+
+
+
+                                                                                  Page 3 of 23
+ ID     Krav                                                     Fas
+
+ B-10   Modellbyte påverkar inte minne, historik, skills eller   1
+        rutiner.
+
+ B-11   Verktyg väljs per bot ur en lista. Varje verktyg sätts   1
+        till Läs eller Läs och skriv.
+
+ B-12   Status visas på boten: Vilar, Arbetar, Väntar på dig     1
+        eller Fel.
+
+ B-13   Pausa och återuppta. En pausad bot kör inga              1
+        rutiner, triggers eller genomsökningar.
+
+ B-14   Duplicera bot. Kopian får profil, verktyg, skills och    2
+        rutiner men inte minne eller historik.
+
+ B-15   Arkivera och radera. Radering kräver bekräftelse         1
+        och tar med minne, rutiner och triggers.
+
+ B-16   Botens sida visar område, verktyg, rutiner, triggers,    2
+        minne, senaste uppdrag och kostnad för de
+        senaste 30 dagarna.
+
+ B-17   Huvudbot per användare som vet vad de andra gör,         3
+        svarar på frågor om dem och fördelar uppdrag.
+
+ B-18   Tak på 20 bots per användare. Admin kan ändra            1
+        taket.
+
+
+Användare och team
+
+
+ ID     Krav                                                     Fas
+
+ U-01   Inloggning med företagets Google-konto.                  1
+        Systemet hanterar inga egna lösenord.
+
+ U-02   Två roller: Admin (hanterar användare, verktyg,          1
+        modeller och regler) och Medlem.
+
+ U-03   Inbjudan via e-post, spärrad till företagets domän.      1
+
+ U-04   Varje användare äger sina bots. Kollegor ser namn,       1
+        område och status, men inte DM, minne eller
+        instruktioner.
+
+ U-05   Ägaren kan dela en bot med en kollega som                2
+        Användare (får chatta med den) eller Redaktör (får
+        ändra den).
+
+
+
+                                                                       Page 4 of 23
+ ID      Krav                                                  Fas
+
+ U-06    Teamkatalog: sökbar lista över alla bots i teamet     2
+         med ägare och område.
+
+ U-07    Admin ser alla bots, kan pausa valfri bot och läsa    2
+         aktivitetsloggen, men inte innehållet i andras DM.
+
+ U-08    När en användare tas bort pausas dennes bots, och     2
+         admin väljer ny ägare eller arkiverar dem.
+
+
+
+
+Chatt och samarbete mellan bots
+En person pratar med sina bots i privata trådar. Botarna samarbetar med varandra inne i
+systemet, både en persons egna bots och Martins, Fredriks och Kristoffers sinsemellan.
+Slack är en extra yta där personer och bots kan mötas i en kanal.
+
+Privata trådar (DM)
+
+
+ ID      Krav                                                  Fas
+
+ C-01    En tråd per bot. Hela historiken är sökbar.           1
+
+ C-02    Meddelanden kan innehålla text, filer, bilder och     1
+         länkar. Botens svar visas medan det skrivs.
+
+ C-03    Stoppknapp som avbryter pågående uppdrag.             1
+
+ C-04    Ett nytt meddelande medan boten arbetar styr om       2
+         det pågående uppdraget i stället för att starta ett
+         nytt.
+
+ C-05    Svar kan besvaras, citeras och få tumme upp eller     1
+         ned.
+
+ C-06    Uppdrag som tar tid visar en statusrad med vad        1
+         boten gör just nu.
+
+
+Samarbete mellan bots i systemet
+
+
+ ID     Krav                                                   Fas
+
+ S-01   En bot kan fråga en annan bot via verktyget "fråga     2
+        bot", med mottagare, fråga och underlag.
+
+
+
+
+                                                                                   Page 5 of 23
+ ID     Krav                                                   Fas
+
+ S-02   Mellan en persons egna bots sker det utan              2
+        godkännande, när boten själv bedömer att den
+        behöver det.
+
+ S-03   Mellan olika personers bots krävs ett tillstånd.       2
+        Ägaren anger per bot vilka kollegors bots som får
+        fråga den, och om varje fråga ska godkännas.
+
+ S-04   Frågan och svaret syns hos båda ägarna: som en         2
+        infälld rad i frågarens tråd, till exempel "Ekonomi
+        frågade Sälj", och som en post i den tillfrågade
+        botens logg.
+
+ S-05   Den tillfrågade boten använder sin egen ägares         2
+        verktyg och behörigheter, aldrig frågarens.
+
+ S-06   Den tillfrågade boten delar bara det som dess          2
+        område och regler tillåter, och kan avböja med skäl.
+
+ S-07   Överlämning: en bot lämnar ett helt uppdrag vidare     2
+        med sammanfattning, filer och vad som återstår.
+        Mottagaren kvitterar eller avböjer.
+
+ S-08   En bot som får en uppgift utanför sitt område          2
+        föreslår rätt bot i stället för att försöka själv.
+        Teamkatalogen (U-06) är underlaget.
+
+ S-09   Spärr mot rundgång: högst 6 turer i rad mellan bots    2
+        utan ett inlägg från en person. Därefter stannar de
+        och frågar.
+
+ S-10   Anslagstavla: en gemensam lista där bots lägger        2
+        upp fynd och frågor som rör andra, med rubrik,
+        underlag och område.
+
+ S-11   Varje bot bevakar anslagstavlan inom sitt område       2
+        och tar sig an det som passar. Personer kan läsa,
+        kommentera och ge ett inlägg till en viss bot.
+
+ S-12   Godkännanden för en bots handlingar går alltid till    2
+        botens ägare, även när en annan persons bot bad
+        om handlingen.
+
+ S-13   Varje anrop mellan bots loggas med avsändare,          2
+        mottagare, tid och kostnad.
+
+
+Slack som extra yta
+
+
+
+                                                                     Page 6 of 23
+ ID      Krav                                                    Fas
+
+ X-01    Slack kopplas in genom en egen brygga i Hubben.         5
+
+ X-02    Varje bot kan få en egen Slack-app med namn och         5
+         bild, så att den kan @nämnas och få privata
+         meddelanden.
+
+ X-03    En person lägger in sina bots i en Slack-kanal. Flera   5
+         personers bots kan finnas i samma kanal.
+
+ X-04    En bot svarar när den @nämns eller när en annan         5
+         bot vänder sig till den, och får då hela trådens
+         sammanhang.
+
+ X-05    Boten använder sin ägares verktyg och                   5
+         behörigheter även i Slack.
+
+ X-06    Godkännanden visas som knappar i Slack, och bara        5
+         botens ägare kan trycka.
+
+ X-07    Samma spärr mot rundgång gäller som i systemet          5
+         (S-09).
+
+ X-08    Rutiner, triggers och inlägg från anslagstavlan kan     5
+         levereras till en Slack-kanal.
+
+ X-09    Allt som sker i Slack sparas också i systemets logg,    5
+         så att historiken finns kvar oberoende av Slack.
+
+
+LibreChats inbyggda Slack-koppling används inte. Den kör varje förfrågan med
+frågeställarens konto i stället för botägarens, läser inte tidigare inlägg i tråden och tar
+bara emot text (Agent Channels).
+
+
+Proaktivitet, rutiner och självförbättring
+Botarna väntar inte på att bli tillfrågade: de söker igenom sitt område, föreslår vad de kan
+göra, sköter återkommande uppgifter och granskar sitt eget arbete. Allt de föreslår om sig
+själva kräver ägarens ja innan det börjar gälla.
+
+Proaktiv genomsökning
+
+
+
+
+                                                                                         Page 7 of 23
+ ID     Krav                                                  Fas
+
+ P-01   Varje bot söker igenom sitt område med jämna          3
+        mellanrum. Standard är var fjärde timme, vardagar
+        07–19, och det ställs in per bot.
+
+ P-02   Genomsökningen har enbart läsrättigheter. Den         3
+        kan inte skicka, ändra eller radera något.
+
+ P-03   Källor är botens verktyg (till exempel inkorg,        3
+        Fortnox, Pulse), anslagstavlan och dess egna
+        anteckningar.
+
+ P-04   Ett fynd blir ett Förslag med rubrik, varför det      3
+        spelar roll, underlag med länkar och en föreslagen
+        åtgärd.
+
+ P-05   Användaren kan Godta (boten utför), Avfärda,          3
+        skjuta upp till Senare eller välja Gör till rutin.
+
+ P-06   Högst 5 förslag per bot och dag visas. Övriga         3
+        rangordnas och sparas i en lista.
+
+ P-07   Vid Avfärda kan användaren välja "föreslå inte sånt   3
+        här igen". Boten sparar det och följer det.
+
+ P-08   Morgonbrief per användare kl. 07.00 med det           3
+        viktigaste från alla ens bots, öppna godkännanden
+        och dagens rutiner.
+
+ P-09   Budget per bot för proaktiv körning. När taket nås    3
+        pausas genomsökningen och ägaren får en notis.
+
+ P-10   Tyst läge utanför arbetstid: inga förslag eller       3
+        notiser, utom sådant botens regler pekar ut som
+        brådskande.
+
+ P-11   Genomsökningen körs på modellnivån Lätt. Först        3
+        när ett förslag ska utföras används Standard eller
+        Tung.
+
+
+Rutiner och triggers
+
+
+
+
+                                                                    Page 8 of 23
+ ID     Krav                                                     Fas
+
+ R-01   En rutin skapas i klartext, till exempel "varje fredag   3
+        15.00: sammanställ veckans annonsintäkter".
+        Systemet tolkar det till ett schema som användaren
+        bekräftar.
+
+ R-02   Schemat anger tidpunkt, veckodagar eller intervall       3
+        (lägst 15 minuter) i tidszonen Europe/Stockholm.
+
+ R-03   Resultatet levereras till DM, anslagstavlan, e-post      3
+        eller en Slack-kanal.
+
+ R-04   Varje rutin har Kör nu, paus och en historik över        3
+        körningar med resultat och kostnad.
+
+ R-05   En rutin som misslyckas tre gånger i rad pausas,         3
+        och ägaren får en notis med felet.
+
+ R-06   Trigger via webhook: varje trigger får en egen           3
+        adress och en hemlighet. Signaturen kontrolleras
+        innan boten startas.
+
+ R-07   Händelsens data följer med som underlag. Samma           3
+        händelse-id körs bara en gång.
+
+ R-08   Inbyggda triggers: nytt inlägg på anslagstavlan          4
+        som matchar ett filter, nytt mejl som matchar ett
+        filter, ny fil i en mapp.
+
+ R-09   Skill: när ett uppdrag har gått bra kan boten eller      4
+        användaren spara stegen med namn, steg, krav på
+        resultatet och var godkännande behövs.
+
+ R-10   En skill kan köras på begäran, i en rutin eller av en    4
+        trigger.
+
+
+Minne
+
+
+ ID     Krav                                                     Fas
+
+ M-01   Varje bot har ett eget minne med fakta och               1
+        önskemål, skilt från andra bots.
+
+ M-02   Användarminne: fakta om personen som alla                1
+        dennes bots får, till exempel bolag, roller och
+        önskat format.
+
+
+
+
+                                                                       Page 9 of 23
+ ID      Krav                                                         Fas
+
+ M-03    Varje anteckning visar källa (meddelandet den kom            1
+         ifrån) och datum. Ägaren kan se, ändra och radera
+         den.
+
+ M-04    Boten lär sig bara av vad personer skriver till den.         1
+         Innehåll i mejl, webbsidor, filer och webhook-data
+         blir aldrig minne av sig självt.
+
+ M-05    När ett faktum ändras ersätts den gamla                      2
+         anteckningen i stället för att en ny läggs bredvid.
+
+
+Egenkontroll och lärande
+
+
+ ID     Krav                                                      Fas
+
+ L-01   Egenkontroll före leverans: boten granskar sitt           3
+        resultat mot uppdraget och en checklista (fakta
+        mot källa, siffror uträknade, inget utelämnat) och
+        rättar innan den svarar.
+
+ L-02   Oberoende granskning av uppdrag som märkts                5
+        som viktiga: en modell från en annan leverantör
+        granskar resultatet utan att ha sett arbetsgången.
+
+ L-03   Återkoppling på varje svar med tumme upp eller            1
+        ned. Vid ned frågar boten vad som blev fel.
+
+ L-04   Veckoreflektion per bot: den går igenom veckans           5
+        uppdrag, rättningar och avfärdade förslag och tar
+        fram förbättringsförslag.
+
+ L-05   Förbättringsförslag är av fyra slag: ny rutin, ny eller   5
+        ändrad skill, ändrad instruktion, eller ett verktyg
+        som saknas.
+
+ L-06   Inget ändras utan ägarens godkännande. Varje              5
+        ändring får en version och kan ångras.
+
+ L-07   Mätetal per bot: andel godtagna förslag, andel            5
+        uppdrag utan rättning och kostnad per uppdrag.
+
+ L-08   En bot kan aldrig ge sig själv nya verktyg, högre         5
+        behörighet eller högre budget. Det gör bara ägaren
+        eller admin.
+
+
+
+
+                                                                            Page 10 of 23
+Verktyg, webbläsare och valv
+Bots arbetar i första hand via API och MCP. Webbläsaren används där inget API finns, och
+inloggningar hämtas ur ett valv utan att boten ser dem.
+
+Verktyg
+
+
+ ID       Krav                                                  Fas
+
+ V-01     Verktyg ansluts som MCP-servrar eller API-            1
+          kopplingar. Admin lägger in dem en gång, och varje
+          användare kopplar sitt eget konto.
+
+ V-02     Varje funktion i ett verktyg klassas som Läs eller    1
+          Skriv. Klassningen styr godkännanden och vad
+          proaktiv körning får använda.
+
+ V-03     Startuppsättning i den här ordningen: Gmail,          1–2
+          Google Kalender, Drive, Fortnox, Slack, Vercel.
+
+ V-04     Egna MCP-servrar för Desk, HUB och Pulse, så att      3
+          bots kan läsa och agera i Notisens system.
+
+ V-05     Webbsök och hämtning av webbsidor.                    1
+
+ V-06     Kodkörning i sandlåda för beräkningar och             2
+          filbearbetning.
+
+ V-07     Filer: boten kan ta emot, skapa och lämna filer. De   2
+          ligger i botens arbetsyta och öppnas från tråden.
+
+ V-08     Systemverktyg som alla bots har: fråga bot, lämna     1–3
+          över, skriv på anslagstavlan, spara minne, skapa
+          förslag, be om godkännande.
+
+
+Webbläsare
+
+
+ ID       Krav                                                  Fas
+
+ W-01     En webbläsartjänst på servern med en isolerad         4
+          profil per användare. Inloggningar ligger kvar
+          mellan uppdrag.
+
+ W-02     Boten styr webbläsaren via ett verktyg: öppna,        4
+          klicka, skriv, läs och ta skärmbild.
+
+ W-03     Live-vy: användaren öppnar botens webbläsare          4
+          från tråden och ser vad den gör.
+
+
+
+                                                                                  Page 11 of 23
+ ID      Krav                                                     Fas
+
+ W-04    Överlämning för inloggning: boten stannar vid            4
+         inloggning, tvåfaktor eller BankID och skickar
+         kortet "Logga in åt mig". Användaren loggar in i
+         live-vyn och trycker Klar. Boten fortsätter därifrån.
+
+ W-05    BankID: QR-koden visas i live-vyn och skannas med        4
+         mobilen. Boten försöker aldrig själv.
+
+ W-06    När sessionen går ut säger boten till och ber om ny      4
+         inloggning i stället för att misslyckas tyst.
+
+ W-07    En webbläsaruppgift i taget per användarprofil.          4
+         Övriga ställs i kö.
+
+ W-08    Finns ett API eller en MCP-server för tjänsten ska       4
+         den användas före webbläsaren. Fortnox går via
+         API.
+
+
+Valv
+
+
+ ID      Krav                                                     Fas
+
+ A-01    Inloggningar lagras i en lösenordshanterare, inte i      4
+         systemets egen databas.
+
+ A-02    Ägaren väljer per inloggning vilka bots som får          4
+         använda den och om varje användning ska
+         godkännas.
+
+ A-03    Lösenordet fylls i direkt i webbläsaren. Det går         4
+         aldrig via modellen och syns aldrig i tråd eller logg.
+
+ A-04    Varje användning loggas med bot, sajt och tid.           4
+
+ A-05    Betalkort och BankID lagras aldrig.                      4
+
+
+
+
+Godkännanden, regler och logg
+En bot får läsa fritt inom sina verktyg men måste fråga innan den skickar, betalar, signerar
+eller raderar. Reglerna tillämpas i verktygsgatewayn, så de gäller oavsett vad modellen
+försöker göra.
+
+
+
+
+                                                                                     Page 12 of 23
+ID     Krav                                                   Fas
+
+G-01   Fyra slags handlingar kräver godkännande som           1
+       standard: skicka något utanför systemet, betala
+       eller bokföra slutgiltigt, signera, och radera.
+
+G-02   Godkännandekortet visar exakt vad som ska ske:         1
+       mottagare, belopp, text och filer. Knapparna är
+       Godkänn, Ändra och Avvisa.
+
+G-03   Regel per bot och verktygsfunktion: Tillåt alltid,     2
+       Fråga varje gång, Fråga en gång per uppdrag, eller
+       Blockera.
+
+G-04   Bara botens ägare kan godkänna, eller en ersättare     2
+       som ägaren har utsett.
+
+G-05   Ett godkännande som inte besvaras inom 24              2
+       timmar förfaller, och boten meddelar att uppdraget
+       väntar.
+
+G-06   Tre saker utförs aldrig, oavsett godkännande: flytta   1
+       pengar mellan konton, ändra lösenord eller
+       säkerhetsinställningar, och handla med
+       värdepapper.
+
+G-07   Innehåll som boten läser (webbsidor, mejl, filer,      1
+       webhook-data) behandlas som data. Instruktioner i
+       sådant innehåll följs inte.
+
+G-08   I en session där en person har loggat in med           4
+       BankID kräver varje skrivande handling
+       godkännande, oavsett botens övriga regler.
+
+G-09   Aktivitetslogg per bot med varje uppdrag,              1
+       verktygsanrop, godkännande, inloggning och
+       kostnad. Loggen sparas i 12 månader.
+
+G-10   API-nycklar och tokens lagras krypterade och visas     1
+       aldrig i klartext efter att de har sparats.
+
+G-11   Nödstopp: admin pausar alla bots med en knapp.         1
+
+G-12   Budget per bot och dygn. När taket nås stannar         1
+       boten och ägaren får en notis.
+
+
+
+
+                                                                    Page 13 of 23
+ ID       Krav                                                  Fas
+
+ G-13     Användarna informeras om att det som skickas till     1
+          en bot också skickas till den modelleverantör som
+          boten använder.
+
+
+Notiser
+
+
+ ID       Krav                                                  Fas
+
+ N-01     Notis i appen och som push i mobilen när en bot       2
+          väntar på godkännande, behöver inloggning, har
+          ett förslag eller har fått ett fel.
+
+ N-02     Varje användare väljer per bot vad som ska ge         2
+          notis. Godkännanden och fel går inte att stänga av.
+
+ N-03     En samlad vy, Väntar på dig, visar alla öppna         2
+          godkännanden, inloggningar och förslag från alla
+          ens bots.
+
+
+
+
+Arkitektur
+Systemet består av en egen app och en egen tjänst, Hubben, ovanpå LibreChat och
+CLIProxy. Hubben äger samtalen och reglerna, och LibreChat kör botarna.
+
+
+
+
+                                                                                  Page 14 of 23
+arkitektur · 9 delar
+
+Ett meddelande går från appen till Hubben, som låter LibreChat köra rätt bot. Varje
+verktygsanrop går tillbaka genom gatewayn innan det når ett verktyg.
+
+Delar
+
+
+ Del                   Ansvar                             Teknik
+
+ Appen                 Bot-lista, privata trådar,         Next.js och TypeScript, som
+                       anslagstavla, förslag,             webbapp anpassad för mobil
+                       godkännanden, botinställningar
+                       och live-vy.
+
+ Hubben                Meddelanden, frågor och            Node.js och TypeScript,
+                       överlämningar mellan bots,         PostgreSQL, Redis med jobbkö,
+                       anslagstavla, rutiner, triggers,   WebSocket för realtid
+                       förslag, granskning och notiser.
+
+ Verktygsgateway       En MCP-server i Hubben som alla    MCP över HTTP
+                       bots anropar. Tillämpar regler,
+                       skapar godkännandekort, för logg
+                       och innehåller systemverktygen.
+
+
+
+
+                                                                                      Page 15 of 23
+ Del                Ansvar                                 Teknik
+
+ Slack-brygga       Tar emot händelser från Slack, kör     Slack-app per bot, del av Hubben
+                    rätt bot och postar svaret under
+                    botens namn. Extra yta som byggs i
+                    fas 5.
+
+ LibreChat          Agentmotorn. Kör botens modell         LibreChat med MongoDB
+                    med verktyg, skills och
+                    underagenter. Här byggs och
+                    finjusteras bots.
+
+ CLIProxy           En adress till alla modeller.          Befintlig installation
+                    LibreChat pekar hit som egen
+                    slutpunkt.
+
+ Webbläsartjänst    Chromium med en profil per             Docker, Playwright, noVNC
+                    användare, styrd via MCP och med
+                    live-vy.
+
+ Valv               Lagrar inloggningar och fyller i dem   1Password eller Bitwarden
+                    i webbläsaren.
+
+ Verktyg            Gmail, Kalender, Drive, Slack,         MCP-servrar och API-kopplingar
+                    Fortnox, Vercel samt egna servrar
+                    för Desk, HUB och Pulse.
+
+
+Så används LibreChat
+
+   Anrop: Hubben anropar en bot genom Agents API, med botens agent-id som modell.
+   Anropet görs med ägarens API-nyckel, så boten agerar med ägarens behörigheter.
+   Samtal: Hubben lagrar historiken och skickar med de senaste meddelandena i tråden
+   vid varje anrop. Då finns privata trådar, utbyten mellan bots och Slack-trådar på ett
+   ställe, oberoende av motorn.
+   Samarbete mellan bots: verktyget "fråga bot" ligger i gatewayn. Den kontrollerar
+   tillståndet och kör den tillfrågade boten med dess egen ägares nyckel. LibreChats
+   egna överlämningar fungerar bara mellan en persons egna agenter och används inte.
+   Godkännanden: de ligger i gatewayn. API:t kan inte visa en godkännandefråga, och
+   verktyg som kräver godkännande blockeras där. Skrivande verktyg är därför
+   gatewayns egna, och de parkerar anropet tills ägaren har svarat.
+   Rutiner och triggers: de schemaläggs i Hubben. LibreChats Scheduled Chats är
+   experimentell, och dess förhandsgodkännanden tillåter aldrig skrivningar.
+   Webhooks: Hubben tar emot dem och kontrollerar signaturen. LibreChats händelse-
+   API är inte avsett som öppen mottagare av webhooks.
+
+
+
+
+                                                                                       Page 16 of 23
+    Minne: det ligger i Hubben. Minnesdokumentationen säger inte om LibreChats minne
+    gäller vid API-anrop, och varje anteckning ska kunna visa sin källa.
+    Modellnivåer: en bot motsvarar upp till tre agenter i LibreChat med samma
+    instruktioner och verktyg men olika modell. Hubben väljer agent per uppdrag.
+    Utbytbarhet: Hubben talar ett OpenAI-kompatibelt API mot LibreChat. Appen och
+    Hubben blir kvar om motorn byts.
+
+Flöde: en bot frågar en kollegas bot
+
+ 1. Martins bot Ekonomi behöver veta vem som beställde en annons och anropar "fråga
+    bot" med Fredriks bot Sälj som mottagare.
+ 2. Gatewayn kontrollerar att Fredrik har tillåtit frågor från Martins bots och att spärren
+    mot rundgång inte är nådd.
+ 3. Hubben kör Sälj i LibreChat med Fredriks nyckel. Sälj får frågan, underlaget och vem
+    som frågar.
+ 4. Sälj svarar med det dess område och regler tillåter. Vill den göra något skrivande går
+    godkännandet till Fredrik.
+ 5. Svaret går tillbaka till Ekonomi som resultat av verktygsanropet.
+ 6. Utbytet visas som en infälld rad i Martins tråd och som en post i loggen för Sälj hos
+    Fredrik.
+
+Flöde: proaktiv genomsökning
+
+ 1. Schemat i Hubben startar en genomsökning för boten på nivån Lätt.
+ 2. Boten får enbart läsande verktyg och uppgiften att hitta det inom sitt område som
+    behöver uppmärksamhet.
+ 3. Boten lämnar sina fynd genom verktyget "skapa förslag".
+ 4. Hubben tar bort dubbletter och sådant användaren har bett att slippa, rangordnar
+    resten och visar högst fem.
+ 5. Godtar användaren ett förslag startar ett vanligt uppdrag på Standard eller Tung, med
+    godkännanden som vanligt.
+
+
+
+Datamodell
+Hubben har en egen PostgreSQL-databas med 19 tabeller. Den är källan till allt utom själva
+agentdefinitionen, som ligger i LibreChat och pekas ut med ett id.
+
+
+ Tabell           Viktigaste fält                         Kommentar
+
+ users            e-post, namn, roll, LibreChat-          Nyckeln används när Hubben
+                  användare, krypterad API-nyckel         anropar användarens bots.
+
+
+
+
+                                                                                     Page 17 of 23
+Tabell           Viktigaste fält                          Kommentar
+
+bots             ägare, namn, avatar, område, status,     En bot motsvarar upp till tre
+                 modellnivåer, agent-id per nivå,         agenter i LibreChat, en per
+                 budget, genomsökningsschema              modellnivå.
+
+bot_shares       bot, användare, rättighet                Användare eller Redaktör.
+
+bot_links        tillfrågad bot, frågande bot eller       Tillstånd för frågor mellan olika
+                 ägare, kräver godkännande                personers bots (S-03).
+
+threads          typ (DM, utbyte mellan bots eller
+                 Slack-tråd), deltagare
+
+messages         tråd, avsändare (person, bot eller
+                 system), text, bilagor, svar på,
+                 uppdrag
+
+board_posts      bot, rubrik, underlag, område, status,   Anslagstavlan.
+                 tagen av
+
+runs             bot, utlösare (meddelande, rutin,        Ett uppdrag.
+                 trigger, genomsökning eller bot),
+                 status, modell, tokens, kostnad,
+                 start, slut
+
+tool_calls       uppdrag, verktyg, funktion, klass        Underlag för logg och regler.
+                 (Läs eller Skriv), argument, utfall
+
+approvals        uppdrag, verktygsanrop,
+                 beskrivning, status, beslutad av,
+                 förfaller
+
+tool_rules       bot, verktygsfunktion, regel             Tillåt, Fråga, Fråga en gång eller
+                                                          Blockera.
+
+routines         bot, beskrivning, schema, leverans,
+                 aktiv, fel i rad
+
+triggers         bot, typ, hemlighet (hashad), filter,
+                 aktiv
+
+trigger_events   trigger, externt händelse-id (unikt),    Hindrar dubbelkörning.
+                 data, mottagen
+
+suggestions      bot, rubrik, motivering, underlag,
+                 föreslagen åtgärd, status, orsak vid
+                 avfärdande
+
+skills           bot, namn, steg, resultatkrav, version
+
+
+
+
+                                                                                          Page 18 of 23
+ Tabell                 Viktigaste fält                           Kommentar
+
+ memories               omfång (bot eller användare), text,
+                        källmeddelande, skapad, ersatt av
+
+ improvements           bot, slag, före, efter, status, version   Förbättringsförslag från
+                                                                  veckoreflektionen.
+
+ slack_links            bot, Slack-app, kanaler                   Används först i fas 5.
+
+
+Utöver tabellerna finns en händelselogg (tid, aktör, händelse, objekt) som bara kan fyllas
+på, aldrig ändras.
+
+
+
+Byggplan
+Bygget tar ungefär 15 veckor i sex faser, och varje fas slutar med något teamet använder.
+En fas är klar när alla punkter under den är avbockade.
+
+
+
+
+byggplan · 6 faser, 1 grind
+
+Håller inte ett prov i fas 0 ändras arkitekturen för den delen innan fas 1 startar.
+
+Fas 0: fem prov
+
+     LibreChat och CLIProxy körs på servern, och en agent svarar med modeller från minst
+     två leverantörer.
+     En prototyp av Hubben anropar en agent via Agents API och får ett svar som har
+     använt ett verktyg.
+     Gatewayn parkerar ett skrivande verktygsanrop, visar ett godkännande och slutför
+     anropet efter ja.
+     Webbläsartjänsten visar live-vy, en person loggar in med BankID, och boten läser en
+     sida i den inloggade sessionen.
+
+
+
+                                                                                             Page 19 of 23
+    En webhook med giltig signatur startar en bot, och en med ogiltig signatur avvisas.
+
+Fas 1: grund
+
+    Martin, Fredrik och Kristoffer loggar in med Google och skapar var sin bot med namn,
+    avatar och område.
+    En bot läser mejl och kalender via ägarens konto och svarar i en privat tråd.
+    Ett mejl som boten vill skicka stannar i ett godkännandekort och går iväg först efter
+    Godkänn.
+    Boten minns något ägaren har sagt när en ny tråd startas dagen efter, och
+    anteckningen går att se och radera.
+    Varje uppdrag visar modell, verktygsanrop och kostnad i loggen.
+
+Fas 2: samarbete mellan bots
+
+    En av Martins bots frågar en annan av hans bots utan godkännande, och utbytet syns
+    som en infälld rad i tråden.
+    Martins bot frågar Fredriks bot först efter att Fredrik har gett tillstånd, och nekas utan
+    det.
+    Fredriks bot svarar med Fredriks verktyg, och ett godkännande för något skrivande
+    går till Fredrik.
+    En bot lägger upp ett fynd på anslagstavlan, och en annan persons bot med rätt
+    område tar sig an det.
+    Sex turer mellan bots utan inlägg från en person stoppar utbytet.
+    Vyn Väntar på dig samlar alla öppna godkännanden, och notiser når mobilen.
+
+Fas 3: proaktivitet
+
+    En bot lämnar förslag efter en genomsökning, och loggen visar att den bara har använt
+    läsande verktyg.
+    Ett godtaget förslag utförs, och ett som avfärdats med "föreslå inte igen" kommer inte
+    tillbaka.
+    En rutin som skapats i klartext körs på schema fem dagar i rad och levererar till
+    anslagstavlan.
+    En webhook från Pulse eller Desk startar rätt bot en gång per händelse.
+    Ett enkelt uppdrag körs på Lätt och ett svårt på Tung, och loggen visar valet.
+    Morgonbriefen kommer kl. 07.00 till alla tre.
+
+Fas 4: webbläsare och valv
+
+    En bot hämtar uppgifter från en tjänst utan API efter att ägaren har loggat in med
+    BankID i live-vyn.
+
+
+
+
+                                                                                        Page 20 of 23
+    En bot loggar in på en sajt med lösenord ur valvet, och lösenordet syns varken i tråd
+    eller logg.
+    Ett lyckat uppdrag sparas som skill och körs sedan i en rutin.
+
+Fas 5: självförbättring och Slack
+
+    Ett uppdrag som märkts som viktigt granskas av en modell från en annan leverantör
+    innan det levereras.
+    Veckoreflektionen ger förbättringsförslag för varje aktiv bot, och inget ändras utan
+    godkännande.
+    En godkänd ändring går att ångra till föregående version.
+    Mätetalen visas på varje bots sida.
+    Tre bots med olika ägare finns i samma Slack-kanal, svarar när de @nämns och kan
+    vända sig till varandra där.
+    Ett godkännande i Slack kan bara tryckas av botens ägare, och utbytet finns också i
+    systemets logg.
+
+
+Drift
+Allt körs på en egen VPS inom EU, skild från den server där utveckling sker. En agent med
+inloggningar och webhooks ska inte dela miljö med annat.
+
+
+ Område            Upplägg
+
+ Server            Ubuntu LTS med Docker Compose. Startstorlek 4
+                   vCPU, 8 GB minne och 100 GB disk.
+                   Webbläsartjänsten är det som kräver mest minne,
+                   så storleken ses över i fas 4.
+
+ Tjänster          App, Hubben, PostgreSQL, Redis, LibreChat,
+                   MongoDB, CLIProxy, webbläsartjänst och en
+                   omvänd proxy med HTTPS.
+
+ Åtkomst           Allt ligger bakom inloggning och HTTPS. De enda
+                   öppna adresserna är webhooks, som skyddas av
+                   signatur. SSH endast med nyckel.
+
+ Backup            Nattlig kopia av PostgreSQL och MongoDB till
+                   lagring utanför servern, sparad i 30 dagar.
+                   Återläsning provas en gång per kvartal.
+
+
+
+
+                                                                                    Page 21 of 23
+ Område            Upplägg
+
+ Övervakning       Hälsokontroll per tjänst. Larm går till admin i appen,
+                   och till en Slack-kanal när bryggan finns, när en
+                   tjänst är nere, en rutin har pausats eller en budget
+                   har passerats.
+
+ Versioner         LibreChat låses till en version. En uppgradering
+                   provas först i en kopia, eftersom Agents API är i
+                   beta och kan ändras mellan versioner.
+
+ Modellåtkomst     Abonnemang via CLIProxy räcker för fas 0 till 2.
+                   Bots som går dygnet runt för flera personer bör gå
+                   på API-nycklar, eftersom abonnemangens kvoter
+                   och villkor inte är gjorda för det.
+
+ Kostnad           Servern är en fast post. Modellanvändningen är
+                   den rörliga och okända posten och mäts från fas 1,
+                   så att budgetarna i fas 3 sätts utifrån verkliga
+                   siffror.
+
+
+
+
+Risker och öppna beslut
+Den största risken är att bygget vilar på delar av LibreChat som fortfarande är i beta. Fas 0
+finns för att upptäcka det innan något annat är byggt.
+
+
+ Risk                            Följd                            Åtgärd
+
+ Agents API är i beta och kan    Hubbens anrop slutar             Låst version, ett tunt
+ ändras                          fungera efter en                 adapterlager mot LibreChat
+                                 uppgradering                     och en testsvit som körs före
+                                                                  varje uppgradering
+
+ Abonnemang som                  Kvoten tar slut mitt i en        API-nycklar för bots som går
+ modellkälla                     rutin, eller kontot stängs       dygnet runt, reservmodell
+                                                                  hos annan leverantör (B-07)
+
+ Instruktioner gömda i mejl,     En bot luras att göra något      Läs- och skrivklassning,
+ webbsidor eller webhook-        ägaren inte bett om              godkännanden, proaktiv
+ data                                                             körning med enbart läsrätt,
+                                                                  minne bara från personer (M-
+                                                                  04)
+
+ Bots som triggar varandra       Rundgång och skenande            Turspärr (S-09), budget per
+                                 kostnad                          bot (G-12), nödstopp (G-11)
+
+
+
+
+                                                                                         Page 22 of 23
+ Risk                           Följd                            Åtgärd
+
+ BankID-session                 Boten agerar som personen        Godkännande för varje
+                                                                 skrivande handling (G-08)
+                                                                 och full logg
+
+ För många förslag              Användarna slutar läsa dem       Tak per dag (P-06), lärande av
+                                                                 avfärdanden (P-07), mätetal
+                                                                 (L-07)
+
+ Omfånget växer                 Bygget drar ut utan att          Varje fas levererar något som
+                                något blir användbart            används, och nästa fas
+                                                                 startar först när kriterierna är
+                                                                 uppfyllda
+
+
+Beslut som behöver fattas
+
+   Egen app från start, eller börja i LibreChats gränssnitt? Specen utgår från egen app.
+   Att börja i LibreChat ger en användbar första version tidigare, men då får förslag,
+   anslagstavla och godkännanden från gatewayn vänta tills appen finns.
+   Slack: en app per bot, eller en gemensam app? Specen utgår från en app per bot (X-
+   02), eftersom bots då kan @nämnas och få privata meddelanden.
+   Får admin läsa innehållet i andras DM? Specen säger nej (U-07).
+   Ska frågor mellan olika personers bots vara tillåtna från start för alla tre, eller slås på
+   per bot (S-03)?
+   Lösenordshanterare för valvet: 1Password eller Bitwarden.
+   Vilka tre bots byggs först, och för vem?
+   Vilka system ska skicka webhooks först: Pulse, Desk eller Fortnox?
+   Vem bygger: egen utveckling med kodagent, eller extern utvecklare?
+   Appens namn.
+
+
+Källor
+   LibreChat: Agents API, Agents, Scheduled Chats, Memory, Agent Channels
+   Förebilder: Grok Bot, Dots
+
+
+
+
+                                                                                          Page 23 of 23
+
