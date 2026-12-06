@@ -1,7 +1,9 @@
 "use client";
 
 import type { Bot, Run } from "@redaktionen/shared";
-import { PanelRight, Search } from "lucide-react";
+import { CircleAlert, PanelRight, Search } from "lucide-react";
+import Link from "next/link";
+import { useConnectors } from "@/lib/queries";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -37,6 +39,7 @@ export function ChatHeader({
   const { detailsOpen, setDetailsOpen } = useShell();
   const line = statusLine(bot, activeRun);
   return (
+    <>
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
       <MenuButton />
       <button
@@ -96,5 +99,31 @@ export function ChatHeader({
       </span>
       <BotDropdown bot={bot} triggerClassName="size-9" />
     </header>
+    <SignInNeeded bot={bot} />
+    </>
+  );
+}
+
+/** A connector this bot may use needs its owner to sign in again (Bot.connectorsNeedingAuth). */
+function SignInNeeded({ bot }: { bot: Bot }) {
+  const connectors = useConnectors();
+  const ids = bot.connectorsNeedingAuth ?? [];
+  if (ids.length === 0) return null;
+  const names = ids.map((id) => connectors.data?.find((c) => c.id === id)?.name).filter((n): n is string => !!n);
+  const what = names.length > 0 ? names.join(", ") : "En app";
+  return (
+    <div
+      role="status"
+      data-testid="chat-needs-sign-in"
+      className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
+    >
+      <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">
+        {what} behöver loggas in igen innan {bot.name} kan använda {names.length > 1 ? "dem" : "den"}.
+      </span>
+      <Link href="/kopplingar" className="shrink-0 font-semibold underline-offset-2 hover:underline">
+        Koppla om
+      </Link>
+    </div>
   );
 }

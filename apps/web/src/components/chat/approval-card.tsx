@@ -4,13 +4,13 @@ import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktio
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCheck, Pencil, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
-import { api, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, toolName } from "@/lib/labels";
-import { qk, upsertApproval, useTools } from "@/lib/queries";
+import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
+import { findBotTool, qk, upsertApproval, useTools } from "@/lib/queries";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { ErrorText, TextArea, TextInput } from "../ui/field";
+import { ErrorText, Select, TextArea, TextInput } from "../ui/field";
 import { ArgumentsView, displayValue, isLongValue, orderedEntries } from "./arguments-view";
 
 type ParamSchema = { type?: string | string[] };
@@ -23,26 +23,54 @@ function paramType(parameters: JsonObject | undefined, key: string): string | un
   return Array.isArray(t) ? t.find((x) => x !== "null") : t;
 }
 
-/** Turns the edit form's strings back into typed arguments. Throws a Swedish message. */
-function parseEdited(drafts: Record<string, string>, original: JsonObject, parameters: JsonObject | undefined): JsonObject {
-  const out: JsonObject = {};
+/** How a field is edited: by the tool's schema, else by the value the bot proposed. */
+function fieldKind(parameters: JsonObject | undefined, key: string, original: unknown): "string" | "number" | "boolean" | "json" {
+  const t = paramType(parameters, key);
+  if (t === "string") return "string";
+  if (t === "number" || t === "integer") return "number";
+  if (t === "boolean") return "boolean";
+  if (t === "object" || t === "array") return "json";
+  if (typeof original === "string") return "string";
+  if (typeof original === "number") return "number";
+  if (typeof original === "boolean") return "boolean";
+  return "json";
+}
+
+type Parsed = { args: JsonObject; errors: Record<string, string> };
+
+/** Turns the edit form's strings back into typed arguments, with a Swedish error per field. */
+function parseEdited(drafts: Record<string, string>, original: JsonObject, parameters: JsonObject | undefined): Parsed {
+  const args: JsonObject = {};
+  const errors: Record<string, string> = {};
   for (const [key, raw] of Object.entries(drafts)) {
-    const type = paramType(parameters, key) ?? (typeof original[key] === "string" ? "string" : undefined);
-    if (type === "string") out[key] = raw;
-    else if (type === "number" || type === "integer") {
-      const n = Number(raw.replace(",", "."));
-      if (!Number.isFinite(n)) throw new Error(`${argLabel(key)} måste vara ett tal.`);
-      out[key] = n;
-    } else if (type === "boolean") out[key] = raw === "true";
+    const kind = fieldKind(parameters, key, original[key]);
+    if (kind === "string") args[key] = raw;
+    else if (kind === "number") {
+      const n = Number(raw.replace(",", ".").trim());
+      if (raw.trim() === "" || !Number.isFinite(n)) errors[key] = "Måste vara ett tal.";
+      else args[key] = n;
+    } else if (kind === "boolean") args[key] = raw === "true";
     else {
       try {
-        out[key] = JSON.parse(raw) as unknown;
+        args[key] = JSON.parse(raw) as unknown;
       } catch {
-        throw new Error(`${argLabel(key)} är inte giltig JSON.`);
+        errors[key] = "Inte giltig JSON. Kontrollera klamrar, citattecken och kommatecken.";
       }
     }
   }
-  return out;
+  return { args, errors };
+}
+
+/**
+ * The hub's validation message names the failing field: "to: …" for built-in tools and
+ * "data/recipient/name must …" (JSON schema) for connector tools. Returns the top-level key.
+ */
+function fieldOfHubError(message: string, keys: string[]): string | null {
+  for (const key of keys) {
+    const k = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|[\\s:;/])${k}([./:\\s]|$)`).test(message.replace(/^[^:]*ogiltiga:\s*/i, ""))) return key;
+  }
+  return null;
 }
 
 function StatusBadge({ approval }: { approval: Approval }) {
@@ -90,9 +118,11 @@ export function ApprovalCard({
 }) {
   const qc = useQueryClient();
   const tools = useTools(approval.botId);
-  const parameters = tools.data?.find((t) => t.name === approval.tool)?.parameters;
+  const parameters = findBotTool(tools.data, approval.tool)?.parameters;
+  const name = displayToolName(approval.tool, approval.connectorName);
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,19 +136,22 @@ export function ApprovalCard({
     for (const [k, v] of orderedEntries(approval.arguments)) d[k] = displayValue(v);
     setDrafts(d);
     setError(null);
+    setFieldErrors({});
     setEditing(true);
   };
 
   const decide = async (decision: ApprovalDecision, withEdits: boolean) => {
     setError(null);
+    setFieldErrors({});
     let args: JsonObject | undefined;
     if (withEdits) {
-      try {
-        args = parseEdited(drafts, approval.arguments, parameters);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Ogiltiga värden.");
+      const parsed = parseEdited(drafts, approval.arguments, parameters);
+      if (Object.keys(parsed.errors).length > 0) {
+        setFieldErrors(parsed.errors);
+        setError("Rätta de markerade fälten.");
         return;
       }
+      args = parsed.args;
     }
     setBusy(decision);
     try {
@@ -127,8 +160,12 @@ export function ApprovalCard({
       setEditing(false);
       if (decision === "allow_always") void qc.invalidateQueries({ queryKey: qk.tools(approval.botId) });
     } catch (err) {
-      setError(errorMessage(err));
-      void qc.invalidateQueries({ queryKey: qk.messages(approval.botId) });
+      const message = errorMessage(err);
+      // The hub checks edited arguments against the tool's schema: show its answer at the field.
+      const field = withEdits && err instanceof ApiError && err.status === 400 ? fieldOfHubError(message, Object.keys(drafts)) : null;
+      if (field) setFieldErrors({ [field]: message });
+      setError(message);
+      if (!(err instanceof ApiError && err.status === 400)) void qc.invalidateQueries({ queryKey: qk.messages(approval.botId) });
     } finally {
       setBusy(null);
     }
@@ -154,7 +191,7 @@ export function ApprovalCard({
       >
         <ShieldAlert className={`size-4 shrink-0 ${pending ? "text-attention" : "text-text-3"}`} aria-hidden />
         <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
-          {pending ? "Boten vill göra något som kräver ditt godkännande" : `Godkännande · ${toolName(approval.tool)}`}
+          {pending ? "Boten vill göra något som kräver ditt godkännande" : `Godkännande · ${name}`}
         </h3>
         <StatusBadge approval={approval} />
       </header>
@@ -165,7 +202,9 @@ export function ApprovalCard({
             {headline}
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <Badge>{toolName(approval.tool)}</Badge>
+            <Badge>
+              <span data-testid="approval-tool">{name}</span>
+            </Badge>
             {approval.categories.map((c) => (
               <Badge key={c} tone="attention">
                 {CATEGORY_LABELS[c]}
@@ -179,21 +218,44 @@ export function ApprovalCard({
           <div className="flex flex-col gap-3" data-testid="approval-edit">
             {Object.entries(drafts).map(([key, value]) => {
               const id = `edit-${approval.id}-${key}`;
-              const long = isLongValue(key, approval.arguments[key]);
+              const original = approval.arguments[key];
+              const kind = fieldKind(parameters, key, original);
+              const long = kind === "json" || isLongValue(key, original);
+              const fieldError = fieldErrors[key];
+              const set = (v: string) => setDrafts({ ...drafts, [key]: v });
+              const common = {
+                id,
+                value,
+                "aria-invalid": fieldError ? true : undefined,
+                "aria-describedby": fieldError ? `${id}-error` : undefined,
+                className: fieldError ? "border-danger" : undefined,
+              };
               return (
-                <div key={key} className="flex flex-col gap-1">
+                <div key={key} className="flex flex-col gap-1" data-edit-field={key}>
                   <label htmlFor={id} className="text-[12.5px] text-text-3">
                     {argLabel(key)}
+                    {kind === "json" && <span className="ml-1.5 text-text-3">(JSON)</span>}
                   </label>
-                  {long ? (
+                  {kind === "boolean" ? (
+                    <Select {...common} onChange={(e) => set(e.target.value)}>
+                      <option value="true">Ja</option>
+                      <option value="false">Nej</option>
+                    </Select>
+                  ) : long ? (
                     <TextArea
-                      id={id}
-                      rows={5}
-                      value={value}
-                      onChange={(e) => setDrafts({ ...drafts, [key]: e.target.value })}
+                      {...common}
+                      rows={kind === "json" ? Math.min(14, Math.max(3, value.split("\n").length)) : 5}
+                      spellCheck={kind !== "json"}
+                      className={`${kind === "json" ? "font-mono text-[12.5px]" : ""} ${fieldError ? "border-danger" : ""}`}
+                      onChange={(e) => set(e.target.value)}
                     />
                   ) : (
-                    <TextInput id={id} value={value} onChange={(e) => setDrafts({ ...drafts, [key]: e.target.value })} />
+                    <TextInput {...common} inputMode={kind === "number" ? "decimal" : undefined} onChange={(e) => set(e.target.value)} />
+                  )}
+                  {fieldError && (
+                    <p id={`${id}-error`} role="alert" className="text-xs text-danger" data-testid="field-error">
+                      {fieldError}
+                    </p>
                   )}
                 </div>
               );

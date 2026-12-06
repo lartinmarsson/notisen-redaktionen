@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import type { ConnectorsResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   type MessagesData,
   qk,
@@ -101,6 +101,34 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "memory.changed":
       void qc.invalidateQueries({ queryKey: ["memory"] });
+      return;
+    case "connector.changed":
+      // Added, changed, synced, a tool reviewed, or deleted: the lists and every bot's tools.
+      if (event.deleted) {
+        qc.setQueryData<ConnectorsResponse>(qk.connectors, (old) =>
+          old ? { connectors: old.connectors.filter((c) => c.id !== event.connectorId) } : old,
+        );
+        qc.removeQueries({ queryKey: qk.admin.connectorTools(event.connectorId) });
+      } else {
+        void qc.invalidateQueries({ queryKey: qk.admin.connectorTools(event.connectorId) });
+      }
+      void qc.invalidateQueries({ queryKey: qk.connectors });
+      void qc.invalidateQueries({ queryKey: qk.admin.connectors });
+      void qc.invalidateQueries({ queryKey: ["tools"] });
+      return;
+    case "connection.updated":
+      // Your own connection: show the new status at once, then fetch the rest (connectedAt).
+      qc.setQueryData<ConnectorsResponse>(qk.connectors, (old) =>
+        old
+          ? {
+              connectors: old.connectors.map((c) =>
+                c.id === event.connectorId ? { ...c, status: event.status, statusMessage: event.statusMessage } : c,
+              ),
+            }
+          : old,
+      );
+      void qc.invalidateQueries({ queryKey: qk.connectors });
+      void qc.invalidateQueries({ queryKey: ["tools"] });
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

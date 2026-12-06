@@ -2,7 +2,8 @@
 
 import type { Bot, Message } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import { CircleAlert, CornerUpLeft, Info, Navigation, RefreshCw, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import Link from "next/link";
 import { memo, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatFull, formatTime } from "@/lib/format";
@@ -100,6 +101,27 @@ function FeedbackControls({ message, botId }: { message: Message; botId: string 
         </p>
       )}
     </>
+  );
+}
+
+/**
+ * The hub's message when a connector needs its owner to sign in again. The message carries no
+ * structured marker, so it is recognised by its wording (apps/hub connectors service, needsAuthText).
+ */
+const NEEDS_AUTH = /^Jag kommer inte åt (.+?) just nu: inloggningen behöver förnyas\./;
+
+function ReconnectAction({ text }: { text: string }) {
+  const m = NEEDS_AUTH.exec(text);
+  if (!m) return null;
+  return (
+    <Link
+      href="/kopplingar"
+      data-testid="message-reconnect"
+      className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 text-[13px] font-medium text-attention hover:opacity-90"
+    >
+      <RefreshCw className="size-3.5" aria-hidden />
+      Koppla om {m[1]}
+    </Link>
   );
 }
 
@@ -202,6 +224,7 @@ export const MessageItem = memo(function MessageItem({
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
         <StatusMarker status={message.status} />
+        {!streaming && <ReconnectAction text={message.text} />}
         {!streaming && (
           <div className="mt-0.5 -ml-1.5 flex flex-wrap items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100">
             <FeedbackControls message={message} botId={bot.id} />

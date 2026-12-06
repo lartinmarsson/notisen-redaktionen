@@ -2,25 +2,35 @@
 
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useBots } from "@/lib/queries";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { MobileTopBar } from "./mobile-top-bar";
 import { useShell } from "./shell-context";
 
-/** "/" opens the primary bot (or the first visible one). */
+/**
+ * "/" opens the primary bot (or the first visible one). It is also where the hub sends the
+ * browser back after an app sign-in (`?connector=…&connection=…`, CONNECTOR_RETURN_URL
+ * defaults to the app's root): that goes on to Koppla appar, which shows the result.
+ */
 export function HomeRedirect() {
   const router = useRouter();
   const shell = useShell();
   const { data: bots, isPending } = useBots();
   const target = bots?.find((b) => b.isPrimary && !b.archived) ?? bots?.find((b) => !b.archived && !b.hidden);
+  const [connectReturn] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("connection")
+      ? window.location.search
+      : null,
+  );
 
   useEffect(() => {
-    if (target) router.replace(`/bot/${target.id}`);
-  }, [target, router]);
+    if (connectReturn) router.replace(`/kopplingar${connectReturn}`);
+    else if (target) router.replace(`/bot/${target.id}`);
+  }, [target, router, connectReturn]);
 
-  if (isPending || target) {
+  if (isPending || target || connectReturn) {
     return (
       <div className="flex flex-1 items-center justify-center text-text-3">
         <Spinner className="size-5" label="Laddar" />

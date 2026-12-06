@@ -5,8 +5,8 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
-import { ACTOR_LABELS, eventLabel, OUTCOME_LABELS, RUN_STATUS_LABELS, toolName } from "@/lib/labels";
-import { useBotEvents, useRunDetail, useRuns } from "@/lib/queries";
+import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, RUN_STATUS_LABELS } from "@/lib/labels";
+import { useBotEvents, useConnectors, useRunDetail, useRuns } from "@/lib/queries";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -20,6 +20,7 @@ function statusTone(s: Run["status"]) {
 
 function RunToolCalls({ runId }: { runId: string }) {
   const detail = useRunDetail(runId);
+  const connectors = useConnectors();
   if (detail.isPending) return <Spinner className="size-3.5 text-text-3" label="Laddar" />;
   if (detail.error) return <p className="text-xs text-danger">{errorMessage(detail.error)}</p>;
   const { run, toolCalls } = detail.data;
@@ -32,7 +33,9 @@ function RunToolCalls({ runId }: { runId: string }) {
         <ul className="flex flex-col gap-1">
           {toolCalls.map((t) => (
             <li key={t.id} className="flex flex-wrap items-baseline gap-x-2 text-xs">
-              <span className="font-medium">{toolName(t.tool)}</span>
+              <span className="font-medium">
+                {displayToolName(t.tool, t.connectorId ? (connectors.data?.find((c) => c.id === t.connectorId)?.name ?? "App") : null)}
+              </span>
               <span className={t.outcome === "error" || t.outcome === "refused" ? "text-danger" : "text-text-2"}>
                 {OUTCOME_LABELS[t.outcome]}
               </span>
@@ -92,7 +95,7 @@ function EventLog({ bot }: { bot: Bot }) {
       ) : (
         <ol className="flex flex-col">
           {all.map((e) => (
-            <li key={e.id} className="flex items-baseline gap-3 border-b border-line py-1.5 text-[12.5px] last:border-0">
+            <li key={e.id} data-testid="event-row" className="flex items-baseline gap-3 border-b border-line py-1.5 text-[12.5px] last:border-0">
               <span className="tabular w-24 shrink-0 text-text-3">{formatWhen(e.createdAt)}</span>
               <span className="min-w-0 flex-1">{eventLabel(e.type)}</span>
               <span className="shrink-0 text-text-3">{ACTOR_LABELS[e.actorType]}</span>
