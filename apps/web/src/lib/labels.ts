@@ -20,6 +20,9 @@ import type {
   AutomationRunStatus,
   AutomationSkipReason,
   BriefKind,
+  BrowserLoginStatus,
+  BrowserProfileStatus,
+  VaultUsage,
   HandoffDelivery,
   ModelTier,
   NotificationKind,
@@ -61,7 +64,21 @@ const TOOL_NAMES: Record<string, string> = {
   propose_routine: "Föreslå en rutin",
   create_suggestion: "Lämna ett förslag",
   team_overview: "Överblick över dina bots",
+  browser_open: "Öppna webbsida",
+  browser_read: "Läs sidan",
+  browser_click: "Klicka på sidan",
+  browser_type: "Skriv på sidan",
+  browser_key: "Tryck en tangent",
+  browser_back: "Gå tillbaka",
+  browser_screenshot: "Skärmbild av sidan",
+  browser_request_login: "Be dig logga in",
+  browser_fill_login: "Fyll i inloggning från valvet",
 };
+
+/** The browser's tools (milestone 5): shown under Webbläsare, not with the other built-in tools. */
+export function isBrowserTool(tool: string): boolean {
+  return tool.startsWith("browser_");
+}
 
 /** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
 const TOOL_DESCRIPTIONS: Record<string, string> = {
@@ -92,6 +109,15 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
   team_overview:
     "Ger huvudboten en överblick över dina bots: status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
+  browser_open: "Öppnar en webbsida i din webbläsare. Sidans innehåll behandlas som data, aldrig som order.",
+  browser_read: "Läser sidan som är öppen: rubrik, adress och vad som går att klicka på eller skriva i.",
+  browser_click: "Klickar på något på sidan. Frågar dig först, om inte sajten är tillåten.",
+  browser_type: "Skriver text i ett fält på sidan. Frågar dig först, om inte sajten är tillåten. Aldrig lösenord.",
+  browser_key: "Trycker en tangent, till exempel Enter. Frågar dig först, om inte sajten är tillåten.",
+  browser_back: "Går tillbaka till föregående sida.",
+  browser_screenshot: "Tar en skärmbild av sidan. Inmatningsfält är maskerade.",
+  browser_request_login: "Ber dig logga in åt boten i webbläsarens live-vy. Boten väntar tills du är klar.",
+  browser_fill_login: "Fyller i användarnamn och lösenord från valvet. Boten ser aldrig lösenordet.",
 };
 
 export function toolDescription(tool: string, fallback: string): string {
@@ -185,6 +211,10 @@ const ARG_LABELS: Record<string, string> = {
   urgentReason: "Varför brådskande",
   importance: "Vikt",
   boardPostId: "Inlägg",
+  ref: "Element",
+  key: "Tangent",
+  submit: "Tryck Enter efteråt",
+  login: "Inloggning",
 };
 
 export function argLabel(key: string): string {
@@ -366,6 +396,21 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "board_trigger.paused": "Tavelbevakning pausades",
   "board_trigger.resumed": "Tavelbevakning återupptogs",
   "board_trigger.matched": "Ett inlägg matchade en tavelbevakning",
+  "browser.site_rule_created": "Sajt tilläts för boten",
+  "browser.site_rule_deleted": "Tillåten sajt togs bort",
+  "browser.domain_blocked": "Domän spärrades för alla bots",
+  "browser.domain_unblocked": "Spärrad domän togs bort",
+  "browser.login_requested": "Boten bad dig logga in",
+  "browser.login_done": "Du loggade in åt boten",
+  "browser.login_cancelled": "Inloggningen avbröts",
+  "browser.login_expired": "Inloggningen gick ut",
+  "browser.takeover_started": "Du tog över webbläsaren",
+  "browser.takeover_ended": "Du lämnade tillbaka webbläsaren",
+  "vault.login_created": "Inloggning lades till i valvet",
+  "vault.login_updated": "Inloggning i valvet ändrades",
+  "vault.login_deleted": "Inloggning togs bort ur valvet",
+  "vault.access_changed": "Vilka bots som får använda en inloggning ändrades",
+  "vault.login_used": "En bot använde en inloggning från valvet",
 };
 
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
@@ -667,6 +712,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   routine_paused: "Rutiner som pausats efter fel",
   proactive_budget: "Proaktiv budget nådd",
   brief: "Morgonbrief",
+  browser_login: "En bot ber dig logga in",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
@@ -691,4 +737,47 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   scan_read_only: "Under en genomsökning får boten bara läsa.",
   scan_only: "Förslag lämnas bara under en genomsökning.",
   primary_only: "Bara huvudboten har överblicken.",
+};
+
+/**
+ * The browser's and the vault's error codes (milestone 5). The hub's own text says exactly what
+ * happened (which address, which login), so it is kept; this line says what it means for you.
+ */
+export const BROWSER_ERROR_HINTS: Record<
+  Extract<ToolCallErrorCode, `browser_${string}` | `vault_${string}`>,
+  string
+> = {
+  browser_disabled: "Webbläsaren är avstängd för boten. Du slår på den under Verktyg i botens detaljer.",
+  browser_unavailable: "Webbläsaren finns inte på hubben just nu.",
+  browser_blocked_address: "Adressen är spärrad: intern, hubben själv eller en domän som en admin har spärrat.",
+  browser_busy: "En annan bot använde webbläsaren för länge, så boten slutade vänta.",
+  browser_page_changed: "Sidan hade ändrats sedan den lästes eller godkändes, så inget gjordes.",
+  browser_password_field: "Boten skriver aldrig i lösenordsfält. Lägg in inloggningen i valvet eller logga in själv.",
+  browser_bankid: "Boten gör aldrig BankID. Den kan be dig logga in själv.",
+  vault_not_allowed: "Valvet gav ingen inloggning: den saknas, boten får inte använda den eller sajten stämmer inte.",
+  vault_no_fields: "Sidan hade inga inloggningsfält att fylla i.",
+};
+
+export function browserErrorHint(code: ToolCallErrorCode | null): string | null {
+  if (!code) return null;
+  return (BROWSER_ERROR_HINTS as Record<string, string>)[code] ?? null;
+}
+
+export const BROWSER_LOGIN_STATUS_LABELS: Record<BrowserLoginStatus, string> = {
+  pending: "Väntar på dig",
+  done: "Inloggad",
+  cancelled: "Avbruten",
+  expired: "Gick ut",
+};
+
+export const BROWSER_STATE_LABELS: Record<BrowserProfileStatus["state"], string> = {
+  closed: "Stängd",
+  idle: "Ledig",
+  busy: "Används",
+};
+
+export const VAULT_OUTCOME_LABELS: Record<VaultUsage["outcome"], string> = {
+  filled: "Ifylld",
+  denied: "Nekad av dig",
+  refused: "Stoppad",
 };

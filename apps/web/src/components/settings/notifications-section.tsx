@@ -9,9 +9,10 @@ import { formatAhead } from "@/lib/format";
 import { NOTIFICATION_KIND_LABELS, WEEKDAYS } from "@/lib/labels";
 import { setNotificationSettings, upsertBrief, useNotificationSettings } from "@/lib/proactive-queries";
 import { Button } from "../ui/button";
-import { ErrorText, Select, TextInput } from "../ui/field";
+import { ErrorText, Select } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { TimeInput } from "../ui/time-input";
 import { useToast } from "../ui/toast";
 
 const KINDS = Object.keys(NOTIFICATION_KIND_LABELS) as NotificationKind[];
@@ -24,6 +25,7 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   routine_paused: "När en rutin har pausats efter tre fel i rad.",
   proactive_budget: "När en bots budget för eget initiativ är slut för dagen.",
   brief: "När morgonbriefen är klar.",
+  browser_login: "När en bot behöver att du loggar in åt den i webbläsaren.",
 };
 
 function WorkHoursEditor({
@@ -65,23 +67,9 @@ function WorkHoursEditor({
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <label htmlFor="work-from">Från</label>
-        <TextInput
-          id="work-from"
-          type="time"
-          className="w-[132px]"
-          value={draft.from}
-          onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-          data-testid="work-from"
-        />
+        <TimeInput id="work-from" value={draft.from} onChange={(t) => setDraft((d) => ({ ...d, from: t }))} data-testid="work-from" />
         <label htmlFor="work-to">till</label>
-        <TextInput
-          id="work-to"
-          type="time"
-          className="w-[132px]"
-          value={draft.to}
-          onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-          data-testid="work-to"
-        />
+        <TimeInput id="work-to" value={draft.to} onChange={(t) => setDraft((d) => ({ ...d, to: t }))} data-testid="work-to" />
         {changed && (
           <Button size="sm" variant="primary" disabled={busy || invalid !== null} onClick={() => onSave(draft)} data-testid="work-hours-save">
             Spara arbetstid
@@ -281,16 +269,12 @@ export function NotificationsSection() {
             onCheckedChange={(v) => void save(() => api.updateNotificationSettings({ brief: { enabled: v } }))}
           />
           <label htmlFor="brief-time">Klockan</label>
-          <TextInput
+          <TimeInput
             id="brief-time"
-            type="time"
-            className="w-[132px]"
-            defaultValue={s.brief.time}
-            key={s.brief.time}
+            value={s.brief.time}
             disabled={busy || !s.brief.enabled}
-            onBlur={(e) => {
-              const t = e.target.value;
-              if (t && t !== s.brief.time) void save(() => api.updateNotificationSettings({ brief: { time: t } }));
+            onCommit={(t) => {
+              if (t !== s.brief.time) void save(() => api.updateNotificationSettings({ brief: { time: t } }));
             }}
             data-testid="brief-time"
           />

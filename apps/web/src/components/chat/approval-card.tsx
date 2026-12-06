@@ -7,7 +7,8 @@ import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
-import { findBotTool, qk, refresh, upsertApproval, useTools } from "@/lib/queries";
+import { findBotTool, qk, refresh, upsertApproval, useBots, useTools } from "@/lib/queries";
+import { BrowserApprovalView, browserActionHeadline } from "../browser/browser-approval";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Select, TextArea, TextInput } from "../ui/field";
@@ -175,6 +176,11 @@ export function ApprovalCard({
   // A proposal (propose_routine): "Tillåt alltid" would only act as once, so it is not offered.
   const confirmOnly = approval.reason === "confirm";
   const isRoutineProposal = approval.tool === "propose_routine";
+  // Browser cards (W-07): the page, the action in words and the site. "Tillåt alltid" means on
+  // this site (a site rule), and a vault fill asks every time (A-02).
+  const browser = approval.browser;
+  const bots = useBots();
+  const botName = bots.data?.find((b) => b.id === approval.botId)?.name ?? "Boten";
   const split = askedByOther ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
@@ -249,7 +255,11 @@ export function ApprovalCard({
       >
         <ShieldAlert className={`size-4 shrink-0 ${pending ? "text-attention" : "text-text-3"}`} aria-hidden />
         <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
-          {pending ? "Boten vill göra något som kräver ditt godkännande" : `Godkännande · ${name}`}
+          {pending
+            ? browser
+              ? `${botName} vill göra något i webbläsaren`
+              : "Boten vill göra något som kräver ditt godkännande"
+            : `Godkännande · ${name}`}
         </h3>
         <StatusBadge approval={approval} />
       </header>
@@ -268,7 +278,7 @@ export function ApprovalCard({
         )}
         <div>
           <p className="text-[15px] leading-snug font-semibold" data-testid="approval-summary">
-            {headline}
+            {browser ? browserActionHeadline(browser) : headline}
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             <Badge>
@@ -280,7 +290,7 @@ export function ApprovalCard({
               </Badge>
             ))}
           </div>
-          {rest.length > 0 && !isRoutineProposal && <span className="sr-only">{rest.join(" ")}</span>}
+          {rest.length > 0 && !isRoutineProposal && !browser && <span className="sr-only">{rest.join(" ")}</span>}
         </div>
 
         {editing ? (
@@ -330,6 +340,8 @@ export function ApprovalCard({
               );
             })}
           </div>
+        ) : browser ? (
+          <BrowserApprovalView browser={browser} botName={botName} />
         ) : isRoutineProposal && rest.length > 0 ? (
           <RoutineProposalView lines={rest} />
         ) : (
@@ -373,20 +385,32 @@ export function ApprovalCard({
             </Button>
             {/* No rule is saved when a colleague's bot asked: every such action is asked. */}
             {!askedByOther && !confirmOnly && (
-              <Button className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("allow_always", false)}>
+              <Button
+                className={`h-12 sm:h-9 ${browser ? "col-span-2 sm:col-span-1" : ""}`}
+                disabled={busy !== null}
+                onClick={() => void decide("allow_always", false)}
+                data-testid="approval-allow-always"
+              >
                 <CheckCheck className="size-4" aria-hidden />
-                Tillåt alltid
+                {browser ? `Tillåt alltid på ${browser.domain}` : "Tillåt alltid"}
               </Button>
             )}
-            <Button className="h-12 sm:h-9" variant="ghost" disabled={busy !== null} onClick={startEdit}>
-              <Pencil className="size-4" aria-hidden />
-              Ändra
-            </Button>
+            {/* A browser card is approved exactly as shown (page, element, text): nothing to edit. */}
+            {!browser && (
+              <Button className="h-12 sm:h-9" variant="ghost" disabled={busy !== null} onClick={startEdit}>
+                <Pencil className="size-4" aria-hidden />
+                Ändra
+              </Button>
+            )}
           </div>
         )}
         {pending && !editing && (
-          <p className="text-xs text-text-3">
-            {confirmOnly
+          <p className="text-xs text-text-3" data-testid="approval-hint">
+            {browser?.action === "fill_login"
+              ? "Inloggningen är inställd på att fråga varje gång, så det finns ingen ”Tillåt alltid”. Du ändrar det under Valv i inställningarna."
+              : browser && !confirmOnly && !askedByOther
+                ? `”Tillåt alltid på ${browser.domain}” låter ${botName} klicka, skriva och trycka tangenter på ${browser.domain} utan att fråga igen. Du tar bort sajten under Verktyg → Webbläsare.`
+                : confirmOnly
               ? isRoutineProposal
                 ? "Rutinen sparas först när du tillåter den. Du kan ändra eller pausa den under Rutiner efteråt."
                 : "Boten frågar alltid först här, så det finns ingen ”Tillåt alltid”."

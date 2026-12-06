@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { useSyncedDraft } from "../details/use-synced-draft";
+import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
 
 function setSettingsCache(qc: ReturnType<typeof useQueryClient>, settings: Settings) {
@@ -159,6 +160,7 @@ export function AdminSection() {
       <EmergencyStop active={live.data?.emergencyStop ?? settings.data.settings.emergencyStop} />
       <GeneralAdmin settings={settings.data.settings} />
       <ProvidersAdmin />
+      <BlockedDomainsAdmin />
     </div>
   );
 }

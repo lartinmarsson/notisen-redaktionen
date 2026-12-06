@@ -20,10 +20,12 @@ import {
   connectorToolName,
   RULE_LABELS,
   RULE_ORDER,
+  isBrowserTool,
   toolDescription,
   toolName,
 } from "@/lib/labels";
 import { qk, useTools } from "@/lib/queries";
+import { BotBrowserSection } from "../browser/bot-browser-section";
 import { ConnectionStatusBadge } from "../connectors/connection-status";
 import { ConnectorIcon } from "../connectors/connector-icon";
 import { Badge } from "../ui/badge";
@@ -256,11 +258,18 @@ export function ToolsTab({ bot }: { bot: Bot }) {
           Läsverktyg körs direkt. Det som skickar, betalar, signerar eller raderar frågar dig först, om du inte ändrar regeln.
         </p>
         <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
-          {tools.data.tools.map((t) => (
-            <ToolItem key={t.name} bot={bot} tool={t} />
-          ))}
+          {tools.data.tools
+            .filter((t) => !isBrowserTool(t.name))
+            .map((t) => (
+              <ToolItem key={t.name} bot={bot} tool={t} />
+            ))}
         </ul>
       </section>
+      <BotBrowserSection
+        bot={bot}
+        tools={tools.data.tools.filter((t) => isBrowserTool(t.name))}
+        renderTool={(t) => <ToolItem key={t.name} bot={bot} tool={t} />}
+      />
       {tools.data.connectors.map((g) => (
         <ConnectorGroup key={g.connector.id} bot={bot} group={g} />
       ))}

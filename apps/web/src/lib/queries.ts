@@ -121,6 +121,14 @@ export const qk = {
   unreadCount: ["notifications", "unread"] as const,
   notificationSettings: ["notificationSettings"] as const,
   briefs: ["briefs"] as const,
+  // Browser and vault (milestone 5): see src/lib/browser-queries.ts.
+  browser: ["browser"] as const,
+  /** Every "Logga in åt mig" request of yours, newest first. */
+  browserLogins: ["browserLogins"] as const,
+  siteRules: (botId: string) => ["siteRules", botId] as const,
+  vault: ["vault"] as const,
+  /** Under ["vaultUsage"]: one list per login. */
+  vaultUsage: (loginId: string) => ["vaultUsage", loginId] as const,
   admin: {
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
@@ -129,6 +137,7 @@ export const qk = {
     settings: ["admin", "settings"] as const,
     providers: ["admin", "providers"] as const,
     models: ["admin", "models"] as const,
+    blockedDomains: ["admin", "blockedDomains"] as const,
   },
 };
 

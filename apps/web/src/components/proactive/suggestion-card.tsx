@@ -14,6 +14,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/toast";
 import { ErrorText, Select, TextArea, TextInput } from "../ui/field";
+import { TimeInput } from "../ui/time-input";
 import { draftFromProposal, manualDraft, type RoutineDraft, RoutineEditor } from "./routine-editor";
 
 /** Only web links are links; anything else is shown as text (never fetched or embedded). */
@@ -59,13 +60,20 @@ function SnoozePanel({ onSnooze, busy }: { onSnooze: (until: string | undefined)
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {/* Date and a 24-hour time field: datetime-local shows AM/PM in English browsers. */}
         <TextInput
-          type="datetime-local"
-          aria-label="Egen tid"
+          type="date"
+          aria-label="Egen dag"
           className="w-auto"
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          data-testid="snooze-custom"
+          value={custom.slice(0, 10)}
+          onChange={(e) => setCustom(`${e.target.value}T${custom.slice(11)}`)}
+          data-testid="snooze-custom-date"
+        />
+        <TimeInput
+          aria-label="Egen tid"
+          value={custom.slice(11)}
+          onChange={(t) => setCustom((c) => `${c.slice(0, 10)}T${t}`)}
+          data-testid="snooze-custom-time"
         />
         <Button
           size="sm"

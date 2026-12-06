@@ -33,6 +33,9 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
       return bot ? `/bot/${bot}` : primaryBotId ? `/bot/${primaryBotId}` : "/vantar";
     case "bot":
       return `/bot/${n.link.id}`;
+    case "browser_login":
+      // The login card in the bot's thread (it scrolls into view there).
+      return bot ? `/bot/${bot}?inloggning=${n.link.id}` : "/vantar";
     case undefined:
       return bot ? `/bot/${bot}` : "/vantar";
   }

@@ -97,7 +97,8 @@ test("scan: settings, Kör nu gives a suggestion, history; all four answers; the
 
   // Senare, at a time of my own.
   await card(titles[1]!).getByTestId("suggestion-snooze-open").click();
-  await card(titles[1]!).getByTestId("snooze-custom").fill("2099-01-02T09:30");
+  await card(titles[1]!).getByTestId("snooze-custom-date").fill("2099-01-02");
+  await card(titles[1]!).getByTestId("snooze-custom-time").fill("09:30");
   await card(titles[1]!).getByTestId("snooze-custom-save").click();
   await expect(card(titles[1]!)).toHaveAttribute("data-status", "snoozed");
   await expect(card(titles[1]!).getByTestId("suggestion-snoozed")).toContainText("2099");

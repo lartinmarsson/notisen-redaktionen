@@ -1,7 +1,8 @@
 "use client";
 
-import type { Approval, Message, Run, ToolCall } from "@redaktionen/shared";
+import type { Approval, BrowserLoginRequest, Message, Run, ToolCall } from "@redaktionen/shared";
 import { useMemo } from "react";
+import { useBrowserLogins } from "@/lib/browser-queries";
 import { type ThreadQuery, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
@@ -12,7 +13,9 @@ export type TimelineItem =
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
   /** hand_off: the task handed to another bot, shown as a hand-over row. */
   | { kind: "handoff"; id: string; at: string; toolCall: ToolCall }
-  | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined };
+  | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined }
+  /** "Logga in åt mig": a run of this thread waits (or waited) for its owner to log in. */
+  | { kind: "login"; id: string; at: string; login: BrowserLoginRequest };
 
 /**
  * Builds one transcript from the loaded pages of GET /bots/:id/messages: each page carries
@@ -26,6 +29,7 @@ export function useTimeline(botId: string) {
 /** The same for any thread loaded as pages of MessagesResponse (a DM or a group). */
 export function useThreadTimeline(messagesQuery: ThreadQuery) {
   const { data, hasPreviousPage, hasNextPage } = messagesQuery;
+  const logins = useBrowserLogins();
 
   const messages = useMemo(() => (data?.pages ?? []).flatMap((p) => p.messages), [data]);
 
@@ -44,9 +48,20 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       for (const a of p.approvals) approvals.set(a.id, a);
     }
 
+    // Login requests of the runs loaded here (the list holds all of yours): the card stands in
+    // for the browser_request_login row; a call that failed before asking keeps its row.
+    const runIds = new Set<string>();
+    for (const p of pages) for (const r of p.runs) runIds.add(r.id);
+    const ownLogins = (logins.data ?? []).filter((l) => runIds.has(l.runId));
+    const loginRuns = new Set(ownLogins.map((l) => l.runId));
+
     const byApproval = new Map<string, ToolCall>();
     const out: TimelineItem[] = [];
+    for (const l of ownLogins) {
+      if (inRange(l.createdAt)) out.push({ kind: "login", id: `l-${l.id}`, at: l.createdAt, login: l });
+    }
     for (const t of toolCalls.values()) {
+      if (t.tool === "browser_request_login" && loginRuns.has(t.runId) && (t.outcome === "running" || t.outcome === "ok")) continue;
       if (t.approvalId) byApproval.set(t.approvalId, t);
       // An ask_bot call that needed approval first gets its row once the exchange exists.
       if (t.tool === "ask_bot" && (t.exchangeId || !t.approvalId)) {
@@ -80,7 +95,7 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       }
     }
     return out.sort((x, y) => (x.at === y.at ? rank(x) - rank(y) : x.at < y.at ? -1 : 1));
-  }, [data, messages, hasPreviousPage, hasNextPage]);
+  }, [data, messages, hasPreviousPage, hasNextPage, logins.data]);
 
   return { items, messages, messagesQuery };
 }

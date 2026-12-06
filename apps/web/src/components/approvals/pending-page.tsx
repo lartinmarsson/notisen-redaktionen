@@ -13,6 +13,7 @@ import { SuggestionCard } from "../proactive/suggestion-card";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
+import { LoginRequestCard } from "../browser/login-request-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { BotAvatar } from "../ui/avatar";
@@ -30,6 +31,8 @@ function itemKey(item: InboxItem): string {
       return `r-${item.routine.id}`;
     case "suggestion":
       return `s-${item.suggestion.id}`;
+    case "browser_login":
+      return `l-${item.login.id}`;
   }
 }
 
@@ -181,8 +184,8 @@ export function PendingPage() {
             <div className="py-16 text-center">
               <p className="text-[15px] font-medium">Inget väntar på dig.</p>
               <p className="mt-1 text-[13px] text-text-3">
-                Godkännanden, frågor från kollegors bots, förslag från dina bots, pausade rutiner och appar som behöver ny
-                inloggning hamnar här.
+                Godkännanden, frågor från kollegors bots, förslag från dina bots, pausade rutiner, appar som behöver ny
+                inloggning och bots som ber dig logga in hamnar här.
               </p>
             </div>
           ) : (
@@ -223,6 +226,28 @@ export function PendingPage() {
                 );
               }
               if (item.kind === "routine_paused") return <RoutinePausedCard key={key} item={item} />;
+              if (item.kind === "browser_login") {
+                const bot = own.find((b) => b.id === item.login.botId);
+                return (
+                  <LoginRequestCard
+                    key={key}
+                    login={item.login}
+                    botName={item.botName}
+                    context={
+                      <Link
+                        href={`/bot/${item.login.botId}?inloggning=${item.login.id}`}
+                        className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+                        data-testid="inbox-item-link"
+                      >
+                        {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+                        <span className="font-medium">{item.botName}</span>
+                        <span className="text-text-3">· vill att du loggar in · {formatWhen(item.login.createdAt)}</span>
+                        <span className="ml-auto text-accent-text">Öppna chatten</span>
+                      </Link>
+                    }
+                  />
+                );
+              }
               if (item.kind === "suggestion") {
                 const bot = own.find((b) => b.id === item.suggestion.botId);
                 return (

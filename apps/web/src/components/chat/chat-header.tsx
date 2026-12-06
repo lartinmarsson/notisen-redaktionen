@@ -1,7 +1,8 @@
 "use client";
 
-import type { Bot, Run } from "@redaktionen/shared";
-import { CircleAlert, MessagesSquare, PanelRight, Search, UsersRound } from "lucide-react";
+import type { Bot, BrowserProfileStatus, Run } from "@redaktionen/shared";
+import { CircleAlert, MessagesSquare, MonitorPlay, PanelRight, Search, UsersRound } from "lucide-react";
+import { useBrowserStatus } from "@/lib/browser-queries";
 import Link from "next/link";
 import { useConnectors, useInbox, useMeId } from "@/lib/queries";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
@@ -57,7 +58,10 @@ function statusLine(
   bot: Bot,
   run: Run | undefined,
   places: WaitingPlace[] | undefined,
+  browser: BrowserProfileStatus | undefined,
 ): { text: string; tone: "work" | "attention" | "error" | "muted" } | null {
+  // You steer the browser this bot's task holds: its browser tools wait until you hand back.
+  if (run && browser?.takeover && browser.holder?.botId === bot.id) return { text: "Pausad – du styr webbläsaren", tone: "attention" };
   // bot.status is the most recent truth for "needs you"; it counts cards in every thread, so
   // say "your approval" only for a card in this DM, and otherwise where it waits.
   const elsewhere = places?.find((p): p is Exclude<WaitingPlace, { where: "dm" }> => p.where !== "dm");
@@ -92,7 +96,8 @@ export function ChatHeader({
 }) {
   const { detailsOpen, setDetailsOpen } = useShell();
   const places = useWaitingPlaces(bot);
-  const line = statusLine(bot, activeRun, places);
+  const browser = useBrowserStatus(bot.browserEnabled);
+  const line = statusLine(bot, activeRun, places, bot.browserEnabled ? browser.data : undefined);
   return (
     <>
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
@@ -155,8 +160,42 @@ export function ChatHeader({
       <BotDropdown bot={bot} triggerClassName="size-9" />
     </header>
     <SignInNeeded bot={bot} />
+    {bot.browserEnabled && browser.data && <BrowserInUse bot={bot} browser={browser.data} />}
     <WaitingElsewhere bot={bot} places={places} />
     </>
+  );
+}
+
+function hostOf(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The bot's task holds your browser: where it is, and the way to the live view (W-03). */
+function BrowserInUse({ bot, browser }: { bot: Bot; browser: BrowserProfileStatus }) {
+  if (browser.holder?.botId !== bot.id) return null;
+  const host = hostOf(browser.url);
+  return (
+    <div
+      role="status"
+      data-testid="chat-browser-in-use"
+      data-takeover={browser.takeover ? "true" : "false"}
+      className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-[13px] text-text-2 sm:px-4"
+    >
+      <MonitorPlay className="size-3.5 shrink-0 text-text-3" aria-hidden />
+      <span className="min-w-0 flex-1 truncate">
+        {browser.takeover
+          ? `Du styr webbläsaren. ${bot.name} är pausad tills du lämnar tillbaka.`
+          : `${bot.name} använder webbläsaren${host ? ` · ${host}` : ""}`}
+      </span>
+      <Link href="/webblasare" className="shrink-0 font-semibold text-accent-text underline-offset-2 hover:underline" data-testid="chat-open-live-view">
+        {browser.takeover ? "Till live-vyn" : "Visa live"}
+      </Link>
+    </div>
   );
 }
 
