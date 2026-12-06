@@ -22,7 +22,11 @@ export class DemoProvider implements ModelProvider {
     const last = req.messages.at(-1);
     const group = groupInfo(req.messages);
     let turn: { text: string; toolCalls: ModelToolCall[] };
-    if (last?.role === "tool") {
+    const firstUser = req.messages.find((m) => m.role === "user");
+    if (firstUser?.role === "user" && firstUser.content.startsWith("[Veckoreflektion ")) {
+      // The weekly reflection (L-04): one proposal of each kind, then a summary.
+      turn = demoReflection(firstUser.content, req.messages, req.tools);
+    } else if (last?.role === "tool") {
       turn = { text: replyToToolResult(req.messages), toolCalls: [] };
       if (group && turn.text) turn.text = `${group.self} här. ${turn.text}`;
     } else if (group) {
@@ -108,6 +112,21 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     return /underkänn/i.test(task)
       ? { text: '{"ok": false, "problems": ["Demo: uppgiften bad granskningen att underkänna utkastet."]}', toolCalls: [] }
       : { text: '{"ok": true}', toolCalls: [] };
+  }
+  // The independent review (L-02): approves, unless the task or the answer says "anmärkning".
+  if (t.startsWith("[Oberoende granskning]")) {
+    return /anmärkning/i.test(t)
+      ? {
+          text: '{"ok": false, "remarks": ["Demo: granskaren har en anmärkning eftersom uppgiften bad om det.", "Demo: svaret saknar en källa."]}',
+          toolCalls: [],
+        }
+      : { text: '{"ok": true}', toolCalls: [] };
+  }
+  if (t.startsWith("[Oberoende granskning – anmärkningar]")) {
+    return {
+      text: "Rättat svar (demo): den oberoende granskaren hade anmärkningar, så det här är den rättade versionen som levereras.",
+      toolCalls: [],
+    };
   }
   if (t.startsWith("[Självgranskning] Granskningen")) {
     return { text: "Rättat svar (demo): granskningen hittade problem, så det här är den rättade versionen som levereras.", toolCalls: [] };
@@ -368,6 +387,78 @@ function demoScan(t: string, tools: ToolSpec[]): { text: string; toolCalls: Mode
       }),
     ],
   };
+}
+
+/**
+ * The demo reflection: one propose_improvement per kind, in order (routine, skill, instruction,
+ * missing tool), then a short summary. A skill in the material is changed (a step added); with none, a
+ * new skill is proposed. The hub may refuse a proposal (a repeat): the demo goes on with the next.
+ */
+function demoReflection(material: string, messages: ChatMessage[], tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+  const made = messages.filter((m) => m.role === "assistant" && m.toolCalls?.some((c) => c.name === "propose_improvement")).length;
+  const runs = material.match(/^Uppdrag \((\d+)/m)?.[1] ?? "0";
+  const firstRun = material.match(/\[run ([0-9a-f-]{36})\]/)?.[1];
+  const runIds = firstRun ? [firstRun] : [];
+  const can = tools.some((x) => x.name === "propose_improvement");
+  if (!can || made >= 4) {
+    const saved = messages.filter((m) => m.role === "tool" && m.content.includes("Förslaget är sparat")).length;
+    return {
+      text: `Demo: jag gick igenom veckans ${runs} uppdrag och lämnade ${saved} förbättringsförslag. Jag är demomodellen, så förslagen är exempel.`,
+      toolCalls: [],
+    };
+  }
+  const system = messages.find((m) => m.role === "system")?.content ?? "";
+  const current = system.match(/\nInstruktioner från [^\n]*:\n([\s\S]*?)\n\nStående regler:/)?.[1]?.trim() ?? "";
+  const skill = material.match(/\[skillId ([0-9a-f-]{36})\] "([^"]+)" \(version \d+[^)]*\): ([^\n]*)\n {2}Steg: ([^\n]*)(?:\n {2}Krav: ([^\n]*))?/);
+  const proposals = [
+    {
+      title: "Veckosammanfattning på fredagar",
+      reason: `Demo: veckan hade ${runs} uppdrag; en sammanfattning varje fredag gör det lättare att se vad som återstår.`,
+      change: {
+        kind: "routine",
+        name: "Veckosammanfattning",
+        task: "Sammanfatta veckans uppdrag och vad som återstår.",
+        schedule: { kind: "weekly", days: [5], times: ["14:00"] },
+      },
+    },
+    skill
+      ? {
+          title: `Lägg till källkontroll i "${skill[2]}"`,
+          reason: "Demo: svar utan källor fick anmärkningar under veckan.",
+          change: {
+            kind: "skill",
+            skillId: skill[1],
+            name: skill[2],
+            description: skill[3]!.replace(/ …$/, ""),
+            steps: [...skill[4]!.split(/ (?=\d+\. )/).map((s) => s.replace(/^\d+\. /, "").trim()), "Kontrollera att varje påstående har en källa."],
+            requirements: skill[5] ? skill[5].split("; ").map((s) => s.trim()) : [],
+          },
+        }
+      : {
+          title: "Ny färdighet: kontrollera källor",
+          reason: "Demo: svar utan källor fick anmärkningar under veckan.",
+          change: {
+            kind: "skill",
+            skillId: null,
+            name: "Kontrollera källor",
+            description: "När ett svar bygger på uppgifter från webben eller filer",
+            steps: ["Lista varje påstående i svaret.", "Kontrollera att varje påstående har en källa med länk."],
+            requirements: ["Varje påstående har en källa."],
+          },
+        },
+    {
+      title: "Hänvisa alltid till källor",
+      reason: "Demo: ägaren och granskaren saknade källor i svaren.",
+      change: { kind: "instruction", after: `${current ? `${current}\n` : ""}Hänvisa alltid till dina källor med länk.` },
+    },
+    {
+      title: "Koppling till kalendern",
+      reason: "Demo: flera uppdrag gällde möten som jag inte kunde se.",
+      change: { kind: "missing_tool", tool: "Kalender", why: "För att kunna se och föreslå mötestider." },
+    },
+  ];
+  const p = proposals[made]!;
+  return { text: "", toolCalls: [call("propose_improvement", { ...p, runIds })] };
 }
 
 /** The demo brief: counts from the hub's gathered data. */

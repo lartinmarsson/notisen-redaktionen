@@ -65,6 +65,13 @@ export interface RunState {
   /** The self-check (L-01) has run for this run; it runs at most once, and so does its correction. */
   checked?: boolean;
   /**
+   * L-02: the independent review has run ("done"), or found remarks and the one correction pass is
+   * under way ("correcting"; the next final answer is the corrected one). It runs at most once.
+   */
+  reviewed?: "done" | "correcting";
+  /** L-04: the run is a weekly reflection (locked like a scan; only propose_improvement may write). */
+  reflection?: boolean;
+  /**
    * Leak guard: addresses the run has read (web pages, connector results, the task the hub gave it).
    * In a tainted run web_fetch / browser_open ask unless the address is here or in a person's message.
    */

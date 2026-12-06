@@ -11,7 +11,7 @@ export const REVIEW_MARK = "[Självgranskning av ett utkast]";
 export const CORRECTION_MARK = "[Självgranskning]";
 
 export function selfCheckApplies(mode: SelfCheckMode, run: RunRow): boolean {
-  if (run.trigger === "group_routing" || run.trigger === "scan" || run.trigger === "brief") return false;
+  if (run.trigger === "group_routing" || run.trigger === "scan" || run.trigger === "brief" || run.trigger === "reflection") return false;
   if (mode === "always") return true;
   if (mode === "scheduled") return run.trigger === "routine" || run.trigger === "webhook" || run.trigger === "board_trigger";
   return false;
@@ -19,7 +19,7 @@ export function selfCheckApplies(mode: SelfCheckMode, run: RunRow): boolean {
 
 /** R-10: a run using a skill is always checked – except the kinds of task that never are. */
 export function skillCheckApplies(run: RunRow): boolean {
-  return run.trigger !== "group_routing" && run.trigger !== "scan" && run.trigger !== "brief";
+  return run.trigger !== "group_routing" && run.trigger !== "scan" && run.trigger !== "brief" && run.trigger !== "reflection";
 }
 
 const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n)} …[avkortat]`);

@@ -18,6 +18,7 @@ import {
 import { asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireAdmin } from "../auth/sessions.js";
+import { publishReviewSettingsToAll } from "./improvement.js";
 import type { AppContext } from "../context.js";
 import { models, providers } from "../db/schema.js";
 import { conflict, notFound } from "../lib/errors.js";
@@ -42,8 +43,11 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = requireAdmin(req);
     const patch = parse(UpdateSettingsRequestSchema, req.body);
     if (patch.defaultModelId) await assertUsableModel(db, patch.defaultModelId);
+    // L-02: the default review model must exist and be enabled.
+    if (patch.defaultReviewModelId) await assertUsableModel(db, patch.defaultReviewModelId);
     const settings = await updateSettings(db, patch);
     await audit(user, "settings.updated", "settings", null, { fields: Object.keys(patch) });
+    if (patch.defaultReviewModelId !== undefined) await publishReviewSettingsToAll(ctx);
     return settingsResponse(ctx.config, user, settings);
   });
 

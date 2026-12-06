@@ -965,6 +965,7 @@ export class ExchangeService {
     items.push(...(await this.app.routines.inboxItems(user)));
     items.push(...(await this.app.suggestions.inboxItems(user)));
     items.push(...(await this.app.browserLogins.inboxItems(user)));
+    items.push(...(await this.app.improvements.inboxItems(user)));
     return items;
   }
 

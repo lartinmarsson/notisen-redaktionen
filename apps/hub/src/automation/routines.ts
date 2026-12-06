@@ -323,6 +323,7 @@ export class RoutineService {
           group: groupOf(input.group) ?? null,
           nextRunAt: nextOccurrence(schedule, now, now),
           proposedByBot: opts.proposedByBot ?? false,
+          important: input.important ?? false,
         })
         .returning();
       return row!;
@@ -350,6 +351,7 @@ export class RoutineService {
     if (input.delivery !== undefined) patch.delivery = input.delivery;
     if (input.skillId !== undefined) patch.skillId = input.skillId;
     if (input.group !== undefined) patch.group = groupOf(input.group) ?? null;
+    if (input.important !== undefined) patch.important = input.important;
     if (input.schedule) {
       patch.schedule = normalizeSchedule(input.schedule);
       patch.anchorAt = now;
@@ -590,6 +592,7 @@ export class RoutineService {
       requestedTier: row.routine.tier,
       requestedModelId: row.routine.modelId,
       skillId: row.routine.skillId,
+      important: row.routine.important,
     };
   }
 

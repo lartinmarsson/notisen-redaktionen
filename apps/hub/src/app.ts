@@ -49,6 +49,9 @@ import { BrowserLoginService } from "./browser/logins.js";
 import { hubAddressOf, PlaywrightBrowserService } from "./browser/service.js";
 import { VaultService } from "./browser/vault.js";
 import { SkillService } from "./skills/service.js";
+import { ImprovementService } from "./improvement/proposals.js";
+import { ReflectionService } from "./improvement/reflection.js";
+import { registerImprovementRoutes } from "./routes/improvement.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerBrowserRoutes } from "./routes/browser.js";
@@ -98,6 +101,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.browserLogins = new BrowserLoginService(ctx);
   ctx.vault = new VaultService(ctx);
   ctx.skills = new SkillService(ctx);
+  ctx.reflections = new ReflectionService(ctx);
+  ctx.improvements = new ImprovementService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -176,6 +181,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerBrowserRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
+  registerImprovementRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();

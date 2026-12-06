@@ -35,6 +35,7 @@ import {
   toBotView,
 } from "../services/bots.js";
 import { getSettings } from "../services/settings.js";
+import { setInstructions } from "../improvement/instructions.js";
 import { type BotRow, toBotPublic, type UserRow } from "../services/serialize.js";
 
 export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -99,9 +100,12 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     try {
       updated = await db.transaction(async (tx) => {
         if (input.isPrimary) await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, user.id));
+        // L-06: every change of the instruction is a version (who, when; can be restored).
+        const { instructions, ...rest } = input;
+        if (instructions !== undefined) await setInstructions(tx, bot.id, instructions, { change: "updated", authorId: user.id });
         const [row] = await tx
           .update(bots)
-          .set({ ...input, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
+          .set({ ...rest, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
           .where(eq(bots.id, bot.id))
           .returning();
         return row!;

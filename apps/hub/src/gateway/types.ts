@@ -152,6 +152,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   endsRun?: boolean;
   /** create_suggestion: offered and allowed only in a scan (P-02, P-04). */
   onlyInScan?: boolean;
+  /** propose_improvement: offered and allowed only in a weekly reflection (L-04, L-05). */
+  onlyInReflection?: boolean;
   /** team_overview: offered and allowed only to the person's main bot (B-17). */
   onlyPrimary?: boolean;
   /** See ToolDefinition.alwaysAsk. */

@@ -133,7 +133,12 @@ export const SkillChangeSchema = z
 /** The full instruction after the change (the card always shows the full before, in `before`). */
 export const InstructionChangeSchema = z.object({ kind: z.literal("instruction"), after: z.string().trim().min(1).max(20000) }).strict();
 export const MissingToolChangeSchema = z.object({ kind: z.literal("missing_tool"), tool: Text(200), why: Text(2000) }).strict();
-export const ImprovementChangeSchema = z.discriminatedUnion("kind", [RoutineChangeSchema, SkillChangeSchema, InstructionChangeSchema, MissingToolChangeSchema]);
+export const ImprovementChangeSchema = z.discriminatedUnion("kind", [
+  RoutineChangeSchema,
+  SkillChangeSchema,
+  InstructionChangeSchema,
+  MissingToolChangeSchema,
+]);
 export type ImprovementChange = z.infer<typeof ImprovementChangeSchema>;
 
 /** What the change replaces, captured when the proposal was made. */

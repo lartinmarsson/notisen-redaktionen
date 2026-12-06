@@ -1,0 +1,124 @@
+import type { BotMetrics, MetricFigures } from "@redaktionen/shared";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import type { DbOrTx } from "../db/client.js";
+import { messageFeedback, messages, runs, suggestions } from "../db/schema.js";
+import { stockholmParts, stockholmTime } from "../automation/schedule.js";
+
+/**
+ * Metrics per bot (L-07), over 7, 30 or 90 days and per Stockholm week (Monday start):
+ * - suggestions: of the bot's suggestions made in the period and decided, the share accepted (or made into a routine);
+ * - runs without correction: of the counted runs, the share that needed no correction. Counted = the bot's tasks
+ *   (every trigger except scan, reflection, brief and group routing) created in the period that completed or were
+ *   stopped by the owner. Without correction = completed, and no thumbs down on any of its answers, no self-check
+ *   correction and no independent-review remarks. (Failed runs and runs stopped by a pause, the budget or the
+ *   emergency stop are not counted: they say nothing about the answer's quality.)
+ * - cost per run: every run of the bot created in the period (any kind), total cost / runs.
+ */
+
+const NOT_TASKS = ["scan", "reflection", "brief", "group_routing"];
+const share = (n: number, d: number) => (d === 0 ? null : Math.round((n / d) * 10_000) / 10_000);
+
+interface RunFact {
+  createdAt: Date;
+  trigger: string;
+  status: string;
+  stopKind: string | null;
+  checkStatus: string | null;
+  reviewStatus: string | null;
+  costUsd: number;
+  thumbsDown: boolean;
+}
+
+function figures(runRows: RunFact[], sugg: { status: string }[]): MetricFigures {
+  const tasks = runRows.filter((r) => !NOT_TASKS.includes(r.trigger));
+  const counted = tasks.filter((r) => r.status === "completed" || (r.status === "stopped" && r.stopKind === "user"));
+  const thumbsDown = counted.filter((r) => r.thumbsDown).length;
+  const selfCheckCorrected = counted.filter((r) => r.checkStatus === "corrected").length;
+  const reviewRemarks = counted.filter((r) => r.reviewStatus === "remarks").length;
+  const stoppedByOwner = counted.filter((r) => r.status === "stopped").length;
+  const withoutCorrection = counted.filter(
+    (r) => r.status === "completed" && !r.thumbsDown && r.checkStatus !== "corrected" && r.reviewStatus !== "remarks",
+  ).length;
+  const decided = sugg.filter((s) => s.status === "accepted" || s.status === "routine" || s.status === "dismissed").length;
+  const accepted = sugg.filter((s) => s.status === "accepted" || s.status === "routine").length;
+  const totalUsd = Math.round(runRows.reduce((sum, r) => sum + r.costUsd, 0) * 1_000_000) / 1_000_000;
+  return {
+    suggestions: { accepted, decided, share: share(accepted, decided) },
+    runs: {
+      withoutCorrection,
+      counted: counted.length,
+      share: share(withoutCorrection, counted.length),
+      thumbsDown,
+      selfCheckCorrected,
+      reviewRemarks,
+      stoppedByOwner,
+    },
+    cost: { totalUsd, runs: runRows.length, perRunUsd: runRows.length ? Math.round((totalUsd / runRows.length) * 1_000_000) / 1_000_000 : null },
+  };
+}
+
+/** Monday 00:00 (Stockholm) of the week `d` is in. */
+function weekStartOf(d: Date): Date {
+  const p = stockholmParts(d);
+  const day = new Date(Date.UTC(p.year, p.month - 1, p.day - (p.weekday - 1)));
+  return stockholmTime(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 0, 0);
+}
+
+function nextWeek(start: Date): Date {
+  const p = stockholmParts(start);
+  const day = new Date(Date.UTC(p.year, p.month - 1, p.day + 7));
+  return stockholmTime(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 0, 0);
+}
+
+export async function botMetrics(db: DbOrTx, botId: string, days: number, now: Date): Promise<BotMetrics> {
+  const until = now;
+  const from = new Date(now.getTime() - days * 24 * 3600_000);
+  const runRows = await db
+    .select({
+      id: runs.id,
+      createdAt: runs.createdAt,
+      trigger: runs.trigger,
+      status: runs.status,
+      stopKind: runs.stopKind,
+      checkStatus: runs.checkStatus,
+      reviewStatus: runs.reviewStatus,
+      costUsd: runs.costUsd,
+    })
+    .from(runs)
+    .where(and(eq(runs.botId, botId), gte(runs.createdAt, from), lt(runs.createdAt, until)));
+  const ids = runRows.map((r) => r.id);
+  const down = new Set<string>();
+  for (let i = 0; i < ids.length; i += 1000) {
+    const chunk = ids.slice(i, i + 1000);
+    const rows = await db
+      .selectDistinct({ runId: messages.runId })
+      .from(messageFeedback)
+      .innerJoin(messages, eq(messages.id, messageFeedback.messageId))
+      .where(and(inArray(messages.runId, chunk), eq(messageFeedback.rating, "down")));
+    for (const r of rows) if (r.runId) down.add(r.runId);
+  }
+  const facts: RunFact[] = runRows.map((r) => ({ ...r, thumbsDown: down.has(r.id) }));
+  const sugg = await db
+    .select({ status: suggestions.status, createdAt: suggestions.createdAt })
+    .from(suggestions)
+    .where(and(eq(suggestions.botId, botId), gte(suggestions.createdAt, from), lt(suggestions.createdAt, until)));
+
+  const weeks: BotMetrics["weeks"] = [];
+  for (let start = weekStartOf(from); start < until; start = nextWeek(start)) {
+    const end = nextWeek(start);
+    const wFrom = start < from ? from : start;
+    const wUntil = end > until ? until : end;
+    const inside = (d: Date) => d >= wFrom && d < wUntil;
+    const p = stockholmParts(start);
+    weeks.push({
+      ...figures(
+        facts.filter((r) => inside(r.createdAt)),
+        sugg.filter((s) => inside(s.createdAt)),
+      ),
+      weekStart: `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`,
+      from: wFrom.toISOString(),
+      until: wUntil.toISOString(),
+    });
+  }
+  return { botId, days, from: from.toISOString(), until: until.toISOString(), ...figures(facts, sugg), weeks };
+}

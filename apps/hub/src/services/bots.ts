@@ -5,6 +5,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
+import { recordCreatedInstructions } from "../improvement/instructions.js";
 import { logActivity } from "./activity.js";
 import { type BotRow, toBot, toBotPublic, type UserRow } from "./serialize.js";
 import { getSettings } from "./settings.js";
@@ -302,6 +303,7 @@ export async function createBot(
           selfCheck: input.selfCheck ?? "scheduled",
         })
         .returning();
+      await recordCreatedInstructions(tx, bot!, actor.type === "user" ? actor.id : null);
       const [thread] = await tx.insert(threads).values({ type: "private" }).returning();
       await tx.insert(threadParticipants).values([
         { threadId: thread!.id, userId: owner.id },

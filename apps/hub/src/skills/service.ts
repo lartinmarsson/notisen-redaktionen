@@ -139,7 +139,15 @@ export class SkillService {
       row = await this.app.db.transaction(async (tx) => {
         const [created] = await tx
           .insert(skills)
-          .values({ botId: bot.id, ownerId: bot.ownerId, ...fields, enabled: input.enabled ?? true, version: 1, group: groupOf(input.group) ?? null })
+          .values({
+            botId: bot.id,
+            ownerId: bot.ownerId,
+            ...fields,
+            enabled: input.enabled ?? true,
+            version: 1,
+            group: groupOf(input.group) ?? null,
+            important: input.important ?? false,
+          })
           .returning();
         await this.addVersion(tx, created!, "created", null, opts.author);
         await this.log(tx, bot, created!, "skill.created", opts, { author: opts.author });
@@ -161,11 +169,17 @@ export class SkillService {
       askTools: patch.askTools ? dedupe(patch.askTools) : current.askTools,
       enabled: patch.enabled ?? current.enabled,
     };
-    // The group is the owner's filing, not the skill's content: it changes without a new version.
+    // The group and "important" (L-02) are the owner's filing, not the skill's content: they change without a new version.
     const group = groupOf(patch.group);
+    const groupChanged = group !== undefined && group !== current.group;
+    const importantChanged = patch.important !== undefined && patch.important !== current.important;
     let row = current;
-    if (group !== undefined && group !== current.group) {
-      [row] = (await this.app.db.update(skills).set({ group, updatedAt: new Date() }).where(eq(skills.id, current.id)).returning()) as [SkillRow];
+    if (groupChanged || importantChanged) {
+      [row] = (await this.app.db
+        .update(skills)
+        .set({ ...(groupChanged ? { group } : {}), ...(importantChanged ? { important: patch.important } : {}), updatedAt: new Date() })
+        .where(eq(skills.id, current.id))
+        .returning()) as [SkillRow];
       if (sameFields(row, next)) return this.publish(bot, row);
     }
     if (sameFields(row, next)) return this.view(bot, row);

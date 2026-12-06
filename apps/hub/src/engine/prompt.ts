@@ -23,6 +23,8 @@ export function buildSystemPrompt(input: {
   scan?: { urgentRule: string | null; rules: string[]; recent: string[] } | null;
   /** The morning brief (P-08). */
   brief?: boolean;
+  /** The weekly reflection (L-04): read-only, proposes with propose_improvement. */
+  reflection?: boolean;
   /** Milestone 4 step B, set on runs that started from an accepted suggestion or a board trigger. */
   trigger?: "suggestion" | "board_trigger" | null;
   /** R-10: the bot's enabled skills (name and one-line description). */
@@ -61,7 +63,7 @@ export function buildSystemPrompt(input: {
     );
   }
   // W-08, G-06: the browser is a last resort, and some things are never done in it.
-  if (bot.browserEnabled && !scan && !exchange) {
+  if (bot.browserEnabled && !scan && !input.reflection && !exchange) {
     lines.push(
       "",
       "Webbläsaren (browser_open, browser_read, browser_click, browser_type, browser_key, browser_back, browser_screenshot):",
@@ -182,6 +184,17 @@ export function buildSystemPrompt(input: {
     lines.push(
       "",
       `Just nu: du skriver ${owner.name}s morgonbrief utifrån underlaget som hubben har sammanställt. Inga verktyg används och minnet ändras inte.`,
+    );
+  }
+  if (input.reflection) {
+    lines.push(
+      "",
+      `Just nu: din veckoreflektion. Du går igenom veckan som hubben har sammanställt och föreslår hur du kan bli bättre för ${owner.name}.`,
+      "- Du får bara läsa: dina läsverktyg och ditt minne. Allt som ändrar något nekas. Ingenting du skriver här syns i tråden med din ägare, utom sammanfattningen.",
+      `- Föreslå med propose_improvement – en ny rutin, en ny eller ändrad färdighet, en ändrad instruktion eller ett verktyg som saknas. Högst fem förslag, bara det som verkligen hjälper. Ingenting ändras förrän ${owner.name} säger ja.`,
+      "- Varje förslag har en kort rubrik, ett skäl som pekar på vad som hände under veckan (vilka uppdrag, vilka rättelser) och den exakta ändringen.",
+      "- Ett förslag kan aldrig ge dig verktyg, behörigheter, regler, budget eller en annan modell. Föreslå inte det ägaren redan har sagt nej till.",
+      "- Avsluta med en kort sammanfattning av veckan (två–fyra meningar).",
     );
   }
   if (input.trigger === "suggestion") {

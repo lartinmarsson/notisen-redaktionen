@@ -43,6 +43,8 @@ export interface Invocation {
   memoryBlocked?: boolean;
   /** A scan (P-02): read-only — only read tools (that need no approval) and create_suggestion. */
   scan?: boolean;
+  /** A weekly reflection (L-04): locked like a scan — read tools that need no approval, and propose_improvement. */
+  reflection?: boolean;
   /** Addresses the run has read (leak guard: web_fetch / browser_open in a tainted run). */
   seenUrls?: readonly string[];
   /** R-10: the skill the run uses; its askTools always ask. */
@@ -109,6 +111,10 @@ export const HANDOFF_ONLY_RESULT = "Verktyget finns bara när du har fått en ö
 export const SCAN_READ_ONLY_RESULT =
   "En genomsökning har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå åtgärden med create_suggestion i stället.";
 export const SCAN_ONLY_RESULT = "Förslag kan bara göras under en genomsökning.";
+/** L-04: a reflection may only read, and propose improvements. */
+export const REFLECTION_READ_ONLY_RESULT =
+  "En veckoreflektion har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå förbättringen med propose_improvement i stället.";
+export const REFLECTION_ONLY_RESULT = "Förbättringsförslag kan bara göras under en veckoreflektion.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
 
@@ -191,6 +197,7 @@ export class ToolGateway {
         !forbidden &&
         !tool.onlyInHandoff &&
         !tool.onlyInScan &&
+        !tool.onlyInReflection &&
         (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
         (!tool.browser || (await this.browserEnabled(botId))),
     };
@@ -205,6 +212,7 @@ export class ToolGateway {
   private async browserRefusal(inv: Invocation): Promise<string | null> {
     if (!(await this.browserEnabled(inv.botId))) return "Webbläsaren är avstängd för den här boten. Bara ägaren kan slå på den.";
     if (inv.scan) return "En genomsökning använder inte webbläsaren.";
+    if (inv.reflection) return "En veckoreflektion använder inte webbläsaren.";
     if (inv.exchange && inv.exchange.kind !== "handoff") return "Webbläsaren används inte när du svarar på en annan bots fråga.";
     return null;
   }
@@ -231,7 +239,17 @@ export class ToolGateway {
   /** A scan's view of a tool (P-02): read tools that need no approval, and create_suggestion. */
   private scanAllows(tool: RegisteredTool, rule: ToolRule): boolean {
     if (tool.onlyInScan) return true;
-    if (tool.browser || tool.notInScan) return false;
+    return this.readOnlyAllows(tool, rule);
+  }
+
+  /** A reflection's view of a tool (L-04): the same read-only lock as a scan, with propose_improvement as its one write. */
+  private reflectionAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.onlyInReflection) return true;
+    return this.readOnlyAllows(tool, rule);
+  }
+
+  private readOnlyAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.browser || tool.notInScan || tool.onlyInScan || tool.onlyInReflection) return false;
     if (tool.toolClass !== "read" || tool.startsExchange || tool.startsHandoff || tool.writesMemory || tool.alwaysAsk) return false;
     return rule === "allow";
   }
@@ -277,12 +295,20 @@ export class ToolGateway {
   async specsForBot(
     botId: string,
     ownerId?: string,
-    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean; scan?: boolean; noTools?: boolean; crossOwner?: boolean } = {},
+    opts: {
+      exchange?: boolean;
+      memoryBlocked?: boolean;
+      handoff?: boolean;
+      scan?: boolean;
+      reflection?: boolean;
+      noTools?: boolean;
+      crossOwner?: boolean;
+    } = {},
   ): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
     if (opts.noTools) return specs;
     const primary = await this.isPrimary(botId);
-    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && (!opts.exchange || !!opts.handoff);
+    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
@@ -292,6 +318,8 @@ export class ToolGateway {
       if (tool.onlyInHandoff && !opts.handoff) continue;
       // create_suggestion only in a scan; team_overview only for the main bot.
       if (tool.onlyInScan && !opts.scan) continue;
+      // propose_improvement only in a weekly reflection.
+      if (tool.onlyInReflection && !opts.reflection) continue;
       if (tool.onlyPrimary && !primary) continue;
       // propose_skill: never while working for another owner's bot.
       if (tool.notForOtherOwners && opts.crossOwner) continue;
@@ -300,6 +328,7 @@ export class ToolGateway {
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
+      if (opts.reflection && !this.reflectionAllows(tool, eff.rule)) continue;
       // The model sees which connector a tool comes from; the API shows the server's text as is.
       const description = tool.connector ? `[${tool.connector.name}] ${tool.description}` : tool.description;
       specs.push({ name: tool.name, description, parameters: jsonSchemaOf(tool) });
@@ -387,6 +416,10 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", SCAN_ONLY_RESULT, "scan_only");
       return result(tool.name, `Fel: ${SCAN_ONLY_RESULT}`);
     }
+    if (tool.onlyInReflection && !inv.reflection) {
+      await this.recordImmediate(inv, tool, args, "refused", REFLECTION_ONLY_RESULT, "reflection_only");
+      return result(tool.name, `Fel: ${REFLECTION_ONLY_RESULT}`);
+    }
     if (tool.notForOtherOwners && inv.exchange?.crossOwner) {
       await this.recordImmediate(inv, tool, args, "refused", OTHER_OWNER_RESULT, "refused");
       return result(tool.name, `Fel: ${OTHER_OWNER_RESULT}`);
@@ -400,6 +433,11 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", SCAN_READ_ONLY_RESULT, "scan_read_only");
       return result(tool.name, `Fel: ${SCAN_READ_ONLY_RESULT}`);
     }
+    // L-04: the same lock for a reflection — enforced here, not in the prompt.
+    if (inv.reflection && !this.reflectionAllows(tool, eff.rule)) {
+      await this.recordImmediate(inv, tool, args, "refused", REFLECTION_READ_ONLY_RESULT, "reflection_read_only");
+      return result(tool.name, `Fel: ${REFLECTION_READ_ONLY_RESULT}`);
+    }
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
     // S-12: answering a colleague's bot, every write and every action in an approval category is
@@ -412,7 +450,7 @@ export class ToolGateway {
     if (tool.addressArg && inv.tainted) {
       const url = String(args[tool.addressArg] ?? "");
       if (!(await this.addressSeen(inv, url))) {
-        if (inv.scan) {
+        if (inv.scan || inv.reflection) {
           await this.recordImmediate(inv, tool, args, "refused", ADDRESS_IN_SCAN_RESULT, "address_unverified");
           return result(tool.name, `Fel: ${ADDRESS_IN_SCAN_RESULT}`);
         }
