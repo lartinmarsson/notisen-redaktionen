@@ -150,7 +150,8 @@ export const SendMessageRequestSchema = z.object({
   files: z.array(z.string().min(1).max(500)).max(10).optional(),
   /**
    * M6 (L-02): an important task: the answer gets an independent review by a model from another provider.
-   * When the message steers an active run, that run becomes important.
+   * When the message steers an active run, that run becomes important. Also on POST /groups/:id/messages
+   * (M6 step E): the person's turns the message starts or steers are important. Stored as Message.important.
    */
   important: z.boolean().optional(),
 });

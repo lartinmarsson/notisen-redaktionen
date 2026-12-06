@@ -1813,8 +1813,10 @@ matches no one by e-mail.
 
 True on a person's message sent with `important: true` (`POST /bots/:id/messages`), also when it steers an
 active run or is blocked; and on the message that started a run an important skill made important (sent
-again as `message.completed`). False on everything else, including bot and system rows. Group chats and
-Slack have no way to mark a message important, so it is false there.
+again as `message.completed`). False on everything else, including bot and system rows. In a group chat
+`POST /groups/:id/messages {important: true}` works the same way: the message is marked, and the turns it
+starts for the bots it addresses (or the turn it steers) are important and get the independent review;
+turns other bots start after them are not. Slack has no way to mark a message important, so it is false there.
 
 ### `Message.systemKind` (new, additive): `"review" | "self_check" | null`
 

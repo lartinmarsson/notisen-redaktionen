@@ -794,3 +794,30 @@ describe("group chat: approvals, steering, stop, paused members, realtime", () =
     ws.close();
   });
 });
+
+describe("step E: important in a group", () => {
+  it("the person's message keeps the mark and the turns it starts are important", async () => {
+    const [a, b] = await Promise.all([bot("Ekonomi"), bot("Sälj")]);
+    const g = await group([a, b]);
+    const plain = await say(g, `@${a.name} vanlig fråga`);
+    await settle(g);
+    expect(plain.message.important).toBe(false);
+    const sent = await say(g, `@${a.name} viktig fråga`, { important: true });
+    expect(sent.message.important).toBe(true);
+    await settle(g);
+    const turns = await t.hub.ctx.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.botId, a.id), eq(runs.trigger, "message")))
+      .orderBy(runs.createdAt);
+    expect(turns.map((r) => [r.triggerMessageId, r.important])).toEqual([
+      [plain.message.id, false],
+      [sent.message.id, true],
+    ]);
+    // An important turn gets the independent review (here none can be picked: the makers are unknown).
+    const run = (await martin.get(`/runs/${turns[1]!.id}`)).body.run;
+    expect(run.review).toMatchObject({ status: "not_available" });
+    const msgs = await messagesOf(g);
+    expect(msgs.filter((m) => m.senderType === "user").map((m) => m.important)).toEqual([false, true]);
+  });
+});

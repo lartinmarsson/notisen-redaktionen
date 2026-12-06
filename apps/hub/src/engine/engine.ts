@@ -447,12 +447,18 @@ export class RunEngine implements AgentEngine {
           return { removed: true };
         }
         const modelName = await this.modelDisplayName(tx, bot.modelId!);
+        // Step E: a person's group message marked important makes the turns it starts important (as in a DM).
+        const [source] =
+          group && item.trigger === "message" && item.messageId
+            ? await tx.select({ important: messages.important }).from(messages).where(eq(messages.id, item.messageId))
+            : [];
         const [run] = await tx
           .insert(runs)
           .values({
             botId: bot.id,
             threadId,
             trigger: item.trigger,
+            ...(source?.important ? { important: true } : {}),
             triggerMessageId: item.messageId,
             exchangeId: item.exchangeId,
             boardPostId: item.boardPostId,
