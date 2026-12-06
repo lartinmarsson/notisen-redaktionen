@@ -40,7 +40,7 @@ import { addVaultUsage, removeVaultLogin, setBrowserStatus, upsertBrowserLogin, 
 import { setReflectionSettings, setReviewSettings, upsertImprovement, upsertReflection, upsertToolWish } from "./improvement-queries";
 import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
 import { setNotificationSettings } from "./proactive-queries";
-import { setSlackConnection, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
+import { setSlackConnection, setSlackUnread, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -365,6 +365,16 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "slack_request.updated":
       upsertSlackRequest(qc, event.request);
+      return;
+    case "slack_unread.updated":
+      setSlackUnread(qc, { botId: event.botId, unreadCount: event.unreadCount, unreadThreads: event.unreadThreads });
+      return;
+    // People (M7 step B): Personer for admins, and the pickers for everyone.
+    case "user.changed":
+      storeAdminUser(qc, event.user);
+      return;
+    case "colleagues.changed":
+      refreshColleagues(qc);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

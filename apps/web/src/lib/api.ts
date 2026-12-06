@@ -11,6 +11,7 @@ import type {
   SlackThreadDetailResponse,
   SlackThreadResponse,
   SlackThreadsResponse,
+  SlackUnreadResponse,
   AcceptImprovementRequest,
   BotMetricsResponse,
   ImprovementChange,
@@ -471,6 +472,7 @@ export const api = {
   readSlackThread: (id: string) => post<SlackThreadResponse>(`/slack/threads/${id}/read`),
   decideSlackRequest: (id: string, decision: "allow" | "deny") => post<SlackRequestResponse>(`/slack/requests/${id}/decision`, { decision }),
   mySlack: () => get<SlackIdentityResponse>("/me/slack"),
+  slackUnread: () => get<SlackUnreadResponse>("/me/slack/unread"),
   setMySlack: (slackMemberId: string | null) => put<SlackIdentityResponse>("/me/slack", { slackMemberId }),
 
   // memory
@@ -483,7 +485,8 @@ export const api = {
     users: () => get<AdminUsersResponse>("/admin/users"),
     createUser: (body: CreateUserRequest) => post<AdminUserResponse>("/admin/users", body),
     updateUser: (id: string, body: UpdateUserRequest) => patch<AdminUserResponse>(`/admin/users/${id}`, body),
-    events: (cursor?: string) => get<ActivityResponse>(`/admin/events${qs({ cursor, limit: 200 })}`),
+    /** The sign-in and people events only (M7 step B: the hub filters). */
+    accountEvents: (cursor?: string) => get<ActivityResponse>(`/admin/events${qs({ group: "account", cursor, limit: 50 })}`),
     settings: () => get<SettingsResponse>("/admin/settings"),
     updateSettings: (body: UpdateSettingsRequest) => patch<SettingsResponse>("/admin/settings", body),
     emergencyStop: (active: boolean) => post<SettingsResponse>("/admin/emergency-stop", { active }),

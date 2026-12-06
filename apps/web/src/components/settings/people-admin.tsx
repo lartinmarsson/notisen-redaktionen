@@ -6,7 +6,7 @@ import { ChevronRight, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatFull, formatRelative, formatWhen } from "@/lib/format";
-import { qk, useAuthMode } from "@/lib/queries";
+import { qk, storeAdminUser, useAuthMode } from "@/lib/queries";
 import { PersonSlackId } from "../slack/slack-identity";
 import { useShell } from "../shell/shell-context";
 import { Badge } from "../ui/badge";
@@ -25,19 +25,6 @@ function byName(a: AdminUser, b: AdminUser): number {
 }
 
 /** Puts a changed person into the admin list, and refreshes what depends on people. */
-function storeUser(qc: QueryClient, user: AdminUser, meId: string) {
-  qc.setQueryData<{ users: AdminUser[] }>(qk.admin.users, (old) => {
-    if (!old) return { users: [user] };
-    const exists = old.users.some((u) => u.id === user.id);
-    return { users: exists ? old.users.map((u) => (u.id === user.id ? user : u)) : [...old.users, user] };
-  });
-  if (user.id === meId) {
-    qc.setQueryData(qk.me, { user: { id: user.id, name: user.name, email: user.email, role: user.role } });
-  }
-  void qc.invalidateQueries({ queryKey: qk.users });
-  void qc.invalidateQueries({ queryKey: qk.admin.events });
-}
-
 function validate(name: string, email: string): string | null {
   if (!name.trim()) return "Skriv personens namn.";
   if (!EMAIL.test(email.trim())) return "Ange en giltig e-postadress.";
@@ -136,7 +123,7 @@ function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUs
     setError(null);
     try {
       const res = await api.admin.createUser({ name: name.trim(), email: email.trim(), role });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       onDone(res.user);
     } catch (err) {
       setError(errorMessage(err));
@@ -278,7 +265,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
         ...(emailChanged ? { email: email.trim() } : {}),
         ...(role !== user.role ? { role } : {}),
       });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       setName(res.user.name);
       setEmail(res.user.email);
       setRole(res.user.role);
@@ -346,7 +333,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
         <PersonSlackId
           userId={user.id}
           current={user.slackMemberId}
-          onSaved={(slackMemberId) => storeUser(qc, { ...user, slackMemberId }, me.id)}
+          onSaved={(slackMemberId) => storeAdminUser(qc, { ...user, slackMemberId })}
         />
         <ErrorText error={error} />
         {saved && !error && !dirty && (
@@ -393,7 +380,7 @@ function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boo
     setError(null);
     try {
       const res = await api.admin.updateUser(user.id, { active: !deactivate });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       onOpenChange(false);
     } catch (err) {
       setError(errorMessage(err));
