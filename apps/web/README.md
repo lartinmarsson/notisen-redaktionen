@@ -63,11 +63,19 @@ ignored, whether it comes from an event or a fetch. Markdown images in bot text 
 they become a plain link with the alt text.
 
 **Connectors (milestone 2).** `components/connectors/` is Koppla appar (status per person, connect,
-reconnect, disconnect; the OAuth return `?connector=&connection=&reason=` lands on `/` and is
-forwarded to `/kopplingar`, shown, and removed from the URL). `settings/connectors-admin.tsx`,
-`connector-form.tsx` and `tool-review.tsx` are Admin → Kopplingar. The bot's Verktyg tab groups
-tools per connector with the access level. `connector.changed` / `connection.updated` events
-patch or invalidate the connector and tool queries. Secrets are write-only in every form.
+reconnect, disconnect; the hub sends people back to `/kopplingar?connector=&connection=&reason=`,
+which is shown once and removed from the URL). `settings/connectors-admin.tsx`, `connector-form.tsx`
+(remote servers, and command/stdio servers when GET /settings says `connectorCommandsEnabled`; the
+OAuth redirect URL shown is the hub's `oauthRedirectUri`), `connector-usage.tsx` (who is affected,
+from `/admin/connectors/:id/usage`, before a delete or an address/sign-in change) and
+`tool-review.tsx` (class and categories per tool, `changedSinceReview` with the previous
+description, bulk and keyboard review; Skriv preselects "Skickar något utanför Redaktionen") are
+Admin → Kopplingar. The bot's Verktyg tab groups tools per connector with the access level and
+lists what the model is `offered`. A connector tool call that could not run gets an action on its
+row from `ToolCall.errorCode` (sign in again, connect, or turned off by an admin). Edited approval
+arguments that the hub rejects are marked at the field from `error.fields` (JSON pointers).
+`connector.changed` / `connection.updated` events patch or invalidate the connector and tool
+queries. Secrets, headers and environment values are write-only in every form.
 
 ## Tests
 
@@ -82,7 +90,9 @@ database `redaktionen_e2e` (`e2e/start-hub.sh`) and a production build of the ap
 `http://localhost:3100` (`e2e/start-web.sh`), so a dev setup on 3000/4000 is not touched.
 The e2e hub runs under a restart loop so the reconnect test can kill it (`e2e/hub-control.ts`);
 the provider test runs its own fake OpenAI-compatible server (`e2e/fake-openai.ts`). The connector
-tests (19–24) run fake MCP servers built on `@modelcontextprotocol/sdk` (`e2e/fake-mcp.ts`: no
-auth, per-person keys, or OAuth 2.1 with a consent page) and drive tool calls through the fake
-provider's `fejk-verktyg` model ("anropa <verktyg> {json}"); test 24 uses the hub's demo model.
+tests (19–30) run fake MCP servers built on `@modelcontextprotocol/sdk` (`e2e/fake-mcp.ts`: no
+auth, keys, or OAuth 2.1 with a consent page; `e2e/fake-mcp-stdio.mjs` for the command connector,
+which is why the e2e hub runs with `CONNECTOR_COMMANDS_ENABLED=true`) and drive tool calls through
+the fake provider's `fejk-verktyg` model ("anropa <verktyg> {json}"; a full `<slug>__<tool>` name is
+called even when not offered, to test the hub's refusals); test 24 uses the hub's demo model.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

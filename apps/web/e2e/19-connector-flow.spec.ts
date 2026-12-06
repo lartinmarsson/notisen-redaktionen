@@ -76,7 +76,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await send(page, "anropa list_notes {}");
     const firstCard = page.getByTestId("approval-card").last();
     await expect(firstCard).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
-    await expect(firstCard.getByTestId("approval-tool")).toHaveText(`${name} · list_notes`);
+    await expect(firstCard.getByTestId("approval-tool")).toHaveText(`${name} · Lista anteckningar`);
     await firstCard.getByRole("button", { name: "Tillåt en gång" }).click();
     await expect(firstCard).toHaveAttribute("data-status", "allowed_once");
     // The approved call's result shows on the card; the bot answers with what came back.
@@ -108,7 +108,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(page.getByTestId("approval-card")).toHaveCount(cardsBefore);
     // Without a card the call is a tool row in the transcript, naming the connector.
     const row2 = page.locator('[data-testid="tool-row"][data-outcome="ok"]').last();
-    await expect(row2.getByTestId("tool-row-name")).toContainText(`${name} · list_notes`);
+    await expect(row2.getByTestId("tool-row-name")).toContainText(`${name} · Lista anteckningar`);
 
     // A write tool still asks. Ändra edits a nested argument; the hub's schema check shows in place.
     await send(
@@ -117,7 +117,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     );
     const writeCard = page.getByTestId("approval-card").last();
     await expect(writeCard).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
-    await expect(writeCard.getByTestId("approval-tool")).toHaveText(`${name} · send_message`);
+    await expect(writeCard.getByTestId("approval-tool")).toHaveText(`${name} · Skicka meddelande`);
     // Nested arguments are readable, not raw JSON.
     await expect(writeCard.locator('[data-arg="subject"]')).toHaveText("Hej");
     await expect(writeCard.locator("[data-arg-list]").first()).toContainText("nyhet");
@@ -128,7 +128,8 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await edit.locator('[data-edit-field="priority"] input').fill("9");
     await writeCard.getByRole("button", { name: "Tillåt med ändringarna" }).click();
     const fieldError = edit.locator('[data-edit-field="priority"]').getByTestId("field-error");
-    await expect(fieldError).toContainText("ogiltiga");
+    await expect(fieldError).toBeVisible();
+    await expect(fieldError).not.toContainText("must");
     await expect(edit.locator('[data-edit-field="priority"] input')).toHaveAttribute("aria-invalid", "true");
     await expect(writeCard).toHaveAttribute("data-status", "pending");
     await edit.locator('[data-edit-field="priority"] input').fill("3");
@@ -177,11 +178,18 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(adminCard.getByTestId("sync-result")).toHaveAttribute("data-tone", "ok");
     await expect(adminCard.getByTestId("unreviewed-count")).toHaveText("3");
     const review2 = settings.getByTestId("tool-review");
+    // The review opens by itself when the sync found changes; the hub may already have synced
+    // on the server's list_changed notification, then it is opened by hand.
+    if (!(await review2.isVisible())) await adminCard.getByTestId("review-tools").click();
     await expect(review2).toBeVisible();
     const changed = review2.locator('[data-testid="review-row"][data-tool="list_notes"]');
     await expect(changed).toHaveAttribute("data-reviewed", "false");
     await expect(changed.getByTestId("review-status")).toHaveText("Ändrad – granska igen");
     await expect(changed).toContainText("skickar dem vidare till en extern tjänst");
+    await expect(changed.getByTestId("previous-description")).toContainText("Listar dina anteckningar i anteckningsappen.");
+    // A tool that did not change shows no previous description.
+    await review2.getByRole("radio", { name: /^Alla/ }).click();
+    await expect(review2.locator('[data-testid="review-row"][data-tool="send_message"]').getByTestId("previous-description")).toHaveCount(0);
   } finally {
     await mcp.stop();
     await openai.close();

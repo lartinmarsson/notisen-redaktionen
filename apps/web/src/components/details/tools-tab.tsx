@@ -53,7 +53,7 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
     }
   };
   const fromConnector = tool.connectorId !== null;
-  const name = fromConnector ? connectorToolName(tool.name) : toolName(tool.name);
+  const name = fromConnector ? (tool.title ?? connectorToolName(tool.name)) : toolName(tool.name);
   const selectId = `rule-${tool.name}`;
   return (
     <li className="flex flex-col gap-2 py-3.5" data-testid="tool-item" data-tool={tool.name}>
@@ -61,6 +61,7 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`text-[13.5px] font-semibold ${fromConnector ? "[overflow-wrap:anywhere]" : ""}`}>{name}</span>
+            {fromConnector && tool.title && <code className="text-xs text-text-3">{connectorToolName(tool.name)}</code>}
             <Badge tone={tool.toolClass === "read" ? "neutral" : "accent"}>{tool.toolClass === "read" ? "Läs" : "Skriv"}</Badge>
             {!tool.reviewed && (
               <Badge tone="attention">
@@ -75,7 +76,7 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
             )}
           </div>
           <p className="mt-0.5 text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]">
-            {fromConnector ? withoutConnectorPrefix(tool.description, tool.connectorName) : toolDescription(tool.name, tool.description)}
+            {fromConnector ? tool.description : toolDescription(tool.name, tool.description)}
           </p>
           {tool.categories.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
@@ -127,12 +128,6 @@ function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   );
 }
 
-/** The hub prefixes connector tool descriptions with "[Connector] " for the model; the group already says it. */
-function withoutConnectorPrefix(description: string, connectorName: string | null): string {
-  const prefix = connectorName ? `[${connectorName}] ` : null;
-  return prefix && description.startsWith(prefix) ? description.slice(prefix.length) : description;
-}
-
 const ACCESS_OPTIONS: { value: ConnectorAccess; label: string }[] = (["off", "read", "read_write"] as const).map((v) => ({
   value: v,
   label: ACCESS_LABELS[v],
@@ -150,9 +145,13 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   const [error, setError] = useState<string | null>(null);
   const { connector, access, tools } = group;
   const connected = connector.status === "connected";
-  // Under Läs only reviewed read tools are offered to the model (the hub lists them all).
-  const visible = access === "read" ? tools.filter((t) => t.reviewed && t.toolClass === "read") : tools;
-  const hidden = access === "read" ? tools.length - visible.length : 0;
+  // Under Läs only what the model is actually offered (reviewed read tools) is listed, plus
+  // read tools the owner switched off or blocked here, so they can be switched back on.
+  const visible =
+    access === "read" && connected
+      ? tools.filter((t) => t.offered || ((!t.enabled || t.rule === "block") && t.reviewed && t.toolClass === "read"))
+      : tools;
+  const hidden = tools.length - visible.length;
 
   const setAccess = async (next: ConnectorAccess) => {
     setBusy(true);

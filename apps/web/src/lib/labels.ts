@@ -56,8 +56,9 @@ export function connectorToolName(tool: string): string {
   return i === -1 ? tool : tool.slice(i + 2);
 }
 
-export function displayToolName(tool: string, connectorName: string | null | undefined): string {
-  return connectorName ? `${connectorName} · ${connectorToolName(tool)}` : toolName(tool);
+/** "Gmail · Skicka mejl": the connector's name and the server's title (or the tool's own name). */
+export function displayToolName(tool: string, connectorName: string | null | undefined, title?: string | null): string {
+  return connectorName ? `${connectorName} · ${title || connectorToolName(tool)}` : toolName(tool);
 }
 
 export const CONNECTION_STATUS_LABELS: Record<ConnectionStatus, string> = {

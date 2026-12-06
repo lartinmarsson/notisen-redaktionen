@@ -112,9 +112,12 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(other.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
     await other.close();
 
-    const reconnect = page.getByTestId("message-reconnect");
-    await expect(reconnect).toBeVisible({ timeout: 20_000 });
-    await expect(reconnect).toContainText(`Koppla om ${name}`);
+    // The failed call's row says why (by its error code) and links to signing in again.
+    const failedRow = page.locator('[data-testid="tool-row"][data-error-code="connector_needs_auth"]').last();
+    await expect(failedRow).toBeVisible({ timeout: 20_000 });
+    const reconnect = failedRow.getByTestId("tool-row-action");
+    await expect(reconnect).toHaveText(`Logga in igen hos ${name}`);
+    await expect(page.getByTestId("bot-message").filter({ hasText: "inloggningen behöver förnyas" })).toHaveCount(1);
     await expect(page.getByTestId("chat-needs-sign-in")).toBeVisible();
     await expect(page.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
 

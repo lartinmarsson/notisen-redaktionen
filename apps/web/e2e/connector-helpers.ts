@@ -30,6 +30,14 @@ export async function addToolModel(request: APIRequestContext, baseUrl: string):
 
 /** Creates a bot on the given model and returns its id. */
 export async function createBotOnModel(request: APIRequestContext, name: string, modelId: string): Promise<string> {
+  // The suite creates many bots for Martin: raise the per-person cap (admin) when it is reached.
+  const first = await request.post("/api/bots", { data: { name, modelId } });
+  if (first.status() === 409) {
+    await ok(request.patch("/api/admin/settings", { data: { botCapPerUser: 100 } }));
+  } else {
+    expect(first.status(), await first.text()).toBe(201);
+    return ((await first.json()) as { bot: { id: string } }).bot.id;
+  }
   const { bot } = await ok<{ bot: { id: string } }>(request.post("/api/bots", { data: { name, modelId } }), 201);
   return bot.id;
 }
@@ -74,7 +82,9 @@ export async function reviewTool(request: APIRequestContext, connectorId: string
 /** Opens Admin → Kopplingar in the settings dialog. */
 export async function openConnectorsAdmin(page: Page) {
   // On a phone the account menu is in the sidebar drawer.
-  if (!(await page.getByTestId("account-menu").first().isVisible())) await page.getByTestId("open-sidebar").click();
+  const either = page.locator('[data-testid="account-menu"]:visible, [data-testid="open-sidebar"]:visible').first();
+  await expect(either).toBeVisible();
+  if ((await either.getAttribute("data-testid")) === "open-sidebar") await either.click();
   await page.locator('[data-testid="account-menu"]:visible').click();
   await page.getByRole("menuitem", { name: "Inställningar" }).click();
   const dialog = page.getByTestId("settings-dialog");

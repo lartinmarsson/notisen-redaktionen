@@ -46,7 +46,10 @@ function toolTurn(body: ChatBody): { text: string[]; call: { name: string; argum
   const m = /anropa\s+([A-Za-z0-9_-]+)(?:\s+(\{[\s\S]*\}))?/.exec(userText);
   if (!m) return { text: words("Jag är fejkmodellen. Skriv anropa <verktyg> {argument}."), call: null };
   const wanted = m[1]!;
-  const tool = (body.tools ?? []).map((t) => t.function.name).find((n) => n === wanted || n.endsWith(`__${wanted}`));
+  let tool = (body.tools ?? []).map((t) => t.function.name).find((n) => n === wanted || n.endsWith(`__${wanted}`));
+  // A full connector tool name (<slug>__<tool>) is called even when not offered, like a model
+  // that remembers a tool from earlier in the thread: the hub must refuse it with an error code.
+  if (!tool && wanted.includes("__")) tool = wanted;
   if (!tool) return { text: words(`Jag har inget verktyg som heter ${wanted}.`), call: null };
   return { text: [], call: { name: tool, arguments: m[2] ?? "{}" } };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { AdminConnector, SyncConnectorResponse } from "@redaktionen/shared";
+import type { AdminConnector, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
@@ -14,7 +14,8 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
-import { ConnectorForm, CopyField, oauthRedirectUrl } from "./connector-form";
+import { ConnectorForm, RedirectUri } from "./connector-form";
+import { ConnectorUsage } from "./connector-usage";
 import { ToolReview } from "./tool-review";
 
 function useRefresh() {
@@ -43,7 +44,6 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [changedTools, setChangedTools] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const sync = async () => {
@@ -52,7 +52,6 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
     try {
       const res = await api.admin.syncConnector(connector.id);
       setSyncResult({ tone: "ok", text: syncText(res) });
-      setChangedTools(res.changed);
       if (res.changed.length > 0 || res.added.length > 0) setReviewing(true);
       refresh(connector.id);
     } catch (err) {
@@ -146,6 +145,9 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
                 Ta bort {connector.name}? Alla personers kopplade konton, alla bots åtkomst och verktygsreglerna för
                 kopplingen tas bort. Loggen finns kvar. Det går inte att ångra.
               </p>
+              <p className="text-[13px]">
+                <ConnectorUsage connectorId={connector.id} verb="delete" />
+              </p>
               <div className="flex gap-2">
                 <Button size="sm" variant="danger" onClick={() => void remove()} data-testid="confirm-delete-connector">
                   Ta bort kopplingen
@@ -190,10 +192,33 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
       )}
       {reviewing && (
         <div className="mt-4 border-t border-line pt-4">
-          <ToolReview connector={connector} changedTools={changedTools} />
+          <ToolReview connector={connector} />
         </div>
       )}
     </li>
+  );
+}
+
+function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
+  const { connector, sync } = created;
+  if (sync && !sync.ok) {
+    return (
+      <p className="flex items-start gap-1.5 text-[13px] text-danger" role="alert" data-testid="connector-created" data-tone="error">
+        <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        <span>
+          {connector.name} sparades, men verktygen kunde inte hämtas: {sync.error ?? "okänt fel"} Rätta adressen eller
+          inloggningen under Ändra och tryck sedan Synka verktyg.
+        </span>
+      </p>
+    );
+  }
+  return (
+    <p className="text-[13px] text-text-2" role="status" data-testid="connector-created" data-tone="ok">
+      {connector.name} lades till.{" "}
+      {sync
+        ? `${sync.added.length === 1 ? "1 verktyg hämtades" : `${sync.added.length} verktyg hämtades`} och väntar på granskning.`
+        : "Koppla ditt eget konto under Koppla appar så hämtas verktygen."}
+    </p>
   );
 }
 
@@ -202,7 +227,7 @@ export function ConnectorsAdmin() {
   const connectors = useAdminConnectors();
   const refresh = useRefresh();
   const [adding, setAdding] = useState(false);
-  const [created, setCreated] = useState<AdminConnector | null>(null);
+  const [created, setCreated] = useState<CreateConnectorResponse | null>(null);
 
   return (
     <section className="flex flex-col gap-4" aria-labelledby="connectors-admin-title" data-testid="connectors-admin">
@@ -223,33 +248,20 @@ export function ConnectorsAdmin() {
       </p>
       <div className="flex flex-col gap-1.5 rounded-lg border border-line p-3">
         <span className="text-[13px] font-medium">Omdirigeringsadress för OAuth-appar</span>
-        <CopyField value={oauthRedirectUrl()} label="omdirigeringsadressen" />
+        <RedirectUri />
       </div>
       {adding && (
         <ConnectorForm
-          onDone={(saved) => {
+          onDone={(saved, sync) => {
             setAdding(false);
             if (saved) {
-              setCreated(saved);
+              setCreated({ connector: saved, sync: sync ?? null });
               refresh(saved.id);
             }
           }}
         />
       )}
-      {created && !adding && (
-        <p
-          className={`text-[13px] ${created.lastSyncError ? "text-danger" : "text-text-2"}`}
-          role="status"
-          data-testid="connector-created"
-        >
-          {created.name} lades till.{" "}
-          {created.lastSyncError
-            ? `Verktygen kunde inte hämtas: ${created.lastSyncError}`
-            : created.auth.mode === "oauth" || created.auth.mode === "user_secret"
-              ? "Koppla ditt eget konto under Koppla appar så hämtas verktygen."
-              : `${created.toolCount} verktyg hämtades och väntar på granskning.`}
-        </p>
-      )}
+      {created && !adding && <CreatedNotice created={created} />}
       {connectors.isPending ? (
         <Spinner className="size-4 text-text-3" label="Laddar" />
       ) : connectors.error ? (

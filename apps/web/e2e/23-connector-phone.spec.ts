@@ -38,7 +38,7 @@ test("on a phone: Koppla appar from the drawer, connect, approve a connector too
     await send(page, 'anropa send_message {"to":"mobil@example.com","message":{"subject":"Från mobilen","body":"Hej","tags":["mobil"]},"priority":1}');
     const approval = page.getByTestId("approval-card").last();
     await expect(approval).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
-    await expect(approval.getByTestId("approval-tool")).toHaveText(`${name} · send_message`);
+    await expect(approval.getByTestId("approval-tool")).toHaveText(`${name} · Skicka meddelande`);
     const allow = approval.getByRole("button", { name: "Tillåt en gång" });
     expect((await allow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

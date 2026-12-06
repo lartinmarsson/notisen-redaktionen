@@ -6,7 +6,7 @@ import { useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
 import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, RUN_STATUS_LABELS } from "@/lib/labels";
-import { useBotEvents, useConnectors, useRunDetail, useRuns } from "@/lib/queries";
+import { useBotEvents, useRunDetail, useRuns } from "@/lib/queries";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -20,7 +20,6 @@ function statusTone(s: Run["status"]) {
 
 function RunToolCalls({ runId }: { runId: string }) {
   const detail = useRunDetail(runId);
-  const connectors = useConnectors();
   if (detail.isPending) return <Spinner className="size-3.5 text-text-3" label="Laddar" />;
   if (detail.error) return <p className="text-xs text-danger">{errorMessage(detail.error)}</p>;
   const { run, toolCalls } = detail.data;
@@ -34,7 +33,7 @@ function RunToolCalls({ runId }: { runId: string }) {
           {toolCalls.map((t) => (
             <li key={t.id} className="flex flex-wrap items-baseline gap-x-2 text-xs">
               <span className="font-medium">
-                {displayToolName(t.tool, t.connectorId ? (connectors.data?.find((c) => c.id === t.connectorId)?.name ?? "App") : null)}
+                {displayToolName(t.tool, t.connectorId ? (t.connectorName ?? "App") : null)}
               </span>
               <span className={t.outcome === "error" || t.outcome === "refused" ? "text-danger" : "text-text-2"}>
                 {OUTCOME_LABELS[t.outcome]}

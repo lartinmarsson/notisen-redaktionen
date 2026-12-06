@@ -65,12 +65,21 @@ function parseEdited(drafts: Record<string, string>, original: JsonObject, param
  * The hub's validation message names the failing field: "to: …" for built-in tools and
  * "data/recipient/name must …" (JSON schema) for connector tools. Returns the top-level key.
  */
-function fieldOfHubError(message: string, keys: string[]): string | null {
-  for (const key of keys) {
-    const k = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(^|[\\s:;/])${k}([./:\\s]|$)`).test(message.replace(/^[^:]*ogiltiga:\s*/i, ""))) return key;
+/**
+ * The hub's validation errors (`error.fields`, JSON pointers like "/message/subject") per top-level
+ * argument. A nested path is named in the text ("subject: …"); "" (the whole object) has no field.
+ */
+function fieldErrorsOf(fields: { path: string; message: string }[], keys: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of fields) {
+    const parts = f.path.split("/").slice(1).map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+    const key = parts[0];
+    if (key === undefined || !keys.includes(key)) continue;
+    const rest = parts.slice(1).join(".");
+    const text = rest ? `${rest}: ${f.message}` : f.message;
+    out[key] = out[key] ? `${out[key]} ${text}` : text;
   }
-  return null;
+  return out;
 }
 
 function StatusBadge({ approval }: { approval: Approval }) {
@@ -119,7 +128,7 @@ export function ApprovalCard({
   const qc = useQueryClient();
   const tools = useTools(approval.botId);
   const parameters = findBotTool(tools.data, approval.tool)?.parameters;
-  const name = displayToolName(approval.tool, approval.connectorName);
+  const name = displayToolName(approval.tool, approval.connectorName, approval.title);
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -162,8 +171,9 @@ export function ApprovalCard({
     } catch (err) {
       const message = errorMessage(err);
       // The hub checks edited arguments against the tool's schema: show its answer at the field.
-      const field = withEdits && err instanceof ApiError && err.status === 400 ? fieldOfHubError(message, Object.keys(drafts)) : null;
-      if (field) setFieldErrors({ [field]: message });
+      if (withEdits && err instanceof ApiError && err.fields.length > 0) {
+        setFieldErrors(fieldErrorsOf(err.fields, Object.keys(drafts)));
+      }
       setError(message);
       if (!(err instanceof ApiError && err.status === 400)) void qc.invalidateQueries({ queryKey: qk.messages(approval.botId) });
     } finally {
