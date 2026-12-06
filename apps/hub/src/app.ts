@@ -45,6 +45,10 @@ import { ScanService } from "./proactive/scan.js";
 import { SuggestionService } from "./proactive/suggestions.js";
 import { registerProactiveRoutes } from "./routes/proactive.js";
 
+import { BrowserLoginService } from "./browser/logins.js";
+import { hubAddressOf, PlaywrightBrowserService } from "./browser/service.js";
+import { VaultService } from "./browser/vault.js";
+import { registerBrowserRoutes } from "./routes/browser.js";
 export interface BuildOptions {
   config: Config;
   /** Substitute model providers (tests use a scripted model). */
@@ -88,12 +92,15 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.briefs = new BriefService(ctx);
   ctx.boardTriggers = new BoardTriggerService(ctx);
   ctx.proactive = new ProactiveScheduler(ctx);
+  ctx.browserLogins = new BrowserLoginService(ctx);
+  ctx.vault = new VaultService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
     logger: opts.logger ? { level: config.logLevel } : false,
     bodyLimit: 2 * 1024 * 1024,
   });
+  ctx.browser = new PlaywrightBrowserService(ctx, hubAddressOf(app, config));
   await app.register(cors, { origin: config.webOrigin, credentials: true, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"] });
   await app.register(cookie);
   await app.register(websocket, {
@@ -158,6 +165,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerAutomationRoutes(app, ctx);
   registerProactiveRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
+  registerBrowserRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();
@@ -174,6 +182,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     await ctx.routines.shutdown();
     await ctx.proactive.shutdown();
     await ctx.engine.shutdown();
+    await ctx.browser.shutdown();
   });
   app.addHook("onClose", async () => {
     await ctx.connectors.pool.shutdown();

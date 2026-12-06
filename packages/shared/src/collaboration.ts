@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApprovalSchema } from "./approvals.js";
+import { BrowserLoginRequestSchema } from "./browser.js";
 import { RoutineSchema } from "./automation.js";
 import { SuggestionSchema } from "./proactive.js";
 import { IdSchema, TimestampSchema } from "./common.js";
@@ -241,6 +242,8 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
    * outside your working hours unless urgent). Answer with /suggestions/:id/accept | dismiss | snooze | routine.
    */
   z.object({ kind: z.literal("suggestion"), suggestion: SuggestionSchema }),
+  /** A bot waits for you to log in for it in the live view ("Logga in åt mig", W-04). */
+  z.object({ kind: z.literal("browser_login"), login: BrowserLoginRequestSchema, botName: z.string() }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 

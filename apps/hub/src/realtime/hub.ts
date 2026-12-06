@@ -19,6 +19,7 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "routine.updated",
   "routine.deleted",
   "suggestion.updated",
+  "browser_login.updated",
 ]);
 
 /**

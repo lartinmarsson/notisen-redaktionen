@@ -92,6 +92,13 @@
       "when": 1796532163964,
       "tag": "0012_proactive_step_b",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796535154223,
+      "tag": "0013_browser_vault",
+      "breakpoints": true
     }
   ]
 }

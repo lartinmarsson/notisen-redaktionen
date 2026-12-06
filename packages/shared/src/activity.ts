@@ -134,6 +134,23 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "board_trigger.resumed",
   /** A new post matched (payload: boardTriggerEventId, status, skipReason). */
   "board_trigger.matched",
+  /** Milestone 5 step A: the browser and the vault. Never page content, typed text or passwords. */
+  "browser.site_rule_created",
+  "browser.site_rule_deleted",
+  "browser.domain_blocked",
+  "browser.domain_unblocked",
+  "browser.login_requested",
+  "browser.login_done",
+  "browser.login_cancelled",
+  "browser.login_expired",
+  "browser.takeover_started",
+  "browser.takeover_ended",
+  "vault.login_created",
+  "vault.login_updated",
+  "vault.login_deleted",
+  "vault.access_changed",
+  /** A-04: a bot used a login (payload: loginId, domain, outcome, runId). */
+  "vault.login_used",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
 export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;

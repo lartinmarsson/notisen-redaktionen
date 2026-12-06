@@ -10,7 +10,15 @@ export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | { role: "assistant"; content: string | null; toolCalls?: ModelToolCall[] }
-  | { role: "tool"; toolCallId: string; content: string };
+  | {
+      role: "tool";
+      toolCallId: string;
+      content: string;
+      /** Screenshots (browser_screenshot) stored by id in the run's state; see `images`. */
+      imageIds?: string[];
+      /** Filled in by the engine just before the call, only for models that take images. */
+      images?: { mediaType: string; data: string }[];
+    };
 
 export interface ToolSpec {
   name: string;
