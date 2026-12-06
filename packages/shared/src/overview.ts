@@ -8,7 +8,7 @@ import { AutomationRunStatusSchema } from "./automation.js";
  * routine: a routine (R-01); webhook: a webhook trigger (R-06); board_trigger: a board trigger (R-08);
  * scan: a bot's scan (P-01), one per bot; brief: the person's morning brief (P-08), one per person.
  */
-export const AutomationKindSchema = z.enum(["routine", "webhook", "board_trigger", "scan", "brief"]);
+export const AutomationKindSchema = z.enum(["routine", "webhook", "board_trigger", "scan", "brief", "connector_trigger"]);
 export type AutomationKind = z.infer<typeof AutomationKindSchema>;
 
 /**

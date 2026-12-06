@@ -30,7 +30,7 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * brief: the morning brief's row (senderType "system", `briefId`); the main bot's answer follows.
  * board_trigger: the row "Tavla: namn – rubrik" a board trigger's run starts from (`boardTriggerId`, `boardPostId`).
  */
-export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook", "suggestion", "brief", "board_trigger"]);
+export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook", "suggestion", "brief", "board_trigger", "connector_trigger"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**

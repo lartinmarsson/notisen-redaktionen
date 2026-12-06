@@ -134,6 +134,18 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "board_trigger.resumed",
   /** A new post matched (payload: boardTriggerEventId, status, skipReason). */
   "board_trigger.matched",
+  /** M7 step C: connector triggers (R-08). Payloads hold ids, counts and codes, never item content. */
+  "connector_trigger.created",
+  "connector_trigger.updated",
+  "connector_trigger.deleted",
+  "connector_trigger.paused",
+  "connector_trigger.resumed",
+  /** A poll whose outcome differs from the previous one, or failed (payload: pollId, outcome, errorCode, counts). */
+  "connector_trigger.polled",
+  /** Items fired (payload: eventIds, items, mode). */
+  "connector_trigger.fired",
+  "trigger_source.updated",
+  "trigger_source.deleted",
   /** Milestone 5 step A: the browser and the vault. Never page content, typed text or passwords. */
   "browser.site_rule_created",
   "browser.site_rule_deleted",

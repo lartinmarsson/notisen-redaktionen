@@ -121,6 +121,8 @@ export const RunTriggerSchema = z.enum([
   "suggestion",
   "brief",
   "board_trigger",
+  /** M7 step C (R-08): new mail or a new file through a connector (a connector trigger). */
+  "connector_trigger",
   /** M6 (L-04): the bot's weekly reflection, in a hidden thread of its own (like a scan), Standard tier. */
   "reflection",
   /** M6 step B (X-03): a bot answering in Slack (in its Slack thread's hub thread: GET /slack/threads/:id). */
