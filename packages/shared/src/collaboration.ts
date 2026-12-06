@@ -17,9 +17,17 @@ import { RunSchema, ToolCallSchema } from "./runs.js";
  * expired: no answer within the approval TTL.
  * cancelled: the asker's task ended first (stopped, failed, emergency stop).
  */
+/**
+ * Hand-overs use: awaiting_permission, running (delivered or queued, not yet acknowledged —
+ * "väntar"), accepted (kvitterad), declined (by the recipient's owner, errorCode ask_declined, or
+ * by the recipient bot, errorCode handoff_declined; declineReason says why), completed (klar:
+ * the recipient's task ended), refused, failed, stopped, expired (only while awaiting permission).
+ */
 export const ExchangeStatusSchema = z.enum([
   "awaiting_permission",
   "running",
+  "accepted",
+  "completed",
   "answered",
   "declined",
   "refused",
@@ -30,8 +38,12 @@ export const ExchangeStatusSchema = z.enum([
 ]);
 export type ExchangeStatus = z.infer<typeof ExchangeStatusSchema>;
 
-/** "ask" today; "handoff" (asynchronous hand-over) comes later. */
-export const ExchangeKindSchema = z.enum(["ask"]);
+/**
+ * ask: bot asks bot and waits for the answer (ask_bot).
+ * handoff: bot hands its task to another bot (hand_off, S-07) and does not wait; the recipient
+ * works in its own thread with its own owner and acknowledges with handoff_accept/decline.
+ */
+export const ExchangeKindSchema = z.enum(["ask", "handoff"]);
 export type ExchangeKind = z.infer<typeof ExchangeKindSchema>;
 
 export const ExchangePartySchema = z.object({
@@ -51,9 +63,14 @@ export const ExchangeSchema = z.object({
   kind: ExchangeKindSchema,
   asker: ExchangePartySchema,
   target: ExchangePartySchema,
+  /** ask: the question. handoff: the summary. */
   question: z.string(),
-  /** Background the asker sent along ("underlag"); null if none. */
+  /** ask: background the asker sent along ("underlag"). handoff: null. */
   context: z.string().nullable(),
+  /** handoff: what remains to be done; null for ask. */
+  remaining: z.string().nullable(),
+  /** handoff: the files handed over, as paths in the recipient's workspace ("/workspace/…"); [] for ask. */
+  files: z.array(z.string()),
   status: ExchangeStatusSchema,
   /** The recipient's final reply when status is "answered". */
   answer: z.string().nullable(),
@@ -103,6 +120,7 @@ export type ExchangeResponse = z.infer<typeof ExchangeResponseSchema>;
 /** GET /bots/:id/exchanges?direction=incoming|outgoing&limit=&before= — owner only, newest first. */
 export const ExchangesQuerySchema = z.object({
   direction: z.enum(["incoming", "outgoing"]).optional(),
+  kind: ExchangeKindSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   before: TimestampSchema.optional(),
 });

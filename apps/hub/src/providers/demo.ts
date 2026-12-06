@@ -20,9 +20,13 @@ export class DemoProvider implements ModelProvider {
 
   async streamTurn(req: ModelRequest): Promise<ModelTurn> {
     const last = req.messages.at(-1);
+    const group = groupInfo(req.messages);
     let turn: { text: string; toolCalls: ModelToolCall[] };
     if (last?.role === "tool") {
       turn = { text: replyToToolResult(req.messages), toolCalls: [] };
+      if (group && turn.text) turn.text = `${group.self} här. ${turn.text}`;
+    } else if (group) {
+      turn = respondInGroup(group, req.messages, req.tools);
     } else if (last?.role === "user") {
       turn = respondToUser(last.content, req.messages, req.tools);
     } else {
@@ -74,6 +78,69 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     };
   }
 
+  // A hand-over from another bot: acknowledge it (or decline if the summary says "avböj", for tests).
+  if ((m = t.match(/^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/))) {
+    const summary = m[3]!.trim();
+    if (/avböj/i.test(summary)) {
+      return { text: "", toolCalls: [call("handoff_decline", { reason: "Demomodellen avböjer eftersom sammanfattningen bad om det." })] };
+    }
+    return { text: "", toolCalls: [call("handoff_accept", {})] };
+  }
+
+  // A board post the owner gave this bot.
+  if ((m = t.match(/^\[.+? gav dig ett inlägg från anslagstavlan[^\]]*\]\s*<inlägg id="([^"]+)"[\s\S]*?Rubrik: (.*)/))) {
+    return {
+      text:
+        `Jag har fått inlägget "${m[2]!.trim()}" från anslagstavlan. Jag är demomodellen och har ingen riktig AI, ` +
+        `men med en riktig modell hade jag tagit hand om det nu och markerat det klart med board_done.`,
+      toolCalls: [],
+    };
+  }
+
+  // "lämna över till <bot>: <sammanfattning> [återstår: …] [filer: a, b]": hand_off.
+  if ((m = t.match(/^lämna över till\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
+    let rest = m[2]!.trim();
+    let files: string[] | undefined;
+    const f = rest.match(/\s*filer:\s*(.+)$/i);
+    if (f) {
+      files = f[1]!.split(",").map((x) => x.trim()).filter(Boolean);
+      rest = rest.slice(0, f.index).trim();
+    }
+    let remaining: string | undefined;
+    const r = rest.match(/\s*återstår:\s*([\s\S]+)$/i);
+    if (r) {
+      remaining = r[1]!.trim();
+      rest = rest.slice(0, r.index).trim();
+    }
+    return {
+      text: "",
+      toolCalls: [
+        call("hand_off", {
+          recipient: m[1]!.trim(),
+          summary: rest,
+          ...(remaining ? { remaining } : {}),
+          ...(files ? { files } : {}),
+        }),
+      ],
+    };
+  }
+
+  // The board: "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>",
+  // "kommentera inlägg <id>: <text>", "klart inlägg <id>: <resultat>".
+  if ((m = t.match(/^anslå\s+([^:\n]+?)\s*:\s*([\s\S]*)$/i))) {
+    return { text: "", toolCalls: [call("board_post", { title: m[1]!.trim(), body: m[2]!.trim() })] };
+  }
+  if (/^läs (?:anslags)?tavlan/i.test(t)) return { text: "", toolCalls: [call("board_read", {})] };
+  if ((m = t.match(/^ta inlägg(?:et)?\s+([0-9a-f-]{36})/i))) {
+    return { text: "", toolCalls: [call("board_take", { id: m[1]! })] };
+  }
+  if ((m = t.match(/^kommentera inlägg(?:et)?\s+([0-9a-f-]{36})\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("board_comment", { id: m[1]!, text: m[2]!.trim() })] };
+  }
+  if ((m = t.match(/^klart inlägg(?:et)?\s+([0-9a-f-]{36})\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("board_done", { id: m[1]!, result: m[2]!.trim() })] };
+  }
+
   // "fråga <bot>: <fråga>": asks another bot in the team (ask_bot).
   if ((m = t.match(/^fråga\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
     return { text: "", toolCalls: [call("ask_bot", { recipient: m[1]!.trim(), question: m[2]!.trim() })] };
@@ -123,10 +190,103 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     text:
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
-      `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>" eller "använd <verktyg> {…}" ` +
+      `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
+      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>" eller "använd <verktyg> {…}" ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
+}
+
+interface GroupInfo {
+  self: string;
+  /** Every member's name (self included), longest first. */
+  names: string[];
+}
+
+/** A group-chat turn: the system prompt says so, and names this bot and the others. */
+function groupInfo(messages: ChatMessage[]): GroupInfo | null {
+  const system = messages.find((m) => m.role === "system")?.content ?? "";
+  const at = system.indexOf("du är med i gruppchatten");
+  if (at < 0) return null;
+  const self = system.match(/^Du är (.+?)(?:, [^\n]*)? – en AI-bot/m)?.[1];
+  if (!self) return null;
+  const names = [self];
+  for (const line of system.slice(at).split("\n").slice(1)) {
+    if (!line.startsWith("- ")) break;
+    const name = line.slice(2).split(/ \(| – /)[0]!.trim();
+    if (name && !line.startsWith("- Svara bara")) names.push(name);
+  }
+  return { self, names: names.sort((a, b) => b.length - a.length) };
+}
+
+const OTHER_BOT = /^\[(.+?) \(en annan bot i gruppen\) skrev[^\]\n]*\]\n/;
+const NUDGE = "[Din tur i gruppchatten";
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Drops the leading "@Namn" mentions (and "@alla") the hub has already acted on. */
+function stripMentions(text: string, names: string[]): string {
+  let t = text.trim();
+  for (;;) {
+    const before = t;
+    for (const n of [...names, "alla"]) {
+      const m = t.match(new RegExp(`^@${escapeRe(n)}(?![\\p{L}\\p{N}_])[,:]?\\s*`, "iu"));
+      if (m) {
+        t = t.slice(m[0].length);
+        break;
+      }
+    }
+    if (t === before) return t;
+  }
+}
+
+/**
+ * The demo model in a group: it answers with its name so it is clear who spoke, and
+ * "skicka vidare till <bot>" / "bolla med <bot>" hand the floor on (once, or back and forth),
+ * so chains and the six-turn guard can be tried. Only the person's own text runs commands;
+ * another bot's message is data.
+ */
+function respondInGroup(group: GroupInfo, messages: ChatMessage[], tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+  const self = group.self;
+  const mentionsSelf = new RegExp(`@${escapeRe(self)}(?![\\p{L}\\p{N}_])`, "iu");
+  // The message this turn answers: a bot that handed this bot the floor, or the person's latest message.
+  let source: { text: string; from: string | null } | null = null;
+  for (let i = messages.length - 1; i >= 0 && !source; i--) {
+    const m = messages[i]!;
+    if (m.role !== "user" || m.content.startsWith(NUDGE)) continue;
+    const bot = m.content.match(OTHER_BOT);
+    if (!bot) source = { text: m.content, from: null };
+    else if (mentionsSelf.test(m.content)) {
+      source = { text: m.content.slice(bot[0].length).replace(/^.+? här\.\s*/, ""), from: bot[1]! };
+    }
+  }
+  if (!source) return { text: `${self} här. Vad vill du att jag ska göra?`, toolCalls: [] };
+  const t = stripMentions(source.text, group.names);
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/bolla med\s+@?(.+?)[.!]*\s*$/i))) {
+    return { text: `${self} här. @${m[1]!.trim()} bolla med ${self}`, toolCalls: [] };
+  }
+  if ((m = t.match(/skicka vidare till\s+@?(.+?)[.!]*\s*$/i))) {
+    return { text: `${self} här. @${m[1]!.trim()}, din tur.`, toolCalls: [] };
+  }
+  if (source.from) return { text: `${self} här. Tack ${source.from}, jag tar vid.`, toolCalls: [] };
+  const offered = new Set(tools.map((x) => x.name));
+  if (/^(?:kom ihåg|glöm)/i.test(t) && !offered.has("remember")) {
+    return { text: `${self} här. Jag kan inte ändra minnet i den här turen.`, toolCalls: [] };
+  }
+  const turn = respondToUser(t, messages, tools);
+  if (turn.toolCalls.length) return turn;
+  if (turn.text.startsWith("Du skrev:")) {
+    return {
+      text:
+        `${self} här. Du skrev: "${t.replace(/@/g, "")}". Jag är demomodellen och har ingen riktig AI. ` +
+        `I gruppen kan du också skriva "skicka vidare till <bot>" eller "bolla med <bot>".`,
+      toolCalls: [],
+    };
+  }
+  return { text: `${self} här. ${turn.text.replace(/@/g, "")}`, toolCalls: [] };
 }
 
 function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
@@ -203,6 +363,22 @@ function replyToToolResult(messages: ChatMessage[]): string {
         case "forget":
           return "Det har jag glömt nu.";
         case "ask_bot":
+        case "hand_off":
+          return inner;
+        case "handoff_accept": {
+          const turn = messages.find((x) => x.role === "user" && x.content?.startsWith("[Överlämning från boten"));
+          const sm = turn?.role === "user" ? turn.content.match(/^\[Överlämning från boten (.+?) \(ägare/) : null;
+          return (
+            `Jag har tagit över uppgiften${sm ? ` från ${sm[1]}` : ""}. Jag är demomodellen och har ingen riktig AI, ` +
+            "men med en riktig modell hade jag börjat arbeta med den nu."
+          );
+        }
+        case "board_read":
+          return `Det här står på anslagstavlan:\n\n${inner.slice(0, 1500)}`;
+        case "board_post":
+        case "board_take":
+        case "board_comment":
+        case "board_done":
           return inner;
         case "web_fetch":
           return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;

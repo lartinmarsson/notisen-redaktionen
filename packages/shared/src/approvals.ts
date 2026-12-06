@@ -42,6 +42,8 @@ export const ApprovalSchema = z.object({
   summary: z.string(),
   /** Set when the run answers another bot's question: the exchange (GET /exchanges/:id). */
   exchangeId: IdSchema.nullable(),
+  /** Set when the card comes from a turn in a group chat: link to the group, not the DM. */
+  groupId: IdSchema.nullable(),
   /** Set when the tool comes from a connector: the card names it. */
   connectorId: IdSchema.nullable(),
   connectorName: z.string().nullable(),

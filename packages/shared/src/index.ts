@@ -12,4 +12,6 @@ export * from "./activity.js";
 export * from "./outbox.js";
 export * from "./connectors.js";
 export * from "./collaboration.js";
+export * from "./board.js";
+export * from "./groups.js";
 export * from "./realtime.js";

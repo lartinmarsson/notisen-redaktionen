@@ -3,7 +3,16 @@ import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
 
 /** message: the owner wrote in the bot's thread. exchange: another bot asked (ask_bot). */
-export const RunTriggerSchema = z.enum(["message", "exchange"]);
+/**
+ * handoff: another bot handed its task over (S-07); runs in this bot's own thread.
+ * board_post: the owner gave the bot a post from the board (S-10); runs in its own thread.
+ */
+/**
+ * message: a person's message (also a turn in a group chat started by the person).
+ * group_turn: a turn in a group chat started by another bot's @Namn (no person's text: no memory writes).
+ * group_routing: the short model call choosing who answers in a group (always completed; only cost).
+ */
+export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum([
@@ -105,6 +114,18 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_expired",
   /** ask_bot: the recipient's task failed or was stopped before it answered. */
   "ask_failed",
+  /** remember/forget in a run answering another bot: memory is only written from what a person wrote (M-04). */
+  "memory_in_exchange",
+  /** hand_off: a file path is outside the workspace, missing, not a file, or over the limits. */
+  "handoff_bad_file",
+  /** handoff_accept / handoff_decline outside a hand-over run, or the hand-over is no longer open. */
+  "handoff_not_open",
+  /** The recipient bot declined a hand-over (handoff_decline, with a reason). */
+  "handoff_declined",
+  /** board_*: the post does not exist (or was deleted). */
+  "board_not_found",
+  /** board_take / board_done: the post's status does not allow it (already taken, done …). */
+  "board_conflict",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -141,8 +162,15 @@ export const RunSchema = z.object({
   trigger: RunTriggerSchema,
   triggerMessageId: IdSchema.nullable(),
   status: RunStatusSchema,
-  /** trigger "exchange": the exchange this run answers (it runs in the exchange's own thread). */
+  /**
+   * trigger "exchange": the exchange this run answers (it runs in the exchange's own thread).
+   * trigger "handoff": the hand-over this run works on (in the bot's own thread).
+   */
   exchangeId: IdSchema.nullable(),
+  /** trigger "board_post": the board post the owner gave the bot. */
+  boardPostId: IdSchema.nullable(),
+  /** Set for runs in a group chat (GET /groups/:id). */
+  groupId: IdSchema.nullable(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").

@@ -1,5 +1,5 @@
-import type { FeedbackRating, Message, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import type { AddressReason, FeedbackRating, Message, MessageKind, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
+import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, messageFeedback, messages, runs, toolCalls } from "../db/schema.js";
@@ -20,6 +20,11 @@ export interface NewMessage {
   runId?: string | null;
   status?: MessageStatus;
   steered?: boolean;
+  kind?: MessageKind;
+  exchangeId?: string | null;
+  boardPostId?: string | null;
+  addressedBotIds?: string[] | null;
+  addressedReason?: AddressReason | null;
 }
 
 export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<MessageRow> {
@@ -35,6 +40,11 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       runId: m.runId ?? null,
       status: m.status ?? "complete",
       steered: m.steered ?? false,
+      kind: m.kind ?? "chat",
+      exchangeId: m.exchangeId ?? null,
+      boardPostId: m.boardPostId ?? null,
+      addressedBotIds: m.addressedBotIds ?? null,
+      addressedReason: m.addressedReason ?? null,
     })
     .returning();
   return row!;
@@ -129,8 +139,20 @@ async function requireInThread(db: DbOrTx, threadId: string, id: string, what: s
 }
 
 /** The runs referenced by these messages, with their tool calls and approval cards. */
-export async function timelineFor(db: DbOrTx, rows: MessageRow[]) {
+/**
+ * The runs, tool calls and cards for a page. `byTrigger` (group threads): also the turns a
+ * message on the page started (a message can start several turns, and a turn that only parks on
+ * a card has no message of its own yet); the routing calls are not turns and are left out.
+ */
+export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = false) {
   const runIds = [...new Set(rows.map((r) => r.runId).filter((id): id is string => id !== null))];
+  if (byTrigger && rows.length) {
+    const started = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(inArray(runs.triggerMessageId, rows.map((r) => r.id)), ne(runs.trigger, "group_routing")));
+    for (const r of started) if (!runIds.includes(r.id)) runIds.push(r.id);
+  }
   if (runIds.length === 0) return { runs: [], toolCalls: [], approvals: [] };
   const [runRows, callRows, approvalRows] = await Promise.all([
     db.select().from(runs).where(inArray(runs.id, runIds)).orderBy(asc(runs.createdAt), asc(runs.id)),
@@ -146,6 +168,7 @@ export async function listMessages(
   threadId: string,
   userId: string,
   opts: MessagesQuery,
+  group = false,
 ): Promise<MessagesResponse> {
   const given = [opts.before, opts.after, opts.around].filter((v) => v !== undefined).length;
   if (given > 1) throw badRequest("Ange högst en av before, after och around.");
@@ -187,7 +210,7 @@ export async function listMessages(
     messages: await withFeedback(db, userId, page),
     nextBefore,
     nextAfter,
-    ...(await timelineFor(db, page)),
+    ...(await timelineFor(db, page, group)),
   };
 }
 

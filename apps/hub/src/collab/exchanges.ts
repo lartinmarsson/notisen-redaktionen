@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   DecideExchangePermissionRequest,
   Exchange,
@@ -19,6 +20,7 @@ import {
   exchanges,
   messages,
   models,
+  runQueue,
   runs,
   threadParticipants,
   threads,
@@ -28,8 +30,8 @@ import {
 import type { ExchangeRunContext } from "../engine/state.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "../services/activity.js";
-import { spentTodayUsd } from "../services/bots.js";
-import { insertMessageRow } from "../services/messages.js";
+import { privateThreadId, spentTodayUsd } from "../services/bots.js";
+import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import {
   type BotRow,
   type ExchangeRow,
@@ -43,11 +45,21 @@ import {
 import { getSettings } from "../services/settings.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { askEntryFor } from "./access.js";
+import { safeName } from "../engine/prompt.js";
+import {
+  checkHandoffFiles,
+  deliverHandoffFiles,
+  discardHandoffFiles,
+  HandoffFileError,
+  handoffFolder,
+  stageHandoffFiles,
+} from "./handoff-files.js";
 
 /** S-09: at most this many questions in one chain (A asks B asks C … ). */
 export const MAX_ASK_DEPTH = 6;
 
-export const OPEN_EXCHANGE_STATUSES: ExchangeStatus[] = ["awaiting_permission", "running"];
+/** Not ended yet. "accepted" only occurs on hand-overs. */
+export const OPEN_EXCHANGE_STATUSES: ExchangeStatus[] = ["awaiting_permission", "running", "accepted"];
 
 /** The asking side of a call to ask_bot (from the gateway). */
 export interface AskInput {
@@ -60,6 +72,23 @@ export interface AskInput {
   question: string;
   context: string | null;
 }
+
+/** The sending side of a call to hand_off (from the gateway). */
+export interface HandoffInput {
+  askerRunId: string;
+  askerBotId: string;
+  askerToolCallId: string;
+  askerExchange: ExchangeRunContext | null;
+  recipient: string;
+  summary: string;
+  remaining: string | null;
+  /** Paths in the sender's workspace. */
+  files: string[];
+}
+
+export type HandoffStart =
+  | { kind: "refused"; code: ToolCallErrorCode; message: string; exchangeId: string | null }
+  | { kind: "started"; exchangeId: string; message: string };
 
 export type AskStart =
   | { kind: "refused"; code: ToolCallErrorCode; message: string; exchangeId: string | null }
@@ -104,43 +133,7 @@ export class ExchangeService {
     const target = resolved.party;
 
     const chain = [...(input.askerExchange?.chain ?? []), asker.bot.id];
-    const depth = chain.length;
-    const crossOwner = asker.bot.ownerId !== target.bot.ownerId;
-
-    let status: ExchangeStatus = "running";
-    let refusal: { code: ToolCallErrorCode; message: string } | null = null;
-    const stopAndAsk = "Fråga inte vidare – avsluta det du gör och be din ägare om hjälp.";
-    if (target.bot.id === asker.bot.id) {
-      refusal = { code: "ask_self", message: `Du kan inte fråga dig själv. ${stopAndAsk}` };
-    } else if (chain.includes(target.bot.id)) {
-      const names = await this.botNames(chain);
-      refusal = {
-        code: "ask_loop",
-        message: `${target.bot.name} finns redan i den här frågekedjan (${chain.map((id) => names.get(id) ?? "?").join(" → ")}), så frågan skulle gå runt. ${stopAndAsk}`,
-      };
-    } else if (depth > MAX_ASK_DEPTH) {
-      refusal = {
-        code: "ask_too_deep",
-        message: `Frågekedjan är redan ${MAX_ASK_DEPTH} frågor lång, vilket är taket. ${stopAndAsk}`,
-      };
-    } else {
-      refusal = await this.blockedTarget(db, target);
-    }
-    if (!refusal && crossOwner) {
-      const entry = await askEntryFor(db, target.bot.id, asker.bot);
-      const policy = target.bot.askPolicy;
-      if (policy === "none") {
-        refusal = { code: "ask_not_accepted", message: `${target.bot.name} (${target.owner.name}s bot) tar inte emot frågor från kollegors bots.` };
-      } else if (policy === "listed" && !entry) {
-        refusal = {
-          code: "ask_not_listed",
-          message: `${target.bot.name} tar bara emot frågor från bots som ${target.owner.name} har lagt till, och ${asker.bot.name} finns inte med. Be din ägare kontakta ${target.owner.name}.`,
-        };
-      } else if (entry?.rule !== "allow") {
-        status = "awaiting_permission";
-      }
-    }
-    if (refusal) status = "refused";
+    const { status, refusal, depth, crossOwner } = await this.admit(db, asker, target, chain, "ask");
 
     const now = new Date();
     const [row] = await db
@@ -166,8 +159,273 @@ export class ExchangeService {
       })
       .returning();
     const ex = row!;
+    await this.logCreated(ex, asker, target);
+    if (refusal) await this.logFinished(ex);
+    await this.publish(ex);
+    if (refusal) return { kind: "refused", code: refusal.code, message: refusal.message, exchangeId: ex.id };
+    return { kind: "pending", exchangeId: ex.id, statusLine: this.waitingLine(ex, target) };
+  }
+
+  /**
+   * Who may receive a question or a hand-over (S-03, S-09): not yourself, no cycles, at most
+   * MAX_ASK_DEPTH links, a recipient that can work, and the recipient owner's ask policy.
+   */
+  private async admit(db: DbOrTx, asker: Party, target: Party, chain: string[], kind: "ask" | "handoff") {
+    const depth = chain.length;
+    const crossOwner = asker.bot.ownerId !== target.bot.ownerId;
+    const what = kind === "ask" ? "frågan" : "överlämningen";
+    let status: ExchangeStatus = "running";
+    let refusal: { code: ToolCallErrorCode; message: string } | null = null;
+    const stopAndAsk =
+      kind === "ask"
+        ? "Fråga inte vidare – avsluta det du gör och be din ägare om hjälp."
+        : "Lämna inte över vidare – avsluta det du gör och be din ägare om hjälp.";
+    if (target.bot.id === asker.bot.id) {
+      refusal = { code: "ask_self", message: `Du kan inte ${kind === "ask" ? "fråga dig själv" : "lämna över till dig själv"}. ${stopAndAsk}` };
+    } else if (chain.includes(target.bot.id)) {
+      const names = await this.botNames(chain);
+      refusal = {
+        code: "ask_loop",
+        message: `${target.bot.name} finns redan i den här kedjan (${chain.map((id) => names.get(id) ?? "?").join(" → ")}), så ${what} skulle gå runt. ${stopAndAsk}`,
+      };
+    } else if (depth > MAX_ASK_DEPTH) {
+      refusal = {
+        code: "ask_too_deep",
+        message: `Kedjan av frågor och överlämningar är redan ${MAX_ASK_DEPTH} led lång, vilket är taket. ${stopAndAsk}`,
+      };
+    } else {
+      refusal = await this.blockedTarget(db, target);
+    }
+    if (!refusal && crossOwner) {
+      const entry = await askEntryFor(db, target.bot.id, asker.bot);
+      const policy = target.bot.askPolicy;
+      if (policy === "none") {
+        refusal = {
+          code: "ask_not_accepted",
+          message: `${target.bot.name} (${target.owner.name}s bot) tar inte emot ${kind === "ask" ? "frågor" : "överlämningar"} från kollegors bots.`,
+        };
+      } else if (policy === "listed" && !entry) {
+        refusal = {
+          code: "ask_not_listed",
+          message: `${target.bot.name} tar bara emot ${kind === "ask" ? "frågor" : "överlämningar"} från bots som ${target.owner.name} har lagt till, och ${asker.bot.name} finns inte med. Be din ägare kontakta ${target.owner.name}.`,
+        };
+      } else if (entry?.rule !== "allow") {
+        status = "awaiting_permission";
+      }
+    }
+    if (refusal) status = "refused";
+    return { status, refusal, depth, crossOwner };
+  }
+
+  // ------------------------------------------------------------------ hand-over (S-07)
+
+  /**
+   * hand_off: the sender does not wait. Own bots (or a colleague's bot that allows it): the task
+   * is delivered to the recipient's own thread at once. Otherwise a permission card goes to the
+   * recipient's owner first, as for questions.
+   */
+  async startHandoff(input: HandoffInput): Promise<HandoffStart> {
+    const { db, config } = this.app;
+    const asker = await this.party(db, input.askerBotId);
+    if (!asker) return { kind: "refused", code: "ask_failed", message: "Den överlämnande boten finns inte.", exchangeId: null };
+    let files;
+    try {
+      files = await checkHandoffFiles(config.dataDir, asker.owner.id, input.files);
+    } catch (err) {
+      if (err instanceof HandoffFileError) {
+        return { kind: "refused", code: "handoff_bad_file", message: `${err.message} Inget lämnades över.`, exchangeId: null };
+      }
+      throw err;
+    }
+    const resolved = await this.resolveRecipient(input.recipient);
+    if (resolved.kind !== "ok") return { ...resolved, exchangeId: null };
+    const target = resolved.party;
+    const chain = [...(input.askerExchange?.chain ?? []), asker.bot.id];
+    const { status, refusal, depth, crossOwner } = await this.admit(db, asker, target, chain, "handoff");
+
+    const id = randomUUID();
+    if (!refusal) await stageHandoffFiles(config.dataDir, id, files);
+    const now = new Date();
+    const [row] = await db
+      .insert(exchanges)
+      .values({
+        id,
+        kind: "handoff",
+        askerBotId: asker.bot.id,
+        askerOwnerId: asker.owner.id,
+        askerRunId: input.askerRunId,
+        askerToolCallId: input.askerToolCallId,
+        targetBotId: target.bot.id,
+        targetOwnerId: target.owner.id,
+        question: input.summary,
+        context: null,
+        remaining: input.remaining,
+        files: files.map((f) => `${handoffFolder(id)}/${f.name}`),
+        chain,
+        depth,
+        crossOwner,
+        status,
+        statusMessage: refusal?.message ?? null,
+        errorCode: refusal?.code ?? null,
+        expiresAt: new Date(now.getTime() + config.approvalTtlMs),
+        finishedAt: refusal ? now : null,
+      })
+      .returning();
+    const ex = row!;
+    await this.logCreated(ex, asker, target);
+    if (refusal) {
+      await this.logFinished(ex);
+      await this.publish(ex);
+      return { kind: "refused", code: refusal.code, message: refusal.message, exchangeId: ex.id };
+    }
+    await this.publish(ex);
+    const fileNote = files.length ? ` ${files.length} fil${files.length === 1 ? "" : "er"} följer med.` : "";
+    if (status === "awaiting_permission") {
+      return {
+        kind: "started",
+        exchangeId: ex.id,
+        message:
+          `Överlämningen till ${target.bot.name} (${target.owner.name}s bot) väntar på att ${target.owner.name} godkänner den.${fileNote} ` +
+          "Du behöver inte vänta: kvittensen visas i tråden. Fortsätt inte själv med uppgiften.",
+      };
+    }
+    await this.deliverHandoff(ex);
+    return {
+      kind: "started",
+      exchangeId: ex.id,
+      message:
+        `Uppgiften är överlämnad till ${target.bot.name}${crossOwner ? ` (${target.owner.name}s bot)` : ""}.${fileNote} ` +
+        "Kvittensen visas i tråden. Fortsätt inte själv med uppgiften.",
+    };
+  }
+
+  /**
+   * Puts an admitted hand-over in the recipient's own thread as a row of its own (kind
+   * "handoff") and queues a run for it; it starts at once if the thread is free.
+   */
+  private async deliverHandoff(ex: ExchangeRow): Promise<void> {
+    const { db, config } = this.app;
+    const target = await this.party(db, ex.targetBotId);
+    if (!target) {
+      await discardHandoffFiles(config.dataDir, ex.id);
+      await this.close(ex, "failed", { code: "ask_failed", message: "Boten som skulle ta emot överlämningen finns inte längre." });
+      return;
+    }
+    // Time may have passed (a permission card): the recipient must still be able to work.
+    const blocked = await this.blockedTarget(db, target);
+    if (blocked && (target.bot.archived || !target.bot.modelId)) {
+      await discardHandoffFiles(config.dataDir, ex.id);
+      await this.close(ex, "refused", blocked);
+      return;
+    }
+    const asker = await this.party(db, ex.askerBotId);
+    await deliverHandoffFiles(config.dataDir, ex.id, target.owner.id);
+    const threadId = await privateThreadId(db, target.bot.id);
+    const sender = asker ? `${asker.bot.name} (${asker.owner.name}s bot)` : "En annan bot";
+    const text = [
+      `Överlämning från ${sender}`,
+      `Sammanfattning: ${ex.question}`,
+      ...(ex.remaining ? [`Återstår: ${ex.remaining}`] : []),
+      ...(ex.files.length ? [`Filer: ${ex.files.join(", ")}`] : []),
+    ].join("\n");
+    const delivered = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(exchanges).where(eq(exchanges.id, ex.id)).for("update");
+      if (!locked || locked.status !== "running" || locked.threadId) return null;
+      const message = await insertMessageRow(tx, {
+        threadId,
+        senderType: "bot",
+        senderBotId: ex.askerBotId,
+        text,
+        kind: "handoff",
+        exchangeId: ex.id,
+      });
+      await tx.insert(runQueue).values({
+        botId: target.bot.id,
+        threadId,
+        trigger: "handoff",
+        messageId: message.id,
+        exchangeId: ex.id,
+      });
+      const [updated] = await tx
+        .update(exchanges)
+        .set({ threadId, updatedAt: new Date() })
+        .where(eq(exchanges.id, ex.id))
+        .returning();
+      return { message, updated: updated! };
+    });
+    if (!delivered) return;
+    publishMessageCreated(this.app, target.bot, delivered.message);
+    await this.publish(delivered.updated);
+    await this.app.engine.drain(threadId);
+  }
+
+  /** A queued hand-over that can never start (the recipient was archived or lost its model). */
+  async cancelUndelivered(exchangeId: string, reason: "archived" | "no_model" | string): Promise<void> {
+    const ex = await this.find(exchangeId);
+    if (!ex || ex.status !== "running") return;
+    const [target] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, ex.targetBotId));
+    const name = target?.name ?? "Boten";
+    await this.close(
+      ex,
+      "refused",
+      reason === "no_model"
+        ? { code: "ask_bot_no_model", message: `${name} har ingen modell vald och kan inte ta överlämningen.` }
+        : { code: "ask_bot_archived", message: `${name} arkiverades innan överlämningen hann starta.` },
+    );
+  }
+
+  /** handoff_accept: the recipient takes the task. */
+  async acceptHandoff(exchangeId: string, runId: string): Promise<ExchangeRow | null> {
+    const now = new Date();
+    const [row] = await this.app.db
+      .update(exchanges)
+      .set({ status: "accepted", updatedAt: now })
+      .where(
+        and(eq(exchanges.id, exchangeId), eq(exchanges.kind, "handoff"), eq(exchanges.targetRunId, runId), eq(exchanges.status, "running")),
+      )
+      .returning();
+    if (!row) return null;
+    await this.logAnswered(row, "accepted");
+    await this.publish(row);
+    return row;
+  }
+
+  /** handoff_decline: the recipient will not take it; the reason goes back to the sender's owner. */
+  async declineHandoff(exchangeId: string, runId: string, reason: string): Promise<ExchangeRow | null> {
+    const ex = await this.find(exchangeId);
+    if (!ex || ex.kind !== "handoff" || ex.targetRunId !== runId || !["running", "accepted"].includes(ex.status)) return null;
+    const [target] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, ex.targetBotId));
+    const row = await this.close(
+      ex,
+      "declined",
+      { code: "handoff_declined", message: `${target?.name ?? "Boten"} avböjde överlämningen.` },
+      { declineReason: reason },
+    );
+    if (row) await this.logAnswered(row, "declined");
+    return row;
+  }
+
+  private async logAnswered(ex: ExchangeRow, answer: "accepted" | "declined"): Promise<void> {
+    for (const [botId, ownerId, direction] of [
+      [ex.askerBotId, ex.askerOwnerId, "outgoing"],
+      [ex.targetBotId, ex.targetOwnerId, "incoming"],
+    ] as const) {
+      await logActivity(this.app.db, {
+        actorType: "bot",
+        actorId: ex.targetBotId,
+        type: "exchange.handoff_answered",
+        objectType: "exchange",
+        objectId: ex.id,
+        botId,
+        ownerId,
+        payload: { exchangeId: ex.id, kind: "handoff", answer, direction, askerBotId: ex.askerBotId, targetBotId: ex.targetBotId },
+      });
+    }
+  }
+
+  private async logCreated(ex: ExchangeRow, asker: Party, target: Party): Promise<void> {
     for (const side of [asker, target]) {
-      await logActivity(db, {
+      await logActivity(this.app.db, {
         actorType: "bot",
         actorId: asker.bot.id,
         type: "exchange.created",
@@ -177,20 +435,18 @@ export class ExchangeService {
         ownerId: side.owner.id,
         payload: {
           exchangeId: ex.id,
+          kind: ex.kind,
           askerBotId: asker.bot.id,
           targetBotId: target.bot.id,
           direction: side === asker ? "outgoing" : "incoming",
-          status,
-          depth,
-          crossOwner,
-          ...(refusal ? { errorCode: refusal.code } : {}),
+          status: ex.status,
+          depth: ex.depth,
+          crossOwner: ex.crossOwner,
+          ...(ex.files.length ? { files: ex.files.length } : {}),
+          ...(ex.errorCode ? { errorCode: ex.errorCode } : {}),
         },
       });
     }
-    if (refusal) await this.logFinished(ex);
-    await this.publish(ex);
-    if (refusal) return { kind: "refused", code: refusal.code, message: refusal.message, exchangeId: ex.id };
-    return { kind: "pending", exchangeId: ex.id, statusLine: this.waitingLine(ex, target) };
   }
 
   /** The asker's run has parked on the exchange: start the recipient if it may answer now. */
@@ -273,6 +529,7 @@ export class ExchangeService {
         askerOwnerName: askerOwner[0]?.name ?? "okänd",
         crossOwner: ex.crossOwner,
         chain: ex.chain,
+        kind: ex.kind,
       },
     };
   }
@@ -297,7 +554,32 @@ export class ExchangeService {
         }
       }
     }
+    if (run.trigger === "handoff" && run.exchangeId) await this.handoffRunEnded(run, end.status);
     await this.cancelForAsker(run.id);
+  }
+
+  /** A hand-over's run ended: done (also when it never said accept or decline), failed or stopped. */
+  private async handoffRunEnded(run: RunRow, status: "completed" | "failed" | "stopped"): Promise<void> {
+    const ex = await this.find(run.exchangeId!);
+    if (!ex) return;
+    if (ex.status !== "running" && ex.status !== "accepted") {
+      // Declined earlier in the run: keep the status, book the run's full cost.
+      const [row] = await this.app.db
+        .update(exchanges)
+        .set({ costUsd: run.costUsd, updatedAt: new Date() })
+        .where(eq(exchanges.id, ex.id))
+        .returning();
+      if (row) await this.publish(row);
+      return;
+    }
+    const [target] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, ex.targetBotId));
+    const name = target?.name ?? "Boten";
+    if (status === "completed") await this.close(ex, "completed", null, { costUsd: run.costUsd });
+    else if (status === "failed") {
+      await this.close(ex, "failed", { code: "ask_failed", message: `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
+    } else {
+      await this.close(ex, "stopped", { code: "ask_failed", message: `${name}s uppdrag med överlämningen stoppades.` }, { costUsd: run.costUsd });
+    }
   }
 
   /** The asker's run ended (stopped, failed, emergency stop …): its open questions end too. */
@@ -305,7 +587,7 @@ export class ExchangeService {
     const open = await this.app.db
       .select()
       .from(exchanges)
-      .where(and(eq(exchanges.askerRunId, askerRunId), inArray(exchanges.status, OPEN_EXCHANGE_STATUSES)));
+      .where(and(eq(exchanges.askerRunId, askerRunId), eq(exchanges.kind, "ask"), inArray(exchanges.status, OPEN_EXCHANGE_STATUSES)));
     for (const ex of open) {
       const closed = await this.close(ex, "cancelled", {
         code: "ask_failed",
@@ -332,18 +614,28 @@ export class ExchangeService {
     const due = await this.app.db
       .select()
       .from(exchanges)
-      .where(and(inArray(exchanges.status, OPEN_EXCHANGE_STATUSES), lt(exchanges.expiresAt, new Date())));
+      .where(
+        and(
+          // A delivered hand-over waits in the recipient's queue as long as needed; only its permission card expires.
+          or(eq(exchanges.kind, "ask"), eq(exchanges.status, "awaiting_permission")),
+          inArray(exchanges.status, OPEN_EXCHANGE_STATUSES),
+          lt(exchanges.expiresAt, new Date()),
+        ),
+      );
     for (const ex of due) {
       const [target] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, ex.targetBotId));
       const h = hours(this.app.config.approvalTtlMs);
       const closed = await this.close(ex, "expired", {
         code: "ask_expired",
         message:
-          ex.status === "awaiting_permission"
+          ex.kind === "handoff"
+            ? `Ägaren till ${target?.name ?? "boten"} tog inte ställning till överlämningen inom ${h} timmar.`
+            : ex.status === "awaiting_permission"
             ? `Inget svar kom: ägaren till ${target?.name ?? "boten"} tog inte ställning till frågan inom ${h} timmar.`
             : `Inget svar kom från ${target?.name ?? "boten"} inom ${h} timmar.`,
       });
       if (!closed) continue;
+      if (closed.kind === "handoff") await discardHandoffFiles(this.app.config.dataDir, closed.id);
       if (closed.targetRunId) await this.app.engine.stop(closed.targetRunId, "user");
       this.wakeAsker(closed);
     }
@@ -351,7 +643,10 @@ export class ExchangeService {
 
   /** Boot: hide open exchange threads from DM events, start recipients that never started. */
   async recover(): Promise<void> {
-    const open = await this.app.db.select().from(exchanges).where(inArray(exchanges.status, OPEN_EXCHANGE_STATUSES));
+    const all = await this.app.db.select().from(exchanges).where(inArray(exchanges.status, OPEN_EXCHANGE_STATUSES));
+    // A hand-over admitted but not yet in the recipient's thread (the hub stopped in between).
+    for (const ex of all) if (ex.kind === "handoff" && ex.status === "running" && !ex.threadId) await this.deliverHandoff(ex);
+    const open = all.filter((ex) => ex.kind === "ask");
     for (const ex of open) this.app.realtime.hideExchange(ex.threadId, ex.targetRunId);
     for (const ex of open) {
       if (ex.status !== "running" || ex.targetRunId || !ex.askerRunId) continue;
@@ -366,7 +661,8 @@ export class ExchangeService {
     const ex = await this.find(id);
     // Only the recipient's owner decides; to anyone else the card does not exist.
     if (!ex || ex.targetOwnerId !== user.id) throw notFound("Frågan");
-    if (ex.status !== "awaiting_permission") throw conflict("Frågan är redan avgjord.");
+    const handoff = ex.kind === "handoff";
+    if (ex.status !== "awaiting_permission") throw conflict(handoff ? "Överlämningen är redan avgjord." : "Frågan är redan avgjord.");
 
     const now = new Date();
     const deny = req.decision === "deny";
@@ -377,7 +673,7 @@ export class ExchangeService {
         status: deny ? "declined" : "running",
         declineReason: reason,
         errorCode: deny ? "ask_declined" : null,
-        statusMessage: deny ? `${user.name} sa nej till frågan.` : null,
+        statusMessage: deny ? `${user.name} sa nej till ${handoff ? "överlämningen" : "frågan"}.` : null,
         permissionDecidedBy: user.id,
         permissionDecidedAt: now,
         finishedAt: deny ? now : null,
@@ -385,7 +681,7 @@ export class ExchangeService {
       })
       .where(and(eq(exchanges.id, id), eq(exchanges.status, "awaiting_permission")))
       .returning();
-    if (!updated) throw conflict("Frågan är redan avgjord.");
+    if (!updated) throw conflict(handoff ? "Överlämningen är redan avgjord." : "Frågan är redan avgjord.");
 
     if (req.decision === "allow_always") {
       const [askerBot] = await db.select().from(bots).where(eq(bots.id, updated.askerBotId));
@@ -419,11 +715,18 @@ export class ExchangeService {
         objectId: id,
         botId,
         ownerId: botId === updated.targetBotId ? updated.targetOwnerId : updated.askerOwnerId,
-        payload: { exchangeId: id, decision: req.decision },
+        payload: { exchangeId: id, kind: updated.kind, decision: req.decision },
       });
     }
     await this.publish(updated);
-    if (deny) {
+    if (handoff) {
+      if (deny) {
+        await this.logFinished(updated);
+        await discardHandoffFiles(this.app.config.dataDir, updated.id);
+      } else {
+        await this.deliverHandoff(updated);
+      }
+    } else if (deny) {
       await this.logFinished(updated);
       this.wakeAsker(updated);
     } else {
@@ -478,9 +781,16 @@ export class ExchangeService {
     const { db } = this.app;
     const [run] = ex.targetRunId ? await db.select().from(runs).where(eq(runs.id, ex.targetRunId)) : [];
     const [msgRows, callRows, approvalRows] = await Promise.all([
-      ex.threadId
-        ? db.select().from(messages).where(eq(messages.threadId, ex.threadId)).orderBy(asc(messages.createdAt), asc(messages.id))
-        : Promise.resolve([]),
+      ex.kind === "handoff"
+        ? // The recipient's own thread: only the hand-over row and what its run wrote.
+          db
+            .select()
+            .from(messages)
+            .where(or(eq(messages.exchangeId, ex.id), ex.targetRunId ? eq(messages.runId, ex.targetRunId) : undefined))
+            .orderBy(asc(messages.createdAt), asc(messages.id))
+        : ex.threadId
+          ? db.select().from(messages).where(eq(messages.threadId, ex.threadId)).orderBy(asc(messages.createdAt), asc(messages.id))
+          : Promise.resolve([]),
       ex.targetRunId
         ? db.select().from(toolCalls).where(eq(toolCalls.runId, ex.targetRunId)).orderBy(asc(toolCalls.createdAt), asc(toolCalls.id))
         : Promise.resolve([]),
@@ -500,7 +810,11 @@ export class ExchangeService {
   }
 
   /** GET /bots/:id/exchanges (the bot's owner). */
-  async listForBot(user: UserRow, bot: BotRow, q: { direction?: "incoming" | "outgoing"; limit: number; before?: string }) {
+  async listForBot(
+    user: UserRow,
+    bot: BotRow,
+    q: { direction?: "incoming" | "outgoing"; kind?: "ask" | "handoff"; limit: number; before?: string },
+  ) {
     const side: SQL =
       q.direction === "incoming"
         ? eq(exchanges.targetBotId, bot.id)
@@ -510,7 +824,9 @@ export class ExchangeService {
     const rows = await this.app.db
       .select()
       .from(exchanges)
-      .where(and(side, q.before ? lt(exchanges.createdAt, new Date(q.before)) : undefined))
+      .where(
+        and(side, q.kind ? eq(exchanges.kind, q.kind) : undefined, q.before ? lt(exchanges.createdAt, new Date(q.before)) : undefined),
+      )
       .orderBy(desc(exchanges.createdAt), desc(exchanges.id))
       .limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
@@ -550,6 +866,8 @@ export class ExchangeService {
         target: party(r.targetBotId, r.targetOwnerId),
         question: r.question,
         context: r.context,
+        remaining: r.remaining,
+        files: r.files,
         status: r.status,
         answer: r.answer,
         declineReason: r.declineReason,
@@ -600,6 +918,7 @@ export class ExchangeService {
             eq(connectorConnections.userId, user.id),
             eq(connectorConnections.status, "needs_auth"),
             eq(connectors.enabled, true),
+            inArray(connectors.authMode, ["user_secret", "oauth"]),
             ne(botConnectors.access, "off"),
           ),
         )
@@ -642,7 +961,7 @@ export class ExchangeService {
     const own = others.filter((r) => r.ownerId === bot.ownerId);
     const colleagues = others.filter((r) => r.ownerId !== bot.ownerId);
     const line = (r: (typeof rows)[number]) =>
-      `- ${r.name}${r.label ? ` (${clip(r.label, 60)})` : ""} – ägare ${r.ownerName}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
+      `- ${safeName(r.name)}${r.label ? ` (${clip(safeName(r.label), 60)})` : ""} – ägare ${safeName(r.ownerName)}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
     const MAX_LINES = 40;
     const MAX_CHARS = 5000;
     const out: string[] = [];
@@ -758,7 +1077,7 @@ export class ExchangeService {
     ex: ExchangeRow,
     status: ExchangeStatus,
     refusal: { code: ToolCallErrorCode; message: string } | null,
-    extra: { answer?: string; costUsd?: number } = {},
+    extra: { answer?: string; costUsd?: number; declineReason?: string } = {},
   ): Promise<ExchangeRow | null> {
     const now = new Date();
     let costUsd = extra.costUsd;
@@ -771,6 +1090,7 @@ export class ExchangeService {
       .set({
         status,
         answer: extra.answer ?? null,
+        ...(extra.declineReason !== undefined ? { declineReason: extra.declineReason } : {}),
         errorCode: refusal?.code ?? null,
         statusMessage: refusal?.message ?? null,
         ...(costUsd !== undefined ? { costUsd } : {}),
@@ -797,7 +1117,8 @@ export class ExchangeService {
   }
 
   private wakeAsker(ex: ExchangeRow): void {
-    if (ex.askerRunId) this.app.engine.resume(ex.askerRunId, ex.askerBotId);
+    // The sender of a hand-over never waits, so it is never woken (no loops).
+    if (ex.kind === "ask" && ex.askerRunId) this.app.engine.resume(ex.askerRunId, ex.askerBotId);
   }
 
   private async setAskerStatusLine(ex: ExchangeRow, line: string): Promise<void> {
@@ -826,6 +1147,7 @@ export class ExchangeService {
         ownerId,
         payload: {
           exchangeId: ex.id,
+          kind: ex.kind,
           askerBotId: ex.askerBotId,
           targetBotId: ex.targetBotId,
           direction,
