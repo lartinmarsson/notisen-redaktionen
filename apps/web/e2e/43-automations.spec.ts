@@ -94,6 +94,8 @@ test("Automationer: groupings by time, rhythm and bot (remembered), filter and s
   await expect(automationRow(list, `${t} Månadssiffror`).getByTestId("group-mark")).toHaveText(grp);
   await list.getByTestId("automation-grouping").getByRole("radio", { name: "Egen grupp" }).click();
   await expect(automationRow(section(`group-${grp}`), `${t} Månadssiffror`)).toBeVisible();
+  // Grouped by own group: the heading says the group, so the row does not repeat it.
+  await expect(automationRow(list, `${t} Månadssiffror`).getByTestId("group-mark")).toHaveCount(0);
   await expect(automationRow(section("ungrouped"), `${t} Kvällskoll`)).toBeVisible();
   await expect(section("ungrouped")).toContainText("Utan grupp");
   const order = await list.getByTestId("automation-section").evaluateAll((els) => els.map((e) => e.getAttribute("data-section")));

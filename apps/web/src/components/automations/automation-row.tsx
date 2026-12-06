@@ -5,6 +5,7 @@ import type { Automation } from "@/lib/automations";
 import { formatFull, formatRelative } from "@/lib/format";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
+import { ImportantMark } from "../review/review-parts";
 import { GroupDialog, GroupMark } from "../ui/group-field";
 import { RowMenu } from "../ui/row-menu";
 import { SkillMark } from "../skills/skill-parts";
@@ -69,12 +70,15 @@ export function AutomationRow({
   a,
   bot,
   showBot,
+  showGroup = true,
   onOpen,
   onEdit,
 }: {
   a: Automation;
   bot: Bot | undefined;
   showBot: boolean;
+  /** False when the list is grouped by own group: the heading already says it. */
+  showGroup?: boolean;
   onOpen: () => void;
   onEdit: (() => void) | null;
 }) {
@@ -104,7 +108,8 @@ export function AutomationRow({
             {a.name}
           </span>
           {st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
-          <GroupMark group={a.group} />
+          {showGroup && <GroupMark group={a.group} />}
+          {a.source.kind === "routine" && a.source.routine.important && <ImportantMark title="Rutinens svar granskas av en annan modell" />}
           {a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
         </span>
         <span className="flex items-center gap-1.5 text-[12.5px] text-text-3">

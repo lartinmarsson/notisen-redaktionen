@@ -262,7 +262,7 @@ export function SkillEditor({
       <ListEditor
         id={`${id}-req`}
         label="Krav"
-        hint="Det resultatet ska uppfylla. Boten granskar svaret mot kraven innan det levereras."
+        hint="Det resultatet ska uppfylla. Boten kontrollerar svaret mot kraven innan det levereras."
         items={requirements}
         onChange={setRequirements}
         addLabel="Lägg till krav"

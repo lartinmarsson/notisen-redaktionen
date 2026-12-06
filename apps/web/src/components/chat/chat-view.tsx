@@ -15,7 +15,7 @@ import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
 import { ThreadSearch } from "./thread-search";
 import { Transcript, type TranscriptHandle } from "./transcript";
-import { useTimeline } from "./use-timeline";
+import { markSentImportant, useTimeline } from "./use-timeline";
 
 /** Opening the thread (and seeing new messages while it is open) marks it read. */
 function useMarkRead(bot: Bot) {
@@ -117,7 +117,7 @@ export function ChatView({ bot }: { bot: Bot }) {
   } = messagesQuery;
 
   const onSend = useCallback(
-    async (text: string, tier: ModelTier | null, files: string[]) => {
+    async (text: string, tier: ModelTier | null, files: string[], important: boolean) => {
       setSendError(null);
       try {
         const res = await api.sendMessage(bot.id, {
@@ -125,7 +125,9 @@ export function ChatView({ bot }: { bot: Bot }) {
           ...(files.length ? { files } : {}),
           ...(replyTo ? { replyToId: replyTo.id } : {}),
           ...(tier ? { tier } : {}),
+          ...(important ? { important: true } : {}),
         });
+        if (important) markSentImportant(res.message.id);
         setReplyTo(null);
         transcript.current?.scrollToBottom();
         // After a search jump the newest messages may not be loaded: go back to them.
@@ -273,6 +275,7 @@ export function ChatView({ bot }: { bot: Bot }) {
           draftKey={bot.id}
           targetName={bot.name}
           tierChoice
+          importantChoice
           attachments
           working={activeRun !== undefined}
           replyTo={replyTo}

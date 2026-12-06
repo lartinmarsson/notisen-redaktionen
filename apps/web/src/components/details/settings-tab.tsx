@@ -112,6 +112,12 @@ export function SettingsTab({ bot }: { bot: Bot }) {
   const builtin = tools.data?.tools.filter((t) => !t.name.startsWith("browser_")).length ?? 0;
   const own = settings.data?.bots.find((b) => b.botId === bot.id)?.kinds ?? {};
   const overrides = Object.keys(own).length;
+  // "Öppna Webbläsare" under Verktyg och appar opens that group and brings it into view.
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const openBrowser = () => {
+    setBrowserOpen(true);
+    requestAnimationFrame(() => document.querySelector('[data-testid="group-browser"]')?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
 
   return (
     <div className="flex flex-col" data-testid="settings-tab">
@@ -124,7 +130,7 @@ export function SettingsTab({ bot }: { bot: Bot }) {
         summary={tools.data ? `${builtin} inbyggda · ${connected === 0 ? "inga appar" : connected === 1 ? "1 app" : `${connected} appar`}` : "…"}
         testId="group-tools"
       >
-        <ToolsTab bot={bot} />
+        <ToolsTab bot={bot} onOpenBrowser={openBrowser} />
       </SettingsGroup>
       <SettingsGroup
         title="Webbläsare"
@@ -137,6 +143,8 @@ export function SettingsTab({ bot }: { bot: Bot }) {
               : "Av"
         }
         testId="group-browser"
+        open={browserOpen}
+        onOpenChange={setBrowserOpen}
       >
         <BrowserSettings bot={bot} />
       </SettingsGroup>

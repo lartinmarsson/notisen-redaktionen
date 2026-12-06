@@ -10,6 +10,7 @@ import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, R
 import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
 import { ExchangeStatusText } from "../exchanges/exchange-parts";
 import { RunFacts, tierModelText } from "../proactive/run-info";
+import { ImportantMark, ReviewLine } from "../review/review-parts";
 import { CodeRun } from "../chat/code-run";
 import { useSaveAsSkill } from "../skills/skill-parts";
 import { useShell } from "../shell/shell-context";
@@ -43,7 +44,7 @@ function RunToolCalls({ runId }: { runId: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       {run.error && <p className="text-xs text-danger">{run.error}</p>}
-      <RunFacts run={run} />
+      <RunFacts run={run} withoutReview />
       {toolCalls.length === 0 ? (
         <p className="text-xs text-text-3">Inga verktyg användes.</p>
       ) : (
@@ -105,6 +106,12 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
               {run.waitingForExchangeId ? (run.statusLine ?? "Väntar på en annan bot") : RUN_STATUS_LABELS[run.status]}
             </Badge>
             {run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>}
+            {run.manual && run.trigger !== "message" && (
+              <span className="text-[12px] text-text-3" data-testid="run-row-manual">
+                Kört för hand
+              </span>
+            )}
+            {run.important && <ImportantMark title="Svaret granskas av en annan modell" />}
             {run.skillName && (
               <Badge>
                 <span data-testid="run-row-skill">
@@ -123,6 +130,11 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
           </span>
         </span>
       </button>
+      {run.review && (
+        <div className="ml-5">
+          <ReviewLine run={run} />
+        </div>
+      )}
       {open && (
         <div className="mt-2 ml-5 rounded-md border border-line bg-surface-2 px-3 py-2">
           <RunToolCalls runId={run.id} />

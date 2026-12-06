@@ -12,6 +12,8 @@ export function SettingsGroup({
   icon,
   children,
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
   testId,
 }: {
   title: string;
@@ -19,9 +21,14 @@ export function SettingsGroup({
   icon?: React.ReactNode;
   children: React.ReactNode;
   defaultOpen?: boolean;
+  /** Controlled: another part of the view can open this group (e.g. a link to it). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   testId?: string;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(defaultOpen);
+  const open = openProp ?? own;
+  const setOpen = (v: boolean) => (onOpenChange ? onOpenChange(v) : setOwn(v));
   const id = useId();
   return (
     <section className="border-b border-line last:border-b-0" data-testid={testId} data-open={open}>

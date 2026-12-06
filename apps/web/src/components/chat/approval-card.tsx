@@ -2,12 +2,13 @@
 
 import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, ShieldAlert, X } from "lucide-react";
+import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
-import { findBotTool, qk, refresh, upsertApproval, useBots, useRunDetail, useTools } from "@/lib/queries";
+import { findBotTool, qk, refresh, upsertApproval, upsertGroup, useBots, useRunDetail, useTools } from "@/lib/queries";
+import { upsertMessageIn } from "@/lib/realtime-cache";
 import { useToolLabel } from "../skills/skill-parts";
 import { BrowserApprovalView, browserActionHeadline } from "../browser/browser-approval";
 import { Badge } from "../ui/badge";
@@ -207,6 +208,88 @@ function outcomeText(toolCall: ToolCall | undefined): { text: string; tone: "ok"
 }
 
 /**
+ * A card closed without a decision because the person wrote a new message in the thread: quieter
+ * than a declined card (nothing was refused), with the hub's note and one way to take it up again,
+ * a normal message in the same thread or group.
+ */
+function ClosedByMessageCard({
+  approval,
+  name,
+  headline,
+  titleId,
+  context,
+}: {
+  approval: Approval;
+  name: string;
+  headline: string;
+  titleId: string;
+  context?: React.ReactNode;
+}) {
+  const qc = useQueryClient();
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const takeUp = async () => {
+    setState("sending");
+    setError(null);
+    const text = `Ta upp igen: ${headline.trim()}`.slice(0, 20000);
+    try {
+      if (approval.groupId) {
+        const res = await api.sendGroupMessage(approval.groupId, { text });
+        upsertGroup(qc, res.group);
+        upsertMessageIn(qc, qk.groupMessages(approval.groupId), res.message);
+      } else {
+        const res = await api.sendMessage(approval.botId, { text });
+        upsertMessageIn(qc, qk.messages(approval.botId), res.message);
+        void refresh(qc, { queryKey: qk.runs(approval.botId) });
+      }
+      setState("sent");
+    } catch (err) {
+      setError(errorMessage(err));
+      setState("idle");
+    }
+  };
+  return (
+    <section
+      aria-labelledby={titleId}
+      data-testid="approval-card"
+      data-status={approval.status}
+      data-closed-by-message="true"
+      data-approval-id={approval.id}
+      className="overflow-hidden rounded-xl border border-dashed border-line bg-surface/60"
+    >
+      {context}
+      <div className="flex flex-col gap-1.5 px-4 py-2.5 text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <ShieldAlert className="size-3.5 shrink-0 text-text-3" aria-hidden />
+          <h3 id={titleId} className="min-w-0 flex-1 text-[12.5px] font-medium text-text-2">
+            Stängd utan beslut · {name}
+          </h3>
+          {state === "sent" ? (
+            <span className="text-[12px] text-text-3" data-testid="approval-take-up-sent">
+              Skickat
+            </span>
+          ) : (
+            <Button size="sm" variant="ghost" disabled={state === "sending"} onClick={() => void takeUp()} data-testid="approval-take-up">
+              <RotateCcw className="size-3.5" aria-hidden />
+              Ta upp igen
+            </Button>
+          )}
+        </div>
+        <p className="text-text-2 [overflow-wrap:anywhere]" data-testid="approval-headline">
+          {headline}
+        </p>
+        {approval.resolutionNote && (
+          <p className="text-[12px] text-text-3" data-testid="approval-resolution-note">
+            {approval.resolutionNote}
+          </p>
+        )}
+        <ErrorText error={error} />
+      </div>
+    </section>
+  );
+}
+
+/**
  * The most important component in the product: exactly what will happen, and four equally
  * sized choices. Resolved cards stay in the transcript showing the decision.
  */
@@ -309,6 +392,10 @@ export function ApprovalCard({
   };
 
   const titleId = `approval-${approval.id}-title`;
+
+  if (approval.status === "cancelled" && approval.closedByMessage) {
+    return <ClosedByMessageCard approval={approval} name={name} headline={headline ?? approval.summary} titleId={titleId} context={context} />;
+  }
 
   return (
     <section

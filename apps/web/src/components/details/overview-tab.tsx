@@ -1,12 +1,13 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { ChevronRight, Pencil } from "lucide-react";
+import { ChevronRight, History, Lightbulb, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useAutomations } from "@/lib/automations";
 import { formatFull, formatRelative, formatUsd } from "@/lib/format";
 import { BOT_STATUS_LABELS } from "@/lib/labels";
+import { useImprovements } from "@/lib/improvement-queries";
 import { useBotSuggestions } from "@/lib/proactive-queries";
 import { useBotAction } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
@@ -14,6 +15,8 @@ import { BotAvatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { StatusDot, type StatusTone, TypeIcon } from "../ui/status";
 import { useToast } from "../ui/toast";
+import { InstructionHistory } from "../improvement/instruction-history";
+import { MetricsStrip } from "../improvement/metrics";
 import { ProfileForm } from "./details-tab";
 
 export function botStatus(bot: Bot): { tone: StatusTone; label: string } {
@@ -82,18 +85,27 @@ function NextRuns({ bot }: { bot: Bot }) {
   );
 }
 
+/**
+ * One row for everything the bot proposes (förslag from a scan and from the weekly reflection): they
+ * are decided in Väntar på dig, group Förslag, which the link opens filtered on the bot.
+ */
 function WaitingSuggestions({ bot }: { bot: Bot }) {
   const suggestions = useBotSuggestions(bot.id);
-  const open = (suggestions.data?.pages ?? []).flatMap((p) => p.suggestions).filter((s) => s.status === "open").length;
+  const improvements = useImprovements(bot.id);
+  const open =
+    (suggestions.data?.pages ?? []).flatMap((p) => p.suggestions).filter((s) => s.status === "open").length +
+    (improvements.data ?? []).filter((p) => p.status === "open").length;
   if (open === 0) return null;
   return (
     <Link
-      href="/vantar"
+      href={`/vantar?bot=${encodeURIComponent(bot.id)}`}
       className="flex items-center gap-2 rounded-lg border border-attention-line/60 bg-attention-soft/50 px-3 py-2 text-[13px] hover:bg-attention-soft"
       data-testid="overview-suggestions"
+      data-count={open}
     >
+      <Lightbulb className="size-3.5 shrink-0 text-attention" aria-hidden />
       <span className="flex-1">
-        {open === 1 ? "Ett förslag" : `${open} förslag`} väntar i Väntar på dig
+        {open} förslag från {bot.name}
       </span>
       <ChevronRight className="size-4 text-text-3" aria-hidden />
     </Link>
@@ -103,6 +115,7 @@ function WaitingSuggestions({ bot }: { bot: Bot }) {
 /** Översikt: who the bot is, how it is doing, what comes next and what it costs. */
 export function OverviewTab({ bot }: { bot: Bot }) {
   const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
   const action = useBotAction();
   const toast = useToast();
   const status = botStatus(bot);
@@ -160,15 +173,26 @@ export function OverviewTab({ bot }: { bot: Bot }) {
       <Block
         title="Instruktioner"
         action={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline"
-            onClick={() => setEditing(true)}
-            data-testid="edit-profile"
-          >
-            <Pencil className="size-3" aria-hidden />
-            Ändra
-          </button>
+          <span className="flex items-center gap-3">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline"
+              onClick={() => setHistory(true)}
+              data-testid="instructions-history"
+            >
+              <History className="size-3" aria-hidden />
+              Historik
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline"
+              onClick={() => setEditing(true)}
+              data-testid="edit-profile"
+            >
+              <Pencil className="size-3" aria-hidden />
+              Ändra
+            </button>
+          </span>
         }
       >
         <button
@@ -179,7 +203,12 @@ export function OverviewTab({ bot }: { bot: Bot }) {
         >
           {bot.instructions?.trim() || "Inga instruktioner. Skriv vad boten alltid ska tänka på."}
         </button>
+        <InstructionHistory bot={bot} open={history} onOpenChange={setHistory} />
       </Block>
+
+      <WaitingSuggestions bot={bot} />
+
+      <MetricsStrip bot={bot} />
 
       <NextRuns bot={bot} />
 
@@ -196,8 +225,6 @@ export function OverviewTab({ bot }: { bot: Bot }) {
           </div>
         )}
       </Block>
-
-      <WaitingSuggestions bot={bot} />
     </div>
   );
 }

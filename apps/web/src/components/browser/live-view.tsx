@@ -316,7 +316,7 @@ function Screen({
 
   const f = frame.current;
   return (
-    <div className="relative w-full overflow-hidden rounded-lg border border-line bg-surface-2 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-accent" data-testid="live-screen" data-frames={frames} data-controlling={controlling}>
+    <div className="relative w-full overflow-hidden rounded-lg border border-line bg-surface-2 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-accent" data-testid="live-screen" data-frames={frames} data-controlling={controlling} data-page-width={f?.width} data-page-height={f?.height}>
       <canvas
         ref={canvas}
         aria-hidden
@@ -327,6 +327,9 @@ function Screen({
         onPointerMove={onPointerMove}
         onWheel={onWheel}
         onContextMenu={(e) => controlling && e.preventDefault()}
+        // No emulated mouse events after a tap: they would take focus from the hidden field (and
+        // with it the keyboard) right after the tap gave it.
+        onTouchEnd={(e) => controlling && e.cancelable && e.preventDefault()}
         data-testid="live-canvas"
       />
       {/* Where the keyboard goes while you steer. Never holds what was typed: emptied on every input. */}

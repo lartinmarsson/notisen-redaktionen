@@ -16,14 +16,17 @@ test("rule choices per tool: click, type and key offer no Tillåt alltid; the de
 
   const panel = await openBotSettings(page, "Webbläsare");
   const browser = panel.getByTestId("bot-browser");
-  await expect(browser).toContainText("Klicka, skriva och trycka tangenter kan bara tillåtas per sajt");
+  // Said once for the section, not under each row.
+  await expect(browser.getByTestId("tool-per-site")).toHaveCount(1);
+  await expect(browser.getByTestId("tool-per-site")).toContainText("tillåts per sajt, aldrig för alla sajter");
   for (const tool of ["browser_click", "browser_type", "browser_key"]) {
     const row = browser.locator(`[data-testid="tool-item"][data-tool="${tool}"]`);
     await expect(row.getByTestId("tool-class")).toHaveText("Skriv");
     const options = await row.getByTestId("tool-rule").locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
     expect(options).not.toContain("allow");
     expect(options).toContain("ask");
-    await expect(row.getByTestId("tool-per-site")).toHaveText("Tillåts per sajt, aldrig för alla sajter.");
+    await expect(row.getByTestId("tool-per-site")).toHaveCount(0);
+    await expect(row.getByTestId("tool-rule")).toHaveAttribute("title", /tillåts bara per sajt/);
   }
   // Opening a page is a read with all four choices.
   const open = browser.locator('[data-testid="tool-item"][data-tool="browser_open"]');

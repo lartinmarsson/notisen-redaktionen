@@ -10,7 +10,7 @@ import type {
   UpdateToolRuleRequest,
 } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Info, Lock, Plug } from "lucide-react";
+import { CircleAlert, Globe, Info, Lock, Plug } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -104,7 +104,8 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
               disabled={!tool.enabled}
               onChange={(e) => void save({ rule: e.target.value as ToolRule })}
               data-testid="tool-rule"
-              title={tool.isDefaultRule ? `${RULE_LABELS[tool.rule]} (standard)` : RULE_LABELS[tool.rule]}
+              title={`${RULE_LABELS[tool.rule]}${tool.isDefaultRule ? " (standard)" : ""}${perSiteOnly ? " · tillåts bara per sajt" : ""}`}
+              data-per-site-only={perSiteOnly || undefined}
             >
               {rules.map((r) => (
                 <option key={r} value={r}>
@@ -119,11 +120,6 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
       {!tool.reviewed && !tool.forbidden && (
         <p className="text-xs text-attention" data-testid="unreviewed-note">
           Inte granskad av admin – frågar alltid.
-        </p>
-      )}
-      {perSiteOnly && !tool.forbidden && (
-        <p className="text-xs text-text-3" data-testid="tool-per-site">
-          Tillåts per sajt, aldrig för alla sajter.
         </p>
       )}
       <div id={infoId} className={info ? "mt-1 flex flex-col gap-1.5 rounded-lg bg-surface-2 px-3 py-2" : "sr-only"} data-testid="tool-description">
@@ -253,7 +249,29 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   );
 }
 
-export function ToolsTab({ bot }: { bot: Bot }) {
+/**
+ * The browser's tools are set under Webbläsare. When they are not available to the bot (the hub's
+ * BotTool.unavailableReason, e.g. the browser is off for it), one line says why, with a link there.
+ */
+function BrowserToolsNote({ tools, onOpenBrowser }: { tools: BotTool[]; onOpenBrowser?: () => void }) {
+  const reason = tools.find((t) => isBrowserTool(t.name) && t.unavailableReason)?.unavailableReason;
+  if (!reason) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-4 text-[12.5px] text-text-2" data-testid="browser-tools-unavailable">
+      <Globe className="size-3.5 shrink-0 text-text-3" aria-hidden />
+      <span>
+        <span className="font-medium text-text">Webbläsaren:</span> {reason}
+      </span>
+      {onOpenBrowser && (
+        <button type="button" className="font-medium text-accent-text hover:underline" onClick={onOpenBrowser} data-testid="browser-tools-open-settings">
+          Öppna Webbläsare
+        </button>
+      )}
+    </p>
+  );
+}
+
+export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () => void }) {
   const tools = useTools(bot.id);
   if (tools.isPending) {
     return (
@@ -278,6 +296,7 @@ export function ToolsTab({ bot }: { bot: Bot }) {
             ))}
         </ul>
       </section>
+      <BrowserToolsNote tools={tools.data.tools} onOpenBrowser={onOpenBrowser} />
       {tools.data.connectors.map((g) => (
         <ConnectorGroup key={g.connector.id} bot={bot} group={g} />
       ))}

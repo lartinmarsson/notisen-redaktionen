@@ -242,6 +242,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   groupNames={groupNames}
                   threadKey={threadKey}
                   steered={item.steered}
+                  important={item.important}
                   run={item.run}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}

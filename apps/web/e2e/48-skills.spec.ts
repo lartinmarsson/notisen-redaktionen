@@ -76,11 +76,11 @@ test("a skill in Kunskap: create, change the steps, versions and restore, run wi
   await expect(detail.locator('[data-testid="skill-version"][data-version="3"]')).toContainText("Återställd från v1");
   await expect(stepItems(page)).toHaveText(["Läs veckans siffror", "Skriv en sammanfattning", "Skicka den till mig"]);
 
-  // The row: name, description, group; on/off.
+  // The row: name and description under its group's heading (not repeated on the row); on/off.
   await sheet(page).getByTestId("skill-sheet-close").click();
   const row = skillRow(page, name);
   await expect(row.getByTestId("skill-row-description")).toHaveText("När veckans siffror ska sammanfattas");
-  await expect(row.getByTestId("group-mark")).toHaveText(group);
+  await expect(row.getByTestId("group-mark")).toHaveCount(0);
   await expect(panel.locator(`[data-testid="skill-group"][data-group="${group}"]`)).toBeVisible();
   await row.getByRole("switch").click();
   await expect(row).toHaveAttribute("data-enabled", "false");
@@ -150,7 +150,7 @@ test("a skill attached to a routine is shown on its row; its tools always ask, w
   await sheet(page).getByTestId("skill-run-button").click();
   const card = page.getByTestId("approval-card").last();
   await expect(card).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
-  await expect(card.getByTestId("skill-ask-note")).toContainText(`färdigheten "${skill.name}"`);
+  await expect(card.getByTestId("skill-ask-note")).toContainText(`färdigheten ”${skill.name}”`);
   await expect(card.getByTestId("skill-ask-note")).toContainText("write_file");
   await expect(card.getByTestId("approval-allow-always")).toHaveCount(0);
   await expect(card.getByTestId("approval-hint")).toHaveText("Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”.");
