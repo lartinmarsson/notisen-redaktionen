@@ -21,6 +21,7 @@ import type { ProactiveScheduler } from "./proactive/scheduler.js";
 import type { ScanService } from "./proactive/scan.js";
 import type { SuggestionService } from "./proactive/suggestions.js";
 import type { BrowserLoginService } from "./browser/logins.js";
+import type { BrowserProfileService } from "./browser/profile.js";
 import type { BrowserService } from "./browser/service.js";
 import type { VaultService } from "./browser/vault.js";
 import type { SkillService } from "./skills/service.js";
@@ -58,6 +59,8 @@ export interface AppContext {
   /** Milestone 5 step A: the browser, "Logga in åt mig" and the vault. */
   browser: BrowserService;
   browserLogins: BrowserLoginService;
+  /** M8 step C (G-08): the browser profile's logged-in sites (stored marks), logout and reset. */
+  browserProfile: BrowserProfileService;
   vault: VaultService;
   /** Milestone 5 step B: skills (R-09, R-10). */
   skills: SkillService;

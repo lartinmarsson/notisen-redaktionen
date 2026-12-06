@@ -46,6 +46,7 @@ import { groupOf } from "../lib/group.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { botBlockReason, type BlockReason, findBot, ownerInactive, privateThreadId } from "../services/bots.js";
+import { notifyBudgetReached } from "../services/budget-notify.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { type AutomationRunEnd, excerpt, liveStatus, MAX_CONSECUTIVE_FAILURES } from "./routines.js";
@@ -746,6 +747,7 @@ export class ConnectorTriggerService {
     if (row.paused) throw conflict("Bevakningen är pausad. Återuppta den först.");
     const bot = await findBot(this.app.db, row.botId);
     const blocked = bot ? await botBlockReason(this.app.db, bot) : "archived";
+    if (blocked === "budget" && bot) await notifyBudgetReached(this.app, bot, "connector_trigger");
     if (blocked) throw conflict(`Bevakningen kan inte köras nu. ${BLOCK_TEXT[blocked]}`);
     if (this.polling.has(row.id)) throw conflict("Bevakningen hämtar redan just nu.");
     const poll = await this.poll(row.id, true);
@@ -782,7 +784,13 @@ export class ConnectorTriggerService {
     const [owner] = await db.select().from(users).where(eq(users.id, t.ownerId));
     if (!owner || owner.deactivatedAt) return null;
     const bot = await findBot(db, t.botId);
-    if (!bot || (await botBlockReason(db, bot))) return null;
+    if (!bot) return null;
+    const blocked = await botBlockReason(db, bot);
+    if (blocked) {
+      // G-12 (M8 step C): the owner learns why nothing happens; once per bot and day like every budget notice.
+      if (blocked === "budget") await notifyBudgetReached(this.app, bot, "connector_trigger");
+      return null;
+    }
 
     const now = this.now();
     const started = Date.now();

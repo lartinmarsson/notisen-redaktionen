@@ -157,6 +157,12 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "browser.login_expired",
   "browser.takeover_started",
   "browser.takeover_ended",
+  /** M8 step C (G-08): payload domain, bankId, loginId. */
+  "browser.strong_login_marked",
+  /** M8 step C: "Logga ut från sajten" (payload: domain, hadMark). */
+  "browser.site_logged_out",
+  /** M8 step C: "Återställ webbläsaren" (payload: marks). */
+  "browser.profile_reset",
   "vault.login_created",
   "vault.login_updated",
   "vault.login_deleted",

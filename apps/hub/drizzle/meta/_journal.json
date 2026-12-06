@@ -204,6 +204,13 @@
       "when": 1796586888449,
       "tag": "0028_m8b_budget_notify_trigger_event",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796590044047,
+      "tag": "0029_m8c_browser_strong_logins",
+      "breakpoints": true
     }
   ]
 }

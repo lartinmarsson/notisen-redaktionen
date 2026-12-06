@@ -1530,6 +1530,31 @@ export const browserSiteRules = pgTable(
   (t) => [uniqueIndex("browser_site_rules_bot_domain_uq").on(t.botId, t.domain)],
 );
 
+/**
+ * M8 step C (G-08): a person finished a login hand-over in this owner's browser profile, so the profile may stay
+ * logged in to that site (cookies on disk). Until the owner logs out of the site or resets the browser, every bot
+ * action there asks. `domain` is the site key (host without port, cut to its last two labels).
+ */
+export const browserStrongLogins = pgTable(
+  "browser_strong_logins",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    byUserId: uuid("by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    byName: text("by_name").notNull(),
+    bankId: boolean("bank_id").notNull().default(false),
+    note: text("note").notNull(),
+    since: ts("since").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("browser_strong_logins_owner_domain_uq").on(t.ownerId, t.domain)],
+);
+
 /** Admin: domains no browser may reach. */
 export const browserBlockedDomains = pgTable("browser_blocked_domains", {
   id: id(),

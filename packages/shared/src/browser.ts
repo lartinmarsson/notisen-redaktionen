@@ -14,8 +14,10 @@ export type BrowserQueueEntry = z.infer<typeof BrowserQueueEntrySchema>;
 
 /**
  * M8 step B (G-08): a person finished a login hand-over in this browser (BankID or another strong login).
- * Until the browser session ends (the browser closes when idle, or the hub restarts), every click, typing,
- * key press and vault fill by a bot asks, even on an allowed site. `bankId`: the request or the site was BankID.
+ * Since M8 step C the mark is stored per owner and site (`domain`, the site key) and stays across idle closes
+ * and restarts until the owner logs out of the site or resets the browser (see BrowserProfile). While it is
+ * there, every click, typing, key press and vault fill by a bot on that site asks, even on an allowed site.
+ * `bankId`: the request or the site was BankID.
  */
 export const BrowserStrongLoginSchema = z.object({
   byUserId: IdSchema,
@@ -27,6 +29,25 @@ export const BrowserStrongLoginSchema = z.object({
   note: z.string(),
 });
 export type BrowserStrongLogin = z.infer<typeof BrowserStrongLoginSchema>;
+
+/**
+ * M8 step C (G-08): GET /browser/profile — the owner's browser profile and its logged-in sites. A mark stays
+ * (across idle closes and restarts) until the owner logs out of the site (POST /browser/profile/logout {domain}:
+ * the site's cookies and storage are cleared) or resets the browser (POST /browser/profile/reset: the whole
+ * profile is wiped). `domain` is the site key: the host without port, cut to its last two labels ("bank.se").
+ */
+export const BrowserProfileSchema = z.object({
+  /** closed | idle | busy, as in BrowserProfileStatus. */
+  state: z.enum(["closed", "idle", "busy"]),
+  /** Sites logged in through a hand-over; every bot action there asks. Newest first. */
+  strongLogins: z.array(BrowserStrongLoginSchema),
+});
+export type BrowserProfile = z.infer<typeof BrowserProfileSchema>;
+export const BrowserProfileResponseSchema = z.object({ profile: BrowserProfileSchema });
+export type BrowserProfileResponse = z.infer<typeof BrowserProfileResponseSchema>;
+/** POST /browser/profile/logout: a site key or any address/host on the site ("https://www.bank.se/x" → "bank.se"). */
+export const BrowserProfileLogoutRequestSchema = z.object({ domain: z.string().trim().min(1).max(500) });
+export type BrowserProfileLogoutRequest = z.infer<typeof BrowserProfileLogoutRequestSchema>;
 
 export const BrowserProfileStatusSchema = z.object({
   available: z.boolean(),
@@ -42,7 +63,7 @@ export const BrowserProfileStatusSchema = z.object({
   takeover: z.boolean(),
   /** Live views open right now. */
   viewers: z.number().int(),
-  /** M8 step B (G-08): set while the session is logged in through a hand-over; every bot action asks. */
+  /** M8 step B (G-08): the mark for the open page's site (GET /browser only; not in `browser.updated`). */
   strongLogin: BrowserStrongLoginSchema.nullable().optional(),
 });
 export type BrowserProfileStatus = z.infer<typeof BrowserProfileStatusSchema>;

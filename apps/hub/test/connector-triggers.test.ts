@@ -1012,4 +1012,33 @@ describe("M8 step B: attachment and file type filters, the message's event, why 
       expect((await martin.put(`/admin/connectors/${connector.id}/trigger-sources/file`, FILE_SOURCE)).status).toBe(200);
     }
   });
+  it("M8 step C: a poll kept back by the daily budget tells the owner (budget_reached, once a day)", async () => {
+    const { bot, trigger } = await watching();
+    await martin.patch(`/bots/${bot.id}`, { dailyBudgetUsd: 0.5 });
+    advance(15);
+    mail("Dyr faktura");
+    t.script.push({ text: "Klart.", usage: { inputTokens: 1_000_000, outputTokens: 0 } });
+    await tick();
+    expect(await eventsOf(trigger.id)).toHaveLength(1);
+    // Start the day over: the engine did not stop anything, so the poll is the first to be kept back.
+    await t.hub.ctx.db.delete(notifications).where(eq(notifications.botId, bot.id));
+    await t.hub.ctx.db.update(bots).set({ budgetNotifiedOn: null }).where(eq(bots.id, bot.id));
+    expect((await triggerOf(trigger.id)).inactiveReason).toBe("bot_blocked");
+    advance(15);
+    mail("Ännu en");
+    const calls = fake.calls.length;
+    await tick();
+    expect(fake.calls.length).toBe(calls);
+    const notes = await t.hub.ctx.db.select().from(notifications).where(eq(notifications.botId, bot.id));
+    expect(notes.map((n) => n.kind)).toEqual(["budget_reached"]);
+    advance(15);
+    await tick();
+    expect((await martin.post(`/connector-triggers/${trigger.id}/run`)).status).toBe(409);
+    expect(await t.hub.ctx.db.select().from(notifications).where(eq(notifications.botId, bot.id))).toHaveLength(1);
+    const [logged] = await t.hub.ctx.db
+      .select()
+      .from(events)
+      .where(and(eq(events.botId, bot.id), eq(events.type, "budget.notified")));
+    expect(logged!.payload).toMatchObject({ kind: "budget_reached", blocked: "connector_trigger" });
+  });
 });

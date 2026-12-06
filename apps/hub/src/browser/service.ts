@@ -1,20 +1,16 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import type {
-  BrowserLiveClientMessage,
-  BrowserLiveServerMessage,
-  BrowserProfileStatus,
-  BrowserQueueEntry,
-  BrowserStrongLogin,
-} from "@redaktionen/shared";
+import type { BrowserLiveClientMessage, BrowserLiveServerMessage, BrowserProfileStatus, BrowserQueueEntry } from "@redaktionen/shared";
 import { inArray } from "drizzle-orm";
 import { type BrowserContext, type CDPSession, chromium, type Frame, type Locator, type Page } from "playwright-core";
 import type { AppContext } from "../context.js";
 import { browserBlockedDomains, runs } from "../db/schema.js";
 import { ToolError, ToolRefusal } from "../gateway/types.js";
+import { conflict } from "../lib/errors.js";
 import { type HubAddress, BrowserNetLock } from "./net.js";
 import {
   CARD_MASK_SELECTOR,
+  cookieOnSite,
   domainOf,
   indexRefs,
   MAX_READ_CHARS,
@@ -23,6 +19,7 @@ import {
   REF_PATTERN,
   type RefInfo,
   scrubSecrets,
+  siteKeyOf,
   siteMatches,
 } from "./page.js";
 
@@ -76,12 +73,12 @@ export interface BrowserService {
   openLive(ownerId: string, userId: string, viewer: LiveViewer): Promise<LiveHandle>;
   refreshBlockedDomains(): Promise<void>;
   /**
-   * M8 step B (G-08): a person finished a login hand-over in the owner's browser. Until this browser session
-   * ends (the context closes: idle, shutdown) every bot action in it asks. Ignored when no session is open.
+   * M8 step C (G-08): "Logga ut från sajten" — clears the site's cookies and storage in the owner's profile (the
+   * site key, see siteKeyOf). Starts the browser for it when the profile exists on disk but is closed.
    */
-  markStrongLogin(ownerId: string, mark: BrowserStrongLogin): void;
-  /** The open session's strong-login mark, or null. */
-  strongLogin(ownerId: string): BrowserStrongLogin | null;
+  clearSite(ownerId: string, siteKey: string): Promise<void>;
+  /** M8 step C: "Återställ webbläsaren" — closes the browser and deletes the whole profile from disk. 409 while a bot uses it. */
+  resetProfile(ownerId: string): Promise<void>;
   shutdown(): Promise<void>;
 }
 
@@ -108,8 +105,6 @@ class Profile {
   focus: { editable: boolean; password: boolean } | null = null;
   focusCheckedAt = 0;
   focusChecking = false;
-  /** G-08: set when a login hand-over finished in this session; cleared when the context closes. */
-  strongLogin: BrowserStrongLogin | null = null;
   constructor(readonly ownerId: string) {}
 }
 
@@ -185,7 +180,6 @@ export class PlaywrightBrowserService implements BrowserService {
       url: p?.page && !p.page.isClosed() ? p.page.url() : null,
       takeover: !!p?.takeoverBy,
       viewers: p?.viewers.size ?? 0,
-      strongLogin: p?.context ? p.strongLogin : null,
     };
   }
 
@@ -339,7 +333,7 @@ export class PlaywrightBrowserService implements BrowserService {
     }
     await this.loadBlocked();
     await this.net.start();
-    const dir = path.join(this.app.config.dataDir, "browser-profiles", p.ownerId);
+    const dir = this.profileDir(p.ownerId);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       const context = await chromium.launchPersistentContext(dir, {
@@ -378,7 +372,6 @@ export class PlaywrightBrowserService implements BrowserService {
         p.context = null;
         p.page = null;
         p.cdp = null;
-        p.strongLogin = null;
       });
       p.page = context.pages()[0] ?? (await context.newPage());
       for (const page of context.pages()) if (page !== p.page) await page.close().catch(() => undefined);
@@ -418,22 +411,69 @@ export class PlaywrightBrowserService implements BrowserService {
     p.page = null;
     p.cdp = null;
     p.refs.clear();
-    // G-08: the session ends, so does the strong login's "every action asks".
-    p.strongLogin = null;
     await ctx.close().catch(() => undefined);
     this.publish(p);
   }
 
-  markStrongLogin(ownerId: string, mark: BrowserStrongLogin): void {
-    const p = this.profiles.get(ownerId);
-    if (!p?.context) return;
-    p.strongLogin = mark;
+  private profileDir(ownerId: string): string {
+    return path.join(this.app.config.dataDir, "browser-profiles", ownerId);
+  }
+
+  async clearSite(ownerId: string, siteKey: string): Promise<void> {
+    if (!siteKey) return;
+    const p = this.profile(ownerId);
+    // Nothing on disk and nothing open: there is nothing to clear.
+    if (!p.context && !existsSync(this.profileDir(ownerId))) return;
+    await this.ensureLaunched(p);
+    const context = p.context!;
+    // The open page on that site goes blank first, so nothing in it writes the session back.
+    if (p.page && !p.page.isClosed() && siteKeyOf(p.page.url()) && cookieOnSite(siteKeyOf(p.page.url()), siteKey)) {
+      await p.page.goto("about:blank").catch(() => undefined);
+      p.refs.clear();
+    }
+    const state = await context.storageState().catch(() => ({ cookies: [] as { domain: string }[], origins: [] as { origin: string }[] }));
+    const origins = new Set<string>([`https://${siteKey}`, `http://${siteKey}`, `https://www.${siteKey}`, `http://www.${siteKey}`]);
+    for (const c of state.cookies) {
+      if (!cookieOnSite(c.domain, siteKey)) continue;
+      const host = c.domain.replace(/^\./, "");
+      origins.add(`https://${host}`);
+      origins.add(`http://${host}`);
+    }
+    for (const o of state.origins) {
+      const key = siteKeyOf(o.origin);
+      if (key && cookieOnSite(key, siteKey)) origins.add(o.origin);
+    }
+    const escaped = siteKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    await context.clearCookies({ domain: new RegExp(`^\\.?(.*\\.)?${escaped}$`, "i") });
+    const page = p.page && !p.page.isClosed() ? p.page : null;
+    if (page) {
+      const cdp = await context.newCDPSession(page).catch(() => null);
+      if (cdp) {
+        for (const origin of origins) await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => undefined);
+        await cdp.detach().catch(() => undefined);
+      }
+    }
+    this.touch(p);
     this.publish(p);
   }
 
-  strongLogin(ownerId: string): BrowserStrongLogin | null {
-    const p = this.profiles.get(ownerId);
-    return p?.context ? p.strongLogin : null;
+  async resetProfile(ownerId: string): Promise<void> {
+    const p = this.profile(ownerId);
+    if (p.holder || p.queue.length) {
+      throw conflict("Webbläsaren används av en bot just nu. Försök igen när uppdraget är klart, eller stoppa det.");
+    }
+    if (p.launching) await p.launching.catch(() => undefined);
+    if (p.idleTimer) clearTimeout(p.idleTimer);
+    const ctx = p.context;
+    p.context = null;
+    p.page = null;
+    p.cdp = null;
+    p.refs.clear();
+    p.secrets.clear();
+    p.blocked = [];
+    if (ctx) await ctx.close().catch(() => undefined);
+    rmSync(this.profileDir(ownerId), { recursive: true, force: true });
+    this.publish(p);
   }
 
   async shutdown(): Promise<void> {
@@ -449,7 +489,6 @@ export class PlaywrightBrowserService implements BrowserService {
         const ctx = p.context;
         p.context = null;
         p.page = null;
-        p.strongLogin = null;
         if (ctx)
           await within(
             ctx.close().catch(() => undefined),
