@@ -6,8 +6,8 @@ import { defineTool, type RegisteredTool, ToolRefusal } from "../types.js";
  * M7 step B: with many connector tools the model does not get them all. It searches here, and the
  * tools found become callable as ordinary tools for the rest of the run (the engine keeps them in the
  * run's state). Every call still goes through the gateway: class, rule, approval, never-allowed
- * categories, taint and the log are unchanged. Only reviewed tools can be found — a tool whose
- * description changed since review is not, until an admin has reviewed it again.
+ * categories, taint and the log are unchanged. The tools it can find are exactly the ones "all" would offer:
+ * unreviewed and changed-since-review tools too, marked in the result, and they ask the owner as usual.
  */
 export const searchToolsTool: RegisteredTool = {
   ...defineTool({
@@ -37,7 +37,7 @@ export const searchToolsTool: RegisteredTool = {
       }
       const lines = hits.map(
         (h) =>
-          `- ${h.entry.name} — ${h.entry.connector}, ${h.entry.toolClass === "read" ? "läser" : "ändrar"}: ${shortDescription(h.entry.description)}`,
+          `- ${h.entry.name} — ${h.entry.connector}, ${h.entry.toolClass === "read" ? "läser" : "ändrar"}${reviewNote(h.entry.review)}: ${shortDescription(h.entry.description)}`,
       );
       return {
         text: [
@@ -52,3 +52,10 @@ export const searchToolsTool: RegisteredTool = {
   }),
   onlyInToolSearch: true,
 };
+
+/** Marks a tool no admin has approved in its current form; such tools ask the owner (send_external) as in "all". */
+function reviewNote(review: "reviewed" | "unreviewed" | "changed" | undefined): string {
+  if (review === "unreviewed") return " (reviewed: false; ej granskad av admin – kräver godkännande)";
+  if (review === "changed") return " (reviewed: false; ändrad sedan granskning – kräver godkännande)";
+  return "";
+}

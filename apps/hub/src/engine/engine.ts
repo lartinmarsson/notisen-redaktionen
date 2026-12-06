@@ -1464,6 +1464,9 @@ export class RunEngine implements AgentEngine {
     });
     const tools = runTools.specs;
     rc.state.toolSearch = runTools.search;
+    // Recorded on the run (it outlives the run's state) so the app and debugging see which mode was used.
+    const mode = runTools.search ? "search" : "all";
+    if (rc.run.toolLoading !== mode && rc.run.trigger !== "brief") await this.updateRun(rc, { toolLoading: mode });
     const directory = await this.app.exchanges.directoryText(rc.bot);
     const system = buildSystemPrompt({
       bot: rc.bot,

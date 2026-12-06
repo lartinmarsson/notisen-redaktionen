@@ -152,6 +152,7 @@ export function toRun(r: RunRow): Run {
     tierReason: r.tierReason,
     tierNote: r.tierNote,
     fallbackFromModelName: r.fallbackFromModelName,
+    toolLoading: r.toolLoading ?? null,
     selfCheck: r.checkStatus
       ? {
           status: r.checkStatus,

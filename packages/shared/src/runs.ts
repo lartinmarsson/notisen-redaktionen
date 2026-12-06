@@ -414,6 +414,12 @@ export const RunSchema = z.object({
    * failed. A system row in the thread says the same.
    */
   fallbackFromModelName: z.string().nullable(),
+  /**
+   * M7 step B: how the run's latest model call got the bot's connector tools — "all" (every schema) or
+   * "search" (search_tools, then the tools found). null before the first model call and for runs from before.
+   * Optional: missing from older hubs.
+   */
+  toolLoading: z.enum(["all", "search"]).nullable().optional(),
   /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
   selfCheck: RunSelfCheckSchema.nullable(),
   /**

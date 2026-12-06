@@ -343,6 +343,8 @@ export const runs = pgTable(
     tierNote: text("tier_note"),
     /** The model that failed when the fallback took over (B-07). */
     fallbackFromModelName: text("fallback_from_model_name"),
+    /** M7 step B: how the latest model call got connector tools: "all" or "search"; null before any call. */
+    toolLoading: text("tool_loading").$type<"all" | "search">(),
     /** Self-check before delivery (L-01, B-06): outcome, the problems found, its cost, the correction's tier. */
     checkStatus: text("check_status").$type<SelfCheckStatus>(),
     checkNote: text("check_note"),

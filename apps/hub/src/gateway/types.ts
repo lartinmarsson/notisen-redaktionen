@@ -143,6 +143,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   connector?: { id: string; name: string };
   /** False for connector tools no admin has reviewed yet. */
   reviewed?: boolean;
+  /** M7 step B: a connector tool whose description or schema changed since an admin reviewed it (reviewed is then false). */
+  changedSinceReview?: boolean;
   /** Overrides the default rule derived from class and categories. */
   defaultRule?: ToolRule;
   /** See ToolDefinition.allowedRules. */

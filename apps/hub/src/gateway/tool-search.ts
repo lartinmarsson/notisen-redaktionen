@@ -17,6 +17,8 @@ export interface CatalogEntry {
   description: string;
   connector: string;
   toolClass: "read" | "write";
+  /** Admin review: reviewed, never reviewed, or changed since review (both of the last ask the owner). Default reviewed. */
+  review?: "reviewed" | "unreviewed" | "changed";
   /** Top-level parameter names from the tool's JSON schema. */
   params: string[];
 }

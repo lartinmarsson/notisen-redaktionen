@@ -1995,18 +1995,25 @@ offered connector tools are more than 25 or their schemas more than ~8000 tokens
   approval cards, `tool_calls` rows, activity log and the history's trace stubs all see the real name —
   nothing in those paths changed. The price is that the tool list grows after a search, so a provider's
   prompt cache prefix changes once for that step.
+- The loading mode changes only how tools reach the model, never which tools a bot can use or what they
+  need. Search covers exactly the connector tools "all" would offer in the same run (enabled, not blocked,
+  not forbidden, access and connection OK, the scan/reflection/colleague locks) — never-reviewed and
+  changed-since-review tools included, with the same defaults (write + `send_external`: they ask). The
+  result marks them: "(reviewed: false; ej granskad av admin – kräver godkännande)" or "(reviewed: false;
+  ändrad sedan granskning – kräver godkännande)".
 - The gateway decides, not the prompt: in search mode a connector tool is refused (`tool_not_loaded`) unless
-  this run found it with `search_tools`. Search only covers tools that are offered (enabled, not blocked,
-  not forbidden, access and connection OK, the scan/reflection/colleague locks) **and reviewed**: a tool
-  that is new or whose description changed since review is neither found nor callable in search mode until
-  an admin reviews it (in `"all"` mode it is offered and asks, as before). Everything after that check is
-  unchanged: class, rule, approval, never-allowed categories, taint, logging (G-01, G-06, G-07, G-09).
-  `search_tools` in a run that is not in search mode is refused (`tool_search_off`). The search result is
-  not outside content (it is the same reviewed text "all" puts in the tool list), but it is wrapped as a
-  tool result like everything else.
+  this run found it with `search_tools`; after that check everything is as in "all": class, rule, approval,
+  never-allowed categories, taint, logging (G-01, G-06, G-07, G-09). `search_tools` in a run that is not in
+  search mode is refused (`tool_search_off`). The search result is not outside content (the same text "all"
+  puts in the tool list), but it is wrapped as a tool result like everything else.
+- `Run.toolLoading` (`"all" | "search" | null`, optional) records the mode of the run's latest model call
+  (stored on the run, since a run's state is cleared when it ends). Auto decides per run with that run's
+  filters, so a scan can use "all" while the listing (an ordinary run) says "search".
+- The demo model: `använd <verktyg>` in search mode first calls `search_tools` with the tool's name, then
+  the tool.
 - Contract (additive): `Bot.toolLoading`, `toolLoading` on `POST /bots` and `PATCH /bots/:id`;
   `GET /bots/:id/tools` → `toolLoading: {setting, effective, connectorToolCount, connectorToolTokens,
-  autoThresholdTools, autoThresholdTokens}` and, on connector tools, `searchable` (what search can find).
+  autoThresholdTools, autoThresholdTokens}` and, on connector tools, `searchable` (what search can find: the same as `offered`).
   `search_tools` is not in the tool list and has no rule (`PUT /bots/:id/tools/search_tools` → 404).
   Tool-call error codes `tool_not_loaded`, `tool_search_off`.
 - History: tools found by search and called show in later runs' trace stubs exactly like other tools. A

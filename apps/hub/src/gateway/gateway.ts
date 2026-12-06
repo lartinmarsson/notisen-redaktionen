@@ -182,9 +182,6 @@ export const ADDRESS_IN_SCAN_RESULT =
 /** M7 step B: a connector tool the run has not found with search_tools. */
 export const TOOL_NOT_LOADED_RESULT =
   "Verktyget är inte framsökt i det här uppdraget. Sök efter det med search_tools först (också verktyg du har använt tidigare).";
-/** M7 step B: an unreviewed connector tool (new, or changed since review) is never found by search. */
-export const TOOL_NOT_SEARCHABLE_RESULT =
-  "Verktyget är inte granskat av en admin (det är nytt eller har ändrats sedan granskningen) och kan inte användas via verktygssökningen.";
 export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det här uppdraget: alla verktyg finns redan med.";
 
 export const FORBIDDEN_RESULT =
@@ -263,8 +260,8 @@ export class ToolGateway {
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
       offered,
       unavailableReason: browserOff ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar." : null,
-      // M7 step B: what search_tools can find (only reviewed tools; a changed tool waits for a new review).
-      ...(tool.connector ? { searchable: offered && tool.reviewed === true } : {}),
+      // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
+      ...(tool.connector ? { searchable: offered } : {}),
     };
   }
 
@@ -374,7 +371,7 @@ export class ToolGateway {
     if (loading.effective === "all") return { specs: offered.filter((t) => !t.onlyInToolSearch).map(specOf), search: false };
     const found = new Set(opts.foundTools ?? []);
     return {
-      specs: offered.filter((t) => (t.connector ? t.reviewed === true && found.has(t.name) : true)).map(specOf),
+      specs: offered.filter((t) => (t.connector ? found.has(t.name) : true)).map(specOf),
       search: true,
     };
   }
@@ -405,22 +402,27 @@ export class ToolGateway {
   }
 
   /**
-   * M7 step B: search_tools. Ranks the connector tools this run may use (the same filters as the
-   * specs) that an admin has reviewed — never a blocked, disabled, forbidden or unreviewed one.
+   * M7 step B: search_tools. Ranks exactly the connector tools "all" would offer this run (the same
+   * filters): never a blocked, disabled or forbidden one; unreviewed ones are found and marked, and ask as usual.
    */
   async searchCatalog(botId: string, ownerId: string, opts: SpecOpts, query: string, connector: string | null): Promise<SearchHit[]> {
+    return rankTools(await this.catalogFor(botId, ownerId, opts), query, { limit: this.app.config.toolSearch.topK, connector });
+  }
+
+  /** What search_tools searches: the connector tools "all" would offer with these filters, with their review state. */
+  async catalogFor(botId: string, ownerId: string, opts: SpecOpts): Promise<CatalogEntry[]> {
     const offered = await this.offeredTools(botId, ownerId, opts);
-    const catalog: CatalogEntry[] = offered
-      .filter((t) => t.connector && t.reviewed === true)
+    return offered
+      .filter((t) => t.connector)
       .map((t) => ({
         name: t.name,
+        review: t.reviewed === true ? ("reviewed" as const) : t.changedSinceReview ? ("changed" as const) : ("unreviewed" as const),
         title: t.title ?? null,
         description: t.description,
         connector: t.connector!.name,
         toolClass: t.toolClass,
         params: paramNames(jsonSchemaOf(t)),
       }));
-    return rankTools(catalog, query, { limit: this.app.config.toolSearch.topK, connector });
   }
 
   /** The tools a run with these filters may be offered (built-in and, with the owner's id, connector tools). */
@@ -482,15 +484,14 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", resolved.refusal, resolved.refusalCode);
       return result(tool.name, `Fel: ${resolved.refusal}`);
     }
-    // M7 step B: with tool search, a connector tool must have been found in this run, and only reviewed ones can be.
+    // M7 step B: with tool search, a connector tool must have been found in this run (then every rule below applies as in "all").
     if (tool.onlyInToolSearch && !inv.toolSearch) {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", TOOL_SEARCH_OFF_RESULT, "tool_search_off");
       return result(tool.name, `Fel: ${TOOL_SEARCH_OFF_RESULT}`);
     }
-    if (inv.toolSearch && tool.connector && !(tool.reviewed === true && inv.foundTools?.includes(tool.name))) {
-      const msg = tool.reviewed === true ? TOOL_NOT_LOADED_RESULT : TOOL_NOT_SEARCHABLE_RESULT;
-      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "tool_not_loaded");
-      return result(tool.name, `Fel: ${msg}`);
+    if (inv.toolSearch && tool.connector && !inv.foundTools?.includes(tool.name)) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", TOOL_NOT_LOADED_RESULT, "tool_not_loaded");
+      return result(tool.name, `Fel: ${TOOL_NOT_LOADED_RESULT}`);
     }
     if (resolved?.needsAuth) {
       await this.app.connectors.tellOwnerNeedsAuth(inv, resolved.connector.name);
