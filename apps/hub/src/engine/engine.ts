@@ -1451,6 +1451,19 @@ export class RunEngine implements AgentEngine {
     const exchange = rc.state.exchange ?? null;
     const notes = await this.promptNotes(rc);
     const slack = rc.state.slack ?? null;
+    // M7 step B: with many connector tools they are loaded on demand (search_tools); found ones stay for the run.
+    const runTools = await this.app.gateway.toolsForRun(rc.bot.id, rc.owner.id, {
+      exchange: exchange !== null || slack?.crossOwner === true,
+      memoryBlocked: rc.state.memoryBlocked === true,
+      handoff: exchange?.kind === "handoff",
+      scan: rc.run.trigger === "scan",
+      reflection: rc.run.trigger === "reflection",
+      noTools: rc.run.trigger === "brief",
+      crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
+      foundTools: rc.state.foundTools ?? [],
+    });
+    const tools = runTools.specs;
+    rc.state.toolSearch = runTools.search;
     const directory = await this.app.exchanges.directoryText(rc.bot);
     const system = buildSystemPrompt({
       bot: rc.bot,
@@ -1471,15 +1484,7 @@ export class RunEngine implements AgentEngine {
         rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
       slack,
-    });
-    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
-      exchange: exchange !== null || slack?.crossOwner === true,
-      memoryBlocked: rc.state.memoryBlocked === true,
-      handoff: exchange?.kind === "handoff",
-      scan: rc.run.trigger === "scan",
-      reflection: rc.run.trigger === "reflection",
-      noTools: rc.run.trigger === "brief",
-      crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
+      toolSearch: runTools.search,
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -1617,6 +1622,8 @@ export class RunEngine implements AgentEngine {
         seenUrls: rc.state.seenUrls ?? [],
         skill: rc.state.skill ?? null,
         slack: rc.state.slack ?? null,
+        toolSearch: rc.state.toolSearch === true,
+        foundTools: rc.state.foundTools ?? [],
       });
       if (out.kind === "exchange_pending") {
         await this.parkOnExchange(rc, calls, i, out);
@@ -1635,6 +1642,7 @@ export class RunEngine implements AgentEngine {
       if (out.externalContent) rc.state.tainted = true;
       if (out.links?.length) this.rememberLinks(rc, out.links);
       if (out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
+      if (out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
       if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
         rc.state.approvedOnceTools.push(out.approvedOnceTool);
       }
@@ -1746,7 +1754,16 @@ export class RunEngine implements AgentEngine {
       seenUrls: rc.state.seenUrls ?? [],
       skill: rc.state.skill ?? null,
       slack: rc.state.slack ?? null,
+      toolSearch: rc.state.toolSearch === true,
+      foundTools: rc.state.foundTools ?? [],
     };
+  }
+
+  /** M7 step B: tools search_tools found are offered as ordinary tools for the rest of the run (kept in its state). */
+  private rememberFoundTools(rc: RunCtx, names: readonly string[]): void {
+    const found = rc.state.foundTools ?? [];
+    for (const n of names) if (!found.includes(n)) found.push(n);
+    rc.state.foundTools = found;
   }
 
   /**
@@ -1816,6 +1833,7 @@ export class RunEngine implements AgentEngine {
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
     if (out.kind === "result" && out.links?.length) this.rememberLinks(rc, out.links);
     if (out.kind === "result" && out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
+    if (out.kind === "result" && out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
     await this.saveState(rc);

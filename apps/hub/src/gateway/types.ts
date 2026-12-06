@@ -4,6 +4,17 @@ import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { SkillSnapshot } from "../skills/service.js";
 
+/** Which run the tools are offered for (the gateway's filters; see ToolGateway.specsForBot). */
+export interface SpecOpts {
+  exchange?: boolean;
+  memoryBlocked?: boolean;
+  handoff?: boolean;
+  scan?: boolean;
+  reflection?: boolean;
+  noTools?: boolean;
+  crossOwner?: boolean;
+}
+
 export interface ToolContext {
   app: AppContext;
   botId: string;
@@ -23,6 +34,8 @@ export interface ToolContext {
   siteRuleDomain: string | null;
   /** R-10: the skill the run uses, if any. */
   skill: SkillSnapshot | null;
+  /** M7 step B: the run's filters, so search_tools searches exactly the connector tools the run may use. */
+  specOpts?: SpecOpts;
 }
 
 /** A tool result with images (browser_screenshot): ids of stored screenshots. */
@@ -35,6 +48,8 @@ export interface ToolOutput {
   external?: boolean;
   /** run_code: the structured result, stored on the tool call (owner only). */
   codeResult?: ToolCallCode;
+  /** M7 step B, search_tools: connector tools (model names) the run may call from now on. */
+  foundTools?: string[];
 }
 
 /** approvalPolicy's answer: allow (a site rule covers it), ask (always a card), rule (the bot's rule decides). */
@@ -160,6 +175,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   onlyPrimary?: boolean;
   /** See ToolDefinition.alwaysAsk. */
   alwaysAsk?: boolean;
+  /** M7 step B, search_tools: offered and allowed only while the run loads connector tools on demand. */
+  onlyInToolSearch?: boolean;
   precheck?(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null>;
 }
 

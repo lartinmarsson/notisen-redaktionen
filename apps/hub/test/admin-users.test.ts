@@ -42,7 +42,10 @@ async function loginAs(user: { id: string }): Promise<Client> {
 
 /** A person inserted inside a transaction (never visible outside it). */
 async function newPersonIn(tx: { insert: typeof t.hub.ctx.db.insert }, role: "admin" | "member"): Promise<string> {
-  const [row] = await tx.insert(users).values({ email: `tx-${uniq()}@exempel.se`, name: `Tx ${uniq()}`, role }).returning();
+  const [row] = await tx
+    .insert(users)
+    .values({ email: `tx-${uniq()}@exempel.se`, name: `Tx ${uniq()}`, role })
+    .returning();
   return row!.id;
 }
 

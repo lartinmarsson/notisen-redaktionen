@@ -101,6 +101,10 @@ export interface RunState {
   skill?: SkillSnapshot | null;
   /** M6 step B: set on runs answering in Slack. */
   slack?: SlackRunContext | null;
+  /** M7 step B: the latest model call loaded connector tools on demand (search_tools). */
+  toolSearch?: boolean;
+  /** M7 step B: connector tools (model names) search_tools found in this run; offered as ordinary tools from then on. */
+  foundTools?: string[];
 }
 
 export function emptyRunState(): RunState {

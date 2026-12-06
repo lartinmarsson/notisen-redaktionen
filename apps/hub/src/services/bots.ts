@@ -344,6 +344,7 @@ export async function createBot(
           lockedTier: input.lockedTier ?? null,
           lockedModelId: input.lockedModelId ?? null,
           selfCheck: input.selfCheck ?? "scheduled",
+          toolLoading: input.toolLoading ?? "auto",
         })
         .returning();
       await recordCreatedInstructions(tx, bot!, actor.type === "user" ? actor.id : null);

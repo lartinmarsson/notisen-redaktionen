@@ -36,6 +36,7 @@ import type {
   BoardPostStatus,
   ModelTier,
   SelfCheckMode,
+  ToolLoading,
   RoutineSchedule,
   RoutineDelivery,
   RoutineStatus,
@@ -218,6 +219,8 @@ export const bots = pgTable(
     scanEnabled: boolean("scan_enabled").notNull().default(false),
     /** W-02: off until the owner turns it on. */
     browserEnabled: boolean("browser_enabled").notNull().default(false),
+    /** M7 step B: how connector tools reach the model (all | search | auto). */
+    toolLoading: text("tool_loading").$type<ToolLoading>().notNull().default("auto"),
     scanSchedule: jsonb("scan_schedule").$type<RoutineSchedule>(),
     scanAnchorAt: ts("scan_anchor_at"),
     scanNextAt: ts("scan_next_at"),

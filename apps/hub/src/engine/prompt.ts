@@ -33,6 +33,8 @@ export function buildSystemPrompt(input: {
   skill?: SkillSnapshot | null;
   /** M6 step B: a run answering in Slack. */
   slack?: SlackRunContext | null;
+  /** M7 step B: connector tools are loaded on demand with search_tools. */
+  toolSearch?: boolean;
 }): string {
   const { bot, owner, notes, now, directory, boardPost, group, groupBotTurn, scan, brief } = input;
   const handoff = input.exchange?.kind === "handoff" ? input.exchange : null;
@@ -81,6 +83,10 @@ export function buildSystemPrompt(input: {
   } else if (!bot.browserEnabled && !scan && !input.reflection && !exchange && !input.slack?.crossOwner && !brief) {
     // M6 step C: say it once, so the bot does not claim it has no way to use a browser at all.
     lines.push("", "Webbläsaren är avstängd. Ägaren kan slå på den i botens inställningar.");
+  }
+  // M7 step B: one line, so the model knows its connector tools are found, not listed.
+  if (input.toolSearch) {
+    lines.push("", "Kopplingarnas verktyg (Koppla appar) laddas vid behov: sök fram dem med search_tools och anropa sedan de verktyg du hittar.");
   }
   // R-09, R-10: skills are the owner's own ways of doing a task (instructions, not outside content).
   if (input.skill) {

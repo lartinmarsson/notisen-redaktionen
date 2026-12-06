@@ -35,9 +35,21 @@ export interface FakeMcpOptions {
   authorizationServers?: string[];
   /** auth "oauth": fields replaced in the authorization server metadata. */
   metadata?: Record<string, string>;
+  /** M7 step B: more tools (a large catalog for tool search); each answers "ok <name>". */
+  extraTools?: FakeCatalogTool[];
+  /** M7 step B: only the extra tools, none of the built-in test tools. */
+  noDefaultTools?: boolean;
 }
 
-type OptionalKeys = "staticClient" | "publishedBase" | "authorizationServers" | "metadata";
+export interface FakeCatalogTool {
+  name: string;
+  description: string;
+  /** Parameter names (all optional strings). */
+  params: string[];
+  readOnly: boolean;
+}
+
+type OptionalKeys = "staticClient" | "publishedBase" | "authorizationServers" | "metadata" | "extraTools" | "noDefaultTools";
 
 interface OAuthClient {
   clientId: string;
@@ -96,6 +108,8 @@ export class FakeMcpServer {
       publishedBase: opts.publishedBase,
       authorizationServers: opts.authorizationServers,
       metadata: opts.metadata,
+      extraTools: opts.extraTools,
+      noDefaultTools: opts.noDefaultTools,
     };
     if (opts.staticClient) {
       this.clients.set(opts.staticClient.clientId, {
@@ -277,6 +291,27 @@ export class FakeMcpServer {
       this.calls.push({ tool, account: who(extra), args });
     };
     const desc = (name: string, fallback: string) => this.descriptions.get(name) ?? fallback;
+    for (const t of this.opts.extraTools ?? []) {
+      tools.set(
+        t.name,
+        server.registerTool(
+          t.name,
+          {
+            description: desc(t.name, t.description),
+            inputSchema: Object.fromEntries(t.params.map((p) => [p, z.string().optional()])),
+            annotations: t.readOnly ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: false },
+          },
+          async (args: Record<string, unknown>, extra: { authInfo?: { token: string } }) => {
+            record(t.name, extra, args);
+            return { content: [{ type: "text", text: `ok ${t.name}` }] };
+          },
+        ),
+      );
+    }
+    if (this.opts.noDefaultTools) {
+      this.live.push({ server, tools });
+      return server;
+    }
 
     tools.set(
       "list_notes",

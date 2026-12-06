@@ -229,7 +229,7 @@ of the note to be forgotten).
 | POST | `/admin/models` | `CreateModelRequest` → `ModelResponse` (201; upserts on provider+name) |
 | PATCH | `/admin/models/:id` | `UpdateModelRequest` → `ModelResponse` |
 | DELETE | `/admin/models/:id` | → `OkResponse` |
-| GET | `/admin/events?botId=&cursor=&limit=` | → `ActivityResponse` (everything; `before=<iso>` still accepted) |
+| GET | `/admin/events?botId=&cursor=&limit=&types=&group=` | → `ActivityResponse` (everything; `before=<iso>` still accepted; `types` a comma list of event types, `group=account` the sign-in and people events; an unknown type is a 400) |
 
 ## Realtime: `GET /ws`
 
@@ -1906,7 +1906,7 @@ is not localhost. The dev routes do not exist in google mode. Fake provider: `pn
 |---|---|---|---|
 | GET | `/admin/users` | → `AdminUsersResponse` | Everyone, with `active`, `deactivatedAt`, `lastLoginAt`, `googleLinked`, `botCount`, `slackMemberId`. |
 | POST | `/admin/users` | `CreateUserRequest` → `AdminUserResponse` (201) | E-mail stored in lower case; 409 if taken (any case). |
-| PATCH | `/admin/users/:id` | `UpdateUserRequest` → `AdminUserResponse` | `name`, `role`, `email` (unlinks Google), `active`. 409: deactivating or demoting yourself, or removing the last active admin. |
+| PATCH | `/admin/users/:id` | `UpdateUserRequest` → `AdminUserResponse` | `name`, `role`, `email` (unlinks Google), `active`. 409 (step B: specific codes): `user_email_taken`, `user_self_deactivate`, `user_self_demote`, `user_last_admin`. |
 
 Deactivating (`active: false`) takes effect at once: every session is deleted and the person's sockets
 are closed (4401); sign-in is refused; their bots' running and parked runs stop (`stopKind`
@@ -1949,6 +1949,93 @@ for them, and they are not counted as connected to shared connectors (`/admin/co
 - `SECRETS_KEY` rotation: `NEW_SECRETS_KEY=… pnpm --filter hub secrets:rotate` (hub stopped) re-encrypts
   every secret in one transaction; then swap the key. See `docs/drift.md`.
 - Production build: `pnpm --filter hub build` (esbuild → `dist/`, used by `docker/hub.Dockerfile`).
+
+## Milestone 7 step B: gaps from the web round, and tool search
+
+### Gaps from the web round
+
+- `GET /admin/events?types=a,b` filters on event types (deduplicated; an unknown type is a 400 "Okänd
+  händelsetyp: …"); `group=account` gives the sign-in and people events (`auth.login`, `auth.logout`,
+  `auth.login_refused`, `user.*`; `ACCOUNT_EVENT_GROUP`). Both combine with `botId`, and cursor paging is
+  unchanged. `/bots/:id/events` takes `types` too.
+- People: the 409s have their own codes — `user_email_taken` (POST and PATCH), `user_self_deactivate`,
+  `user_self_demote`, `user_last_admin` — same status, same Swedish message.
+- Logging out (`POST /auth/logout`) closes that session's sockets with 4401 "Utloggad". The person's other
+  sessions (another browser) stay connected.
+- The refusal page (Google sign-in refused) follows `prefers-color-scheme` and has the "Redaktionen" wordmark
+  above the card. Still no script, no outside resources; the hub's CSP (`default-src 'none'; style-src
+  'unsafe-inline'`) allows its inline style and nothing else.
+- Realtime: `user.changed` `{user: AdminUser}` to admins when a person is created (admin or first Google
+  sign-in), changed, deactivated or reactivated; `colleagues.changed` `{}` to everyone at the same moments
+  (no personal data: refetch `GET /users` and `GET /bots/colleagues`).
+- Slack unread per bot for its owner: `GET /me/slack/unread` → `SlackUnreadResponse` `{bots: [{botId,
+  unreadCount, unreadThreads}]}` (bots with nothing unread are left out); realtime `slack_unread.updated`
+  `{botId, unreadCount, unreadThreads}` whenever a Slack thread of the bot changes or is marked read (0 when
+  nothing is unread). Counted like the threads' own `unreadCount` (messages not written by the owner after
+  the owner's read marker).
+
+### Tool search: connector tools loaded on demand
+
+A bot with many connector tools sent every tool's schema with every model call. Now each bot has
+`toolLoading`: `"all"` (as before), `"search"` or `"auto"` (default). `"auto"` searches when the bot's
+offered connector tools are more than 25 or their schemas more than ~8000 tokens (`TOOL_SEARCH_DEFAULTS` in
+`config.ts`); with no connector tools it is always `"all"`. UI text for search: "Verktyg laddas vid behov
+(sökning)".
+
+- In search mode the model gets the built-in tools as before plus `search_tools(query, connector?)`, and
+  one Swedish line in the system prompt saying so. `search_tools` ranks the connector tools the run may use
+  and returns at most 8: model name, connector, read/write, a shortened description (marked as the
+  connectors' data). Ranking is BM25 over the tool's name, parameter names, title, description and
+  connector name; words are folded (å→a), lightly stemmed, and a small Swedish↔English word list lets
+  "skicka fakturan" find `invoice_send` and "calendar event" find "Skapar ett möte". No embeddings, no calls
+  out (`src/gateway/tool-search.ts`).
+- The tools found become ordinary tools for the rest of the run (`RunState.foundTools`, so they survive
+  parking and restarts). Chosen over a `use_tool(name, args)` wrapper because the engine already builds the
+  tool list for every model call: the model calls the real tool with its real schema, and the gateway,
+  approval cards, `tool_calls` rows, activity log and the history's trace stubs all see the real name —
+  nothing in those paths changed. The price is that the tool list grows after a search, so a provider's
+  prompt cache prefix changes once for that step.
+- The gateway decides, not the prompt: in search mode a connector tool is refused (`tool_not_loaded`) unless
+  this run found it with `search_tools`. Search only covers tools that are offered (enabled, not blocked,
+  not forbidden, access and connection OK, the scan/reflection/colleague locks) **and reviewed**: a tool
+  that is new or whose description changed since review is neither found nor callable in search mode until
+  an admin reviews it (in `"all"` mode it is offered and asks, as before). Everything after that check is
+  unchanged: class, rule, approval, never-allowed categories, taint, logging (G-01, G-06, G-07, G-09).
+  `search_tools` in a run that is not in search mode is refused (`tool_search_off`). The search result is
+  not outside content (it is the same reviewed text "all" puts in the tool list), but it is wrapped as a
+  tool result like everything else.
+- Contract (additive): `Bot.toolLoading`, `toolLoading` on `POST /bots` and `PATCH /bots/:id`;
+  `GET /bots/:id/tools` → `toolLoading: {setting, effective, connectorToolCount, connectorToolTokens,
+  autoThresholdTools, autoThresholdTokens}` and, on connector tools, `searchable` (what search can find).
+  `search_tools` is not in the tool list and has no rule (`PUT /bots/:id/tools/search_tools` → 404).
+  Tool-call error codes `tool_not_loaded`, `tool_search_off`.
+- History: tools found by search and called show in later runs' trace stubs exactly like other tools. A
+  later run has to search again before calling one (the refusal says so).
+- Measured (hub's estimate, characters / 4) with one bot and 100 fake connector tools in two connectors:
+  "all" 121 tools, 8 910 tokens of tool schemas + 502 system = 9 412; "search" 22 tools, 1 702 + 533 =
+  2 235 (−76 %). Built-in tools are 1 604 of that, `search_tools` 98, the prompt line ~31, and each found
+  tool adds ~73 on average (`test/tool-search.test.ts` prints the numbers).
+
+### Design note: MCP "skills" (not built)
+
+MCP servers are starting to offer *skills*: named, packaged instructions (often with resources and a tool
+list) that a client can load, in the same spirit as our own skills (R-09, R-10). How they would fit:
+
+- **Where they live.** Synced with the connector's tools into a `connector_skills` table (name,
+  description, body, resources, content hash), with the same review as tools: an admin reviews a skill
+  before any bot can see it, and a changed hash drops the review.
+- **What a bot sees.** A reviewed server skill appears next to the owner's skills in the prompt's skill list
+  (name and one line) and is loaded with the existing `use_skill`. Its text is wrapped as connector data,
+  not as the owner's instruction: G-07 holds — a server skill can describe how to use its tools, never widen
+  what the bot may do. The run is marked as having read outside content (taint), unlike the owner's skills.
+- **Tools.** A skill's tool list only narrows: tools it names are looked up through the gateway like any
+  other (rules, approvals, never-allowed categories), and in search mode loading a skill counts as having
+  found the tools it names that are offered and reviewed. A skill can never make a tool `allow`.
+- **Owner control.** Per bot, off by default for server skills; the owner turns on each one (like
+  connector access). The owner can copy a server skill into an own skill, which then is theirs (and trusted
+  as their instruction).
+- **Search.** With many skills the same BM25 catalog can rank them (`search_tools` with a `kind`), so
+  they do not all sit in the prompt.
 
 ## Model providers
 

@@ -280,7 +280,14 @@ export const ActivityQuerySchema = z.object({
     .optional()
     .transform((v, ctx) => {
       if (v === undefined || v.trim() === "") return undefined;
-      const list = [...new Set(v.split(",").map((x) => x.trim()).filter(Boolean))];
+      const list = [
+        ...new Set(
+          v
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean),
+        ),
+      ];
       const bad = list.filter((x) => !AnyActivityEventTypeSchema.safeParse(x).success);
       if (bad.length) {
         ctx.addIssue({ code: "custom", message: `Okänd händelsetyp: ${bad.join(", ")}` });

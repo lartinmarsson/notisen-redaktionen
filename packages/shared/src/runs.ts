@@ -286,6 +286,13 @@ export const ToolCallErrorCodeSchema = z.enum([
   "reflection_only",
   /** propose_improvement: refused (more than five, a repeat of a recently dismissed proposal, or an invalid change). */
   "improvement_refused",
+  /**
+   * M7 step B, tool search: the bot loads connector tools on demand and this one has not been found with
+   * search_tools in this run (or it is not reviewed, or changed since review, and so cannot be found).
+   */
+  "tool_not_loaded",
+  /** search_tools in a run where the bot's connector tools are all loaded (no tool search). */
+  "tool_search_off",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
