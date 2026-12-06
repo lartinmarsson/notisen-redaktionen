@@ -20,7 +20,7 @@ import { Spinner } from "../ui/spinner";
 import { TypeIcon } from "../ui/status";
 import { AutomationDetail } from "./automation-detail";
 import { AutomationRow } from "./automation-row";
-import { NewEventDialog, NewRoutineDialog } from "./new-dialogs";
+import { NewEventDialog, NewRoutineDialog, type NewEventKind } from "./new-dialogs";
 import { useAutomationActions } from "./use-automation-actions";
 import { WeekView } from "./week-view";
 
@@ -114,7 +114,7 @@ export function AutomationList({
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [newRoutine, setNewRoutine] = useState(false);
-  const [newEvent, setNewEvent] = useState<"webhook" | "board" | null>(null);
+  const [newEvent, setNewEvent] = useState<NewEventKind | null>(null);
 
   const groupings = GROUPINGS.filter((g) => (g.value !== "bot" || !scopeBot));
   const activeGrouping = groupings.some((g) => g.value === grouping) ? grouping : "time";
@@ -155,6 +155,14 @@ export function AutomationList({
                 <DropdownMenu.Item className="flex h-8 items-center gap-2 rounded-md px-2.5 outline-none data-[highlighted]:bg-surface-2" onSelect={() => setNewEvent("board")} data-testid="new-board-trigger">
                   <TypeIcon type="board" className="size-3.5" />
                   Ny tavelbevakning
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className="flex h-8 items-center gap-2 rounded-md px-2.5 outline-none data-[highlighted]:bg-surface-2" onSelect={() => setNewEvent("mail")} data-testid="new-mail-trigger">
+                  <TypeIcon type="mail" className="size-3.5" />
+                  Nytt mejl
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className="flex h-8 items-center gap-2 rounded-md px-2.5 outline-none data-[highlighted]:bg-surface-2" onSelect={() => setNewEvent("file")} data-testid="new-file-trigger">
+                  <TypeIcon type="file" className="size-3.5" />
+                  Ny fil
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -241,7 +249,7 @@ export function AutomationList({
                       showBot={!scopeBot && activeGrouping !== "bot"}
                       showGroup={activeGrouping !== "own"}
                       onOpen={() => openItem(a)}
-                      onEdit={a.kind === "routine" ? () => openItem(a, true) : null}
+                      onEdit={a.kind === "routine" || a.source.kind === "connector" ? () => openItem(a, true) : null}
                     />
                   ))}
                 </ul>

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ToolCall, ToolCallErrorCode } from "@redaktionen/shared";
+import type { ToolCall, ToolCallErrorCode, ToolCallSearchHit } from "@redaktionen/shared";
 import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Search, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -67,24 +67,9 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
   return toolCall.tool === "search_tools" ? <SearchToolsRow toolCall={toolCall} /> : <CallRow toolCall={toolCall} />;
 }
 
-type SearchHit = { name: string; connectorName: string | null; title: string | null };
-
-/**
- * The hits of a search_tools call, once the hub sends them (planned: ToolCall.search = {hits: [{name,
- * connectorName, title}]}; not in the contract yet). Read defensively: anything else means "not sent", and
- * then no count is shown.
- */
-function searchHits(toolCall: ToolCall): SearchHit[] | null {
-  const search: unknown = (toolCall as ToolCall & { search?: unknown }).search;
-  if (typeof search !== "object" || search === null || !("hits" in search) || !Array.isArray(search.hits)) return null;
-  const hits: SearchHit[] = [];
-  for (const h of search.hits as unknown[]) {
-    if (typeof h !== "object" || h === null || !("name" in h) || typeof h.name !== "string") return null;
-    const connectorName = "connectorName" in h && typeof h.connectorName === "string" ? h.connectorName : null;
-    const title = "title" in h && typeof h.title === "string" ? h.title : null;
-    hits.push({ name: h.name, connectorName, title });
-  }
-  return hits;
+/** The hits of a search_tools call (M7 step C: ToolCall.search); null for a refused search or an older run. */
+function searchHits(toolCall: ToolCall): ToolCallSearchHit[] | null {
+  return toolCall.search?.hits ?? null;
 }
 
 /**
@@ -133,7 +118,14 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
           {hits && hits.length > 0 && (
             <ul className="flex flex-col gap-0.5 text-text-2" data-testid="tool-search-hits">
               {hits.map((h) => (
-                <li key={h.name}>{displayToolName(h.name, h.connectorName, h.title)}</li>
+                <li key={h.name} className="flex flex-wrap items-baseline gap-x-1.5" data-testid="tool-search-hit" data-reviewed={h.reviewed}>
+                  <span>{displayToolName(h.name, h.connectorName, h.title)}</span>
+                  {!h.reviewed && (
+                    <span className="text-[11px] text-text-3" title="Ingen admin har granskat verktyget (eller så har det ändrats sedan). Boten frågar dig innan det används.">
+                      · ej granskat, frågar dig först
+                    </span>
+                  )}
+                </li>
               ))}
             </ul>
           )}

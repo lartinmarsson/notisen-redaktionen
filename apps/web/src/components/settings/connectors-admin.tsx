@@ -2,7 +2,7 @@
 
 import type { AdminConnector, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { CircleAlert, MailSearch, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
@@ -17,6 +17,7 @@ import { Switch } from "../ui/switch";
 import { ConnectorForm, RedirectUri } from "./connector-form";
 import { ConnectorUsage } from "./connector-usage";
 import { ToolReview } from "./tool-review";
+import { TriggerSourcesAdmin, TriggerSourcesSummary } from "./trigger-sources-admin";
 
 function useRefresh() {
   const qc = useQueryClient();
@@ -41,6 +42,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
   const refresh = useRefresh();
   const [editing, setEditing] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [sources, setSources] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -102,6 +104,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
           <p className="mt-0.5 text-xs text-text-3">
             {AUTH_MODE_LABELS[connector.auth.mode]} · {connector.toolCount} verktyg
             {connector.lastSyncAt ? ` · hämtade ${formatWhen(connector.lastSyncAt)}` : " · verktygen har inte hämtats"}
+            <TriggerSourcesSummary connectorId={connector.id} />
           </p>
         </div>
         <Switch label={`${connector.name} påslagen`} checked={connector.enabled} onCheckedChange={(v) => void setEnabled(v)} />
@@ -138,6 +141,16 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
           >
             <ShieldCheck className="size-3.5" aria-hidden />
             {reviewing ? "Dölj" : "Godkänn verktyg"}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => setSources(!sources)}
+            aria-expanded={sources}
+            data-testid="trigger-sources-toggle"
+            disabled={connector.toolCount === 0}
+          >
+            <MailSearch className="size-3.5" aria-hidden />
+            Källa för triggers
           </Button>
           {confirmDelete ? (
             <div className="flex w-full flex-col gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3">
@@ -197,6 +210,11 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
       {reviewing && (
         <div className="mt-4 border-t border-line pt-4">
           <ToolReview connector={connector} />
+        </div>
+      )}
+      {sources && (
+        <div className="mt-4 border-t border-line pt-4">
+          <TriggerSourcesAdmin connector={connector} />
         </div>
       )}
     </li>

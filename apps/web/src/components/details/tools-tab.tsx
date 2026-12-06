@@ -289,6 +289,8 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
   if (tools.error) return <p role="alert" className="text-sm text-danger">{errorMessage(tools.error)}</p>;
   return (
     <div className="flex flex-col gap-4">
+      {/* On top: with 30+ tools it was lost below the list. */}
+      {tools.data.toolLoading && tools.data.connectors.length > 0 && <ToolLoadingSection bot={bot} loading={tools.data.toolLoading} />}
       <section aria-labelledby="builtin-tools" data-testid="builtin-tools">
         <h3 id="builtin-tools" className="text-[14px] font-semibold">
           Inbyggda
@@ -311,7 +313,6 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
           Inga appar finns att koppla än. När en admin lägger till en koppling kan du ge boten åtkomst här.
         </p>
       )}
-      {tools.data.toolLoading && tools.data.connectors.length > 0 && <ToolLoadingSection bot={bot} loading={tools.data.toolLoading} />}
     </div>
   );
 }
@@ -359,25 +360,25 @@ function ToolLoadingSection({ bot, loading }: { bot: Bot; loading: BotToolLoadin
         ? `Alla ${countTools(loading.connectorToolCount)} från kopplingarna skickas med i varje fråga.`
         : "Boten söker fram de verktyg den behöver i varje uppdrag.";
   return (
-    <section className="flex flex-col gap-2 border-t border-line pt-4" aria-labelledby={`tl-${bot.id}`} data-testid="tool-loading">
-      <h3 id={`tl-${bot.id}`} className="text-[14px] font-semibold">
-        Hur verktygen laddas
-      </h3>
-      <Segmented
-        label="Hur verktygen laddas"
-        value={setting}
-        options={LOADING_OPTIONS}
-        onChange={change}
-        disabled={update.isPending}
-        testId="tool-loading-choice"
-        className="flex-wrap self-start"
-      />
-      <p className="text-xs text-text-3">
-        Med många kopplade verktyg laddar boten bara de verktyg den söker fram. Det ger kortare och billigare frågor. Godkännanden gäller som vanligt.
-      </p>
+    <section className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5" aria-labelledby={`tl-${bot.id}`} data-testid="tool-loading">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h3 id={`tl-${bot.id}`} className="text-[13.5px] font-semibold">
+          Hur verktygen laddas
+        </h3>
+        <Segmented
+          label="Hur verktygen laddas"
+          value={setting}
+          options={LOADING_OPTIONS}
+          onChange={change}
+          disabled={update.isPending}
+          testId="tool-loading-choice"
+          className="flex-wrap"
+        />
+      </div>
       <p className="text-xs text-text-2" data-testid="tool-loading-now" data-effective={loading.effective}>
         {detail}
       </p>
+      <p className="text-xs text-text-3">Vid behov ger kortare och billigare frågor. Godkännanden gäller som vanligt.</p>
       <ErrorText error={error} />
     </section>
   );

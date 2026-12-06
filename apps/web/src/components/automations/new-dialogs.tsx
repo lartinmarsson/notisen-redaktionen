@@ -6,6 +6,7 @@ import { Dialog } from "../ui/dialog";
 import { Select } from "../ui/field";
 import { NewRoutine } from "../proactive/routines-tab";
 import { NewBoardTrigger, NewWebhook, SecretReveal } from "../proactive/triggers-tab";
+import { ConnectorTriggerForm } from "../proactive/connector-trigger-parts";
 import type { Webhook } from "@redaktionen/shared";
 
 /** "Ny rutin": the same plain-text flow as in a bot, plus a choice of bot when there are several. */
@@ -35,8 +36,12 @@ export function NewRoutineDialog({ open, onOpenChange, bots, initialBotId }: { o
   );
 }
 
-/** A new event start for a bot: a webhook (the secret is shown once, here) or a board watch. */
-export function NewEventDialog({ kind, bot, onClose }: { kind: "webhook" | "board" | null; bot: Bot; onClose: () => void }) {
+export type NewEventKind = "webhook" | "board" | "mail" | "file";
+
+const TITLES: Record<NewEventKind, string> = { webhook: "Ny webhook", board: "Ny tavelbevakning", mail: "Nytt mejl", file: "Ny fil" };
+
+/** A new event start for a bot: a webhook (the secret is shown once, here), a board watch, or a mail or file watch. */
+export function NewEventDialog({ kind, bot, onClose }: { kind: NewEventKind | null; bot: Bot; onClose: () => void }) {
   const [created, setCreated] = useState<{ webhook: Webhook; secret: string } | null>(null);
   const createdRef = useRef(false);
   const close = () => {
@@ -48,7 +53,7 @@ export function NewEventDialog({ kind, bot, onClose }: { kind: "webhook" | "boar
     <Dialog
       open={kind !== null}
       onOpenChange={(o) => !o && close()}
-      title={kind === "webhook" ? "Ny webhook" : "Ny tavelbevakning"}
+      title={kind ? TITLES[kind] : ""}
       width="max-w-lg"
     >
       {kind === "webhook" &&
@@ -68,6 +73,7 @@ export function NewEventDialog({ kind, bot, onClose }: { kind: "webhook" | "boar
           />
         ))}
       {kind === "board" && <NewBoardTrigger bot={bot} startOpen onDone={close} />}
+      {(kind === "mail" || kind === "file") && <ConnectorTriggerForm key={kind} bot={bot} kind={kind} onDone={close} />}
     </Dialog>
   );
 }
