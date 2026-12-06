@@ -20,4 +20,5 @@ export * from "./browser.js";
 export * from "./skills.js";
 export * from "./files.js";
 export * from "./overview.js";
+export * from "./improvement.js";
 export * from "./realtime.js";

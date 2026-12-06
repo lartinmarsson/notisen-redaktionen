@@ -54,6 +54,15 @@ import type {
   BrowserLoginStatus,
   MessageFile,
   SkillVersionChange,
+  RunReviewStatus,
+  ReflectionStatus,
+  ProactiveSkipReason,
+  ImprovementKind,
+  ImprovementStatus,
+  ImprovementChange,
+  ImprovementBefore,
+  ImprovementApplied,
+  InstructionChangeKind,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -78,6 +87,8 @@ export const users = pgTable("users", {
   briefTime: text("brief_time").notNull().default("07:00"),
   briefNextAt: ts("brief_next_at"),
   briefLastAt: ts("brief_last_at"),
+  /** M6 (L-02): the person's own review model; null = the admin's default. */
+  reviewModelId: uuid("review_model_id"),
   createdAt: createdAt(),
 });
 
@@ -186,6 +197,12 @@ export const bots = pgTable(
     urgentRule: text("urgent_rule"),
     /** Per-bot notification overrides (N-02). */
     notificationKinds: jsonb("notification_kinds").$type<NotificationKindToggles>().notNull().default({}),
+    /** M6 (L-04): the weekly reflection: off by default; ISO weekday and Stockholm time. */
+    reflectionEnabled: boolean("reflection_enabled").notNull().default(false),
+    reflectionDay: integer("reflection_day").notNull().default(5),
+    reflectionTime: text("reflection_time").notNull().default("15:00"),
+    reflectionNextAt: ts("reflection_next_at"),
+    reflectionLastAt: ts("reflection_last_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -201,7 +218,7 @@ export const bots = pgTable(
 export const threads = pgTable("threads", {
   id: id(),
   /** scan: a bot's hidden scan thread (never shown as its DM). */
-  type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan">().notNull(),
+  type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan" | "reflection">().notNull(),
   title: text("title"),
   createdAt: createdAt(),
 });
@@ -294,6 +311,21 @@ export const runs = pgTable(
     checkCostUsd: money("check_cost_usd").notNull().default(0),
     escalatedTier: text("escalated_tier").$type<ModelTier>(),
     escalatedModelName: text("escalated_model_name"),
+    /** M6 (L-02): an important task gets the independent review. */
+    important: boolean("important").notNull().default(false),
+    reviewStatus: text("review_status").$type<RunReviewStatus>(),
+    reviewNote: text("review_note"),
+    reviewModelId: uuid("review_model_id"),
+    reviewModelName: text("review_model_name"),
+    reviewProviderName: text("review_provider_name"),
+    answerProviderName: text("answer_provider_name"),
+    reviewRemarks: jsonb("review_remarks").$type<string[]>().notNull().default([]),
+    reviewCorrected: boolean("review_corrected").notNull().default(false),
+    reviewCostUsd: money("review_cost_usd").notNull().default(0),
+    /** trigger "reflection" (M6, L-04). */
+    reflectionId: uuid("reflection_id"),
+    /** How a stopped run was stopped (StopKind: user, paused, budget …); null otherwise. */
+    stopKind: text("stop_kind"),
     steps: integer("steps").notNull().default(0),
     tokensIn: integer("tokens_in").notNull().default(0),
     tokensOut: integer("tokens_out").notNull().default(0),
@@ -931,6 +963,8 @@ export const routines = pgTable(
     skillId: uuid("skill_id"),
     /** The owner's own grouping (a short name), null = none. */
     group: text("group_name"),
+    /** M6 (L-02): its runs get the independent review. */
+    important: boolean("important").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1352,6 +1386,8 @@ export const skills = pgTable(
     version: integer("version").notNull().default(1),
     /** The owner's own grouping (a short name), null = none; not part of the versioned content. */
     group: text("group_name"),
+    /** M6 (L-02): runs using it get the independent review; not part of the versioned content. */
+    important: boolean("important").notNull().default(false),
     deletedAt: ts("deleted_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -1385,4 +1421,114 @@ export const skillVersions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("skill_versions_skill_version_uq").on(t.skillId, t.version)],
+);
+
+// ---------------------------------------------------------------- milestone 6: self-improvement
+
+/** A bot's weekly reflection (L-04): one row per run, empty week or skip. */
+export const reflections = pgTable(
+  "reflections",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").$type<ReflectionStatus>().notNull(),
+    skipReason: text("skip_reason").$type<ProactiveSkipReason>(),
+    manual: boolean("manual").notNull().default(false),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    periodStart: ts("period_start").notNull(),
+    periodEnd: ts("period_end").notNull(),
+    /** The hub's gathered material, as given to the model (kept for the record; never sent to the app). */
+    material: text("material"),
+    summary: text("summary"),
+    createdAt: createdAt(),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [index("reflections_bot_created_idx").on(t.botId, t.createdAt)],
+);
+
+/** An improvement proposal (L-05): applied only on the owner's yes; what was applied is kept for undo (L-06). */
+export const improvementProposals = pgTable(
+  "improvement_proposals",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reflectionId: uuid("reflection_id").references(() => reflections.id, { onDelete: "set null" }),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    kind: text("kind").$type<ImprovementKind>().notNull(),
+    title: text("title").notNull(),
+    reason: text("reason").notNull(),
+    runIds: jsonb("run_ids").$type<string[]>().notNull().default([]),
+    /** As proposed by the bot (never changed). */
+    proposed: jsonb("proposed").$type<ImprovementChange>().notNull(),
+    /** As applied (the owner's edit, if any); null until accepted. */
+    appliedChange: jsonb("applied_change").$type<ImprovementChange>(),
+    before: jsonb("before").$type<ImprovementBefore>(),
+    tainted: boolean("tainted").notNull().default(true),
+    status: text("status").$type<ImprovementStatus>().notNull().default("open"),
+    snoozedUntil: ts("snoozed_until"),
+    dismissReason: text("dismiss_reason"),
+    dedupeKey: text("dedupe_key").notNull(),
+    applied: jsonb("applied").$type<ImprovementApplied>(),
+    decidedAt: ts("decided_at"),
+    undoneAt: ts("undone_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("improvement_proposals_bot_idx").on(t.botId, t.createdAt), index("improvement_proposals_owner_status_idx").on(t.ownerId, t.status)],
+);
+
+/** Every version of a bot's instruction (L-06): a change, a restore or an applied proposal adds one. */
+export const botInstructionVersions = pgTable(
+  "bot_instruction_versions",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    instructions: text("instructions"),
+    change: text("change").$type<InstructionChangeKind>().notNull(),
+    restoredFrom: integer("restored_from"),
+    proposalId: uuid("proposal_id"),
+    authorType: text("author_type").$type<"user" | "system">().notNull(),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("bot_instruction_versions_uq").on(t.botId, t.version)],
+);
+
+/** A "missing tool" proposal the owner accepted: a wish for the admins (L-05 kind 4). */
+export const toolWishes = pgTable(
+  "tool_wishes",
+  {
+    id: id(),
+    proposalId: uuid("proposal_id")
+      .notNull()
+      .references(() => improvementProposals.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    why: text("why").notNull(),
+    /** The owner is an admin: recorded, not put in the admins' inbox. */
+    ownerIsAdmin: boolean("owner_is_admin").notNull().default(false),
+    status: text("status").$type<"open" | "done" | "withdrawn">().notNull().default("open"),
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    closedAt: ts("closed_at"),
+  },
+  (t) => [index("tool_wishes_status_idx").on(t.status)],
 );

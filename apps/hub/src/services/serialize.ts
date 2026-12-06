@@ -156,6 +156,21 @@ export function toRun(r: RunRow): Run {
         }
       : null,
     answerTier: r.checkStatus === "corrected" ? (r.escalatedTier ?? r.tier) : r.tier,
+    important: r.important,
+    review: r.reviewStatus
+      ? {
+          status: r.reviewStatus,
+          reviewerModelId: r.reviewModelId,
+          reviewerModelName: r.reviewModelName,
+          reviewerProviderName: r.reviewProviderName,
+          answerProviderName: r.answerProviderName,
+          remarks: r.reviewRemarks ?? [],
+          corrected: r.reviewCorrected,
+          note: r.reviewNote,
+          costUsd: r.reviewCostUsd,
+        }
+      : null,
+    reflectionId: r.reflectionId,
     steps: r.steps,
     tokensIn: r.tokensIn,
     tokensOut: r.tokensOut,

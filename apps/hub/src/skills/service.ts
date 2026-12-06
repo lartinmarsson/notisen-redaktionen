@@ -344,6 +344,7 @@ export class SkillService {
         askTools: r.askTools,
         askToolsUnknown: r.askTools.filter((t) => !known.has(t)),
         group: r.group,
+        important: r.important,
         enabled: r.enabled,
         version: r.version,
         stats: {

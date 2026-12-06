@@ -116,6 +116,11 @@ export const SendMessageRequestSchema = z.object({
    * content: the run becomes tainted when it does).
    */
   files: z.array(z.string().min(1).max(500)).max(10).optional(),
+  /**
+   * M6 (L-02): an important task: the answer gets an independent review by a model from another provider.
+   * When the message steers an active run, that run becomes important.
+   */
+  important: z.boolean().optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 

@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: Settings = {
   botCapPerUser: 20,
   emergencyStop: false,
   defaultModelId: null,
+  defaultReviewModelId: null,
 };
 
 export async function getSettings(db: DbOrTx): Promise<Settings> {

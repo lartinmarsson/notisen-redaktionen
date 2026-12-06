@@ -59,6 +59,13 @@ export const ErrorCodeSchema = z.enum([
    * together) (413). Swedish message with the use and the limit.
    */
   "workspace_full",
+  /**
+   * M6: POST /improvements/:id/accept: what the proposal changes has changed since it was made (the instruction,
+   * the skill's version, the skill was deleted) (409). Make a new proposal or change it yourself.
+   */
+  "proposal_outdated",
+  /** M6: POST /improvements/:id/undo: the thing was changed again since the proposal was applied (409). */
+  "undo_conflict",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

@@ -159,7 +159,35 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "skill.used",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
-export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;
+/**
+ * Milestone 6 (self-improvement). Payloads hold ids and metadata only (never the proposal's or instruction's text).
+ */
+export const ImprovementActivityEventTypeSchema = z.enum([
+  /** L-02: the independent review of an important run (payload: runId, status, remarks count, reviewer). */
+  "run.reviewed",
+  "reflection.settings_updated",
+  "reflection.started",
+  "reflection.finished",
+  "reflection.empty",
+  "reflection.skipped",
+  "improvement.proposed",
+  "improvement.accepted",
+  "improvement.dismissed",
+  "improvement.snoozed",
+  "improvement.undone",
+  "instructions.updated",
+  "instructions.restored",
+  "tool_wish.recorded",
+  "tool_wish.closed",
+  "review.settings_updated",
+]);
+export type ImprovementActivityEventType = z.infer<typeof ImprovementActivityEventTypeSchema>;
+export type AnyActivityEventType =
+  | ActivityEventType
+  | ConnectorActivityEventType
+  | CollaborationActivityEventType
+  | ProactivityActivityEventType
+  | ImprovementActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -175,6 +203,7 @@ export const ActivityEventSchema = z.object({
     ConnectorActivityEventTypeSchema,
     CollaborationActivityEventTypeSchema,
     ProactivityActivityEventTypeSchema,
+    ImprovementActivityEventTypeSchema,
   ]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),

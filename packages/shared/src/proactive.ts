@@ -228,6 +228,8 @@ export const NotificationKindSchema = z.enum([
   "brief",
   /** A bot asks you to log in for it in the browser's live view (W-04). */
   "browser_login",
+  /** M6 (L-05): a reflection made improvement proposals (not mandatory). */
+  "improvement",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 
@@ -241,7 +243,7 @@ export const MANDATORY_NOTIFICATION_KINDS = [
 ] as const satisfies readonly NotificationKind[];
 
 export const NotificationLinkSchema = z.object({
-  type: z.enum(["approval", "suggestion", "run", "routine", "connector", "brief", "bot", "browser_login"]),
+  type: z.enum(["approval", "suggestion", "run", "routine", "connector", "brief", "bot", "browser_login", "improvement"]),
   id: IdSchema,
 });
 export type NotificationLink = z.infer<typeof NotificationLinkSchema>;

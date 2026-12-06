@@ -84,6 +84,8 @@ export const RoutineSchema = z.object({
   skillId: IdSchema.nullable(),
   /** The owner's own group (GroupNameSchema); null = none. */
   group: z.string().nullable(),
+  /** M6 (L-02): every run of an important routine gets the independent review. */
+  important: z.boolean(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -141,6 +143,8 @@ export const CreateRoutineRequestSchema = z.object({
   skillId: IdSchema.nullable().optional(),
   /** The owner's own group; null or "" = none. */
   group: GroupNameSchema.optional(),
+  /** M6 (L-02): runs get the independent review. Default false. */
+  important: z.boolean().optional(),
 });
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 

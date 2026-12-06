@@ -116,6 +116,7 @@ export class RoutineService {
       proposedByBot: r.proposedByBot,
       skillId: r.skillId,
       group: r.group,
+      important: r.important,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };

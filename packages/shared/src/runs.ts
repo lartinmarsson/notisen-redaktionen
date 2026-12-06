@@ -21,6 +21,38 @@ export const RunSelfCheckSchema = z.object({
 export type RunSelfCheck = z.infer<typeof RunSelfCheckSchema>;
 
 /**
+ * M6 (L-02): the independent review of an important run, by a model from another provider that has not seen how
+ * the work was done (only the task, the delivered answer and the sources it cites).
+ * - pending: the reviewer is reading the answer now;
+ * - approved: no remarks;
+ * - remarks: remarks (a list); the bot got one correction pass (`corrected`) and the remarks stay with the answer;
+ * - not_available: no reviewer from another provider is configured (or it is turned off): delivered unreviewed,
+ *   `note` says why. Never reviewed by the same provider and called independent;
+ * - error: the review call failed or gave nothing usable: delivered unreviewed, `note` says why.
+ */
+export const RunReviewStatusSchema = z.enum(["pending", "approved", "remarks", "not_available", "error"]);
+export type RunReviewStatus = z.infer<typeof RunReviewStatusSchema>;
+
+export const RunReviewSchema = z.object({
+  status: RunReviewStatusSchema,
+  /** The reviewer (null for not_available). */
+  reviewerModelId: IdSchema.nullable(),
+  reviewerModelName: z.string().nullable(),
+  reviewerProviderName: z.string().nullable(),
+  /** The provider of the model that wrote the reviewed answer. */
+  answerProviderName: z.string().nullable(),
+  /** Swedish remarks (status remarks); empty otherwise. */
+  remarks: z.array(z.string()),
+  /** True when the bot made its one correction pass after the remarks; the corrected answer is what was delivered. */
+  corrected: z.boolean(),
+  /** Swedish: why the review was not available or failed; null otherwise. */
+  note: z.string().nullable(),
+  /** What the review call cost (also part of the run's costUsd; the correction pass is in costUsd only). */
+  costUsd: z.number(),
+});
+export type RunReview = z.infer<typeof RunReviewSchema>;
+
+/**
  * Why a task got its tier (B-05, B-08):
  * - message_lock / routine_lock / bot_lock: locked by the message, the routine or the bot;
  * - classified: a person's message, classified by a short call on the Lätt model;
@@ -79,6 +111,8 @@ export const RunTriggerSchema = z.enum([
   "suggestion",
   "brief",
   "board_trigger",
+  /** M6 (L-04): the bot's weekly reflection, in a hidden thread of its own (like a scan), Standard tier. */
+  "reflection",
 ]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
@@ -232,6 +266,12 @@ export const ToolCallErrorCodeSchema = z.enum([
    * WORKSPACE_MAX_TOTAL_BYTES (default 1 GB, all their bots together). Nothing was written.
    */
   "workspace_full",
+  /** M6: a reflection may only read and use propose_improvement (enforced in the gateway). */
+  "reflection_read_only",
+  /** propose_improvement outside a reflection. */
+  "reflection_only",
+  /** propose_improvement: refused (more than five, a repeat of a recently dismissed proposal, or an invalid change). */
+  "improvement_refused",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -331,6 +371,15 @@ export const RunSchema = z.object({
    * corrected the answer (selfCheck.status "corrected"), otherwise `tier`. null when `tier` is null.
    */
   answerTier: ModelTierSchema.nullable(),
+  /**
+   * M6 (L-02): marked important when started (the message's `important`, an important routine or skill, or a skill
+   * marked important that the run attached). Only important runs get the independent review.
+   */
+  important: z.boolean(),
+  /** M6 (L-02): the independent review; null when none applies (not important, or not reached yet). */
+  review: RunReviewSchema.nullable(),
+  /** trigger "reflection": the reflection (GET /bots/:id/reflections). */
+  reflectionId: IdSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

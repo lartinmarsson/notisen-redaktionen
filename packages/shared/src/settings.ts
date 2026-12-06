@@ -6,6 +6,11 @@ export const SettingsSchema = z.object({
   emergencyStop: z.boolean(),
   /** Model used for new bots (including the default "Redaktören") when none is given. */
   defaultModelId: IdSchema.nullable(),
+  /**
+   * M6 (L-02): the review model for people who have not chosen their own (GET/PUT /review/settings). It must come
+   * from another provider than the model that wrote an answer, or that answer is not reviewed ("not_available").
+   */
+  defaultReviewModelId: IdSchema.nullable(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -28,6 +33,7 @@ export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 export const UpdateSettingsRequestSchema = z.object({
   botCapPerUser: z.number().int().min(1).max(1000).optional(),
   defaultModelId: IdSchema.nullable().optional(),
+  defaultReviewModelId: IdSchema.nullable().optional(),
 });
 export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequestSchema>;
 

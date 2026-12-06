@@ -10,6 +10,7 @@ import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SkillSchema } from "./skills.js";
+import { ImprovementProposalSchema, ReflectionSchema, ReflectionSettingsSchema, ReviewSettingsSchema, ToolWishSchema } from "./improvement.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import {
   BoardTriggerEventSchema,
@@ -152,6 +153,16 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
   /** A bot's skill was created, changed, restored or deleted (owner only), or its stats changed. */
   z.object({ type: z.literal("skill.updated"), botId: IdSchema, skill: SkillSchema, deleted: z.boolean() }),
+  /** M6 (L-04): a bot's reflection settings changed (owner only). */
+  z.object({ type: z.literal("reflection_settings.updated"), botId: IdSchema, settings: ReflectionSettingsSchema }),
+  /** M6 (L-04): a reflection started, ended, was empty or skipped (owner only). */
+  z.object({ type: z.literal("reflection.updated"), botId: IdSchema, reflection: ReflectionSchema }),
+  /** M6 (L-05): a proposal was made, answered, applied or undone (owner only). */
+  z.object({ type: z.literal("improvement.updated"), botId: IdSchema, proposal: ImprovementProposalSchema }),
+  /** M6: a missing-tool wish was recorded or closed (to admins, and to the person who has it). */
+  z.object({ type: z.literal("tool_wish.updated"), wish: ToolWishSchema }),
+  /** M6 (L-02): your review model changed (all your sessions). */
+  z.object({ type: z.literal("review_settings.updated"), settings: ReviewSettingsSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];
