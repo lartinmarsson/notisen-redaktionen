@@ -28,13 +28,15 @@ test("create a bot, rename it, and its profile persists after reload", async ({ 
   await expect(sidebarBot(page, renamed)).toBeVisible();
   await expect(page.getByTestId("chat-title")).toHaveText(renamed);
 
-  // Label, area and instructions in the details panel.
+  // Label, area and instructions in the details panel (Översikt → Ändra).
   const panel = await openProfile(page);
   await panel.getByLabel("Etikett").fill("Nyhetsbevakning");
   await panel.getByLabel("Område").fill("Lokala nyheter i Norrbotten");
   await panel.getByLabel("Instruktioner").fill("Svara alltid kort.\nLänka källor.");
   await panel.getByTestId("save-profile").click();
-  await expect(panel.getByRole("status")).toHaveText("Sparat");
+  // Saved: back to Översikt, which shows the new area and instructions.
+  await expect(panel.getByTestId("overview-area")).toHaveText("Lokala nyheter i Norrbotten");
+  await expect(panel.getByTestId("overview-instructions")).toContainText("Svara alltid kort.");
 
   await page.reload();
   await expect(page.getByTestId("chat-title")).toHaveText(renamed);

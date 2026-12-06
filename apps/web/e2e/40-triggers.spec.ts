@@ -130,7 +130,6 @@ test("board trigger: a matching post starts a run, a post that does not match do
   const triggers = page.getByRole("dialog", { name: "Ny tavelbevakning" });
   const word = `kampanj${Math.random().toString(36).slice(2, 6)}`;
 
-  await triggers.getByTestId("board-trigger-new").click();
   const name = unique("Kampanjvakt");
   await triggers.getByTestId("board-trigger-name").fill(name);
   await triggers.getByTestId("board-trigger-task").fill("Säg vad inlägget handlar om.");

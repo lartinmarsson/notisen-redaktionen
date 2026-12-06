@@ -3,7 +3,7 @@
 import type { Bot, User } from "@redaktionen/shared";
 import { createContext, useContext } from "react";
 
-export type SettingsSection = "general" | "about" | "notifications" | "admin" | "connectors" | "outbox";
+export type SettingsSection = "general" | "about" | "notifications" | "vault" | "admin" | "connectors" | "outbox";
 
 /** The tabs of a bot's details panel. */
 export type DetailsTabId = "overview" | "automation" | "knowledge" | "settings" | "activity";

@@ -60,6 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       allmant: "general",
       "om-dig": "about",
       notiser: "notifications",
+      valv: "vault",
       admin: "admin",
       kopplingar: "connectors",
       utkorg: "outbox",

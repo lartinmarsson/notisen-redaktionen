@@ -133,7 +133,7 @@ export function SettingsTab({ bot }: { bot: Bot }) {
           browser.data?.available === false
             ? "Finns inte på hubben"
             : bot.browserEnabled
-              ? `På · ${rules.data?.length ? `${rules.data.length} tillåtna sajter` : "frågar före varje klick"}`
+              ? `På · ${rules.data?.length ? rules.data.length === 1 ? "1 tillåten sajt" : `${rules.data.length} tillåtna sajter` : "frågar före varje klick"}`
               : "Av"
         }
         testId="group-browser"

@@ -25,7 +25,8 @@ function NextRun({ a, copy = false }: { a: Automation; copy?: boolean }) {
       <span className="text-text-3">inget än</span>
     );
   }
-  if (!a.nextRunAt) return <span className="text-text-3">{a.status === "paused" ? (a.kind === "scan" || a.kind === "brief" ? "av" : "pausad") : "–"}</span>;
+  // Paused or off: the status beside the name already says so.
+  if (!a.nextRunAt) return <span className="text-text-3">–</span>;
   return (
     <span title={formatFull(a.nextRunAt)} data-testid={copy ? undefined : "automation-next"}>
       {formatRelative(a.nextRunAt)}
@@ -99,9 +100,11 @@ export function AutomationRow({
           <span className="truncate" data-testid="automation-when">
             {a.when}
           </span>
-          <span className="shrink-0 sm:hidden">
-            · <NextRun a={a} copy />
-          </span>
+          {(a.event || a.nextRunAt) && (
+            <span className="shrink-0 sm:hidden">
+              · <NextRun a={a} copy />
+            </span>
+          )}
           {showBot && bot && (
             <span className="hidden shrink-0 items-center gap-1 sm:inline-flex" data-testid="automation-bot">
               · <BotAvatar avatar={bot.avatar} size={14} />

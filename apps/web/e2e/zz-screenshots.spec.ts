@@ -12,7 +12,7 @@ import {
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { sendAndWait } from "./proactive-helpers";
-import { createBot, lastBotMessage, openDetails, openSettings, PHONE, send, signIn } from "./helpers";
+import { createBot, lastBotMessage, openBotSettings, openDetails, openProfile, openSettings, PHONE, send, signIn } from "./helpers";
 
 /**
  * Not a test: renders the screenshots used for design review. Runs only with
@@ -30,7 +30,7 @@ async function idle(page: Page) {
 async function setUp(page: Page) {
   await signIn(page, "Martin");
   await createBot(page, "Researchern");
-  const panel = await openDetails(page, "Detaljer");
+  const panel = await openProfile(page);
   await panel.getByLabel("Etikett").fill("Research och fakta");
   await panel.getByLabel("Område").fill("Bakgrund, siffror och källor till dagens artiklar.");
   await panel.getByLabel("Instruktioner").fill("Svara kort. Ange alltid källa. Fråga innan du kontaktar någon utanför redaktionen.");
@@ -72,9 +72,9 @@ async function shoot(browser: Browser, scheme: "light" | "dark") {
   await page.waitForTimeout(300);
   await page.screenshot({ path: p("01-chat-approval") });
 
-  for (const [i, tab] of (["Detaljer", "Verktyg", "Minne", "Logg"] as const).entries()) {
+  for (const [i, tab] of (["Översikt", "Inställningar", "Kunskap", "Aktivitet"] as const).entries()) {
     await openDetails(page, tab);
-    if (tab === "Logg") await page.getByTestId("run-row").nth(1).getByRole("button").click();
+    if (tab === "Aktivitet") await page.getByTestId("run-row").nth(1).getByRole("button").click();
     await page.waitForTimeout(200);
     await page.screenshot({ path: p(`0${i + 2}-details-${tab.toLowerCase()}`) });
   }
@@ -177,7 +177,7 @@ async function shootConnectors(browser: Browser, scheme: "light" | "dark", botId
     await expect(page.getByTestId("approval-card").last()).toBeVisible();
     await page.waitForTimeout(300);
     await page.screenshot({ path: p("24-connector-approval") });
-    const panel = await openDetails(page, "Verktyg");
+    const panel = await openBotSettings(page, "Verktyg och appar");
     const group = connectorGroup(panel, "Anteckningar");
     await group.getByRole("heading", { name: "Anteckningar" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
     await page.waitForTimeout(200);
@@ -326,7 +326,7 @@ test("screenshots: ask bot", async ({ browser }) => {
         await f.page.waitForTimeout(300);
         await f.page.screenshot({ path: `${dir}/${scheme}-${device}-33-fraga-mottagarens-vy.png`, fullPage: device === "phone" });
         await f.page.goto(`/bot/${salj}`);
-        const panel = await openDetails(f.page, "Samarbete");
+        const panel = await openBotSettings(f.page, "Samarbete");
         await expect(panel.getByTestId("ask-entry")).toHaveCount(1);
         await f.page.waitForTimeout(300);
         await f.page.screenshot({ path: `${dir}/${scheme}-${device}-34-samarbete-installning.png` });
@@ -530,36 +530,11 @@ test("screenshots: proactivity", async ({ browser }) => {
         await shot("51-nivaval");
         await p.keyboard.press("Escape");
 
-        const panel = await openDetails(p, "Detaljer");
+        // The bot's panel (tiers, Automatik, the scan) is in zz-screenshots-m5 from 61 on.
+        const panel = await openBotSettings(p, "Modell och nivåer");
         await panel.getByTestId("model-settings").evaluate((el) => el.scrollIntoView({ block: "start" }));
         await p.waitForTimeout(300);
         await shot("52-nivaer");
-
-        await openDetails(p, "Rutiner");
-        await panel.getByTestId("routine-text").fill("den 1:a varje månad kl 9: skicka månadens annonsintäkter till Fredrik");
-        await panel.getByTestId("routine-parse").click();
-        await expect(panel.getByTestId("routine-proposal")).toBeVisible();
-        await p.waitForTimeout(300);
-        await shot("53-rutinforslag");
-        await panel.getByTestId("routine-proposal").getByRole("button", { name: "Avbryt" }).click();
-        await panel.getByTestId("routine-history-toggle").last().click();
-        await expect(panel.getByTestId("routine-run-row").first()).toBeVisible();
-        await panel.getByTestId("routine-list").evaluate((el) => el.scrollIntoView({ block: "start" }));
-        await p.waitForTimeout(300);
-        await shot("54-rutiner");
-
-        await openDetails(p, "Triggers");
-        await panel.getByTestId("webhook-rotate").first().click();
-        await panel.getByTestId("webhook-confirm").click();
-        await expect(panel.getByTestId("webhook-secret-reveal")).toBeVisible();
-        await panel.getByTestId("webhook-secret-reveal").evaluate((el) => el.scrollIntoView({ block: "start" }));
-        await p.waitForTimeout(300);
-        await shot("55-webhook-hemlighet");
-        await panel.getByTestId("webhook-secret-done").click();
-
-        await openDetails(p, "Förslag");
-        await p.waitForTimeout(300);
-        await shot("56-genomsokning");
         await panel.getByTestId("close-details").click();
 
         await p.goto("/vantar");

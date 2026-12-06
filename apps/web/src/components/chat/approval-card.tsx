@@ -409,7 +409,7 @@ export function ApprovalCard({
             {browser?.action === "fill_login"
               ? "Inloggningen är inställd på att fråga varje gång, så det finns ingen ”Tillåt alltid”. Du ändrar det under Valv i inställningarna."
               : browser && !confirmOnly && !askedByOther
-                ? `”Tillåt alltid på ${browser.domain}” låter ${botName} klicka, skriva och trycka tangenter på ${browser.domain} utan att fråga igen. Du tar bort sajten under Verktyg → Webbläsare.`
+                ? `”Tillåt alltid på ${browser.domain}” låter ${botName} klicka, skriva och trycka tangenter på ${browser.domain} utan att fråga igen. Du tar bort sajten under Inställningar → Webbläsare i botens panel.`
                 : confirmOnly
               ? isRoutineProposal
                 ? "Rutinen sparas först när du tillåter den. Du kan ändra eller pausa den under Rutiner efteråt."

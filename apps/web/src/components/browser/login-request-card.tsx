@@ -67,10 +67,13 @@ export function LoginRequestCard({
   botName,
   context,
   focused = false,
+  inLiveView = false,
 }: {
   login: BrowserLoginRequest;
   botName: string;
   context?: React.ReactNode;
+  /** Beside the live view itself: no link to open it. */
+  inLiveView?: boolean;
   /** Opened from a notification: scrolled into view and outlined. */
   focused?: boolean;
 }) {
@@ -125,7 +128,7 @@ export function LoginRequestCard({
         {pending ? (
           <>
             <p className="text-[12.5px] text-text-2" data-testid="login-expires">
-              Går ut {formatAhead(login.expiresAt)}. Logga in i webbläsaren och tryck Klar, så fortsätter {botName}.
+              Går ut {formatAhead(login.expiresAt)}. {inLiveView ? "Logga in här i webbläsaren" : "Logga in i webbläsaren"} och tryck Klar, så fortsätter {botName}.
             </p>
             <p className="text-[12.5px] font-medium text-text" data-testid="login-no-password-note">
               Skriv aldrig ett lösenord i chatten. Logga in i webbläsarens live-vy – det du skriver där sparas inte och visas aldrig för
@@ -133,14 +136,16 @@ export function LoginRequestCard({
             </p>
             <ErrorText error={error} />
             <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap" data-testid="login-actions">
-              <Link
-                href={liveViewHref(login.id)}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-lg border border-transparent bg-accent px-3.5 text-sm font-medium text-on-accent hover:bg-accent-hover sm:h-9"
-                data-testid="login-open-browser"
-              >
-                <MonitorPlay className="size-4" aria-hidden />
-                Öppna webbläsaren
-              </Link>
+              {!inLiveView && (
+                <Link
+                  href={liveViewHref(login.id)}
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg border border-transparent bg-accent px-3.5 text-sm font-medium text-on-accent hover:bg-accent-hover sm:h-9"
+                  data-testid="login-open-browser"
+                >
+                  <MonitorPlay className="size-4" aria-hidden />
+                  Öppna webbläsaren
+                </Link>
+              )}
               <div className="grid grid-cols-2 gap-2 sm:contents">
                 <Button className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("done")} data-testid="login-done">
                   <Check className="size-4" aria-hidden />

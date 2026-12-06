@@ -7,8 +7,10 @@ import { sendAndWait, workAllHours } from "./proactive-helpers";
 
 async function readAll(page: Page) {
   await page.getByTestId("notification-bell").click();
+  // Wait for the list itself: the button only shows once the unread ones are loaded.
+  await expect(page.getByTestId("notification-list").or(page.getByText("Inga notiser än."))).toBeVisible();
   const all = page.getByTestId("notifications-read-all");
-  if (await all.isVisible()) await all.click();
+  if ((await page.getByTestId("notification-count").count()) > 0) await all.click();
   await expect(page.getByTestId("notification-count")).toHaveCount(0);
   await page.keyboard.press("Escape");
 }
@@ -138,6 +140,8 @@ test("morning brief: on, a time, Kör brief nu: its own card in the main bot's t
   const empty = page.getByTestId("brief-message").last();
   await expect(empty).toContainText("Inget nytt");
   await expect(empty.getByTestId("brief-text")).toContainText("God morgon!");
+  // Its notification too (it can land just after the card), then read.
+  await expect(page.getByTestId("notification-count")).toHaveText("1");
   await readAll(page);
 
   // After some work: the main bot writes it in its thread.

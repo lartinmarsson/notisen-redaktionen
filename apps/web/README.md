@@ -42,21 +42,25 @@ reconnect after the hub restarts.
 ## Structure
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
-  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar),
+  colleague's bot → public profile), `/vantar` (Väntar på dig), `/automationer` (everything that
+  runs on its own, for all own bots), `/webblasare` (the browser's live view; `?inloggning=<id>`
+  opens it taken over with that login request beside it), `/kopplingar` (Koppla appar),
   `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
-  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat). `/bot/[id]?flik=<detaljer|verktyg|
-  minne|rutiner|triggers|forslag|samarbete|logg>[&uppdrag=<runId>]` opens the details panel on that tab
-  (and, for Logg, that run); the parameters are removed from the URL.
-  `?installningar=<allmant|om-dig|notiser|admin|kopplingar|utkorg>` on any page opens that settings
-  section (sections a person may not see fall back to Allmänt).
+  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat). `/bot/[id]?flik=<oversikt|automatik|
+  kunskap|installningar|aktivitet>[&uppdrag=<runId>]` opens the bot's panel on that tab (and, for
+  Aktivitet, that run); the old names (detaljer, verktyg, minne, rutiner, triggers, forslag,
+  samarbete, logg) still lead to the tab that now holds them. The parameters are removed from the
+  URL. `?installningar=<allmant|om-dig|notiser|valv|admin|kopplingar|utkorg>` on any page opens that
+  settings section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
   Swedish message.
 - `src/lib/queries.ts` — the data layer: TanStack Query hooks and cache keys for all server state.
 - `src/lib/realtime.ts` + `realtime-cache.ts` — one WebSocket, backoff 1 s → 30 s, every query
   refetched after a reconnect; each event is written into the same query cache the UI reads.
 - `src/components` — `shell/` (layout, banners), `sidebar/`, `chat/` (transcript, approval card,
-  composer), `details/` (the four tabs), `settings/`, `dialogs/`, `approvals/`, `ui/` (primitives on
-  Radix).
+  composer), `details/` (the bot's panel: Översikt, Automatik, Kunskap, Inställningar; Aktivitet from
+  the bot's "…" menu), `automations/` (the shared list, week view and detail), `browser/`,
+  `settings/`, `dialogs/`, `approvals/`, `ui/` (primitives on Radix).
 
 The transcript is rendered from `GET /bots/:id/messages` alone: each page carries its messages
 plus the runs, tool calls and approval cards they refer to, merged by time. Pages are kept in
@@ -128,8 +132,8 @@ Connectors with auth `none` or `shared_secret` are shared: they are connected fo
 no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
 (`""`) or Eget prefix.
 
-**Proactivity (milestone 4).** `components/proactive/`: the details panel has Rutiner, Triggers and
-Förslag tabs. Rutiner: plain text → `POST /bots/:id/routines/parse` → an editable proposal
+**Proactivity (milestone 4).** `components/proactive/` (now shown through Automatik and Automationer,
+see below; the forms and histories are the same). Rutiner: plain text → `POST /bots/:id/routines/parse` → an editable proposal
 (`routine-editor.tsx`, `schedule-editor.tsx`: weekdays and times, day of month, interval ≥ 15 min,
 delivery, tier); the hub's 422 explanation is shown for text it cannot read. The list has Kör nu,
 pause/resume, edit and delete, and a history whose "Visa uppdraget" opens Logg on that run. Triggers:
@@ -142,7 +146,7 @@ fetched or embedded), action; Godta (Standard/Tung), Avfärda (optionally a rule
 Senare (presets or a time), Gör till rutin (the hub's proposal, or a schedule of your own when the
 action has no time). Routines paused after three failures are cards in Väntar på dig. New message
 kinds (routine, webhook, board_trigger, suggestion, brief) are cards in the thread
-(`automation-messages.tsx`); outside data is marked "Innehåll utifrån". Model tiers: Detaljer has a
+(`automation-messages.tsx`); outside data is marked "Innehåll utifrån". Model tiers: Inställningar → Modell och nivåer has a
 model and a fallback per tier, a lock (tier or model) and the self-check mode, each with a sentence
 of explanation; the composer has Auto/Lätt/Standard/Tung per message; under each final answer
 `run-info.tsx` shows tier and model and expands to why, fallback and self-check; a superseded draft
@@ -153,6 +157,45 @@ hours, kinds (approvals and errors locked on), per-bot overrides, the brief on/o
 "Kör brief nu". New lists follow the same race rules: `proactive-queries.ts` merges by `updatedAt`,
 keeps deleted ids as tombstones, never moves a history row or a brief backwards, and keeps read
 marks made here when an older list arrives.
+
+**Automationer and the bot's panel (milestone 4, restructured).** Routines, webhooks, board watches
+(tavelbevakning), the scan (genomsökning) and the morning brief are one list
+(`automations/automation-list.tsx` over `lib/automations.ts`): on `/automationer` for all own bots
+and in the bot's Automatik tab for one. Grouped by Tid (next run), Rytm or Bot (remembered per
+person and place), filtered (Alla/Aktiva/Pausade) and searched; what needs attention (failed last
+run, paused after failures, budget) is on top with the reason and the fix. A row has the next run at
+the right edge, quick actions over it on hover and the rest in "…" (always visible on touch). The
+detail sheet has the next runs, history (a run link opens Aktivitet on it), edit, pause and delete.
+On wide screens `/automationer` also has a week view: one pill per automation per day and part of
+the day, with the span and count of repeats, the bot's colour, a quiet mark when one bot has two
+things at the same minute, a legend and today marked. New bots get the next palette colour none of
+the person's bots has. The panel's Översikt is the profile, status, next runs, cost and waiting
+suggestions; Kunskap is memory; Inställningar has groups (Modell och nivåer, Verktyg och appar,
+Webbläsare, Samarbete, Notiser, Budget). Suggestions are answered in Väntar på dig, which groups
+cards in Behöver ditt beslut, Att åtgärda and Förslag, collapses three or more of one kind from one
+bot, and keeps the rest of a scan's suggestions under "Övriga förslag". Times are 24-hour with a
+colon everywhere the app formats them.
+
+**Browser, live view and vault (milestone 5, step A).** Inställningar → Webbläsare in the bot's panel
+(`browser/bot-browser-section.tsx`): off by default, owner only, one sentence on what it means, the
+link to the live view, Tillåtna sajter (on an allowed site the bot clicks and types without asking;
+remove with "…") and the browser tools' rules; when the hub has no browser its reason is shown
+instead. Admin has Spärrade domäner. Browser approval cards (`browser/browser-approval.tsx`, in the
+thread and in Väntar på dig) show the screenshot, the element or exact text or key, and the site;
+"Tillåt alltid på <sajt>" is explained on the card; a vault fill shows the login's title and user,
+says the bot never sees the password, and has no Tillåt alltid. "Logga in åt mig"
+(`browser/login-request-card.tsx`) shows bot, site, reason and expiry, opens the live view taken
+over, and has Klar and Avbryt; the notification leads to the card in the thread. The live view
+(`browser/live-view.tsx`) is the WebSocket `/api/browser/live` (the same rewrite as `/api/ws`):
+frames on a canvas scaled to the width, address, state, who holds the browser and the queue, Ta över
+/ Lämna tillbaka, address field (`goto`), back, and the hub's errors. While taken over the mouse goes
+as mouse messages in the frame's CSS pixels (a tap is a click), named keys as `key`, and everything
+typed as `text` through a hidden field that is emptied on every input (so å, ä, accents, IME and
+paste work) and sent after 120 ms; on a phone a text field sends text. Nothing typed is stored,
+logged or put in the query cache. Leaving the page closes the socket, which hands back. Valv
+(Inställningar → Valv, `settings/vault-section.tsx`): the provider with a notice for the development
+vault, logins (add, edit, delete; the password field is write-only, never prefilled and emptied when
+sent), per login which bots may use it and "Fråga varje gång" (on by default), and the usage log.
 
 ## Tests
 
@@ -190,4 +233,13 @@ for a routine that fails three times; `fejk-verktyg` makes a suggestion with lin
 are signed in the test with `node:crypto`. `e2e/proactive-helpers.ts` makes every hour a working hour
 for the signed-in person (notifications are held outside working hours) and has `sendAndWait`, which
 waits for the run line under the answer (it appears only when the run has ended).
+Test 43 covers Automationer and the bot's Automatik tab (`e2e/automation-helpers.ts` creates
+routines, webhooks and board watches over the API). Tests 44–47 cover milestone 5 with the demo
+model's browser commands ("öppna <url>", "läs sidan", "klicka på e12", `skriv "text" i e12`,
+"logga in åt mig: <varför>", "fyll i inloggningen"); `e2e/browser-helpers.ts` reads the refs from
+the outline the demo model quotes. They need a site the hub's browser may reach: `e2e/fake-site.ts`
+serves one on `http://localhost:4190` (links, a contact form, a login page; it records what was
+posted) and the e2e hub runs with `BROWSER_EXECUTABLE_PATH` (the local Chromium, `PW_CHROMIUM_PATH`
+or `/opt/pw-browsers/chromium`) and `BROWSER_TEST_ALLOW_ORIGINS=http://localhost:4190`. The live-view
+tests record the frames the page sends on the socket to check that typed text goes as `text`.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

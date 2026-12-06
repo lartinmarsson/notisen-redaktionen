@@ -96,7 +96,7 @@ export async function openProfile(page: Page) {
   return panel;
 }
 
-export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "admin" | "outbox") {
+export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "vault" | "admin" | "outbox") {
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Inställningar" }).click();
   const dialog = page.getByTestId("settings-dialog");

@@ -1,6 +1,8 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiBoardTrigger, apiRoutine, apiWebhook, daily, openBotTab, setArea } from "./automation-helpers";
-import { signIn } from "./helpers";
+import { browserCard, enableBrowser, openInBrowser, readPage } from "./browser-helpers";
+import { FakeSite, SITE, SITE_DOMAIN } from "./fake-site";
+import { openBotSettings, send, signIn } from "./helpers";
 
 /**
  * Not a test: renders the screenshots of milestone 5 and the restructuring (from 61) for design
@@ -8,7 +10,17 @@ import { signIn } from "./helpers";
  */
 const dir = process.env.SHOTS_DIR;
 test.skip(!dir, "SHOTS_DIR is not set");
-test.setTimeout(300_000);
+test.setTimeout(600_000);
+
+const site = new FakeSite();
+test.beforeAll(async () => {
+  if (dir) await site.start();
+});
+test.afterAll(async () => {
+  if (dir) await site.stop();
+});
+
+let loginId = "";
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
 
@@ -41,6 +53,30 @@ async function setUp(page: Page) {
   await apiWebhook(page.request, ads, "Nya ordrar från annonssystemet");
   await apiBoardTrigger(page.request, news, "Tips på anslagstavlan");
   await page.request.patch(`/api/bots/${news}/scan`, { data: { enabled: true } });
+
+  // Milestone 5: a site allowed for Nyhetsbevakaren, a login request from Annonsassistenten with
+  // Researchern in line for the browser, and a login in the vault.
+  for (const id of [news, ads, research]) await enableBrowser(page.request, id);
+  await page.goto(`/bot/${news}`);
+  await openInBrowser(page, `${SITE}/kontakt`);
+  const ref = await readPage(page);
+  await send(page, `skriv "Anna Andersson" i ${ref("textbox", "Namn")}`);
+  await browserCard(page).getByTestId("approval-allow-always").click();
+  await expect(browserCard(page)).toHaveAttribute("data-status", "allowed_always");
+  await page.goto(`/bot/${ads}`);
+  await openInBrowser(page, `${SITE}/logga-in`);
+  await send(page, "logga in åt mig: Annonssystemet kräver inloggning för att hämta veckans ordrar");
+  const card = page.getByTestId("login-request-card").last();
+  await expect(card).toHaveAttribute("data-status", "pending");
+  loginId = (await card.getAttribute("data-login-id"))!;
+  // Researchern waits in line for the browser meanwhile (one task at a time per person).
+  await page.goto(`/bot/${research}`);
+  await send(page, `öppna ${SITE}/nyheter`);
+  await expect(page.getByTestId("status-line")).toContainText("Väntar på webbläsaren");
+  const res = await page.request.post("/api/vault/logins", {
+    data: { title: "Annonssystemet", site: SITE_DOMAIN, username: "annonser@notisen.se", password: "inte-ett-riktigt-losenord", access: [{ botId: ads, requireApproval: true }] },
+  });
+  expect(res.status(), await res.text()).toBe(201);
 }
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
@@ -96,6 +132,38 @@ async function shoot(browser: Browser, scheme: "light" | "dark", device: "deskto
     await shot("69-bot-installningar");
     await panel.getByTestId("group-model-toggle").click();
     await shot("70-bot-installningar-modell");
+    await openBotSettings(page, "Webbläsare");
+    await page.getByTestId("group-browser").scrollIntoViewIfNeeded();
+    await shot("71-bot-webblasare");
+    await page.keyboard.press("Escape");
+
+    // Milestone 5: the browser card, Väntar på dig, the live view and the vault.
+    if (device === "phone") {
+      await page.goto("/vantar");
+    } else {
+      await page.getByTestId("own-bots").locator('[data-bot-name="Nyhetsbevakaren"] a[data-bot-link]').first().click();
+      await expect(browserCard(page)).toBeVisible();
+      await browserCard(page).scrollIntoViewIfNeeded();
+      await shot("72-webblasarkort");
+      await page.getByTestId("pending-link").click();
+    }
+    await expect(page.getByTestId("pending-list").getByTestId("login-request-card")).toBeVisible();
+    await shot("73-vantar-webblasare", device === "phone");
+    await page.goto(`/webblasare?inloggning=${loginId}`);
+    await expect(page.getByTestId("live-screen")).not.toHaveAttribute("data-frames", "0");
+    await expect(page.getByTestId("live-takeover")).toHaveText("Lämna tillbaka");
+    await shot("74-live-vy", device === "phone");
+    await page.getByTestId("live-takeover").click();
+    await expect(page.getByTestId("live-takeover")).toHaveText("Ta över");
+    await page.goto("/?installningar=valv");
+    const vault = page.getByTestId("vault-section");
+    await expect(vault).toBeVisible();
+    await vault.getByTestId("vault-login-toggle").first().click();
+    await shot("75-valv");
+    await vault.getByTestId("row-menu").first().click();
+    await page.getByTestId("row-menu-edit").click();
+    await expect(page.getByTestId("vault-login-form")).toBeVisible();
+    await shot("76-valv-andra");
   } finally {
     await context.close();
   }
