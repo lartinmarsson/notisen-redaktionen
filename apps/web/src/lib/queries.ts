@@ -250,7 +250,8 @@ export function useInbox() {
 
 /**
  * One exchange (bot asks bot). The recipient's owner also gets `detail` (the steps); the
- * asker's owner only the summary. Kept live by exchange.updated and approval.* events.
+ * asker's owner only the summary. Kept live by exchange.updated, exchange.activity (the
+ * recipient's steps) and approval.* events.
  */
 export function useExchange(id: string | null) {
   return useQuery({
@@ -258,9 +259,6 @@ export function useExchange(id: string | null) {
     queryFn: () => api.exchange(id!),
     enabled: id !== null,
     retry: false,
-    // The recipient's messages and tool calls are not pushed (only exchange.updated and the
-    // approval events are): while it works, the steps are refreshed every few seconds.
-    refetchInterval: (q) => (q.state.data?.detail && q.state.data.exchange.status === "running" ? 3000 : false),
   });
 }
 
@@ -459,11 +457,11 @@ export function upsertApproval(qc: QueryClient, approval: Approval): void {
   updateInbox(qc, (items) => {
     const rest = items.filter((i) => !(i.kind === "approval" && i.approval.id === approval.id));
     if (approval.status !== "pending") return rest;
-    const held = items.some((i) => i.kind === "approval" && i.approval.id === approval.id);
-    return held
-      ? items.map((i) => (i.kind === "approval" && i.approval.id === approval.id ? { kind: "approval", approval } : i))
-      : [{ kind: "approval", approval }, ...rest];
+    // A held item keeps its asker/group; a new one comes with the refetch after inbox.updated
+    // (only the hub knows who asked or which group it is).
+    return items.map((i) => (i.kind === "approval" && i.approval.id === approval.id ? { ...i, approval } : i));
   });
+  if (approval.status === "pending") void qc.invalidateQueries({ queryKey: qk.inbox });
 }
 
 /** Changes the cached inbox's items; the count follows the items. */

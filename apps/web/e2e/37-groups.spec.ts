@@ -161,16 +161,26 @@ test("an approval card in a group shows in the group and in Väntar på dig, wit
   const card = page.getByTestId("group-view").getByTestId("approval-card").last();
   await expect(card).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
 
+  // Anna's DM: the card is not there; the header says where she waits and links to the group.
+  await page.goto(`/bot/${anna.id}`);
+  await expect(page.getByTestId("status-line")).toHaveText("Väntar på dig i gruppen Kortgruppen");
+  await expect(page.getByTestId("chat-group-waiting")).toContainText(`${anna.name} väntar på ditt godkännande i gruppen Kortgruppen.`);
+  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await page.getByTestId("chat-group-waiting").getByRole("link", { name: "Öppna gruppen" }).click();
+  await expect(page).toHaveURL(new RegExp(`/grupp/${id}$`));
+
   await page.getByTestId("pending-link").click();
-  const item = page.getByTestId("pending-list").getByTestId("inbox-group").filter({ hasText: "Kortgruppen" });
+  const item = page.getByTestId("pending-list").getByTestId("inbox-group").filter({ hasText: "i gruppen Kortgruppen" });
   await expect(item).toBeVisible();
   await item.click();
   await expect(page).toHaveURL(new RegExp(`/grupp/${id}$`));
   await page.getByTestId("group-view").getByTestId("approval-card").last().getByRole("button", { name: "Neka" }).click();
   await expect(page.getByTestId("group-view").getByTestId("approval-card").last()).toHaveAttribute("data-status", /denied/);
-  // Anna's DM never got the card.
+  // Anna's DM never got the card, and nothing waits any more.
   await page.goto(`/bot/${anna.id}`);
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await expect(page.getByTestId("chat-group-waiting")).toHaveCount(0);
+  await expect(page.getByTestId("status-line")).not.toContainText("Väntar");
 });
 
 test("Stopp stops the turn and empties the queue", async ({ page }) => {
@@ -280,6 +290,52 @@ test("on a phone: open a group from the drawer, write and read the answers", asy
     await send(page, `@${bo.name} hej från mobilen`);
     await expect(from(page, bo)).toHaveCount(1, { timeout: 20_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    await context.close();
+  }
+});
+
+test("search in a group: hits from you and from the bots, named; a hit opens in the thread", async ({ page }) => {
+  await signIn(page, "Martin");
+  const [anna, bo] = [await apiBot(page.request, "Anna"), await apiBot(page.request, "Bo")];
+  const id = await apiGroup(page.request, [anna, bo]);
+  await page.goto(`/grupp/${id}`);
+  await send(page, `@${anna.name} Fyrskeppet Finngrundet ligger i Bottenhavet`);
+  await expect(from(page, anna)).toHaveCount(1, { timeout: 20_000 });
+  await quiet(page);
+  await send(page, `@${bo.name} något helt annat`);
+  await expect(from(page, bo)).toHaveCount(1, { timeout: 20_000 });
+  await quiet(page);
+
+  await page.getByTestId("search-toggle").click();
+  await page.getByTestId("search-input").fill("Finngrundet");
+  const results = page.getByTestId("search-result");
+  await expect(results).toHaveCount(2);
+  // Anna's answer quotes the message ("Du skrev: …"); the other hit is the person's own.
+  const annas = results.filter({ hasText: "Du skrev" });
+  await expect(annas.locator("span").first()).toContainText(anna.name);
+  await expect(results.filter({ hasNotText: "Du skrev" }).locator("span").first()).toContainText("Du ·");
+  await annas.click();
+  await expect(from(page, anna).first()).toBeInViewport();
+});
+
+test("a group deleted in another tab disappears live", async ({ browser }) => {
+  const { context, page } = await newSignedInPage(browser, "Martin");
+  try {
+    const [anna, bo] = [await apiBot(page.request, "Anna"), await apiBot(page.request, "Bo")];
+    const id = await apiGroup(page.request, [anna, bo], "Försvinnande");
+    await page.goto(`/grupp/${id}`);
+    await expect(page.getByTestId("group-title")).toHaveText("Försvinnande");
+    const other = await context.newPage();
+    await other.goto(`/grupp/${id}`);
+    await other.getByTestId("group-settings-button").click();
+    await other.getByTestId("group-delete").click();
+    await other.getByTestId("group-delete-confirm-button").click();
+    await expect(other).not.toHaveURL(/\/grupp\//);
+
+    // The first tab learns it from group.deleted, without a reload.
+    await expect(page.getByTestId("group-missing")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(`[data-testid="group-row"][data-group-id="${id}"]`)).toHaveCount(0);
   } finally {
     await context.close();
   }

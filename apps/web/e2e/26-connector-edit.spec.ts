@@ -86,3 +86,48 @@ test("delete a connector: the confirmation counts who is affected, then it is go
     await mcp.stop();
   }
 });
+
+/** The key's prefix: Standard (the hub's default), Inget prefix (the key alone) or an own text. */
+test("prefix choice: Inget prefix sends the key alone; the choice is kept when the form is opened again", async ({ page }) => {
+  // This server wants the key with nothing before it.
+  const mcp = await startFakeMcp({ auth: "keys", keys: { "rå-nyckel": "martin" }, keyPrefix: "" });
+  try {
+    await signIn(page, "Martin");
+    const name = connectorName("Prefixet");
+    const { id } = await addConnector(page.request, { name, url: mcp.mcpUrl, auth: { mode: "user_secret" } });
+    // With the default prefix (Bearer) the server refuses the key.
+    expect((await page.request.post(`/api/connectors/${id}/connect`, { data: { secret: "rå-nyckel" } })).ok()).toBe(false);
+
+    await openConnectorsAdmin(page);
+    const card = adminConnector(page, name);
+    const openForm = async () => {
+      await card.getByRole("button", { name: "Ändra" }).click();
+      return card.getByTestId("connector-form");
+    };
+    let form = await openForm();
+    await expect(form.getByTestId("prefix-choice")).toHaveValue("default");
+    await form.getByTestId("prefix-choice").selectOption("none");
+    await form.getByRole("button", { name: "Spara" }).click();
+    await expect(card.getByTestId("connector-form")).toHaveCount(0);
+    // Now the key alone is sent, and the server accepts it.
+    await connectWithKey(page.request, id, "rå-nyckel");
+
+    form = await openForm();
+    await expect(form.getByTestId("prefix-choice")).toHaveValue("none");
+    await form.getByTestId("prefix-choice").selectOption("custom");
+    await form.getByLabel("Eget prefix").fill("Token");
+    await form.getByRole("button", { name: "Spara" }).click();
+    await expect(card.getByTestId("connector-form")).toHaveCount(0);
+
+    form = await openForm();
+    await expect(form.getByTestId("prefix-choice")).toHaveValue("custom");
+    await expect(form.getByLabel("Eget prefix")).toHaveValue("Token");
+    await form.getByTestId("prefix-choice").selectOption("default");
+    await form.getByRole("button", { name: "Spara" }).click();
+    await expect(card.getByTestId("connector-form")).toHaveCount(0);
+    form = await openForm();
+    await expect(form.getByTestId("prefix-choice")).toHaveValue("default");
+  } finally {
+    await mcp.stop();
+  }
+});

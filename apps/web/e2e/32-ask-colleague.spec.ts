@@ -1,5 +1,6 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiBot, askCard, idle, lastExchangeRow } from "./collab-helpers";
+import { explainFailure, recordTraffic } from "./diagnose";
 import { lastBotMessage, newSignedInPage, openDetails, send, sidebarBot } from "./helpers";
 
 test.setTimeout(120_000);
@@ -18,9 +19,30 @@ async function openPending(page: Page) {
 }
 
 /** S-03: a colleague's bot gets a card in the owner's Väntar på dig; Tillåt en gång lets it answer. */
-test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reaches the asker live", async ({ browser }) => {
+type RunLite = { id: string; status: string; statusLine: string | null; updatedAt: string; trigger?: string; groupId?: string | null };
+const runText = (r: RunLite) => `${r.id.slice(0, 8)} ${r.status} "${r.statusLine ?? ""}" ${r.updatedAt}`;
+
+test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reaches the asker live", async ({ browser }, testInfo) => {
   const { martin, fredrik, asker, target } = await twoPeople(browser);
   try {
+    const traffic = recordTraffic(
+      martin.page,
+      new RegExp(`/api/bots/${asker.id}/(runs|messages)`),
+      (_path, body) => {
+        const b = body as { runs?: RunLite[] };
+        return (b.runs ?? []).slice(0, 3).map(runText).join(" | ");
+      },
+      (e) =>
+        e.type === "run.updated"
+          ? runText(e.run as RunLite)
+          : e.type === "exchange.updated"
+            ? `status=${(e.exchange as { status: string }).status}`
+            : e.type === "bot.updated"
+              ? `${(e.bot as { name: string }).name} status=${(e.bot as { status: string }).status}`
+              : e.type === "hello"
+                ? ""
+                : null,
+    );
     await martin.page.goto(`/bot/${asker.id}`);
     const question = "Hur många kunder har ni i Luleå?";
     await send(martin.page, `fråga ${target.name}: ${question}`);
@@ -30,7 +52,12 @@ test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reac
     await expect(row).toHaveAttribute("data-status", "awaiting_permission", { timeout: 20_000 });
     await expect(row.getByTestId("exchange-title")).toHaveText(`${asker.name} frågar ${target.name} (Fredriks bot)`);
     await expect(row.getByTestId("exchange-status")).toHaveText("Väntar på tillstånd");
-    await expect(martin.page.getByTestId("status-line")).toHaveText("Väntar på Fredrik");
+    await explainFailure(
+      testInfo,
+      traffic,
+      async () => ((await (await martin.page.request.get(`/api/bots/${asker.id}/runs`)).json()) as { runs: RunLite[] }).runs.slice(0, 3).map(runText).join("\n"),
+      () => expect(martin.page.getByTestId("status-line")).toHaveText("Väntar på Fredrik"),
+    );
     await expect(martin.page.getByTestId("status-line")).not.toContainText("godkännande");
     await expect(sidebarBot(martin.page, asker.name).getByTestId("needs-you")).toHaveCount(0);
 

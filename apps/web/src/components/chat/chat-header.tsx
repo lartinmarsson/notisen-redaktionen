@@ -1,9 +1,9 @@
 "use client";
 
 import type { Bot, Run } from "@redaktionen/shared";
-import { CircleAlert, MessagesSquare, PanelRight, Search } from "lucide-react";
+import { CircleAlert, MessagesSquare, PanelRight, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
-import { useConnectors, useInbox } from "@/lib/queries";
+import { useConnectors, useInbox, useMeId } from "@/lib/queries";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -12,15 +12,67 @@ import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
-function statusLine(bot: Bot, run: Run | undefined): { text: string; tone: "work" | "attention" | "error" | "muted" } | null {
-  // bot.status is the most recent truth for "needs you" (it also arrives on every reconnect).
-  if (bot.status === "waiting") return { text: "Väntar på ditt godkännande", tone: "attention" };
+/** Where the bot waits for its owner, from Väntar på dig (Bot.status counts every thread). */
+type WaitingPlace =
+  | { where: "dm" }
+  | { where: "exchange"; exchangeId: string; askerName: string | null }
+  | { where: "group"; groupId: string; groupName: string | null }
+  | { where: "permission" };
+
+function useWaitingPlaces(bot: Bot): WaitingPlace[] | undefined {
+  const inbox = useInbox();
+  const meId = useMeId();
+  if (!inbox.data) return undefined;
+  const places: WaitingPlace[] = [];
+  for (const i of inbox.data.items) {
+    if (i.kind === "approval" && i.approval.botId === bot.id) {
+      const a = i.approval;
+      if (a.exchangeId) {
+        const askerName = i.asker ? (i.asker.ownerId === meId ? i.asker.botName : `${i.asker.botName} (${i.asker.ownerName}s bot)`) : null;
+        places.push({ where: "exchange", exchangeId: a.exchangeId, askerName });
+      } else if (a.groupId) {
+        places.push({ where: "group", groupId: a.groupId, groupName: i.group?.name ?? null });
+      } else {
+        places.push({ where: "dm" });
+      }
+    } else if (i.kind === "ask_permission" && i.exchange.target.botId === bot.id) {
+      places.push({ where: "permission" });
+    }
+  }
+  return places;
+}
+
+function elsewhereText(place: Exclude<WaitingPlace, { where: "dm" }>): string {
+  switch (place.where) {
+    case "exchange":
+      return place.askerName ? `Väntar på dig i en fråga från ${place.askerName}` : "Väntar på dig i en fråga från en annan bot";
+    case "group":
+      return place.groupName ? `Väntar på dig i gruppen ${place.groupName}` : "Väntar på dig i en grupp";
+    case "permission":
+      return "En kollegas bot väntar på ditt tillstånd";
+  }
+}
+
+function statusLine(
+  bot: Bot,
+  run: Run | undefined,
+  places: WaitingPlace[] | undefined,
+): { text: string; tone: "work" | "attention" | "error" | "muted" } | null {
+  // bot.status is the most recent truth for "needs you"; it counts cards in every thread, so
+  // say "your approval" only for a card in this DM, and otherwise where it waits.
+  const elsewhere = places?.find((p): p is Exclude<WaitingPlace, { where: "dm" }> => p.where !== "dm");
+  if (bot.status === "waiting") {
+    if (!places) return { text: "Väntar på dig", tone: "attention" };
+    if (places.some((p) => p.where === "dm")) return { text: "Väntar på ditt godkännande", tone: "attention" };
+    if (!run && elsewhere) return { text: elsewhereText(elsewhere), tone: "attention" };
+  }
   if (run) {
     // Parked on another bot's answer (ask_bot): working, not waiting for you.
     if (run.waitingForExchangeId) return { text: run.statusLine ?? "Väntar på svar från en annan bot", tone: "work" };
     if (run.status === "waiting_approval") return { text: run.statusLine ?? "Väntar på ditt godkännande", tone: "attention" };
     return { text: run.statusLine ?? RUN_STATUS_LABELS[run.status], tone: "work" };
   }
+  if (bot.status === "waiting") return { text: "Väntar på dig", tone: "attention" };
   if (bot.status === "error") return { text: bot.errorMessage ?? "Senaste uppdraget misslyckades", tone: "error" };
   if (bot.archived) return { text: "Arkiverad", tone: "muted" };
   if (bot.paused) return { text: "Pausad", tone: "muted" };
@@ -39,7 +91,8 @@ export function ChatHeader({
   searchOpen: boolean;
 }) {
   const { detailsOpen, setDetailsOpen } = useShell();
-  const line = statusLine(bot, activeRun);
+  const places = useWaitingPlaces(bot);
+  const line = statusLine(bot, activeRun, places);
   return (
     <>
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
@@ -102,7 +155,7 @@ export function ChatHeader({
       <BotDropdown bot={bot} triggerClassName="size-9" />
     </header>
     <SignInNeeded bot={bot} />
-    <ExchangeApprovalWaiting bot={bot} />
+    <WaitingElsewhere bot={bot} places={places} />
     </>
   );
 }
@@ -132,26 +185,41 @@ function SignInNeeded({ bot }: { bot: Bot }) {
 }
 
 /**
- * The bot waits for your approval in an exchange (it answers another bot's question): the card
- * is in the exchange view and in Väntar på dig, never in this DM, so point there.
+ * Cards in an exchange or a group (and colleagues' questions) are never in this DM: one line
+ * per place points there.
  */
-function ExchangeApprovalWaiting({ bot }: { bot: Bot }) {
-  const inbox = useInbox();
-  const waiting = (inbox.data?.items ?? []).find(
-    (i) => i.kind === "approval" && i.approval.botId === bot.id && i.approval.exchangeId !== null,
-  );
-  if (!waiting || waiting.kind !== "approval") return null;
-  return (
-    <div
-      role="status"
-      data-testid="chat-exchange-waiting"
-      className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
-    >
-      <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">{bot.name} svarar på en fråga från en annan bot och väntar på ditt godkännande.</span>
-      <Link href={`/fraga/${waiting.approval.exchangeId}`} className="shrink-0 font-semibold underline-offset-2 hover:underline">
-        Öppna frågan
-      </Link>
-    </div>
-  );
+function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | undefined }) {
+  const elsewhere = (places ?? []).filter((p): p is Exclude<WaitingPlace, { where: "dm" }> => p.where !== "dm");
+  // One line per place (several cards in one group are one place).
+  const seen = new Set<string>();
+  const unique = elsewhere.filter((p) => {
+    const key = p.where === "exchange" ? `x-${p.exchangeId}` : p.where === "group" ? `g-${p.groupId}` : "p";
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return unique.map((p) => {
+    const href = p.where === "exchange" ? `/fraga/${p.exchangeId}` : p.where === "group" ? `/grupp/${p.groupId}` : "/vantar";
+    const text =
+      p.where === "exchange"
+        ? `${bot.name} arbetar åt ${p.askerName ?? "en annan bot"} och väntar på ditt godkännande.`
+        : p.where === "group"
+          ? `${bot.name} väntar på ditt godkännande i gruppen ${p.groupName ?? ""}.`.replace(" .", ".")
+          : `En kollegas bot vill fråga ${bot.name} och väntar på ditt tillstånd.`;
+    const linkText = p.where === "exchange" ? "Öppna frågan" : p.where === "group" ? "Öppna gruppen" : "Öppna Väntar på dig";
+    return (
+      <div
+        key={p.where === "exchange" ? p.exchangeId : p.where === "group" ? p.groupId : "permission"}
+        role="status"
+        data-testid={p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : "chat-permission-waiting"}
+        className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
+      >
+        {p.where === "group" ? <UsersRound className="size-3.5 shrink-0" aria-hidden /> : <MessagesSquare className="size-3.5 shrink-0" aria-hidden />}
+        <span className="min-w-0 flex-1">{text}</span>
+        <Link href={href} className="shrink-0 font-semibold underline-offset-2 hover:underline">
+          {linkText}
+        </Link>
+      </div>
+    );
+  });
 }

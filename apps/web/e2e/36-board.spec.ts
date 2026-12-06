@@ -1,5 +1,7 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { apiBot, idle } from "./collab-helpers";
+import { addToolModel, createBotOnModel } from "./connector-helpers";
+import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, newSignedInPage, openDetails, send, signIn, unique } from "./helpers";
 
 test.setTimeout(120_000);
@@ -180,4 +182,56 @@ test("filters: status, type, area and text", async ({ page }) => {
   await expect(rows.first()).toContainText(`${tag} fynd ekonomi`);
   await page.getByTestId("board-filter-status").getByRole("radio", { name: "Klara" }).click();
   await expect(page.getByTestId("board-empty")).toHaveText("Inga inlägg matchar filtret.");
+});
+
+/** G-07 on the board: what a bot writes after reading the board (outside content) is marked. */
+test("a post and a comment from a tainted task are marked Innehåll utifrån", async ({ page }) => {
+  const openai = await startFakeOpenAI();
+  try {
+    await signIn(page, "Martin");
+    const botId = await createBotOnModel(page.request, unique("Läsaren"), await addToolModel(page.request, openai.baseUrl));
+    const clean = await apiPost(page.request, { title: unique("Rent inlägg") });
+    const title = unique("Efter läsning");
+    await page.goto(`/bot/${botId}`);
+    await send(page, `anropa board_read {} sedan anropa board_post {"title":"${title}","body":"Skrivet efter att ha läst tavlan."}`);
+    await expect(lastBotMessage(page)).toContainText("Verktyget svarade", { timeout: 20_000 });
+    await idle(page);
+    await send(page, `anropa board_read {} sedan anropa board_comment {"id":"${clean}","text":"En kommentar efter läsning."}`);
+    await expect(lastBotMessage(page)).toContainText("Kommentaren är publicerad", { timeout: 20_000 });
+    await idle(page);
+
+    await page.goto("/anslagstavla");
+    await expect(boardRow(page, title).getByTestId("tainted")).toHaveText("Innehåll utifrån");
+    await page.getByTestId("board-filter-q").fill("Rent inlägg");
+    await expect(page.getByTestId("board-list").getByTestId("board-post").first().getByTestId("tainted")).toHaveCount(0);
+
+    // The post written by hand is clean; the bot's comment on it is marked.
+    await page.goto(`/anslagstavla/${clean}`);
+    await expect(page.getByTestId("board-post-view").getByTestId("board-post-heading")).toBeVisible();
+    const comment = page.getByTestId("board-comment").filter({ hasText: "En kommentar efter läsning." });
+    await expect(comment).toHaveAttribute("data-tainted", "true");
+    await expect(comment.getByTestId("tainted")).toHaveText("Innehåll utifrån");
+  } finally {
+    await openai.close();
+  }
+});
+
+test("Visa fler loads the next page of posts", async ({ page }) => {
+  await signIn(page, "Martin");
+  const tag = unique("Sida").replace(" ", "");
+  for (let i = 1; i <= 33; i++) await apiPost(page.request, { title: `${tag} nummer ${i}` });
+  await page.goto("/anslagstavla");
+  // The text filter is debounced: wait for the filtered answer before paging.
+  const filtered = page.waitForResponse((r) => r.url().includes("/api/board?") && r.url().includes(`q=${tag}`));
+  await page.getByTestId("board-filter-q").fill(tag);
+  await filtered;
+  const rows = page.getByTestId("board-list").getByTestId("board-post");
+  await expect(rows).toHaveCount(30);
+  // Newest first: the oldest three are on the next page.
+  await expect(rows.first()).toContainText(`${tag} nummer 33`);
+  await expect(page.getByTestId("board-list").getByText(`${tag} nummer 1`, { exact: true })).toHaveCount(0);
+  await page.getByTestId("board-more").click();
+  await expect(rows).toHaveCount(33);
+  await expect(rows.last()).toContainText(`${tag} nummer 1`);
+  await expect(page.getByTestId("board-more")).toHaveCount(0);
 });

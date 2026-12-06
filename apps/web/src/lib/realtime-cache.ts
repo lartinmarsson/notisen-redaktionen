@@ -153,6 +153,11 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         void qc.invalidateQueries({ queryKey: qk.events(botId) });
       }
       return;
+    case "exchange.activity":
+      // Something happened in the exchange's own thread (sent to the recipient's owner, at most
+      // a few per second): its steps are only in GET /exchanges/:id.
+      void qc.invalidateQueries({ queryKey: qk.exchange(event.exchangeId) });
+      return;
     case "inbox.updated":
       // The count is the truth for the sidebar at once; the items follow with a refetch.
       qc.setQueryData<InboxResponse>(qk.inbox, (old) => (old ? { ...old, count: event.count } : old));

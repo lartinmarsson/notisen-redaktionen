@@ -37,10 +37,15 @@ test("a writing tool in an exchange: a card for the recipient's owner, without T
     await expect(card.getByRole("button", { name: "Tillåt en gång" })).toBeVisible();
     await expect(card.getByRole("button", { name: "Tillåt alltid" })).toHaveCount(0);
     await expect(card.getByTestId("inbox-item-link")).toContainText("Öppna frågan");
+    // Who it works for comes from the inbox item (asker: bot and owner).
+    await expect(card.getByTestId("inbox-asker")).toHaveText(`arbetar åt ${asker.name} (Fredriks bot)`);
 
-    // Not in the bot's DM: a notice there points to the exchange instead.
+    // Not in the bot's DM: the header says where it waits, and a notice points to the exchange.
     await martin.page.goto(`/bot/${target.id}`);
-    await expect(martin.page.getByTestId("chat-exchange-waiting")).toBeVisible();
+    await expect(martin.page.getByTestId("status-line")).toHaveText(`Väntar på dig i en fråga från ${asker.name} (Fredriks bot)`);
+    await expect(martin.page.getByTestId("chat-exchange-waiting")).toContainText(
+      `${target.name} arbetar åt ${asker.name} (Fredriks bot) och väntar på ditt godkännande.`,
+    );
     await expect(martin.page.getByTestId("approval-card")).toHaveCount(0);
     await martin.page.getByTestId("chat-exchange-waiting").getByRole("link", { name: "Öppna frågan" }).click();
 

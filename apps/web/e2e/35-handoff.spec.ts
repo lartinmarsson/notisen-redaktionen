@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { apiBot, idle } from "./collab-helpers";
+import { addToolModel, createBotOnModel } from "./connector-helpers";
+import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, newSignedInPage, openDetails, send, signIn } from "./helpers";
 
 test.setTimeout(120_000);
@@ -113,5 +115,35 @@ test("hand-over to a colleague's bot: a hand-over card in Väntar på dig, the w
   } finally {
     await martin.context.close();
     await fredrik.context.close();
+  }
+});
+
+/** Files go with a hand-over: listed at the sender (the paths asked for) and at the recipient (where they landed). */
+test("hand-over with files: the files are listed at the sender and in the recipient's card", async ({ page }) => {
+  const openai = await startFakeOpenAI();
+  try {
+    await signIn(page, "Martin");
+    const senderName = `Rapportören ${Date.now().toString(36)}`;
+    const senderId = await createBotOnModel(page.request, senderName, await addToolModel(page.request, openai.baseUrl));
+    const salj = await apiBot(page.request, "Sälj");
+    await page.goto(`/bot/${senderId}`);
+    await send(
+      page,
+      `anropa write_file {"path":"rapport.md","content":"# Siffror"} sedan anropa hand_off {"recipient":"${salj.name}","summary":"Rapporten är påbörjad","remaining":"Fyll i siffrorna","files":["rapport.md"]}`,
+    );
+    const row = lastHandoffRow(page);
+    await expect(row).toHaveAttribute("data-status", /running|accepted|completed/, { timeout: 20_000 });
+    await idle(page);
+    await row.getByRole("button", { name: /lämnade över/ }).click();
+    await expect(row.getByTestId("handoff-summary")).toHaveText("Rapporten är påbörjad");
+    await expect(row.getByTestId("handoff-files")).toContainText("rapport.md");
+
+    // At the recipient the card lists the copies in its own workspace.
+    await page.goto(`/bot/${salj.id}`);
+    const card = page.getByTestId("handoff-message");
+    await expect(card.getByTestId("handoff-message-sender")).toHaveText(`Överlämning från ${senderName}`);
+    await expect(card.getByTestId("handoff-files")).toContainText(/\/workspace\/överlämningar\/[0-9a-f]{8}\/rapport\.md/);
+  } finally {
+    await openai.close();
   }
 });

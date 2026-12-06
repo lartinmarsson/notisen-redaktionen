@@ -1,11 +1,11 @@
 "use client";
 
-import type { Approval, Bot, InboxItem } from "@redaktionen/shared";
+import type { Bot, InboxItem } from "@redaktionen/shared";
 import { ArrowUpRight, Inbox, MessagesSquare, RefreshCw, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { useBots, useGroups, useInbox } from "@/lib/queries";
+import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { ApprovalCard } from "../chat/approval-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
@@ -23,12 +23,16 @@ function itemKey(item: InboxItem): string {
   }
 }
 
-/** Above an approval: the bot, and where the card lives (its chat, or the exchange view). */
-function ApprovalContext({ approval, bot }: { approval: Approval; bot: Bot | undefined }) {
+/**
+ * Above an approval: the bot, and where the card lives — its chat, the exchange view (with who
+ * asked or handed over) or the group (by name).
+ */
+function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "approval" }>; bot: Bot | undefined }) {
+  const { approval, asker, group } = item;
+  const meId = useMeId();
   const inExchange = approval.exchangeId !== null;
-  const groups = useGroups();
-  const group = approval.groupId ? groups.data?.find((g) => g.id === approval.groupId) : undefined;
   const inGroup = approval.groupId !== null;
+  const askerName = asker ? (asker.ownerId === meId ? asker.botName : `${asker.botName} (${asker.ownerName}s bot)`) : null;
   return (
     <Link
       href={inExchange ? `/fraga/${approval.exchangeId}` : inGroup ? `/grupp/${approval.groupId}` : `/bot/${approval.botId}`}
@@ -38,14 +42,15 @@ function ApprovalContext({ approval, bot }: { approval: Approval; bot: Bot | und
       {bot && <BotAvatar avatar={bot.avatar} size={20} />}
       <span className="font-medium">{bot?.name ?? "Din bot"}</span>
       {inExchange && (
-        <span className="inline-flex items-center gap-1 text-text-2">
+        <span className="inline-flex items-center gap-1 text-text-2" data-testid="inbox-asker">
           <MessagesSquare className="size-3.5" aria-hidden />
-          svarar på en fråga från en annan bot
+          {askerName ? `arbetar åt ${askerName}` : "arbetar åt en annan bot"}
         </span>
       )}
       {inGroup && (
         <span className="inline-flex items-center gap-1 text-text-2" data-testid="inbox-group">
-          <UsersRound className="size-3.5" aria-hidden />i gruppen {group?.name ?? ""}
+          <UsersRound className="size-3.5" aria-hidden />
+          {group ? `i gruppen ${group.name}` : "i en grupp"}
         </span>
       )}
       <span className="text-text-3">· {formatWhen(approval.createdAt)}</span>
@@ -126,7 +131,7 @@ export function PendingPage() {
                   <ApprovalCard
                     key={key}
                     approval={item.approval}
-                    context={<ApprovalContext approval={item.approval} bot={own.find((b) => b.id === item.approval.botId)} />}
+                    context={<ApprovalContext item={item} bot={own.find((b) => b.id === item.approval.botId)} />}
                   />
                 );
               }

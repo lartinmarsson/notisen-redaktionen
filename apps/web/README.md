@@ -90,8 +90,8 @@ Approval cards with `exchangeId` live there and in Väntar på dig, never in the
 notice linking to the exchange); `reason: "asked_by_other"` explains why and has no Tillåt alltid.
 Väntar på dig is `GET /inbox` (approvals, colleagues' questions with Tillåt en gång / Tillåt alltid /
 Neka with an optional reason, connectors needing sign-in); the sidebar count follows `inbox.updated`.
-`exchange.updated` patches and refetches the exchange; `approval.*` with an `exchangeId` refetches it,
-and a running exchange's steps are also refetched every 3 s (they are not pushed). The details panel
+`exchange.updated` patches and refetches the exchange; `approval.*` with an `exchangeId` and
+`exchange.activity` (something happened in the exchange's thread) refetch it. The details panel
 has a Samarbete tab (`details/collaboration-tab.tsx`: who may ask, and the list of colleagues/bots
 with Tillåt or Fråga varje gång); the Logg tab lists questions asked and received.
 
@@ -112,6 +112,10 @@ queue; the composer has an @ list (arrow keys, Enter/Tab, Escape) and Stopp empt
 Runs, tool calls and cards with a `groupId` are routed to the group thread, never to a DM
 (`runThreadKey` in `queries.ts`); group approval cards in Väntar på dig link to the group.
 Settings: rename or back to the suggested name, add/remove members within 2–6, archive, delete.
+Väntar på dig says who a card in an exchange works for (`asker`) and names the group of a group card
+(`group`). `Bot.status` counts cards in every thread, so the DM header only says "Väntar på ditt
+godkännande" for a card in the DM; for a card in a group or an exchange (or a colleague's question
+waiting for permission) it says where, with a line under the header linking there.
 Connectors with auth `none` or `shared_secret` are shared: they are connected for everyone and show
 no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
 (`""`) or Eget prefix.
@@ -137,6 +141,10 @@ called even when not offered, to test the hub's refusals); test 24 uses the hub'
 The bot-asks-bot tests (31–34) use the demo model's "fråga <bot>: <fråga>" and, for context and a
 writing tool inside an exchange, `fejk-verktyg` ("anropa ask_bot {…}", "anropa send_email {…}"),
 with Martin and Fredrik in two browser contexts.
+The tool model takes several steps in one message ("anropa board_read {} sedan anropa board_post
+{…}"), used for tainted board posts and for a hand-over with files. Tests 29 and 32 record the app's
+requests and realtime events (`e2e/diagnose.ts`) and attach them, with the hub's own answer, if
+their check fails.
 Tests 35–37 use the demo model: "lämna över till <bot>: <sammanfattning> återstår: <rest>" (a summary
 containing "avböj" makes the recipient decline), "anslå <rubrik>: <text>", and in a group
 "skicka vidare till <bot>" / "bolla med <bot>" (the loop guard stops after 6 turns) and

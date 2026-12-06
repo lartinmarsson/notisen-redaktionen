@@ -17,6 +17,8 @@ import { z } from "zod";
 export type FakeMcpOptions = {
   auth?: "none" | "keys" | "oauth";
   keys?: Record<string, string>;
+  /** With auth "keys": what comes before the key in Authorization ("Bearer " by default, "" for none). */
+  keyPrefix?: string;
   /** Extra read-only tools verktyg_01 … verktyg_NN (for reviewing many tools at once). */
   extraTools?: number;
 };
@@ -126,9 +128,12 @@ export class FakeMcp {
   private authenticate(req: IncomingMessage, res: ServerResponse): string | null | undefined {
     const mode = this.opts.auth ?? "none";
     if (mode === "none") return null;
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    const header = req.headers.authorization ?? "";
+    const token = /^Bearer (.+)$/.exec(header)?.[1];
     if (mode === "keys") {
-      const account = token ? this.opts.keys?.[token] : undefined;
+      const prefix = this.opts.keyPrefix ?? "Bearer ";
+      const key = header.startsWith(prefix) ? header.slice(prefix.length) : undefined;
+      const account = key ? this.opts.keys?.[key] : undefined;
       if (account) return account;
     } else {
       const t = token ? this.access.get(token) : undefined;
