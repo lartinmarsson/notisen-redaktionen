@@ -1,0 +1,105 @@
+"use client";
+
+import type { QueryClient } from "@tanstack/react-query";
+import type { InfiniteData } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type {
+  SlackConnection,
+  SlackConnectionResponse,
+  SlackIdentityResponse,
+  SlackRequest,
+  SlackThread,
+  SlackThreadsResponse,
+} from "@redaktionen/shared";
+import { api } from "./api";
+import { noteSlackThread, qk, refresh, updateInbox } from "./queries";
+
+/**
+ * Slack (milestone 6 step B): a bot's Slack connection, its Slack conversations (the hub's copy,
+ * read only), colleagues' requests to answer in Slack, and the person's own Slack member id.
+ * Owner only, like the hub's routes. Tokens never come back from the hub and are never cached.
+ */
+
+// ---- the connection ---------------------------------------------------------------------------
+
+export function useSlackConnection(botId: string, enabled = true) {
+  return useQuery({ queryKey: qk.slack(botId), queryFn: () => api.slack(botId), select: (d) => d.connection, enabled });
+}
+
+export function setSlackConnection(qc: QueryClient, botId: string, connection: SlackConnection | null): void {
+  qc.setQueryData<SlackConnectionResponse>(qk.slack(botId), { connection });
+}
+
+/** "Ansluten · Notisen", "Av", "Fel: …", "Ansluter …": the connection in a few words. */
+export function slackStatusText(c: SlackConnection | null | undefined): string {
+  if (!c || !c.hasTokens) return "Av";
+  if (!c.enabled) return "Avstängd";
+  switch (c.status) {
+    case "connected":
+      return c.teamName ? `Ansluten · ${c.teamName}` : "Ansluten";
+    case "connecting":
+      return "Ansluter …";
+    case "error":
+      return c.statusReason ? `Fel: ${c.statusReason}` : "Fel";
+    case "off":
+      return "Av";
+  }
+}
+
+/** True when the bot can deliver to Slack (a connection with tokens; a dropped one reconnects). */
+export function slackUsable(c: SlackConnection | null | undefined): boolean {
+  return !!c && c.hasTokens && c.enabled;
+}
+
+// ---- conversations ------------------------------------------------------------------------------
+
+type ThreadsData = InfiniteData<SlackThreadsResponse, string | undefined>;
+
+export function useSlackThreads(botId: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: qk.slackThreads(botId),
+    queryFn: async ({ pageParam }) => {
+      const page = await api.slackThreads(botId, pageParam);
+      for (const t of page.threads) noteSlackThread(t);
+      return page;
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextBefore ?? undefined,
+    enabled,
+  });
+}
+
+/** A conversation got a message or changed: newest activity first, as the hub lists them. */
+export function upsertSlackThread(qc: QueryClient, thread: SlackThread): void {
+  noteSlackThread(thread);
+  const key = qk.slackThreads(thread.botId);
+  qc.setQueryData<ThreadsData>(key, (old) => {
+    if (!old || old.pages.length === 0) return old;
+    const pages = old.pages.map((p) => ({ ...p, threads: p.threads.filter((t) => t.id !== thread.id) }));
+    const first = pages[0]!;
+    pages[0] = { ...first, threads: [thread, ...first.threads].sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt)) };
+    return { ...old, pages };
+  });
+}
+
+// ---- requests from colleagues -------------------------------------------------------------------
+
+/** A request decided (here, in Slack, or expired) leaves Väntar på dig; a new one comes with the inbox. */
+export function upsertSlackRequest(qc: QueryClient, request: SlackRequest): void {
+  updateInbox(qc, (items) =>
+    request.status === "pending"
+      ? items.map((i) => (i.kind === "slack_request" && i.request.id === request.id ? { ...i, request } : i))
+      : items.filter((i) => !(i.kind === "slack_request" && i.request.id === request.id)),
+  );
+  if (request.status === "pending") void refresh(qc, { queryKey: qk.inbox });
+}
+
+// ---- the person's member id ---------------------------------------------------------------------
+
+export function useMySlack() {
+  return useQuery({ queryKey: qk.mySlack, queryFn: api.mySlack, select: (d) => d.identity });
+}
+
+export function setMySlack(qc: QueryClient, identity: SlackIdentityResponse["identity"]): void {
+  qc.setQueryData<SlackIdentityResponse>(qk.mySlack, { identity });
+}

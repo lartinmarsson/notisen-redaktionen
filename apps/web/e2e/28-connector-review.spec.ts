@@ -27,7 +27,7 @@ test("bulk review: mark several selected tools reviewed; mixed classes cannot be
     await row(page, "verktyg_06").getByRole("checkbox").uncheck();
 
     for (const t of ["verktyg_01", "verktyg_02", "verktyg_04"]) await row(page, t).getByRole("checkbox").check();
-    await expect(review.getByTestId("bulk-review")).toHaveText("Markera 4 som granskade (Läs)");
+    await expect(review.getByTestId("bulk-review")).toHaveText("Markera 4 som godkända (Läs)");
     await review.getByTestId("bulk-review").click();
     for (const t of ["verktyg_01", "verktyg_02", "verktyg_04", "verktyg_05"]) await expect(row(page, t)).toHaveCount(0);
     await expect(card.getByTestId("unreviewed-count")).toHaveText("5");

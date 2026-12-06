@@ -1,4 +1,10 @@
 import type {
+  ConnectSlackRequest,
+  SlackConnectionResponse,
+  SlackIdentityResponse,
+  SlackRequestResponse,
+  SlackThreadDetailResponse,
+  SlackThreadsResponse,
   AcceptImprovementRequest,
   BotMetricsResponse,
   ImprovementChange,
@@ -447,6 +453,17 @@ export const api = {
   setVaultAccess: (id: string, access: VaultAccess[]) => put<VaultLoginResponse>(`/vault/logins/${id}/access`, { access }),
   vaultUsage: (loginId: string) => get<VaultUsageResponse>(`/vault/usage${qs({ loginId })}`),
 
+  // Slack (milestone 6 step B): a bot's Slack app, its conversations, colleagues' requests, member ids
+  slack: (botId: string) => get<SlackConnectionResponse>(`/bots/${botId}/slack`),
+  connectSlack: (botId: string, body: ConnectSlackRequest) => put<SlackConnectionResponse>(`/bots/${botId}/slack`, body),
+  setSlackEnabled: (botId: string, enabled: boolean) => patch<SlackConnectionResponse>(`/bots/${botId}/slack`, { enabled }),
+  removeSlack: (botId: string) => del<null>(`/bots/${botId}/slack`),
+  slackThreads: (botId: string, before?: string) => get<SlackThreadsResponse>(`/bots/${botId}/slack/threads${qs({ limit: 30, before })}`),
+  slackThread: (id: string) => get<SlackThreadDetailResponse>(`/slack/threads/${id}`),
+  decideSlackRequest: (id: string, decision: "allow" | "deny") => post<SlackRequestResponse>(`/slack/requests/${id}/decision`, { decision }),
+  mySlack: () => get<SlackIdentityResponse>("/me/slack"),
+  setMySlack: (slackMemberId: string | null) => put<SlackIdentityResponse>("/me/slack", { slackMemberId }),
+
   // memory
   memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
   updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
@@ -476,6 +493,7 @@ export const api = {
     blockedDomains: () => get<BlockedDomainsResponse>("/admin/browser/blocked-domains"),
     blockDomain: (domain: string) => post<BlockedDomainResponse>("/admin/browser/blocked-domains", { domain }),
     unblockDomain: (id: string) => del<null>(`/admin/browser/blocked-domains/${id}`),
+    setUserSlack: (userId: string, slackMemberId: string | null) => put<SlackIdentityResponse>(`/admin/users/${userId}/slack`, { slackMemberId }),
     toolWishes: () => get<ToolWishesResponse>("/admin/tool-wishes"),
     toolWishDone: (id: string) => post<ToolWishResponse>(`/admin/tool-wishes/${id}/done`),
     reviewTool: (connectorId: string, toolId: string, body: ReviewConnectorToolRequest) =>

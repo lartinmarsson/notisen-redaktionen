@@ -212,6 +212,57 @@ function Addressing({ message, names }: { message: Message; names: Map<string, s
   );
 }
 
+const SLACK_FROM_LABELS: Record<"person" | "stranger" | "bot" | "own_bot", string> = {
+  person: "Kollega",
+  stranger: "Okänd i Redaktionen",
+  bot: "Kollegas bot",
+  own_bot: "Din bot",
+};
+
+/**
+ * In a Slack conversation (read only): someone other than the owner or this bot wrote it — a
+ * colleague, a colleague's bot, another of the owner's bots, or a Slack user the hub does not know.
+ */
+function SlackOtherMessage({
+  message,
+  from,
+  anchor,
+  ring,
+}: {
+  message: Message;
+  from: "person" | "stranger" | "bot" | "own_bot";
+  anchor: { id: string; "data-message-id": string };
+  ring: string;
+}) {
+  const name = message.slack?.name || "Okänd";
+  const isBot = from === "bot" || from === "own_bot";
+  return (
+    <div {...anchor} className="mt-1 flex gap-2.5" data-testid="slack-other-message" data-from={from}>
+      <div className="w-7 shrink-0 pt-0.5">
+        <BotAvatar
+          avatar={{ kind: "initial", initial: name.slice(0, 1).toUpperCase(), color: isBot ? "#475569" : "#64748B" }}
+          size={26}
+        />
+      </div>
+      <div className={`min-w-0 flex-1 ${ring}`}>
+        <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
+          <span className="text-[13px] font-semibold" data-testid="message-sender">
+            {name}
+          </span>
+          <span className="text-[11.5px] text-text-3" data-testid="slack-from">
+            {SLACK_FROM_LABELS[from]}
+          </span>
+          <time className="text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+            {formatTime(message.createdAt)}
+          </time>
+        </div>
+        {/* What others wrote is shown as text, never as markup. */}
+        <div className="text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</div>
+      </div>
+    </div>
+  );
+}
+
 export const MessageItem = memo(function MessageItem({
   message,
   bot,
@@ -246,6 +297,11 @@ export const MessageItem = memo(function MessageItem({
     );
   }
 
+  const slackFrom = message.slack?.from;
+  if (slackFrom === "person" || slackFrom === "stranger" || slackFrom === "bot" || slackFrom === "own_bot") {
+    return <SlackOtherMessage message={message} from={slackFrom} anchor={anchor} ring={ring} />;
+  }
+
   if (message.senderType === "user") {
     return (
       <div {...anchor} className="group flex flex-col items-end" data-testid="user-message">
@@ -258,6 +314,7 @@ export const MessageItem = memo(function MessageItem({
         </div>
         <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[11.5px] text-text-3">
           {groupNames && <Addressing message={message} names={groupNames} />}
+          {slackFrom === "owner" && <span data-testid="slack-from">Du i Slack</span>}
           {important && <ImportantMark />}
           {steered && (
             <span className="flex items-center gap-1 text-accent-text" data-testid="steered-marker">

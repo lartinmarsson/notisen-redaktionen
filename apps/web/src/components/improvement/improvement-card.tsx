@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatAhead, formatWhen } from "@/lib/format";
 import { keepDecided, upsertImprovement } from "@/lib/improvement-queries";
-import { qk, refresh, useMe } from "@/lib/queries";
+import { useMe } from "@/lib/queries";
 import { describeDraft } from "../proactive/schedule-editor";
 import { type RoutineDraft, RoutineEditor, useSchedulePreview } from "../proactive/routine-editor";
 import { SnoozePanel } from "../proactive/suggestion-card";
@@ -397,7 +397,7 @@ function StatusLine({ proposal }: { proposal: ImprovementProposal }) {
 type Panel = "edit" | "dismiss" | "snooze" | null;
 
 /** Built on a week that may hold content from outside: the hub's note, shown before accepting (quietly). */
-function OutsideNote({ note }: { note: string | null | undefined }) {
+export function OutsideNote({ note }: { note: string | null | undefined }) {
   return (
     <p role="note" className="flex items-start gap-2 text-[12.5px] leading-relaxed text-text-2" data-testid="improvement-outside">
       <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
@@ -406,7 +406,11 @@ function OutsideNote({ note }: { note: string | null | undefined }) {
   );
 }
 
-export function ImprovementCard({ proposal, context }: { proposal: ImprovementProposal; context?: React.ReactNode }) {
+/**
+ * `outsideNoteAbove`: the note about outside content is said once above this card's reflection's
+ * förslag (they all share it), so the card does not repeat it.
+ */
+export function ImprovementCard({ proposal, context, outsideNoteAbove = false }: { proposal: ImprovementProposal; context?: React.ReactNode; outsideNoteAbove?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const me = useMe();
@@ -429,8 +433,6 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
       if (done) toast.info(done);
     } catch (err) {
       setError(problemText(err));
-      // Outdated or no longer undoable: fetch the förslag as the hub has it now.
-      if (err instanceof ApiError && err.status === 409) void refresh(qc, { queryKey: qk.improvements(proposal.botId) });
     } finally {
       setBusy(false);
     }
@@ -477,7 +479,7 @@ export function ImprovementCard({ proposal, context }: { proposal: ImprovementPr
           </p>
         </div>
 
-        {proposal.fromOutsideContent && answerable && <OutsideNote note={proposal.outsideContentNote} />}
+        {proposal.fromOutsideContent && answerable && !outsideNoteAbove && <OutsideNote note={proposal.outsideContentNote} />}
 
         {panel === "edit" ? (
           <div className="rounded-lg border border-accent/40 p-3" data-testid="improvement-editor">

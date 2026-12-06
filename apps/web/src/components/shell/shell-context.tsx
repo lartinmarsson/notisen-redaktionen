@@ -6,7 +6,7 @@ import { createContext, useContext } from "react";
 export type SettingsSection = "general" | "about" | "notifications" | "vault" | "admin" | "connectors" | "outbox";
 
 /** The tabs of a bot's details panel. */
-export type DetailsTabId = "overview" | "automation" | "knowledge" | "settings" | "activity";
+export type DetailsTabId = "overview" | "automation" | "knowledge" | "settings" | "activity" | "slack";
 
 export type Shell = {
   me: User;

@@ -13,8 +13,11 @@ import { LogTab } from "./log-tab";
 import { MemoryTab } from "./memory-tab";
 import { OverviewTab } from "./overview-tab";
 import { SettingsTab } from "./settings-tab";
+import { useSlackConnection } from "@/lib/slack-queries";
+import { SlackThreadList } from "../slack/slack-threads";
+import { Segmented } from "../ui/segmented";
 
-const TABS: { value: Exclude<DetailsTabId, "activity">; label: string }[] = [
+const TABS: { value: Exclude<DetailsTabId, "activity" | "slack">; label: string }[] = [
   { value: "overview", label: "Översikt" },
   { value: "automation", label: "Automatik" },
   { value: "knowledge", label: "Kunskap" },
@@ -23,9 +26,17 @@ const TABS: { value: Exclude<DetailsTabId, "activity">; label: string }[] = [
 
 const CONTENT = "p-4 focus-visible:outline-none";
 
+/** Slack-samtal is offered next to Uppdrag once the bot has (had) a Slack app. */
+function useHasSlack(bot: Bot, isOwner: boolean): boolean {
+  const c = useSlackConnection(bot.id, isOwner);
+  return !!c.data?.hasTokens;
+}
+
 function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
-  const { detailsTab, setDetailsTab } = useShell();
-  if (detailsTab === "activity") {
+  const { detailsTab, setDetailsTab, me } = useShell();
+  const hasSlack = useHasSlack(bot, bot.ownerId === me.id);
+  if (detailsTab === "activity" || detailsTab === "slack") {
+    const slack = detailsTab === "slack";
     // Aktivitet (runs, tool calls, the event log) is reached from the bot menu and from history links.
     return (
       <div className="flex h-full min-h-0 flex-col" id="details-panel" data-testid="activity-view">
@@ -40,7 +51,20 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           </IconButton>
         </div>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4">
-          <LogTab bot={bot} />
+          {(hasSlack || slack) && (
+            <Segmented
+              value={slack ? "slack" : "activity"}
+              options={[
+                { value: "activity", label: "Uppdrag" },
+                { value: "slack", label: "Slack-samtal" },
+              ]}
+              onChange={(v) => setDetailsTab(v)}
+              label="Visa"
+              className="mb-3"
+              testId="activity-switch"
+            />
+          )}
+          {slack ? <SlackThreadList bot={bot} /> : <LogTab bot={bot} />}
         </div>
       </div>
     );

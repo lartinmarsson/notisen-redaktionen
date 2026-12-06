@@ -2,7 +2,7 @@
 
 import type { Bot, NotificationKind, NotificationKindToggles } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Cpu, Globe, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
+import { Bell, Cpu, Globe, Hash, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
@@ -15,6 +15,7 @@ import { SettingsGroup } from "../ui/settings-group";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { ReflectionSettingsSection, useReflectionSummary } from "../improvement/reflection-settings";
+import { SlackSettingsSection, useSlackSummary } from "../slack/slack-settings";
 import { CollaborationTab } from "./collaboration-tab";
 import { BudgetForm, ModelSettings } from "./details-tab";
 import { BrowserSettings, ToolsTab } from "./tools-tab";
@@ -109,6 +110,7 @@ export function SettingsTab({ bot }: { bot: Bot }) {
   const rules = useSiteRules(bot.id, bot.browserEnabled);
   const settings = useNotificationSettings();
   const reflectionSummary = useReflectionSummary(bot);
+  const slackSummary = useSlackSummary(bot);
 
   const connected = tools.data?.connectors.filter((c) => c.access !== "off").length ?? 0;
   const builtin = tools.data?.tools.filter((t) => !t.name.startsWith("browser_")).length ?? 0;
@@ -160,6 +162,9 @@ export function SettingsTab({ bot }: { bot: Bot }) {
         testId="group-collaboration"
       >
         <CollaborationTab bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup title="Slack" icon={<Hash className={ICON} aria-hidden />} summary={slackSummary} testId="group-slack">
+        <SlackSettingsSection bot={bot} />
       </SettingsGroup>
       <SettingsGroup
         title="Notiser"

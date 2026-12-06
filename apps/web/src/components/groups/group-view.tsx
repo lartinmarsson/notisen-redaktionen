@@ -180,10 +180,14 @@ function GroupChat({ group }: { group: Group }) {
   const working = group.activeRunId !== null || group.queuedBotIds.length > 0;
 
   const onSend = useCallback(
-    async (text: string) => {
+    async (text: string, _tier: unknown, _files: string[], important: boolean) => {
       setSendError(null);
       try {
-        const res = await api.sendGroupMessage(group.id, { text, ...(replyTo ? { replyToId: replyTo.id } : {}) });
+        const res = await api.sendGroupMessage(group.id, {
+          text,
+          ...(replyTo ? { replyToId: replyTo.id } : {}),
+          ...(important ? { important: true } : {}),
+        });
         setReplyTo(null);
         upsertGroup(qc, res.group);
         transcript.current?.scrollToBottom();
@@ -304,6 +308,7 @@ function GroupChat({ group }: { group: Group }) {
           placeholder="Skriv till gruppen – @ för att nämna en bot …"
           mentions={mentions}
           stopLabel="Stoppa turen och töm kön"
+          importantChoice
           working={working}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

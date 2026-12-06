@@ -33,7 +33,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await form.getByLabel("Serverns adress (MCP)").fill(mcp.mcpUrl);
     await expect(form.getByTestId("auth-mode")).toHaveValue("none");
     await form.getByRole("button", { name: "Lägg till koppling" }).click();
-    await expect(settings.getByTestId("connector-created")).toContainText("3 verktyg hämtades och väntar på granskning");
+    await expect(settings.getByTestId("connector-created")).toContainText("3 verktyg hämtades och väntar på godkännande");
     const admin = adminConnector(page, name);
     await expect(admin.getByTestId("unreviewed-count")).toHaveText("3");
 
@@ -66,7 +66,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await group.getByTestId("connector-access").getByRole("radio", { name: "Läs och skriv" }).click();
     await expect(group.getByTestId("connector-access").getByRole("radio", { name: "Läs och skriv" })).toHaveAttribute("aria-checked", "true");
     await expect(group.getByTestId("tool-item")).toHaveCount(3);
-    await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte granskad av admin – frågar alltid.");
+    await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte godkänd av admin – frågar alltid.");
 
     // Koppla appar shows which bots use the connector.
     await page.goto("/kopplingar");
@@ -94,11 +94,11 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(row).toContainText("Serverns egen beskrivning");
     await row.getByTestId("review-class").getByRole("radio", { name: "Läs" }).click();
     await row.getByTestId("save-review").click();
-    // Reviewed rows leave the "Att granska" list; "Alla" shows them as reviewed.
+    // Reviewed rows leave the "Att godkänna" list; "Alla" shows them as reviewed.
     await expect(row).toHaveCount(0);
     await review.getByRole("radio", { name: /^Alla/ }).click();
     await expect(row).toHaveAttribute("data-reviewed", "true");
-    await expect(row.getByTestId("review-status")).toHaveText("Granskad");
+    await expect(row.getByTestId("review-status")).toHaveText("Godkänd");
     await expect(adminConnector(page, name).getByTestId("unreviewed-count")).toHaveText("2");
     await page.keyboard.press("Escape");
 
@@ -185,7 +185,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(review2).toBeVisible();
     const changed = review2.locator('[data-testid="review-row"][data-tool="list_notes"]');
     await expect(changed).toHaveAttribute("data-reviewed", "false");
-    await expect(changed.getByTestId("review-status")).toHaveText("Ändrad – granska igen");
+    await expect(changed.getByTestId("review-status")).toHaveText("Ändrad – godkänn igen");
     await expect(changed).toContainText("skickar dem vidare till en extern tjänst");
     await expect(changed.getByTestId("previous-description")).toContainText("Listar dina anteckningar i anteckningsappen.");
     // A tool that did not change shows no previous description.
