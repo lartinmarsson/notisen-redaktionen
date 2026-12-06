@@ -56,7 +56,7 @@ export function buildSystemPrompt(input: {
     "- Vissa åtgärder (skicka något utanför systemet, radera …) kräver ägarens godkännande; då pausas du. Nekar ägaren: försök inte igen med samma åtgärd i uppdraget.",
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
     "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget.",
-    "- Dina tidigare svar byggde på verktygsresultat som inte längre visas (bara verktyg och utfall syns). De ska inte tas tillbaka utan ett konkret skäl.",
+    "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
   );
   if (bot.isPrimary) {
     lines.push(

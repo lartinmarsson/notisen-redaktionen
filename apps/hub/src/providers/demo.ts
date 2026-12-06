@@ -118,8 +118,17 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   // correction round a tier up can be tried without a key.
   if (t.startsWith("[Självgranskning av ett utkast]")) {
     const task = t.slice(t.indexOf("<uppgift>"), t.indexOf("</uppgift>"));
-    return /underkänn/i.test(task)
-      ? { text: '{"ok": false, "problems": ["Demo: uppgiften bad granskningen att underkänna utkastet."]}', toolCalls: [] }
+    // Step D: a problem quotes a sentence of the draft exactly (here its first line) and has a kind.
+    const draft = t.slice(t.indexOf("<utkast>") + "<utkast>".length, t.lastIndexOf("</utkast>")).trim();
+    const quote = draft.split("\n")[0]!.trim();
+    return /underkänn/i.test(task) && quote
+      ? {
+          text: JSON.stringify({
+            ok: false,
+            problems: [{ quote, kind: "fact", problem: "Demo: uppgiften bad granskningen att underkänna utkastet." }],
+          }),
+          toolCalls: [],
+        }
       : { text: '{"ok": true}', toolCalls: [] };
   }
   // The independent review (L-02): approves, unless the task or the answer says "anmärkning".

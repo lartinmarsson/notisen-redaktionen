@@ -777,6 +777,7 @@ corrected answer is the one delivered (also to a routine's board post or mail). 
 answer is not reviewed again. An unusable or failed review delivers the draft (`status "error"`).
 The outcome is on the run as `selfCheck {status passed | corrected | error, note, costUsd,
 escalatedTier, escalatedModelName}` (null when not checked) and in the log as `run.checked`.
+Since M6 step D a correction goes a tier up only when a problem is about facts; see "Milestone 6 step D".
 
 ### Scan (P-01, P-02, P-03, P-09, P-11)
 
@@ -1492,7 +1493,8 @@ engine and gateway as in the app.
 
 - A person: by the Slack member id stored on the person (`GET/PUT /me/slack {slackMemberId}`, admins
   `PUT /admin/users/:id/slack`; one person per id, 409 otherwise), else **by e-mail** when the app has
-  `users:read.email` (`canReadEmail`).
+  `users:read.email` (`canReadEmail`) – and since step D only for a full member of the connection's own
+  workspace (see "Milestone 6 step D").
 - A bot: a Slack bot user belonging to another bot's connection is that bot (own bot or a colleague's).
 - Everyone else (and every unknown bot) is a **stranger**.
 
@@ -1595,7 +1597,7 @@ the hub with `SLACK_API_BASE=http://127.0.0.1:4010/api`. In code: `startFakeSlac
 | `POST /_fake/reset` | Empties everything. |
 | `POST /_fake/apps {name, scopes?}` | A Slack app → `{appId, appToken, botToken, botUserId, botId}` (enter the tokens on a bot). |
 | `POST /_fake/apps/revoke {appId}` | Its tokens stop working. |
-| `POST /_fake/users {name, email?}` | A Slack person → `{id}` (set it as a member id, or match by e-mail). |
+| `POST /_fake/users {name, email?, teamId?, deleted?, restricted?, ultraRestricted?, stranger?}` | A Slack person → `{id}` (set it as a member id, or match by e-mail). `teamId` defaults to the fake's own workspace `T0FAKE01`; the flags come back from `users.info` / `users.lookupByEmail` as `deleted`, `is_restricted`, `is_ultra_restricted`, `is_stranger`. |
 | `POST /_fake/channels {name, members[], private?}` | A channel (add the app's `botUserId` to let the bot in) → `{id}`. |
 | `POST /_fake/channels/:id/members {userId}`, `DELETE /_fake/channels/:id/members/:userId` | Invite / remove (e.g. a bot). |
 | `POST /_fake/dm {userId, appId}` | The DM channel between a person and a bot → `{channel}`. |
@@ -1663,13 +1665,12 @@ has not been run against a real Slack workspace yet.
 The history (`buildHistory`, the bot's own thread) gives the bot's answers from its latest
 `CONTEXT_TOOL_TRACE_RUNS` runs (default 5; 0 = off) with what the run did: an assistant turn with the
 run's tool calls (arguments repeated only when short), then one short hub-written tool message per call
-— `[Hubbens anteckning] web_fetch: lyckades. Resultatet visas inte längre.` — never the result, placed
+— `[Hubbens anteckning] web_fetch: lyckades. …` (wording from step D below) — never the result, placed
 where the calls happened, then the answer. Card outcomes are part of it: "lyckades efter godkännande
 (tillåts en gång)", "nekades av ägaren, inte utfört", "godkännandekortet stängdes utan beslut eftersom
 ägaren skrev ett nytt meddelande, inte utfört", "godkännandet gick ut utan beslut". At most 12 calls per
 run; a trace that does not fit `CONTEXT_HISTORY_TOKENS` is left out (the answer stays as text); older runs
-are text only. A standing rule says earlier answers were based on tool results no longer shown and are
-not to be taken back without a concrete reason. Group chats and Slack threads build their context their
+are text only. A standing rule (reworded in step D) says earlier answers stand as they are. Group chats and Slack threads build their context their
 own way and are unchanged.
 
 ### A new message closes an open card without a decision
@@ -1693,7 +1694,8 @@ models the demo setup works as before.
 
 ### Self-check material
 
-The self-check also gets the memory notes that were in the bot's prompt (`<minne>`), the skill's steps
+The self-check also gets the memory notes that were in the bot's prompt (since step D as two blocks,
+`<ägarens minne>` and `<botens eget minne>`), the skill's steps
 and requirements when the run uses one (`<färdighet>`), and every tool the run called with its outcome
 (`<verktyg som anropades>`). Its checklist asks for contradictions, wrong arithmetic and missing parts,
 and says not to flag a statement only because it has no quoted source.
@@ -1747,6 +1749,62 @@ slå på den i botens inställningar."), and `GET /bots/:id/tools` gives browser
   the fake OpenAI-compatible server.
 - Prompt caching and `usage.cost` follow OpenRouter's documentation (read 2026-12-06); tested only
   against a fake server. Whether a call hits the cache depends on OpenRouter and the upstream provider.
+
+## Milestone 6 step D: follow-ups after the live re-test
+
+### History wording
+
+A call's stub in the history reads, for the outcomes "lyckades" and "misslyckades":
+`[Hubbens anteckning] web_fetch: lyckades. Du fick hela resultatet då och ditt svar efteråt bygger på det.
+Resultatet är bara borttaget ur historiken.` Card outcomes (refused, closed, expired, waiting) say nothing
+about a result. The standing rule now reads: "I historiken syns dina tidigare verktygsanrop med utfall men
+utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka
+dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt."
+
+### Self-check: quoted problems, fact or form (narrows B-06)
+
+- The check answers `{"ok": false, "problems": [{"quote": "…", "kind": "fact" | "form", "problem": "…"}]}`.
+  `quote` must be an exact sentence from the draft (compared with whitespace normalised); a problem whose
+  quote is not in the draft is dropped, and if none remain the check passes (`status "passed"`). A missing
+  or unknown `kind` counts as `fact`.
+- **B-06 is narrowed:** the correction goes a tier up only when at least one problem is `fact`. With only
+  `form` problems the correction runs on the same model; `escalatedTier` and `escalatedModelName` are then
+  null although `status` is `corrected`.
+- The correction turn lists each quote with its problem and says: write only the finished answer; never
+  mention the review, the draft or what changed; if a remark is wrong, leave that part as it was.
+- The owner's and the bot's memory are separate, labelled blocks: `<ägarens minne>` ("delas av alla ägarens
+  bots") and `<botens eget minne>` ("bara för den här boten"), each "(inget sparat)" when empty. When the
+  owner's notes were not in the prompt (a colleague's exchange that is not a hand-over, Slack outside the
+  owner's DM) the block says "(visas inte i det här uppdraget)".
+
+### Independent review
+
+- The reviewer's instruction adds: "Flagga inte ett påstående bara för att det saknar en källa: svaret kan
+  bygga på verktyg, minne och samtal som du inte ser."
+- **With no review model chosen** (neither the person's own nor the admin's default) the hub uses the
+  cheapest usable model (by input price, then output price) from another maker than the answer's, never a
+  demo model, with independence `vendor`. With none: `not_available`, "ingen granskningsmodell är vald
+  (varken din egen eller adminens standard), och ingen modell från en annan tillverkare än svarets är inlagd."
+- A **chosen** reviewer from the same maker as the answer is unchanged: it is skipped with a "samma
+  tillverkare" note, the other chosen model (own or default) is tried, and with none usable the review is
+  `not_available`. There is no fallback to the cheapest model then — a choice is respected.
+
+### Slack: e-mail matching only for full members
+
+`personFor` (who wrote, who pressed a button) and the owner's DM lookup match **by e-mail** only for a full
+member of the connection's own workspace: the same team id as the connection, not deleted, not a bot, not a
+guest (`is_restricted` / `is_ultra_restricted`) and not a stranger from a shared channel (`is_stranger`).
+Anyone else is a stranger (the fixed line, no run, and their button presses change nothing) unless their
+member id is stored on a person; a stored member id works as before. A connection without a stored team id
+matches no one by e-mail.
+
+### What cannot be guaranteed (step D)
+
+- In an Enterprise Grid organisation a user's `team_id` from `users.info` may be another workspace of the
+  same organisation than the connection's; such a person is then not matched by e-mail and needs a stored
+  member id. Tested only against the fake Slack.
+- Whether a model keeps to "exact quote" and "fact/form" is up to the model; a misclassified problem only
+  decides the correction's tier.
 
 ## Model providers
 

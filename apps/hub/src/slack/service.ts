@@ -44,7 +44,7 @@ import { logActivity } from "../services/activity.js";
 import { botBlockReason, type BlockReason, findBot, isUniqueViolation } from "../services/bots.js";
 import { decideApproval } from "../services/approvals.js";
 import { type BotRow, type MessageRow, type RunRow, type UserRow, toApproval, toMessage, toRun, toToolCall } from "../services/serialize.js";
-import { AUTH_ERRORS, SlackApi, SlackApiError } from "./api.js";
+import { AUTH_ERRORS, SlackApi, SlackApiError, fullMemberOf } from "./api.js";
 import { markdownToMrkdwn, mentionedIds, slackToPlain, titleOf } from "./format.js";
 import { SocketModeTransport, type SlackEnvelope, type SlackTransport } from "./transport.js";
 
@@ -372,7 +372,11 @@ export class SlackService {
     return this.identity(userId);
   }
 
-  /** The hub person with this Slack id: by the stored member id, else by e-mail when the app may read it. */
+  /**
+   * The hub person with this Slack id: by the stored member id, else by e-mail when the app may read it –
+   * and then only for a full member of the connection's own workspace (step D): a guest, a deleted user,
+   * a bot or someone from another workspace (shared channel) is never matched by e-mail.
+   */
   private async personFor(live: Live, slackUserId: string): Promise<UserRow | null> {
     const { db } = this.app;
     const [byId] = await db.select().from(users).where(eq(users.slackMemberId, slackUserId));
@@ -388,7 +392,7 @@ export class SlackService {
     try {
       const info = await live.api.userInfo(slackUserId);
       live.names.set(slackUserId, info.name);
-      if (info.email && !info.isBot) {
+      if (info.email && live.conn.teamId && fullMemberOf(info, live.conn.teamId)) {
         const [u] = await db
           .select()
           .from(users)
@@ -453,14 +457,18 @@ export class SlackService {
     return { from: "stranger", name: await this.nameOf(live, slackUserId), slackUserId };
   }
 
-  /** The Slack member id to DM the owner: the stored one, else by e-mail when the app may look it up. */
+  /**
+   * The Slack member id to DM the owner: the stored one, else by e-mail when the app may look it up –
+   * only if that e-mail belongs to a full member of the connection's own workspace (step D).
+   */
   private async ownerSlackId(live: Live): Promise<string | null> {
     const [owner] = await this.app.db.select().from(users).where(eq(users.id, live.conn.ownerId));
     if (!owner) return null;
     if (owner.slackMemberId) return owner.slackMemberId;
     if (!live.conn.canReadEmail) return null;
     try {
-      return await live.api.lookupByEmail(owner.email);
+      const found = await live.api.lookupByEmail(owner.email);
+      return found && live.conn.teamId && fullMemberOf(found, live.conn.teamId) ? found.id : null;
     } catch {
       return null;
     }

@@ -15,6 +15,11 @@ export interface HistoryOptions {
 
 /** At most this many calls per run are shown in a trace; the rest are summed up in the last stub. */
 const MAX_TRACE_CALLS = 12;
+/**
+ * Step D: said after a call that ran (ok or error). The live models read a bare "no longer shown" as "I
+ * never saw it" and took their answers back; this wording made them stand by them.
+ */
+const RESULT_REMOVED = " Du fick hela resultatet då och ditt svar efteråt bygger på det. Resultatet är bara borttaget ur historiken.";
 /** Arguments longer than this (as JSON) are not repeated in the trace. */
 const MAX_TRACE_ARGS = 300;
 
@@ -137,7 +142,7 @@ async function toolTraces(db: DbOrTx, rows: MessageRow[], opts: HistoryOptions):
       trace.push({
         role: "tool",
         toolCallId: ids[i]!,
-        content: `[Hubbens anteckning] ${c.tool}: ${traceOutcome(c.outcome, card)}. Resultatet visas inte längre.${more}`,
+        content: `[Hubbens anteckning] ${c.tool}: ${traceOutcome(c.outcome, card)}.${c.outcome === "ok" || c.outcome === "error" ? RESULT_REMOVED : ""}${more}`,
       });
     });
     result.set(anchorId, trace);

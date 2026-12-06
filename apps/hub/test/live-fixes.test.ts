@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, inArray, notInArray } from "drizzle-orm";
 import { bots, models, providers } from "../src/db/schema.js";
 import { DEMO_REVIEW_MODEL_NAME } from "../src/db/seed.js";
 import { costOf } from "../src/engine/tiers.js";
@@ -59,8 +60,10 @@ describe("item 1: earlier answers carry their tool trace", () => {
     await ask(bot, "Och nu?", { text: "Nu." });
     const msgs = t.script.requests[0]!;
     const sys = msgs[0]!.content as string;
-    expect(sys).toMatch(/byggde på verktygsresultat som inte längre visas/);
-    expect(sys).toMatch(/inte tas tillbaka utan ett konkret skäl/);
+    // Step D: the wording that made the live models stand by their answers.
+    expect(sys).toContain(
+      "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
+    );
 
     const at = (text: string) => msgs.findIndex((m) => m.role === "user" && m.content === text);
     // Run 1: user, assistant(tool calls), stub, assistant(answer).
@@ -71,19 +74,23 @@ describe("item 1: earlier answers carry their tool trace", () => {
     const s1 = msgs[i1 + 2] as Tool;
     expect(s1).toMatchObject({ role: "tool", toolCallId: a1.toolCalls![0]!.id });
     expect(s1.content).toMatch(/get_current_time/);
-    expect(s1.content).toMatch(/lyckades/);
-    expect(s1.content).toMatch(/Resultatet visas inte längre/);
+    expect(s1.content).toBe(
+      "[Hubbens anteckning] get_current_time: lyckades. Du fick hela resultatet då och ditt svar efteråt bygger på det. Resultatet är bara borttaget ur historiken.",
+    );
     expect(s1.content).not.toContain(timeResult);
     expect(msgs[i1 + 3]).toMatchObject({ role: "assistant", content: "Klockan är tio." });
     // Run 2: the declined card.
     const i2 = at("Mejla a@example.com");
     expect((msgs[i2 + 1] as Assistant).toolCalls?.map((c) => c.name)).toEqual(["send_email"]);
     expect((msgs[i2 + 2] as Tool).content).toMatch(/nekades av ägaren/);
+    // No sentence about a result when nothing was done.
+    expect((msgs[i2 + 2] as Tool).content).not.toMatch(/resultat/i);
     expect(msgs[i2 + 3]).toMatchObject({ role: "assistant", content: "Jag skickade inget." });
     // Run 3: the card closed without a decision; the steering message is in the same run.
     const i3 = at("Mejla b@example.com");
     expect((msgs[i3 + 1] as Assistant).toolCalls?.map((c) => c.name)).toEqual(["send_email"]);
     expect((msgs[i3 + 2] as Tool).content).toMatch(/stängdes utan beslut/);
+    expect((msgs[i3 + 2] as Tool).content).not.toMatch(/resultat/i);
     // Every tool message answers a call in the assistant turn right before it (provider ordering).
     msgs.forEach((m, i) => {
       if (m.role !== "tool") return;
@@ -377,5 +384,121 @@ describe("item 9: small things", () => {
     }
     const run = await martin.waitForRun(runId!);
     expect(run.manual).toBe(true);
+  });
+});
+
+describe("step D 2: the self-check", () => {
+  it("memory in two labelled blocks; a form-only problem corrects on the same tier with a correction turn that never mentions the review", async () => {
+    const light = await t.scriptedModel("scripted-light-d", "Lätt D");
+    const bot = await martin.createBot(t, { selfCheck: "off", lightModelId: light, lockedTier: "light" });
+    await martin.patch(`/bots/${bot.id}`, { selfCheck: "always" });
+    t.script.reset();
+    t.script.push(
+      { text: "Ditt minne: inget om dig.\nMitt minne är tomt." },
+      {
+        text: '{"ok": false, "problems": [{"quote": "Mitt minne är tomt.", "kind": "form", "problem": "Skriv som en lista."}, {"problem": "Utan citat."}]}',
+      },
+      { text: "- Inget om dig\n- Mitt minne är tomt" },
+    );
+    const run = await ask(bot, "Sammanfatta vad som finns i minnet");
+    // Written, checked and corrected on the light tier: no escalation for a form problem.
+    expect(t.script.models).toEqual(["scripted-light-d", "scripted-light-d", "scripted-light-d"]);
+    expect(run.selfCheck).toMatchObject({ status: "corrected", escalatedTier: null, note: "Skriv som en lista." });
+    expect(run.answerTier).toBe("light");
+    const review = t.script.requests[1]!;
+    const material = review[1]!.content as string;
+    expect(material).toMatch(/<ägarens minne>\n[^\n]*delas av alla ägarens bots[\s\S]*?<\/ägarens minne>/);
+    expect(material).toMatch(/<botens eget minne>[\s\S]*\(inget sparat\)[\s\S]*<\/botens eget minne>/);
+    expect(review[0]!.content).toMatch(/"quote"/);
+    expect(review[0]!.content).toMatch(/"kind"/);
+    const correction = t.script.requests[2]!.at(-1)!.content as string;
+    expect(correction).toContain("Skriv bara det färdiga svaret till ägaren");
+    expect(correction).toMatch(/Nämn aldrig granskningen, utkastet eller vad som ändrats/);
+    expect(correction).toMatch(/Är en anmärkning fel: låt den delen av svaret stå som den var/);
+    expect(correction).not.toContain("Utan citat.");
+  });
+
+  it("a fact problem goes a tier up; the owner's and the bot's notes are shown apart", async () => {
+    const light = await t.scriptedModel("scripted-light-d", "Lätt D");
+    const bot = await martin.createBot(t, { selfCheck: "off", lightModelId: light, lockedTier: "light" });
+    await ask(
+      bot,
+      "Kom ihåg att du bevakar sport",
+      { toolCalls: [{ name: "remember", args: { text: "Bevakar sport", scope: "bot" } }] },
+      { text: "Ok." },
+    );
+    await martin.patch(`/bots/${bot.id}`, { selfCheck: "always" });
+    t.script.reset();
+    t.script.push(
+      { text: "Du bevakar ekonomi." },
+      { text: '{"ok": false, "problems": [{"quote": "Du bevakar ekonomi.", "kind": "fact", "problem": "Minnet säger sport."}]}' },
+      { text: "Jag bevakar sport." },
+    );
+    const run = await ask(bot, "Vad bevakar du?");
+    expect(t.script.models).toEqual(["scripted-light-d", "scripted-light-d", "scripted"]);
+    expect(run.selfCheck).toMatchObject({ status: "corrected", escalatedTier: "standard" });
+    const material = t.script.requests[1]![1]!.content as string;
+    expect(material).toMatch(/<botens eget minne>[\s\S]*- Bevakar sport[\s\S]*<\/botens eget minne>/);
+    expect(material.indexOf("Bevakar sport")).toBeGreaterThan(material.indexOf("<botens eget minne>"));
+  });
+});
+
+describe("step D 3: the independent review", () => {
+  it("is told not to flag a statement only because it lacks a source", async () => {
+    const { independentReviewMessages } = await import("../src/engine/review.js");
+    const sys = independentReviewMessages("Uppgift", "Svar", [])[0]!.content as string;
+    expect(sys).toMatch(/Flagga inte ett påstående bara för att det saknar en källa/);
+  });
+
+  it("with no reviewer chosen: the cheapest enabled model from another maker; with none: not available, and the note says so", async () => {
+    const { db } = t.hub.ctx;
+    const writer = await t.scriptedModel("scripted-d-writer", "Skribent D");
+    const google = await t.scriptedModel("scripted-d-google", "Google D");
+    const openai = await t.scriptedModel("scripted-d-openai", "OpenAI D");
+    const same = await t.scriptedModel("scripted-d-anthropic", "Anthropic D");
+    await martin.patch(`/admin/models/${writer}`, { vendor: "Anthropic" });
+    await martin.patch(`/admin/models/${google}`, { vendor: "Google", inputPricePerMTok: 1 });
+    await martin.patch(`/admin/models/${openai}`, { vendor: "OpenAI", inputPricePerMTok: 2 });
+    // Cheaper still, but the same maker as the answer.
+    await martin.patch(`/admin/models/${same}`, { vendor: "Anthropic", inputPricePerMTok: 0.1 });
+    // Only these models (and the scripted one) are enabled during the test.
+    const keep = [writer, google, openai, same, t.scriptedModelId];
+    const others = (
+      await db
+        .select({ id: models.id })
+        .from(models)
+        .where(and(eq(models.enabled, true), notInArray(models.id, keep)))
+    ).map((r) => r.id);
+    const before = (await t.hub.ctx.db.select().from(models).where(eq(models.name, "demo-granskare")))[0];
+    if (others.length) await db.update(models).set({ enabled: false }).where(inArray(models.id, others));
+    await updateSettings(db, { defaultReviewModelId: null });
+    await martin.put("/review/settings", { reviewModelId: null });
+    try {
+      const bot = await martin.createBot(t, { selfCheck: "off", modelId: writer });
+      t.script.push({ text: "Svaret." }, { text: '{"ok": true}' });
+      let res = await martin.post(`/bots/${bot.id}/messages`, { text: "Viktigt", important: true });
+      let run = await martin.waitForRun(res.body.runId);
+      expect(t.script.models).toEqual(["scripted-d-writer", "scripted-d-google"]);
+      expect(run.review).toMatchObject({ status: "approved", reviewerModelId: google, independence: "vendor", reviewerVendor: "Google" });
+
+      await db
+        .update(models)
+        .set({ enabled: false })
+        .where(inArray(models.id, [google, openai]));
+      t.script.reset();
+      t.script.push({ text: "Svaret igen." });
+      res = await martin.post(`/bots/${bot.id}/messages`, { text: "Viktigt igen", important: true });
+      run = await martin.waitForRun(res.body.runId);
+      expect(t.script.models).toEqual(["scripted-d-writer"]);
+      expect(run.review).toMatchObject({ status: "not_available", reviewerModelId: null });
+      expect(run.review!.note).toMatch(/ingen modell från en annan tillverkare/);
+    } finally {
+      if (others.length) await db.update(models).set({ enabled: true }).where(inArray(models.id, others));
+      await db
+        .update(models)
+        .set({ enabled: false })
+        .where(inArray(models.id, [writer, google, openai, same]));
+      if (before) await updateSettings(db, { defaultReviewModelId: before.id });
+    }
   });
 });

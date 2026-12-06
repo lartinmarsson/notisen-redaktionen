@@ -42,6 +42,13 @@ export interface SlackUserInfo {
   email: string | null;
   isBot: boolean;
   botId: string | null;
+  /** Step D: the user's workspace and Slack's flags, so e-mail matching can be limited to full members. */
+  teamId: string | null;
+  deleted: boolean;
+  /** A guest: is_restricted (multi-channel) or is_ultra_restricted (single-channel). */
+  restricted: boolean;
+  /** is_stranger: someone from another organisation seen through a shared channel. */
+  stranger: boolean;
 }
 
 export interface SlackReply {
@@ -174,10 +181,11 @@ export class SlackApi {
   }
 
   /** The Slack user with this e-mail address (needs users:read.email); null if none. */
-  async lookupByEmail(email: string): Promise<string | null> {
+  async lookupByEmail(email: string): Promise<SlackUserInfo | null> {
     try {
       const r = await this.call("users.lookupByEmail", { email });
-      return str(((r.user ?? {}) as Record<string, unknown>).id);
+      const u = (r.user ?? {}) as Record<string, unknown>;
+      return str(u.id) ? userFrom(u, String(u.id)) : null;
     } catch (err) {
       if (err instanceof SlackApiError && err.code === "users_not_found") return null;
       throw err;
@@ -186,17 +194,32 @@ export class SlackApi {
 
   async userInfo(user: string): Promise<SlackUserInfo> {
     const r = await this.call("users.info", { user });
-    const u = (r.user ?? {}) as Record<string, unknown>;
-    const profile = (u.profile ?? {}) as Record<string, unknown>;
-    return {
-      id: String(u.id ?? user),
-      name: str(profile.display_name) || str(u.real_name) || str(u.name) || user,
-      realName: str(u.real_name),
-      email: str(profile.email),
-      isBot: u.is_bot === true,
-      botId: str(profile.bot_id),
-    };
+    return userFrom((r.user ?? {}) as Record<string, unknown>, user);
   }
+}
+
+function userFrom(u: Record<string, unknown>, fallbackId: string): SlackUserInfo {
+  const profile = (u.profile ?? {}) as Record<string, unknown>;
+  return {
+    id: String(u.id ?? fallbackId),
+    name: str(profile.display_name) || str(u.real_name) || str(u.name) || fallbackId,
+    realName: str(u.real_name),
+    email: str(profile.email),
+    isBot: u.is_bot === true,
+    botId: str(profile.bot_id),
+    teamId: str(u.team_id),
+    deleted: u.deleted === true,
+    restricted: u.is_restricted === true || u.is_ultra_restricted === true,
+    stranger: u.is_stranger === true,
+  };
+}
+
+/**
+ * Step D: whether a Slack user may be matched to a person by e-mail – only a full member of the
+ * connection's own workspace (same team id, not deleted, not a bot, not a guest, not a stranger).
+ */
+export function fullMemberOf(info: SlackUserInfo, teamId: string): boolean {
+  return info.teamId === teamId && !info.deleted && !info.isBot && !info.restricted && !info.stranger;
 }
 
 function str(v: unknown): string | null {

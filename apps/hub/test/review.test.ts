@@ -174,7 +174,7 @@ describe("independent review (L-02)", () => {
     const bot = await martin.createBot(t, { selfCheck: "always" });
     t.script.push(
       { text: "Utkast 1." },
-      { text: '{"ok": false, "problems": ["Saknar slutsats."]}' },
+      { text: '{"ok": false, "problems": [{"quote": "Utkast 1.", "kind": "fact", "problem": "Saknar slutsats."}]}' },
       { text: "Rättat med slutsats." },
       { text: '{"ok": true}' },
     );
