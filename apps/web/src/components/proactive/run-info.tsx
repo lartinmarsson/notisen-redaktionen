@@ -5,6 +5,7 @@ import { ChevronRight, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react"
 import { useState } from "react";
 import { formatUsd } from "@/lib/format";
 import { openSkill } from "../skills/skill-parts";
+import { SlackRunPlace } from "../slack/slack-parts";
 import { ReviewFacts, ReviewLine } from "../review/review-parts";
 import { SELF_CHECK_STATUS_LABELS, TIER_LABELS, TIER_REASON_LABELS } from "@/lib/labels";
 
@@ -57,6 +58,14 @@ export function RunFacts({ run, withoutReview = false }: { run: Run; withoutRevi
               run.skillName
             )}
             {run.skillVersion ? `, version ${run.skillVersion}` : ""}
+          </dd>
+        </>
+      )}
+      {run.trigger === "slack" && (
+        <>
+          <dt className="text-text-3">Från</dt>
+          <dd data-testid="run-trigger">
+            <SlackRunPlace run={run} link />
           </dd>
         </>
       )}

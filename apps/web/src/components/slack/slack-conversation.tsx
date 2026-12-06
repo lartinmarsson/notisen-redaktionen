@@ -32,7 +32,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
   }, []);
   const Icon = detail?.isDm ? MessageCircle : Hash;
   // Who took part (the hub's list has no participants; the opened conversation says it).
-  const people = [...new Set(messages.filter((m) => m.slack && m.slack.from !== "self").map((m) => (m.slack!.from === "owner" ? "du" : m.slack!.name)))];
+  const people = [...new Set(messages.filter((m) => m.slack && m.slack.from !== "self").map((m) => (m.slack!.from === "owner" ? "dig" : m.slack!.name)))];
   const place = detail ? (detail.isDm ? "direktmeddelande" : slackPlace(detail)) : "Slack";
 
   return (
@@ -47,7 +47,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         >
           <ArrowLeft className="size-4" aria-hidden />
         </Link>
-        <BotAvatar avatar={bot.avatar} size={28} />
+        <BotAvatar avatar={bot.avatar} size={28} className="hidden sm:inline-flex" />
         <div className="min-w-0 flex-1 px-1.5">
           <p className="truncate text-[14.5px] font-semibold" data-testid="slack-conversation-title">
             {detail?.title || `${bot.name} i Slack`}
@@ -70,7 +70,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         </button>
       </header>
       <p className="border-b border-line bg-surface-2 px-4 py-2 text-center text-xs text-text-2" data-testid="slack-copy-note">
-        En kopia av ett samtal i Slack. Du kan läsa här; svar skrivs i Slack.
+        En kopia av ett samtal i Slack. Svar skrivs i Slack.
       </p>
       <Transcript
         ref={transcript}

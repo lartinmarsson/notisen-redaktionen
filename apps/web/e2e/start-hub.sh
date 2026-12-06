@@ -26,6 +26,10 @@ export BROWSER_TEST_ALLOW_ORIGINS="http://localhost:4190"
 export WORKSPACE_MAX_TOTAL_BYTES=26214400
 # run_code's time limit: 3 s instead of 10 s, so the time-out test does not wait for long.
 export CODE_TIMEOUT_MS=3000
+# The Slack tests (milestone 6 step B): the hub talks to the hub's own fake Slack on :4110 (started
+# below, driven by the tests through its /_fake/ endpoints), never to slack.com.
+export FAKE_SLACK_PORT=4110
+export SLACK_API_BASE="http://127.0.0.1:${FAKE_SLACK_PORT}/api"
 rm -rf "$DATA_DIR"
 
 pnpm --silent --filter hub db:migrate
@@ -33,14 +37,19 @@ pnpm --silent --filter hub db:seed
 
 PIDFILE="$(pwd)/apps/web/.e2e-hub.pid"
 hub_pid=""
+slack_pid=""
 stop() {
   [ -n "$hub_pid" ] && kill "$hub_pid" 2>/dev/null || true
+  [ -n "$slack_pid" ] && kill "$slack_pid" 2>/dev/null || true
   rm -f "$PIDFILE"
   exit 0
 }
 trap stop TERM INT
 
 cd apps/hub
+# One node process, so its pid is the fake Slack's own.
+node --import tsx src/slack/fake/cli.ts > /dev/null &
+slack_pid=$!
 while true; do
   # One node process (tsx as a loader), so its pid is the hub's pid.
   node --import tsx src/server.ts &

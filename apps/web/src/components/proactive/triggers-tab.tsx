@@ -20,6 +20,8 @@ import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { GroupField, useGroupOptions } from "../ui/group-field";
 import { SkillSelect } from "../skills/skill-parts";
+import { SlackChannelField, slackChannelError } from "../slack/slack-channel-field";
+import { slackUsable, useSlackConnection } from "@/lib/slack-queries";
 import { Spinner } from "../ui/spinner";
 import { CopyField, HistoryStatus } from "./parts";
 
@@ -73,6 +75,8 @@ export function NewWebhook({
   const [perHour, setPerHour] = useState("");
   const [group, setGroup] = useState("");
   const [skillId, setSkillId] = useState<string | null>(null);
+  const [slackChannel, setSlackChannel] = useState("");
+  const slack = useSlackConnection(bot.id);
   const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +92,8 @@ export function NewWebhook({
     e.preventDefault();
     const max = perHour.trim() ? Number.parseInt(perHour, 10) : undefined;
     if (max !== undefined && (!Number.isInteger(max) || max < 1 || max > 1000)) return setError("Ange ett antal mellan 1 och 1000, eller lämna tomt.");
+    const channelError = slackChannelError(slackChannel, false);
+    if (channelError) return setError(channelError);
     setBusy(true);
     setError(null);
     try {
@@ -97,6 +103,7 @@ export function NewWebhook({
         group: group.trim() || null,
         skillId,
         ...(max ? { maxPerHour: max } : {}),
+        ...(slackChannel.trim() ? { slackChannelId: slackChannel.trim() } : {}),
       });
       upsertWebhook(qc, res.webhook);
       onCreated(res);
@@ -104,6 +111,7 @@ export function NewWebhook({
       setName("");
       setTask("");
       setPerHour("");
+      setSlackChannel("");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -121,6 +129,9 @@ export function NewWebhook({
       <Field label="Högst antal event per timme" htmlFor={`wh-max-${bot.id}`} hint="Tomt = 60. Fler event än så får svaret 429.">
         <TextInput id={`wh-max-${bot.id}`} inputMode="numeric" className="w-28" value={perHour} onChange={(e) => setPerHour(e.target.value)} placeholder="60" />
       </Field>
+      {slackUsable(slack.data) && (
+        <SlackChannelField id={`wh-slack-${bot.id}`} value={slackChannel} onChange={setSlackChannel} botName={bot.name} optional testId="webhook-slack-channel" />
+      )}
       <SkillSelect id={`wh-skill-${bot.id}`} botId={bot.id} value={skillId} onChange={setSkillId} />
       <GroupField id={`wh-group-${bot.id}`} value={group} onChange={setGroup} options={groups} />
       <ErrorText error={error} />
@@ -166,6 +177,11 @@ export function WebhookHistory({ webhook }: { webhook: Webhook }) {
           {e.skipReason && <span className="text-text-3">Hoppades över: {SKIP_REASON_LABELS[e.skipReason]}.</span>}
           {e.result && <span className="text-text-2">{excerpt(e.result, 200)}</span>}
           {e.error && <span className="text-danger">{e.error}</span>}
+          {e.deliveryError && (
+            <span className="text-danger" data-testid="delivery-error">
+              Kom inte fram till Slack: {e.deliveryError}
+            </span>
+          )}
           {e.checkStatus && <span className="text-text-3">{SELF_CHECK_STATUS_LABELS[e.checkStatus]}</span>}
         </li>
       ))}
@@ -192,6 +208,8 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
   const [words, setWords] = useState("");
   const [group, setGroup] = useState("");
   const [skillId, setSkillId] = useState<string | null>(null);
+  const [slackChannel, setSlackChannel] = useState("");
+  const slack = useSlackConnection(bot.id);
   const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +223,8 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
   }
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const channelError = slackChannelError(slackChannel, false);
+    if (channelError) return setError(channelError);
     setBusy(true);
     setError(null);
     try {
@@ -213,6 +233,7 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
         task: task.trim(),
         group: group.trim() || null,
         skillId,
+        ...(slackChannel.trim() ? { slackChannelId: slackChannel.trim() } : {}),
         filter: {
           area: area.trim() || null,
           kind: kind || null,
@@ -229,6 +250,7 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
       setArea("");
       setKind("");
       setWords("");
+      setSlackChannel("");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -258,6 +280,9 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
       <Field label="Ord" htmlFor={`bt-words-${bot.id}`} hint="Något av orden i rubriken eller texten, med komma emellan. Tomt = alla inlägg.">
         <TextInput id={`bt-words-${bot.id}`} value={words} onChange={(e) => setWords(e.target.value)} placeholder="annons, kampanj" data-testid="board-trigger-words" />
       </Field>
+      {slackUsable(slack.data) && (
+        <SlackChannelField id={`bt-slack-${bot.id}`} value={slackChannel} onChange={setSlackChannel} botName={bot.name} optional testId="board-trigger-slack-channel" />
+      )}
       <SkillSelect id={`bt-skill-${bot.id}`} botId={bot.id} value={skillId} onChange={setSkillId} />
       <GroupField id={`bt-group-${bot.id}`} value={group} onChange={setGroup} options={groups} />
       <ErrorText error={error} />
@@ -297,6 +322,11 @@ export function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
           {e.skipReason && <span className="text-text-3">Hoppades över: {SKIP_REASON_LABELS[e.skipReason]}.</span>}
           {e.result && <span className="text-text-2">{excerpt(e.result, 200)}</span>}
           {e.error && <span className="text-danger">{e.error}</span>}
+          {e.deliveryError && (
+            <span className="text-danger" data-testid="delivery-error">
+              Kom inte fram till Slack: {e.deliveryError}
+            </span>
+          )}
         </li>
       ))}
     </ul>

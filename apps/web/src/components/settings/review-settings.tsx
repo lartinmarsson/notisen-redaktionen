@@ -62,8 +62,8 @@ export function ReviewSettingsSection() {
         ))}
       </Select>
       {!s.reviewModelId && !s.defaultReviewModelId && (
-        <p className="text-xs text-text-3" data-testid="review-no-default">
-          Ingen standard är vald. Välj en modell om viktiga svar alltid ska granskas.
+        <p className="text-xs text-text-3" data-testid="review-auto">
+          Väljer den billigaste modellen från en annan tillverkare än den som svarade.
         </p>
       )}
       <ErrorText error={error} />
@@ -87,7 +87,7 @@ export function DefaultReviewModelField({
         Standardmodell för oberoende granskning
       </label>
       <Select id="default-review-model" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} data-testid="default-review-model">
-        <option value="">Ingen standard</option>
+        <option value="">Välj automatiskt</option>
         {models
           .filter((m) => m.enabled || m.id === value)
           .map((m) => (
@@ -96,7 +96,7 @@ export function DefaultReviewModelField({
             </option>
           ))}
       </Select>
-      <p className="text-xs text-text-3">Gäller alla som inte valt en egen. Svar från samma tillverkare granskas inte av den.</p>
+      <p className="text-xs text-text-3">Gäller alla som inte valt en egen. Automatiskt: den billigaste modellen från en annan tillverkare än svarets.</p>
     </div>
   );
 }

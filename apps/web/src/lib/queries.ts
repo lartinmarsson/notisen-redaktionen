@@ -314,6 +314,7 @@ export function useRuns(botId: string) {
     // with the cache as it is when the answer lands, not when the fetch started.
     queryFn: async () => {
       const next = await api.runs(botId);
+      for (const r of next.runs) noteSlackRun(r);
       return keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), next);
     },
     select: (d) => d.runs,
@@ -327,8 +328,9 @@ export function useRuns(botId: string) {
  */
 export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
-  // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's.
-  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.groupId === null);
+  // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's. Nor is a
+  // Slack conversation's run: it is answered in Slack, not steered or stopped from the DM's composer.
+  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.trigger !== "slack" && r.groupId === null);
 }
 
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
@@ -587,6 +589,10 @@ export function noteSlackThread(thread: SlackThread): void {
   slackThreadOfHubThread.set(thread.threadId, thread.id);
   slackThreadsById.set(thread.id, thread);
 }
+/** The Slack conversation of a hub thread or run, when it has been seen. */
+export function slackThreadIdOf(o: { threadId?: string | null; runId?: string | null }): string | undefined {
+  return (o.runId ? slackThreadOfRun.get(o.runId) : undefined) ?? (o.threadId ? slackThreadOfHubThread.get(o.threadId) : undefined);
+}
 /** A Slack conversation seen in a list, an opened conversation or a realtime event. */
 export function knownSlackThread(id: string): SlackThread | undefined {
   return slackThreadsById.get(id);
@@ -604,7 +610,7 @@ function runThreadKey(o: { botId: string; groupId: string | null; runId?: string
 }
 
 /** The DM's own thread id, as its loaded messages say (to keep cards of other threads out). */
-function dmThreadId(qc: QueryClient, botId: string): string | null {
+export function dmThreadId(qc: QueryClient, botId: string): string | null {
   const data = qc.getQueryData<MessagesData>(qk.messages(botId));
   for (const p of data?.pages ?? []) for (const m of p.messages) return m.threadId;
   return null;

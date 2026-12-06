@@ -26,8 +26,16 @@ export function useSlackConnection(botId: string, enabled = true) {
   return useQuery({ queryKey: qk.slack(botId), queryFn: () => api.slack(botId), select: (d) => d.connection, enabled });
 }
 
+/**
+ * The newer copy wins (by updatedAt): the answer to PATCH can arrive after slack_connection.updated
+ * already said "connected", and must not take it back to "connecting".
+ */
 export function setSlackConnection(qc: QueryClient, botId: string, connection: SlackConnection | null): void {
-  qc.setQueryData<SlackConnectionResponse>(qk.slack(botId), { connection });
+  qc.setQueryData<SlackConnectionResponse>(qk.slack(botId), (old) => {
+    const current = old?.connection;
+    if (connection && current && current.updatedAt > connection.updatedAt) return old;
+    return { connection };
+  });
 }
 
 /** "Ansluten · Notisen", "Av", "Fel: …", "Ansluter …": the connection in a few words. */

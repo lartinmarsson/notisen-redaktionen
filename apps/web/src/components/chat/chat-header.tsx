@@ -1,10 +1,11 @@
 "use client";
 
 import type { Bot, BrowserProfileStatus, Run } from "@redaktionen/shared";
-import { CircleAlert, MessagesSquare, MonitorPlay, PanelRight, Search, UsersRound } from "lucide-react";
+import { CircleAlert, Hash, MessagesSquare, MonitorPlay, PanelRight, Search, UsersRound } from "lucide-react";
 import { useBrowserStatus } from "@/lib/browser-queries";
 import Link from "next/link";
-import { useConnectors, useInbox, useMeId } from "@/lib/queries";
+import { useQueryClient } from "@tanstack/react-query";
+import { dmThreadId, slackThreadIdOf, useConnectors, useInbox, useMeId, useRuns } from "@/lib/queries";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -18,12 +19,18 @@ type WaitingPlace =
   | { where: "dm" }
   | { where: "exchange"; exchangeId: string; askerName: string | null }
   | { where: "group"; groupId: string; groupName: string | null }
-  | { where: "permission" };
+  | { where: "permission" }
+  | { where: "slack" };
 
 function useWaitingPlaces(bot: Bot): WaitingPlace[] | undefined {
   const inbox = useInbox();
   const meId = useMeId();
+  const qc = useQueryClient();
+  const runs = useRuns(bot.id);
   if (!inbox.data) return undefined;
+  // The DM's own thread, as its loaded messages say: a card in another thread of the bot (not an
+  // exchange or a group) is in one of its Slack conversations.
+  const dm = dmThreadId(qc, bot.id);
   const places: WaitingPlace[] = [];
   for (const i of inbox.data.items) {
     if (i.kind === "approval" && i.approval.botId === bot.id) {
@@ -33,11 +40,19 @@ function useWaitingPlaces(bot: Bot): WaitingPlace[] | undefined {
         places.push({ where: "exchange", exchangeId: a.exchangeId, askerName });
       } else if (a.groupId) {
         places.push({ where: "group", groupId: a.groupId, groupName: i.group?.name ?? null });
+      } else if (
+        slackThreadIdOf({ threadId: a.threadId, runId: a.runId }) ||
+        runs.data?.some((r) => r.id === a.runId && r.slackThreadId) ||
+        (dm !== null && a.threadId !== dm)
+      ) {
+        places.push({ where: "slack" });
       } else {
         places.push({ where: "dm" });
       }
     } else if (i.kind === "ask_permission" && i.exchange.target.botId === bot.id) {
       places.push({ where: "permission" });
+    } else if (i.kind === "slack_request" && i.request.botId === bot.id) {
+      places.push({ where: "slack" });
     }
   }
   return places;
@@ -51,6 +66,8 @@ function elsewhereText(place: Exclude<WaitingPlace, { where: "dm" }>): string {
       return place.groupName ? `Väntar på dig i gruppen ${place.groupName}` : "Väntar på dig i en grupp";
     case "permission":
       return "En kollegas bot väntar på ditt tillstånd";
+    case "slack":
+      return "Väntar på dig i Slack";
   }
 }
 
@@ -232,7 +249,7 @@ function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | 
   // One line per place (several cards in one group are one place).
   const seen = new Set<string>();
   const unique = elsewhere.filter((p) => {
-    const key = p.where === "exchange" ? `x-${p.exchangeId}` : p.where === "group" ? `g-${p.groupId}` : "p";
+    const key = p.where === "exchange" ? `x-${p.exchangeId}` : p.where === "group" ? `g-${p.groupId}` : p.where;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -244,16 +261,26 @@ function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | 
         ? `${bot.name} arbetar åt ${p.askerName ?? "en annan bot"} och väntar på ditt godkännande.`
         : p.where === "group"
           ? `${bot.name} väntar på ditt godkännande i gruppen ${p.groupName ?? ""}.`.replace(" .", ".")
-          : `En kollegas bot vill fråga ${bot.name} och väntar på ditt tillstånd.`;
+          : p.where === "slack"
+            ? `${bot.name} väntar på ditt beslut i Slack.`
+            : `En kollegas bot vill fråga ${bot.name} och väntar på ditt tillstånd.`;
     const linkText = p.where === "exchange" ? "Öppna frågan" : p.where === "group" ? "Öppna gruppen" : "Öppna Väntar på dig";
     return (
       <div
-        key={p.where === "exchange" ? p.exchangeId : p.where === "group" ? p.groupId : "permission"}
+        key={p.where === "exchange" ? p.exchangeId : p.where === "group" ? p.groupId : p.where}
         role="status"
-        data-testid={p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : "chat-permission-waiting"}
+        data-testid={
+          p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : p.where === "slack" ? "chat-slack-waiting" : "chat-permission-waiting"
+        }
         className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
       >
-        {p.where === "group" ? <UsersRound className="size-3.5 shrink-0" aria-hidden /> : <MessagesSquare className="size-3.5 shrink-0" aria-hidden />}
+        {p.where === "group" ? (
+          <UsersRound className="size-3.5 shrink-0" aria-hidden />
+        ) : p.where === "slack" ? (
+          <Hash className="size-3.5 shrink-0" aria-hidden />
+        ) : (
+          <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
+        )}
         <span className="min-w-0 flex-1">{text}</span>
         <Link href={href} className="shrink-0 font-semibold underline-offset-2 hover:underline">
           {linkText}
