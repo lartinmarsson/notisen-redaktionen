@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { browserSiteRules, toolCalls } from "../src/db/schema.js";
 import { browserBot, lastTool, refOf, startBrowserHub, waitUntil } from "./support/browser.js";
@@ -133,7 +133,7 @@ describe("browser: tools, approvals and site rules", () => {
     );
     const run = await martin.waitForRun((await martin.send(bot.id, "BankID")).runId!, undefined, 20000);
     expect(run.status).toBe("completed");
-    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, run.id));
+    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, run.id)).orderBy(asc(toolCalls.createdAt));
     const clicks = calls.filter((c) => c.tool === "browser_click");
     expect(clicks[0]!.errorCode).toBe("browser_bankid");
     expect(clicks[1]!.outcome).toBe("refused");
