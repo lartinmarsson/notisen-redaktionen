@@ -83,9 +83,17 @@ function parseDraft(text: string): Pick<SkillDraft, "name" | "description" | "st
     const parsed = SkillFieldsSchema.pick({ name: true, description: true, steps: true, requirements: true }).safeParse({
       name: typeof v.name === "string" ? clip(v.name.trim(), 100) : v.name,
       description: typeof v.description === "string" ? clip(v.description.trim(), 300) : v.description,
-      steps: Array.isArray(v.steps) ? v.steps.filter((s) => typeof s === "string" && s.trim()).map((s) => clip(String(s).trim(), 2000)).slice(0, 30) : v.steps,
+      steps: Array.isArray(v.steps)
+        ? v.steps
+            .filter((s) => typeof s === "string" && s.trim())
+            .map((s) => clip(String(s).trim(), 2000))
+            .slice(0, 30)
+        : v.steps,
       requirements: Array.isArray(v.requirements)
-        ? v.requirements.filter((s) => typeof s === "string" && s.trim()).map((s) => clip(String(s).trim(), 1000)).slice(0, 20)
+        ? v.requirements
+            .filter((s) => typeof s === "string" && s.trim())
+            .map((s) => clip(String(s).trim(), 1000))
+            .slice(0, 20)
         : [],
     });
     return parsed.success ? parsed.data : null;
@@ -128,7 +136,11 @@ export async function draftFromRun(app: AppContext, bot: BotRow, run: RunRow): P
     });
     const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
     const cost = costOf(model.model, usage);
-    if (cost > 0) await app.db.update(runs).set({ costUsd: sql`${runs.costUsd} + ${cost}` }).where(eq(runs.id, run.id));
+    if (cost > 0)
+      await app.db
+        .update(runs)
+        .set({ costUsd: sql`${runs.costUsd} + ${cost}` })
+        .where(eq(runs.id, run.id));
     const parsed = parseDraft(turn.text);
     if (!parsed) return fixedDraft(facts, "fallback");
     return { ...parsed, askTools: proposedAskTools(facts.calls), source: "model" };

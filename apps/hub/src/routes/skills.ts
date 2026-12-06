@@ -96,7 +96,10 @@ export function registerSkillRoutes(app: FastifyInstance, ctx: AppContext): void
   /** A draft from a finished run (not saved). Owner only. */
   app.post("/runs/:id/skill-draft", async (req): Promise<SkillDraftResponse> => {
     const user = requireUser(req);
-    const [run] = await db.select().from(runs).where(eq(runs.id, paramId(req.params, "Uppdraget")));
+    const [run] = await db
+      .select()
+      .from(runs)
+      .where(eq(runs.id, paramId(req.params, "Uppdraget")));
     if (!run) throw notFound("Uppdraget");
     const bot = await loadBot(db, run.botId);
     if (bot.ownerId !== user.id) throw notFound("Uppdraget");

@@ -1,12 +1,7 @@
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import {
-  WorkspaceFileQuerySchema,
-  type WorkspaceFileResponse,
-  WorkspaceQuerySchema,
-  type WorkspaceResponse,
-} from "@redaktionen/shared";
+import { WorkspaceFileQuerySchema, type WorkspaceFileResponse, WorkspaceQuerySchema, type WorkspaceResponse } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
@@ -37,26 +32,22 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     return { path: displayPath(root, dir), entries };
   });
 
-  app.put(
-    "/workspace/file",
-    { bodyLimit: config.workspace.uploadMaxBytes },
-    async (req, reply): Promise<WorkspaceFileResponse> => {
-      const user = requireUser(req);
-      const q = parse(WorkspaceFileQuerySchema, req.query);
-      if (!Buffer.isBuffer(req.body)) throw badRequest("Skicka filens innehåll med Content-Type application/octet-stream.");
-      const root = await rootOf(config.dataDir, user.id);
-      const file = await resolveForApi(root, q.path);
-      if (file === root) throw badRequest("Ange ett filnamn.");
-      const existing = await stat(file).catch(() => null);
-      if (existing?.isDirectory()) throw badRequest("Det finns redan en mapp med det namnet.");
-      await mkdir(path.dirname(file), { recursive: true });
-      // Resolve again now that the folders exist (a symlink could have been created meanwhile).
-      await resolveForApi(root, q.path);
-      await writeFile(file, req.body);
-      reply.code(201);
-      return { file: await entryOf(root, file) };
-    },
-  );
+  app.put("/workspace/file", { bodyLimit: config.workspace.uploadMaxBytes }, async (req, reply): Promise<WorkspaceFileResponse> => {
+    const user = requireUser(req);
+    const q = parse(WorkspaceFileQuerySchema, req.query);
+    if (!Buffer.isBuffer(req.body)) throw badRequest("Skicka filens innehåll med Content-Type application/octet-stream.");
+    const root = await rootOf(config.dataDir, user.id);
+    const file = await resolveForApi(root, q.path);
+    if (file === root) throw badRequest("Ange ett filnamn.");
+    const existing = await stat(file).catch(() => null);
+    if (existing?.isDirectory()) throw badRequest("Det finns redan en mapp med det namnet.");
+    await mkdir(path.dirname(file), { recursive: true });
+    // Resolve again now that the folders exist (a symlink could have been created meanwhile).
+    await resolveForApi(root, q.path);
+    await writeFile(file, req.body);
+    reply.code(201);
+    return { file: await entryOf(root, file) };
+  });
 
   app.get("/workspace/file", async (req, reply) => {
     const user = requireUser(req);

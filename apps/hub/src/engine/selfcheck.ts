@@ -25,11 +25,7 @@ export function skillCheckApplies(run: RunRow): boolean {
 const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n)} …[avkortat]`);
 
 /** One self-contained review request (no tools): the task, what the tools returned, the draft. */
-export function reviewMessages(
-  turns: ChatMessage[],
-  draft: string,
-  skill: { name: string; requirements: string[] } | null = null,
-): ChatMessage[] {
+export function reviewMessages(turns: ChatMessage[], draft: string, skill: { name: string; requirements: string[] } | null = null): ChatMessage[] {
   const task = turns.filter((t) => t.role === "user").map((t) => t.content as string);
   const sources: string[] = [];
   let budget = 12_000;

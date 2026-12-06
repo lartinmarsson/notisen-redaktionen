@@ -67,7 +67,14 @@ describe("skills: the owner's CRUD, versions and visibility (R-09, U-04)", () =>
     const restored = (await martin.post(`/bots/${bot.id}/skills/${s.id}/restore`, { version: 1 })).body.skill;
     expect(restored).toMatchObject({ version: 3, steps: ["Läs siffrorna", "Skriv rapporten till rapport.txt"] });
     const versions = (await martin.get(`/bots/${bot.id}/skills/${s.id}/versions`)).body.versions;
-    expect(versions.map((v: { version: number; change: string; restoredFrom: number | null; author: string }) => [v.version, v.change, v.restoredFrom, v.author])).toEqual([
+    expect(
+      versions.map((v: { version: number; change: string; restoredFrom: number | null; author: string }) => [
+        v.version,
+        v.change,
+        v.restoredFrom,
+        v.author,
+      ]),
+    ).toEqual([
       [3, "restored", 1, "owner"],
       [2, "updated", null, "owner"],
       [1, "created", null, "owner"],
@@ -75,7 +82,10 @@ describe("skills: the owner's CRUD, versions and visibility (R-09, U-04)", () =>
     expect((await martin.post(`/bots/${bot.id}/skills/${s.id}/restore`, { version: 9 })).status).toBe(404);
     expect((await martin.get(`/bots/${bot.id}/skills`)).body.skills.map((x: Skill) => x.name)).toEqual(["Månadsrapport"]);
 
-    const logged = await t.hub.ctx.db.select().from(activityLog).where(and(eq(activityLog.objectType, "skill"), eq(activityLog.objectId, s.id)));
+    const logged = await t.hub.ctx.db
+      .select()
+      .from(activityLog)
+      .where(and(eq(activityLog.objectType, "skill"), eq(activityLog.objectId, s.id)));
     expect(logged.map((e) => e.type).sort()).toEqual(["skill.created", "skill.restored", "skill.updated"]);
 
     expect((await martin.del(`/bots/${bot.id}/skills/${s.id}`)).status).toBe(204);
@@ -111,10 +121,7 @@ describe("using a skill (R-10)", () => {
   it("use_skill attaches it: its askTools ask every call, its requirements join the self-check (forced on)", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     const s = await newSkill(martin, bot.id, { name: "Rapport" });
-    t.script.push(
-      toolCall("use_skill", { name: "rapport" }),
-      toolCall("write_file", { path: "rapport.txt", content: "Summa 100" }),
-    );
+    t.script.push(toolCall("use_skill", { name: "rapport" }), toolCall("write_file", { path: "rapport.txt", content: "Summa 100" }));
     const runId = (await martin.send(bot.id, "Gör veckorapporten")).runId!;
     await martin.waitForRun(runId, ["waiting_approval"]);
     // The system text lists the bot's enabled skills.
@@ -141,7 +148,10 @@ describe("using a skill (R-10)", () => {
     const after = (await martin.get(`/bots/${bot.id}/skills/${s.id}`)).body.skill as Skill;
     expect(after.stats).toMatchObject({ runCount: 1, lastRunStatus: "completed" });
     expect(after.stats.lastRunAt).not.toBeNull();
-    const [used] = await t.hub.ctx.db.select().from(activityLog).where(and(eq(activityLog.type, "skill.used"), eq(activityLog.objectId, s.id)));
+    const [used] = await t.hub.ctx.db
+      .select()
+      .from(activityLog)
+      .where(and(eq(activityLog.type, "skill.used"), eq(activityLog.objectId, s.id)));
     expect(used!.payload).toMatchObject({ runId, how: "use_skill", version: 1 });
   });
 
@@ -211,7 +221,12 @@ describe("using a skill (R-10)", () => {
     });
     expect(bad.status).toBe(400);
     const routine = (
-      await martin.post(`/bots/${bot.id}/routines`, { name: "Med färdighet", task: "Gör rapporten", schedule: { kind: "interval", minutes: 60 }, skillId: s.id })
+      await martin.post(`/bots/${bot.id}/routines`, {
+        name: "Med färdighet",
+        task: "Gör rapporten",
+        schedule: { kind: "interval", minutes: 60 },
+        skillId: s.id,
+      })
     ).body.routine;
     expect(routine.skillId).toBe(s.id);
     t.script.push({ text: "Rapport klar." }, { text: '{"ok": true}' });
@@ -235,8 +250,11 @@ describe("using a skill (R-10)", () => {
     expect((await martin.post(`/bots/${bot.id}/webhooks`, { name: "W", task: "x", skillId: foreign.id })).status).toBe(400);
     const hook = (await martin.post(`/bots/${bot.id}/webhooks`, { name: "W", task: "x", skillId: s.id })).body.webhook;
     expect(hook.skillId).toBe(s.id);
-    expect((await martin.post(`/bots/${bot.id}/board-triggers`, { name: "T", task: "x", filter: { words: ["q"] }, skillId: foreign.id })).status).toBe(400);
-    const trig = (await martin.post(`/bots/${bot.id}/board-triggers`, { name: "T", task: "x", filter: { words: ["q"] }, skillId: s.id })).body.trigger;
+    expect(
+      (await martin.post(`/bots/${bot.id}/board-triggers`, { name: "T", task: "x", filter: { words: ["q"] }, skillId: foreign.id })).status,
+    ).toBe(400);
+    const trig = (await martin.post(`/bots/${bot.id}/board-triggers`, { name: "T", task: "x", filter: { words: ["q"] }, skillId: s.id })).body
+      .trigger;
     expect(trig.skillId).toBe(s.id);
     expect((await martin.patch(`/board-triggers/${trig.id}`, { skillId: null })).body.trigger.skillId).toBeNull();
     await martin.del(`/webhooks/${hook.id}`);
@@ -274,7 +292,14 @@ describe("propose_skill: the bot proposes, the owner decides (R-09)", () => {
     await martin.waitForRun(runId, ["waiting_approval"]);
     const card = await pendingCard(runId);
     expect(card).toMatchObject({ tool: "propose_skill", reason: "confirm" });
-    for (const part of ["Ny färdighet: Fakturakoll", "1. Hämta fakturorna", "2. Jämför med bokföringen", "- Lista avvikelser", "send_email, inget_verktyg", "inget_verktyg är inga verktyg"]) {
+    for (const part of [
+      "Ny färdighet: Fakturakoll",
+      "1. Hämta fakturorna",
+      "2. Jämför med bokföringen",
+      "- Lista avvikelser",
+      "send_email, inget_verktyg",
+      "inget_verktyg är inga verktyg",
+    ]) {
       expect(card.summary).toContain(part);
     }
     t.script.push({ text: "Sparad." });

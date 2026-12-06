@@ -35,8 +35,7 @@ describe("leak guard: addresses in a run after outside content", () => {
   });
 
   const fetchCall = (url: string) => ({ toolCalls: [{ name: "web_fetch", args: { url } }] });
-  const calls = async (runId: string) =>
-    t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.createdAt));
+  const calls = async (runId: string) => t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.createdAt));
 
   it("a link on a page the run read opens without asking; the same link with an added query asks and shows the full address", async () => {
     const bot = await martin.createBot(t);

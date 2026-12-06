@@ -118,7 +118,10 @@ export class SkillService {
   async forRunStart(skillId: string): Promise<{ skill: SkillSnapshot } | { problem: string }> {
     const [row] = await this.app.db.select().from(skills).where(eq(skills.id, skillId));
     if (!row || row.deletedAt) return { problem: "Färdigheten som uppdraget skulle använda finns inte längre, så uppdraget kördes inte utan den." };
-    if (!row.enabled) return { problem: `Färdigheten "${row.name}" är avstängd, så uppdraget kördes inte utan den. Slå på den eller ta bort den från rutinen eller bevakningen.` };
+    if (!row.enabled)
+      return {
+        problem: `Färdigheten "${row.name}" är avstängd, så uppdraget kördes inte utan den. Slå på den eller ta bort den från rutinen eller bevakningen.`,
+      };
     return { skill: snapshotOf(row) };
   }
 
@@ -238,9 +241,16 @@ export class SkillService {
           .where(eq(skills.id, current.id))
           .returning();
         await this.addVersion(tx, updated!, change, restoredFrom, "owner");
-        await this.log(tx, bot, updated!, change === "restored" ? "skill.restored" : "skill.updated", { actorId, author: "owner" }, {
-          ...(restoredFrom !== null ? { restoredFrom } : {}),
-        });
+        await this.log(
+          tx,
+          bot,
+          updated!,
+          change === "restored" ? "skill.restored" : "skill.updated",
+          { actorId, author: "owner" },
+          {
+            ...(restoredFrom !== null ? { restoredFrom } : {}),
+          },
+        );
         return updated!;
       });
     } catch (err) {

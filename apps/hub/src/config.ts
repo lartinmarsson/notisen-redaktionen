@@ -257,7 +257,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /** BROWSER_SANDBOX: on/off as given; auto = on unless the hub runs as root. */
-export function resolveSandbox(mode: "auto" | "on" | "off", uid: number | null = typeof process.getuid === "function" ? process.getuid() : null): boolean {
+export function resolveSandbox(
+  mode: "auto" | "on" | "off",
+  uid: number | null = typeof process.getuid === "function" ? process.getuid() : null,
+): boolean {
   if (mode === "on") return true;
   if (mode === "off") return false;
   return uid !== 0;

@@ -256,7 +256,17 @@ export function runCode(source: string, root: string, limits: CodeLimits, signal
     const timer = setTimeout(
       () =>
         done(() =>
-          resolve({ ok: false, kind: "timeout", message: "Tiden tog slut.", line: null, logs: "", truncated: false, written: [], readFiles: false, ms: limits.timeoutMs }),
+          resolve({
+            ok: false,
+            kind: "timeout",
+            message: "Tiden tog slut.",
+            line: null,
+            logs: "",
+            truncated: false,
+            written: [],
+            readFiles: false,
+            ms: limits.timeoutMs,
+          }),
         ),
       limits.timeoutMs + GRACE_MS,
     );
@@ -281,7 +291,17 @@ export function runCode(source: string, root: string, limits: CodeLimits, signal
     );
     worker.once("exit", () =>
       done(() =>
-        resolve({ ok: false, kind: "error", message: "Körningen avbröts.", line: null, logs: "", truncated: false, written: [], readFiles: false, ms: 0 }),
+        resolve({
+          ok: false,
+          kind: "error",
+          message: "Körningen avbröts.",
+          line: null,
+          logs: "",
+          truncated: false,
+          written: [],
+          readFiles: false,
+          ms: 0,
+        }),
       ),
     );
   });

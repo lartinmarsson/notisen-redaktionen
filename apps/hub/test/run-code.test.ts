@@ -12,7 +12,9 @@ let martin: Client;
 beforeAll(async () => {
   const base = testConfig();
   // Small limits so the limit tests are quick (the defaults are 10 s, 64 MB, 100 KB, 256 KB).
-  t = await startHub({ config: { code: { ...base.code, timeoutMs: 1500, memoryBytes: 16 * 1024 * 1024, maxOutputBytes: 300, maxSourceBytes: 2000 } } });
+  t = await startHub({
+    config: { code: { ...base.code, timeoutMs: 1500, memoryBytes: 16 * 1024 * 1024, maxOutputBytes: 300, maxSourceBytes: 2000 } },
+  });
   martin = await t.login("Martin");
 });
 afterAll(() => t.close());

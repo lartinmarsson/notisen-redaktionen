@@ -429,10 +429,17 @@ export class ToolGateway {
     }
     // A tool that only proposes (propose_routine): always the owner's yes, never a stored rule.
     // After outside content the card says so first (propose_skill: like memory writes).
-    if (tool.alwaysAsk) return inv.tainted && tool.taintNote ? this.park(inv, tool, args, "external_content", tool.taintNote) : this.park(inv, tool, args, "confirm");
+    if (tool.alwaysAsk)
+      return inv.tainted && tool.taintNote ? this.park(inv, tool, args, "external_content", tool.taintNote) : this.park(inv, tool, args, "confirm");
     // R-10: the skill in use makes these tools ask every call, whatever the rule or a site rule.
     if (inv.skill?.askTools.includes(tool.name)) {
-      return this.park(inv, tool, args, "skill", `Uppdraget använder färdigheten "${inv.skill.name}", som kräver ditt godkännande för ${tool.name} varje gång.`);
+      return this.park(
+        inv,
+        tool,
+        args,
+        "skill",
+        `Uppdraget använder färdigheten "${inv.skill.name}", som kräver ditt godkännande för ${tool.name} varje gång.`,
+      );
     }
 
     // Browser / vault: a site rule may allow (W-07), a login may always ask (A-02).

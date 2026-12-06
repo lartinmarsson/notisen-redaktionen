@@ -236,10 +236,16 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     }
     const req = rest.match(/\s*krav:\s*(.+)$/i);
     if (req) {
-      requirements = req[1]!.split(";").map((x) => x.trim()).filter(Boolean);
+      requirements = req[1]!
+        .split(";")
+        .map((x) => x.trim())
+        .filter(Boolean);
       rest = rest.slice(0, req.index).trim();
     }
-    const steps = rest.split(";").map((x) => x.trim()).filter(Boolean);
+    const steps = rest
+      .split(";")
+      .map((x) => x.trim())
+      .filter(Boolean);
     const name = m[1]!.trim();
     return {
       text: "",

@@ -78,13 +78,15 @@ export const proposeSkillTool: RegisteredTool = {
     summarize: describeProposal,
     async describeForApproval(args, ctx) {
       const bot = await findBot(ctx.app.db, ctx.botId);
-      const unknown = bot ? (await ctx.app.skills.unknownTools(bot, args.askTools ?? [])) : [];
+      const unknown = bot ? await ctx.app.skills.unknownTools(bot, args.askTools ?? []) : [];
       return unknown.length
         ? `${describeProposal(args)}\nObs: ${unknown.join(", ")} är inga verktyg som boten har; de sparas men har ingen verkan.`
         : describeProposal(args);
     },
     async precheck(args, ctx) {
-      return (await ctx.app.skills.findAny(ctx.botId, args.name)) ? `Boten har redan en färdighet som heter "${args.name}". Välj ett annat namn.` : null;
+      return (await ctx.app.skills.findAny(ctx.botId, args.name))
+        ? `Boten har redan en färdighet som heter "${args.name}". Välj ett annat namn.`
+        : null;
     },
     async execute(args, ctx) {
       const bot = await findBot(ctx.app.db, ctx.botId);

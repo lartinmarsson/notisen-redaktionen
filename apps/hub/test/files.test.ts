@@ -29,7 +29,12 @@ describe("the workspace over the API (V-07)", () => {
   it("uploads, lists and downloads; only one's own workspace", async () => {
     const up = await upload(martin, "rapporter/vecka 12.csv", "a,b\n1,2\n");
     expect(up.status).toBe(201);
-    expect((await up.json()).file).toMatchObject({ path: "/workspace/rapporter/vecka 12.csv", name: "vecka 12.csv", isDir: false, size: 8 });
+    expect(((await up.json()) as { file: unknown }).file).toMatchObject({
+      path: "/workspace/rapporter/vecka 12.csv",
+      name: "vecka 12.csv",
+      isDir: false,
+      size: 8,
+    });
 
     const root = (await martin.get("/workspace")).body;
     expect(root.path).toBe("/workspace");
@@ -69,7 +74,7 @@ describe("the workspace over the API (V-07)", () => {
     expect((await download(martin, "mapp")).status).toBe(404);
     const big = await upload(martin, "stor.bin", Buffer.alloc(5000));
     expect(big.status).toBe(413);
-    expect((await big.json()).error.code).toBe("file_too_large");
+    expect(((await big.json()) as { error: { code: string } }).error.code).toBe("file_too_large");
     expect((await download(martin, "stor.bin")).status).toBe(404);
     // Not raw bytes: 400 or 415.
     const json = await fetch(`${t.baseUrl}/workspace/file?path=a.txt`, {
@@ -86,7 +91,10 @@ describe("files on messages (V-07)", () => {
     await upload(martin, "underlag/avtal.txt", "Avtalet gäller ett år.");
     const bot = await martin.createBot(t, { selfCheck: "off" });
     t.script.push({ text: "Jag ser filen." });
-    const res = await martin.post(`/bots/${bot.id}/messages`, { text: "Titta på avtalet", files: ["underlag/avtal.txt", "/workspace/underlag/avtal.txt"] });
+    const res = await martin.post(`/bots/${bot.id}/messages`, {
+      text: "Titta på avtalet",
+      files: ["underlag/avtal.txt", "/workspace/underlag/avtal.txt"],
+    });
     expect(res.status).toBe(201);
     expect(res.body.message.files).toEqual([{ path: "/workspace/underlag/avtal.txt", name: "avtal.txt", size: 24 }]);
     await martin.waitForRun(res.body.runId);
@@ -134,7 +142,12 @@ describe("files on messages (V-07)", () => {
     await martin.waitForRun(runId);
     const calls = (await martin.get(`/runs/${runId}`)).body.toolCalls as { outcome: string }[];
     expect(calls.map((c) => c.outcome)).toEqual(["ok", "error"]);
-    const msgs = (await martin.get(`/bots/${bot.id}/messages`)).body.messages as { senderType: string; text: string; files: unknown[]; runId: string }[];
+    const msgs = (await martin.get(`/bots/${bot.id}/messages`)).body.messages as {
+      senderType: string;
+      text: string;
+      files: unknown[];
+      runId: string;
+    }[];
     const shared = msgs.find((m) => m.files.length > 0 && m.senderType === "bot");
     expect(shared).toMatchObject({
       text: "Här är sammanställningen.",

@@ -932,7 +932,11 @@ export class RunEngine implements AgentEngine {
     await this.saveState(rc);
     await this.updateRun(rc, { statusLine: "Granskar svaret …" });
     const reviewer = rc.model!;
-    const chat = reviewMessages(rc.state.turns.slice(0, -1), draft, rc.state.skill ? { name: rc.state.skill.name, requirements: rc.state.skill.requirements } : null);
+    const chat = reviewMessages(
+      rc.state.turns.slice(0, -1),
+      draft,
+      rc.state.skill ? { name: rc.state.skill.name, requirements: rc.state.skill.requirements } : null,
+    );
     let verdict: ReviewVerdict = null;
     let cost = 0;
     let failure: string | null = null;
