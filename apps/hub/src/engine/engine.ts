@@ -505,12 +505,7 @@ export class RunEngine implements AgentEngine {
       return this.drain(threadId);
     }
     if (cancelled) {
-      if (cancelled.exchangeId) await this.app.exchanges.cancelUndelivered(cancelled.exchangeId, cancelled.reason);
-      if (cancelled.routineRunId) await this.app.routines.queueCancelled(cancelled.routineRunId);
-      if (cancelled.webhookEventId) await this.app.webhooks.queueCancelled(cancelled.webhookEventId);
-      if (cancelled.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(cancelled.boardTriggerEventId);
-      if (cancelled.connectorTriggerEventId) await this.app.connectorTriggers.queueCancelled(cancelled.connectorTriggerEventId);
-      if (cancelled.briefId) await this.app.briefs.queueCancelled(cancelled.briefId);
+      await this.queueItemCancelled(cancelled, cancelled.reason);
       return this.drain(threadId);
     }
     if (!started) return;
@@ -529,6 +524,42 @@ export class RunEngine implements AgentEngine {
     if (run.suggestionId) await this.app.suggestions.publishById(run.suggestionId);
     this.launch(run.id, bot.id);
     if (run.groupId) await this.app.groups.publishById(run.groupId);
+  }
+
+  /** What a cancelled queue item was for learns it will not run. */
+  private async queueItemCancelled(
+    item: {
+      exchangeId: string | null;
+      routineRunId: string | null;
+      webhookEventId: string | null;
+      boardTriggerEventId: string | null;
+      connectorTriggerEventId: string | null;
+      briefId: string | null;
+    },
+    reason: string,
+  ): Promise<void> {
+    if (item.exchangeId) await this.app.exchanges.cancelUndelivered(item.exchangeId, reason);
+    if (item.routineRunId) await this.app.routines.queueCancelled(item.routineRunId);
+    if (item.webhookEventId) await this.app.webhooks.queueCancelled(item.webhookEventId);
+    if (item.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(item.boardTriggerEventId);
+    if (item.connectorTriggerEventId) await this.app.connectorTriggers.queueCancelled(item.connectorTriggerEventId);
+    if (item.briefId) await this.app.briefs.queueCancelled(item.briefId);
+  }
+
+  /**
+   * M8 step A: everything queued for the bot is cancelled now (it was asked for under its old owner: a message, a
+   * hand-over, an accepted suggestion, a brief, a routine or trigger run). Returns how many items.
+   */
+  async cancelQueuedForBot(botId: string, reason: "transferred"): Promise<number> {
+    const items = await this.app.db
+      .update(runQueue)
+      .set({ status: "cancelled" })
+      .where(and(eq(runQueue.botId, botId), eq(runQueue.status, "waiting")))
+      .returning();
+    for (const item of items) await this.queueItemCancelled(item, reason);
+    // Other work waiting behind them in the same threads (a group's other turns) may start now.
+    for (const threadId of new Set(items.map((i) => i.threadId))) await this.drain(threadId);
+    return items.length;
   }
 
   /** drain() for every thread with something queued. */
@@ -1922,6 +1953,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Nödstopp: en admin stoppade alla uppdrag. Det som redan hunnit utföras ångras inte.",
       paused: `${bot.name} pausades, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
       owner_deactivated: `Ägaren till ${bot.name} stängdes av, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
+      transferred: `${bot.name} flyttas till en ny ägare, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
       budget: `Dagsbudgeten på ${usd(bot.dailyBudgetUsd ?? 0)} USD är nådd, så jag stoppade uppdraget. Nya uppdrag startar i morgon (svensk tid) eller när budgeten höjs.`,
       proactive_budget: `Den proaktiva budgeten på ${usd(bot.proactiveBudgetUsd ?? 0)} USD är nådd, så uppdraget stoppades. Genomsökningar och veckoreflektionen fortsätter i morgon (svensk tid) eller när budgeten höjs.`,
     };
@@ -1931,6 +1963,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Stoppad av nödstopp",
       paused: "Stoppad – boten pausades",
       owner_deactivated: "Stoppad – ägaren stängdes av",
+      transferred: "Stoppad – boten flyttades",
       budget: "Stoppad – dagsbudgeten är nådd",
       proactive_budget: "Stoppad – den proaktiva budgeten är nådd",
     };

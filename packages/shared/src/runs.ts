@@ -210,6 +210,8 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_bot_no_model",
   /** M7: ask_bot / hand_off: the recipient's owner is deactivated. */
   "ask_bot_owner_inactive",
+  /** M8 step A: an open question or hand-over closed because one of the bots was moved to a new owner. */
+  "ask_bot_transferred",
   /** ask_bot: the emergency stop is on. */
   "ask_emergency_stop",
   /** ask_bot: the recipient has reached its daily budget. */

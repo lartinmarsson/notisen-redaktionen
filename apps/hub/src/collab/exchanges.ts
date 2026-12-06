@@ -362,7 +362,9 @@ export class ExchangeService {
         ? { code: "ask_bot_no_model", message: `${name} har ingen modell vald och kan inte ta överlämningen.` }
         : reason === "owner_inactive"
           ? { code: "ask_bot_owner_inactive", message: `Ägaren till ${name} stängdes av innan överlämningen hann starta.` }
-          : { code: "ask_bot_archived", message: `${name} arkiverades innan överlämningen hann starta.` },
+          : reason === "transferred"
+            ? { code: "ask_bot_transferred", message: transferredMessage(name) }
+            : { code: "ask_bot_archived", message: `${name} arkiverades innan överlämningen hann starta.` },
     );
   }
 
@@ -546,6 +548,8 @@ export class ExchangeService {
           );
         } else if (run.stopKind === "owner_deactivated") {
           await this.finish(ex, "stopped", { code: "ask_bot_owner_inactive", message: OWNER_INACTIVE_MESSAGE }, { costUsd: run.costUsd });
+        } else if (run.stopKind === "transferred") {
+          await this.finish(ex, "stopped", { code: "ask_bot_transferred", message: transferredMessage(name) }, { costUsd: run.costUsd });
         } else {
           await this.finish(
             ex,
@@ -579,6 +583,8 @@ export class ExchangeService {
     if (status === "completed") await this.close(ex, "completed", null, { costUsd: run.costUsd });
     else if (run.stopKind === "owner_deactivated") {
       await this.close(ex, "stopped", { code: "ask_bot_owner_inactive", message: OWNER_INACTIVE_MESSAGE }, { costUsd: run.costUsd });
+    } else if (run.stopKind === "transferred") {
+      await this.close(ex, "stopped", { code: "ask_bot_transferred", message: transferredMessage(name) }, { costUsd: run.costUsd });
     } else if (status === "failed") {
       await this.close(ex, "failed", { code: "ask_failed", message: `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
     } else {
@@ -620,6 +626,35 @@ export class ExchangeService {
       this.wakeAsker(closed);
     }
     return n;
+  }
+
+  /**
+   * M8 step A: a bot moves to a new owner: every open question and hand-over it takes part in (asking or asked,
+   * waiting for permission or running) closes as cancelled, truthfully, and its asker continues with that result.
+   * What it was asked under the old owner is never carried out with the new owner's tools. Returns how many.
+   */
+  async closeForTransferredBot(botId: string): Promise<number> {
+    const open = await this.app.db
+      .select()
+      .from(exchanges)
+      .where(and(or(eq(exchanges.targetBotId, botId), eq(exchanges.askerBotId, botId)), inArray(exchanges.status, OPEN_EXCHANGE_STATUSES)));
+    let n = 0;
+    for (const ex of open) {
+      const [moved] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, botId));
+      const closed = await this.close(ex, "cancelled", { code: "ask_bot_transferred", message: transferredMessage(moved?.name ?? "Boten") });
+      if (!closed) continue;
+      n++;
+      if (closed.kind === "handoff") await discardHandoffFiles(this.app.config.dataDir, closed.id);
+      if (closed.targetRunId) await this.app.engine.stop(closed.targetRunId, "user");
+      this.wakeAsker(closed);
+    }
+    return n;
+  }
+
+  /** M8 step A: after a move, the bot's side of its finished questions and hand-overs belongs to its new owner. */
+  async reassignOwner(tx: DbOrTx, botId: string, toUserId: string): Promise<void> {
+    await tx.update(exchanges).set({ askerOwnerId: toUserId }).where(eq(exchanges.askerBotId, botId));
+    await tx.update(exchanges).set({ targetOwnerId: toUserId }).where(eq(exchanges.targetBotId, botId));
   }
 
   /** Open questions past their deadline expire; the asker continues with "no answer came". */
@@ -974,7 +1009,10 @@ export class ExchangeService {
       approval: toApproval(a),
       asker: (a.exchangeId && askers.get(a.exchangeId)) || null,
       group: (a.groupId && groupById.get(a.groupId)) || null,
+      substituteFor: null,
     }));
+    // M8 step A (G-04): colleagues' cards you may decide as their substitute, marked with whose they are.
+    items.push(...(await this.app.substitutes.inboxItems(user)));
     for (const exchange of await this.views(askRows, user)) items.push({ kind: "ask_permission", exchange });
     const byConnector = new Map<string, Extract<InboxItem, { kind: "connector_auth" }>>();
     for (const r of connRows) {
@@ -1236,3 +1274,8 @@ const sql_subjectBotNotNull = isNotNull(botAskEntries.subjectBotId);
 
 /** M7: what the asking bot is told when the recipient's owner was deactivated. */
 export const OWNER_INACTIVE_MESSAGE = "Ägaren är avstängd och kan inte svara.";
+
+/** M8 step A: why an exchange closed when a bot in it moved to a new owner. */
+export function transferredMessage(botName: string): string {
+  return `${botName} fick en ny ägare, så frågan eller överlämningen avslutades. Det som redan gjorts ångras inte.`;
+}

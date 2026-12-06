@@ -235,6 +235,8 @@ export const NotificationKindSchema = z.enum([
   "improvement",
   /** M7 step C: a connector trigger paused (three failures in a row, or its tool can no longer be polled). */
   "trigger_paused",
+  /** M8 step A (U-08): an admin moved a bot to you (link: the bot). */
+  "bot_transferred",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 

@@ -244,6 +244,8 @@ export function toApproval(a: ApprovalRow): Approval {
     closedByMessage: a.closedByMessage,
     slack: a.slack ?? null,
     decidedBy: a.decidedBy,
+    decidedByName: a.decidedByName,
+    decidedAsSubstitute: a.decidedAsSubstitute,
     decidedAt: isoOrNull(a.decidedAt),
     expiresAt: iso(a.expiresAt),
     createdAt: iso(a.createdAt),

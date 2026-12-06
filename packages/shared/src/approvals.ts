@@ -90,6 +90,10 @@ export const ApprovalSchema = z.object({
   /** Set when the card comes from a Slack conversation; null otherwise (and for cards made before M7 step A2). */
   slack: ApprovalSlackSchema.nullable(),
   decidedBy: IdSchema.nullable(),
+  /** M8 step A: the name of who decided (kept as it was then); null while undecided or closed by the system. */
+  decidedByName: z.string().nullable(),
+  /** M8 step A (G-04): decided by the owner's substitute, not the owner. */
+  decidedAsSubstitute: z.boolean(),
   decidedAt: TimestampSchema.nullable(),
   expiresAt: TimestampSchema,
   createdAt: TimestampSchema,

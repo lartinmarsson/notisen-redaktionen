@@ -62,6 +62,9 @@ import { registerBrowserRoutes } from "./routes/browser.js";
 import { SlackService } from "./slack/service.js";
 import { registerSlackRoutes } from "./routes/slack.js";
 import { registerConnectorTriggerRoutes } from "./routes/connector-triggers.js";
+import { registerTeamRoutes } from "./routes/team.js";
+import { SubstituteService } from "./team/substitutes.js";
+import { TransferService } from "./team/transfer.js";
 export interface BuildOptions {
   config: Config;
   /** Substitute model providers (tests use a scripted model). */
@@ -114,6 +117,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.reflections = new ReflectionService(ctx);
   ctx.improvements = new ImprovementService(ctx);
   ctx.slack = new SlackService(ctx);
+  ctx.substitutes = new SubstituteService(ctx);
+  ctx.transfers = new TransferService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -201,6 +206,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerImprovementRoutes(app, ctx);
   registerSlackRoutes(app, ctx);
   registerConnectorTriggerRoutes(app, ctx);
+  registerTeamRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();

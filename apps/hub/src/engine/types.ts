@@ -33,6 +33,8 @@ export interface AgentEngine {
   resume(runId: string, botId: string): void;
   stop(runId: string, kind?: StopKind): Promise<void>;
   stopBotRuns(botId: string, kind: StopKind): Promise<void>;
+  /** M8 step A: cancels the bot's queued work (moved to a new owner); returns how many items. */
+  cancelQueuedForBot(botId: string, reason: "transferred"): Promise<number>;
   emergencyStopAll(): Promise<void>;
   /** Group chat steering: closes open approval cards in the thread and resumes their turn. */
   interruptApprovals(threadId: string, botId: string): Promise<void>;

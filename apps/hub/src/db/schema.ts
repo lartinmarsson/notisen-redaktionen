@@ -537,6 +537,10 @@ export const approvals = pgTable(
     /** M7 step A2: the Slack conversation the card came from (null outside Slack). */
     slack: jsonb("slack").$type<ApprovalSlack>(),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    /** M8 step A: who decided, by name as it was then (history stays readable). */
+    decidedByName: text("decided_by_name"),
+    /** M8 step A (G-04): decided by the owner's substitute. */
+    decidedAsSubstitute: boolean("decided_as_substitute").notNull().default(false),
     decidedAt: ts("decided_at"),
     expiresAt: ts("expires_at").notNull(),
     createdAt: createdAt(),
@@ -1926,4 +1930,40 @@ export const slackRequests = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("slack_requests_owner_idx").on(t.ownerId, t.status)],
+);
+
+// ------------------------------------------------------------------ substitutes (G-04, milestone 8)
+
+/**
+ * An owner's substitute for approval cards: for all the owner's bots (bot_id null) or one bot. A bot's own row
+ * replaces the general one for that bot. starts_at / ends_at (null: open) limit when it applies.
+ */
+export const approvalSubstitutes = pgTable(
+  "approval_substitutes",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").references(() => bots.id, { onDelete: "cascade" }),
+    substituteId: uuid("substitute_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The Stockholm days as given (YYYY-MM-DD), and the instants they mean. */
+    fromDay: text("from_day"),
+    toDay: text("to_day"),
+    startsAt: ts("starts_at"),
+    endsAt: ts("ends_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("approval_substitutes_owner_all_uq")
+      .on(t.ownerId)
+      .where(sql`${t.botId} is null`),
+    uniqueIndex("approval_substitutes_owner_bot_uq")
+      .on(t.ownerId, t.botId)
+      .where(sql`${t.botId} is not null`),
+    index("approval_substitutes_substitute_idx").on(t.substituteId),
+  ],
 );
