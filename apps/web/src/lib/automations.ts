@@ -107,7 +107,18 @@ const clean = (g: string | null | undefined): string | null => (g?.trim() ? g.tr
 
 function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: string): Automation {
   const kind = KIND[it.kind];
-  const attentionKind = it.attention ?? (it.pausedReason === "budget" ? "budget" : null);
+  let attentionKind: Automation["attentionKind"] = it.attention ?? (it.pausedReason === "budget" ? "budget" : null);
+  // A routine's own copy is fresher (realtime) and counts the failures in a row; resuming resets
+  // them, while the overview keeps saying the latest run failed until the next one ends.
+  const failures = source.kind === "routine" ? source.routine.consecutiveFailures : 0;
+  if (source.kind === "routine") {
+    attentionKind =
+      source.routine.status === "paused" && source.routine.pausedReason === "failures"
+        ? "paused_after_failures"
+        : failures > 0
+          ? "last_run_failed"
+          : null;
+  }
   const outcome = it.lastRun?.outcome;
   let task = "";
   let schedule: RoutineSchedule | null = null;
@@ -142,7 +153,9 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
       attentionKind === "paused_after_failures"
         ? "Pausad efter tre misslyckade körningar i rad."
         : attentionKind === "last_run_failed"
-          ? "Senaste körningen misslyckades."
+          ? failures > 1
+            ? `De senaste ${failures} körningarna misslyckades.`
+            : "Senaste körningen misslyckades."
           : attentionKind === "budget"
             ? "Budgeten för eget initiativ är slut i dag. Genomsökningen fortsätter i morgon."
             : null,

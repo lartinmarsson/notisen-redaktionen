@@ -16,6 +16,9 @@ import { Markdown } from "./markdown";
 import { BoardPostMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { RunInfo } from "../proactive/run-info";
+import { FileChips } from "../files/file-chips";
+import { RowMenu } from "../ui/row-menu";
+import { useSaveAsSkill } from "../skills/skill-parts";
 
 function Quote({ target, onJump }: { target: Message | undefined; onJump: (id: string) => void }) {
   if (!target) {
@@ -131,6 +134,18 @@ function StatusMarker({ status }: { status: Message["status"] }) {
 /** Who speaks in a bot message: the DM's bot, or the member that wrote it in a group. */
 export type Speaker = Pick<Bot, "id" | "name" | "avatar">;
 
+/** The answer's "…": Spara som färdighet (a draft from the finished run, opened in the editor). */
+function AnswerMenu({ botId, runId }: { botId: string; runId: string }) {
+  const save = useSaveAsSkill();
+  return (
+    <RowMenu
+      label="Fler val för svaret"
+      alwaysVisible
+      items={[{ key: "skill", label: save.busy ? "Hämtar utkast …" : "Spara som färdighet", onSelect: () => save.start(botId, runId) }]}
+    />
+  );
+}
+
 type Props = {
   message: Message;
   bot: Speaker;
@@ -235,6 +250,7 @@ export const MessageItem = memo(function MessageItem({
           <div className="rounded-2xl rounded-br-md bg-surface-3 px-3.5 py-2 text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
             {message.text}
           </div>
+          <FileChips files={message.files} className="mt-1 justify-end" />
         </div>
         <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[11.5px] text-text-3">
           {groupNames && <Addressing message={message} names={groupNames} />}
@@ -278,6 +294,7 @@ export const MessageItem = memo(function MessageItem({
           {message.text ? <Markdown text={message.text} /> : streaming ? null : <span className="text-text-3">(tomt svar)</span>}
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
+        {!streaming && <FileChips files={message.files} className="mt-1.5" />}
         <StatusMarker status={message.status} />
         {run && !streaming && <RunInfo run={run} />}
         {groupNames && message.addressing && message.addressing.botIds.length > 0 && (
@@ -292,6 +309,7 @@ export const MessageItem = memo(function MessageItem({
             <IconButton size="sm" label="Svara på meddelandet" onClick={() => onReply(message)}>
               <CornerUpLeft className="size-3.5" aria-hidden />
             </IconButton>
+            {run && !groupNames && run.status === "completed" && run.botId === bot.id && <AnswerMenu botId={bot.id} runId={run.id} />}
           </div>
         )}
       </div>

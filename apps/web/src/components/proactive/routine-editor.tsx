@@ -2,12 +2,14 @@
 
 import type { ModelTier, Routine, RoutineDelivery, RoutineProposal, RoutineSchedule } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatAhead } from "@/lib/format";
 import { DELIVERY_LABELS, TIER_LABELS } from "@/lib/labels";
 import { upsertRoutine } from "@/lib/proactive-queries";
 import { Button } from "../ui/button";
+import { GroupField, useGroupOptions } from "../ui/group-field";
+import { SkillSelect } from "../skills/skill-parts";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { describeDraft, ScheduleEditor, scheduleError } from "./schedule-editor";
 
@@ -21,6 +23,8 @@ export type RoutineDraft = {
   description: string;
   nextRuns: string[];
   sourceText: string | null;
+  group: string | null;
+  skillId: string | null;
 };
 
 export function draftFromProposal(p: RoutineProposal, sourceText: string | null): RoutineDraft {
@@ -33,13 +37,15 @@ export function draftFromProposal(p: RoutineProposal, sourceText: string | null)
     description: p.description,
     nextRuns: p.nextRuns,
     sourceText,
+    group: null,
+    skillId: null,
   };
 }
 
 /** A draft the person schedules themselves (the hub could not read a time out of the text). */
 export function manualDraft(name: string, task: string): RoutineDraft {
   const schedule: RoutineSchedule = { kind: "weekly", days: [1, 2, 3, 4, 5], times: ["08:00"] };
-  return { name: name.slice(0, 100), task, schedule, delivery: "thread", tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null };
+  return { name: name.slice(0, 100), task, schedule, delivery: "thread", tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null, group: null, skillId: null };
 }
 
 export function draftFromRoutine(r: Routine): RoutineDraft {
@@ -52,7 +58,47 @@ export function draftFromRoutine(r: Routine): RoutineDraft {
     description: r.description,
     nextRuns: r.nextRuns,
     sourceText: r.sourceText,
+    group: r.group,
+    skillId: r.skillId,
   };
+}
+
+type Preview = { state: "ready" | "loading" | "invalid"; description: string; nextRuns: string[]; error: string | null };
+
+/**
+ * The hub's description and next five runs for the schedule as it is being edited
+ * (POST /bots/:id/routines/preview), a moment after the last change. The saved or proposed
+ * values are shown until the schedule changes.
+ */
+function useSchedulePreview(botId: string, schedule: RoutineSchedule, initial: RoutineDraft): Preview {
+  const key = JSON.stringify(schedule);
+  const local = scheduleError(schedule);
+  // The proposal or the saved routine already has the hub's answer for its own schedule.
+  const known = sameSchedule(schedule, initial.schedule) && initial.nextRuns.length > 0;
+  const [answer, setAnswer] = useState<{ key: string; description: string; nextRuns: string[]; error: string | null } | null>(null);
+  useEffect(() => {
+    if (local || known) return;
+    let gone = false;
+    const t = setTimeout(() => {
+      api
+        .previewRoutine(botId, schedule)
+        .then((res) => !gone && setAnswer({ key, description: res.description, nextRuns: res.nextRuns.slice(0, 5), error: null }))
+        .catch((err: unknown) => !gone && setAnswer({ key, description: describeDraft(schedule), nextRuns: [], error: errorMessage(err) }));
+    }, 250);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+    // The key is the schedule's content; the object itself changes on every edit.
+  }, [botId, key, local, known]);
+  if (local) return { state: "invalid", description: describeDraft(schedule), nextRuns: [], error: local };
+  if (known) return { state: "ready", description: initial.description, nextRuns: initial.nextRuns.slice(0, 5), error: null };
+  if (answer?.key === key) {
+    return answer.error
+      ? { state: "invalid", description: answer.description, nextRuns: [], error: answer.error }
+      : { state: "ready", description: answer.description, nextRuns: answer.nextRuns, error: null };
+  }
+  return { state: "loading", description: describeDraft(schedule), nextRuns: [], error: null };
 }
 
 const sameSchedule = (a: RoutineSchedule, b: RoutineSchedule) => JSON.stringify(a) === JSON.stringify(b);
@@ -85,9 +131,12 @@ export function RoutineEditor({
   const [schedule, setSchedule] = useState<RoutineSchedule>(initial.schedule);
   const [delivery, setDelivery] = useState<RoutineDelivery>(initial.delivery);
   const [tier, setTier] = useState<ModelTier | null>(initial.tier);
+  const [group, setGroup] = useState(initial.group ?? "");
+  const [skillId, setSkillId] = useState<string | null>(initial.skillId);
+  const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = !sameSchedule(schedule, initial.schedule);
+  const preview = useSchedulePreview(botId, schedule, initial);
   const invalid = scheduleError(schedule) ?? (!name.trim() ? "Ge rutinen ett namn." : !task.trim() ? "Skriv vad boten ska göra." : null);
 
   const save = async (e: React.FormEvent) => {
@@ -96,7 +145,7 @@ export function RoutineEditor({
     setBusy(true);
     setError(null);
     try {
-      const body = { name: name.trim(), task: task.trim(), schedule, delivery, tier };
+      const body = { name: name.trim(), task: task.trim(), schedule, delivery, tier, group: group.trim() || null, skillId };
       const res = routineId
         ? await api.updateRoutine(routineId, body)
         : await api.createRoutine(botId, {
@@ -124,16 +173,22 @@ export function RoutineEditor({
       <div className="flex flex-col gap-1.5">
         <span className="text-[13px] font-medium">Schema</span>
         <ScheduleEditor value={schedule} onChange={setSchedule} idPrefix={id} />
-        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="routine-when">
+        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="routine-when" data-state={preview.state}>
           <p className="font-medium" data-testid="routine-description">
-            {changed ? describeDraft(schedule) : initial.description}
+            {preview.description}
           </p>
-          {changed || initial.nextRuns.length === 0 ? (
-            <p className="text-text-3">Nästa körningar räknas ut när du sparar.</p>
+          {preview.state === "invalid" ? (
+            <p className="text-text-3">{preview.error}</p>
+          ) : preview.nextRuns.length > 0 ? (
+            <ol className="text-text-3" data-testid="routine-next-runs" aria-label="Nästa körningar">
+              {preview.nextRuns.map((r) => (
+                <li key={r} className="tabular" data-testid="routine-next-run">
+                  {formatAhead(r)}
+                </li>
+              ))}
+            </ol>
           ) : (
-            <p className="text-text-3" data-testid="routine-next-runs">
-              Nästa körningar: {initial.nextRuns.map(formatAhead).join(" · ")}
-            </p>
+            <p className="text-text-3">{preview.state === "loading" ? "Räknar ut nästa körningar …" : "Inga kommande körningar."}</p>
           )}
         </div>
       </div>
@@ -160,6 +215,8 @@ export function RoutineEditor({
           </Select>
         </Field>
       </div>
+      <SkillSelect id={`${id}-skill`} botId={botId} value={skillId} onChange={setSkillId} />
+      <GroupField id={`${id}-group`} value={group} onChange={setGroup} options={groups} />
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" disabled={busy} data-testid="routine-save">

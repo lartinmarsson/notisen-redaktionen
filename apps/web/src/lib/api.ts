@@ -463,7 +463,17 @@ export function workspaceFileUrl(path: string, inline = false): string {
  * Uploads a file to the workspace as raw bytes (PUT /workspace/file), with progress (0–1). The hub
  * answers 413 file_too_large / workspace_full in Swedish; those become an ApiError like any call.
  */
+/**
+ * The hub's upload limit (WORKSPACE_UPLOAD_MAX_BYTES, default 10 MB). The hub does not publish it,
+ * and it closes the connection as soon as it sees a larger body, which reaches the browser through
+ * the /api proxy as a broken request; so a larger file is refused here with the hub's own words.
+ */
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
 export function uploadWorkspaceFile(path: string, file: Blob, onProgress?: (share: number) => void, signal?: AbortSignal): Promise<WorkspaceFileResponse> {
+  if (file.size > UPLOAD_MAX_BYTES) {
+    return Promise.reject(new ApiError(413, "file_too_large", `Filen är för stor. Största tillåtna storlek är ${UPLOAD_MAX_BYTES / 1024 / 1024} MB.`));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `${BASE}/workspace/file${qs({ path })}`);

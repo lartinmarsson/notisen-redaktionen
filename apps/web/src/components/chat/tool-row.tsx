@@ -9,6 +9,7 @@ import { browserErrorHint, displayToolName, OUTCOME_LABELS, TOOL_ERROR_LABELS } 
 import { findBotTool, useTools } from "@/lib/queries";
 import { Spinner } from "../ui/spinner";
 import { ArgumentsView } from "./arguments-view";
+import { CodeRun } from "./code-run";
 
 function OutcomeIcon({ outcome }: { outcome: ToolCall["outcome"] }) {
   switch (outcome) {
@@ -25,6 +26,7 @@ function OutcomeIcon({ outcome }: { outcome: ToolCall["outcome"] }) {
 }
 
 function preview(t: ToolCall): string {
+  if (t.tool === "run_code") return "";
   const a = t.arguments;
   const v = a.url ?? a.path ?? a.to ?? a.text ?? Object.values(a).find((x) => typeof x === "string") ?? null;
   return typeof v === "string" ? v : "";
@@ -68,6 +70,7 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
   const name = displayToolName(toolCall.tool, connectorName, findBotTool(tools.data, toolCall.tool)?.title);
   const p = preview(toolCall);
   const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
+  const isCode = toolCall.tool === "run_code";
   return (
     <div
       className="pl-9"
@@ -94,7 +97,12 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
         </span>
         {toolCall.durationMs !== null && <span className="tabular shrink-0 text-text-3">{formatDuration(toolCall.durationMs)}</span>}
       </button>
-      {failed && toolCall.error && !open && (
+      {isCode && (
+        <div className="mt-0.5 mb-1 ml-6 rounded-lg border border-line bg-surface px-3 py-2">
+          <CodeRun toolCall={toolCall} />
+        </div>
+      )}
+      {failed && toolCall.error && !open && !isCode && (
         <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
           {(toolCall.errorCode && TOOL_ERROR_LABELS[toolCall.errorCode]) ?? toolCall.error}
         </p>
@@ -109,8 +117,8 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
       )}
       {open && (
         <div className="mt-1 mb-2 ml-6 flex flex-col gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">
-          <ArgumentsView args={toolCall.arguments} />
-          {toolCall.error && (
+          {!isCode && <ArgumentsView args={toolCall.arguments} />}
+          {toolCall.error && !isCode && (
             <p className="text-[13px] text-danger [overflow-wrap:anywhere]">
               <span className="font-medium">Fel: </span>
               {toolCall.error}

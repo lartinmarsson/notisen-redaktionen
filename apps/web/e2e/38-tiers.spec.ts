@@ -147,4 +147,11 @@ test("self-check Alltid: a failed review collapses the draft as Utkast som rätt
   await expect(info.getByTestId("run-info-toggle")).toContainText("rättad");
   await expect(info.getByTestId("run-self-check")).toHaveAttribute("data-status", "corrected");
   await expect(info.getByTestId("run-self-check")).toContainText("underkänna utkastet");
+  // The line names the tier that produced the delivered answer (Run.answerTier), not the start tier.
+  const runId = await info.getAttribute("data-run-id");
+  const { run } = (await (await page.request.get(`/api/runs/${runId}`)).json()) as { run: { answerTier: string | null; tier: string | null } };
+  expect(run.answerTier).not.toBeNull();
+  await expect(info).toHaveAttribute("data-tier", run.answerTier!);
+  const label = { light: "Lätt", standard: "Standard", heavy: "Tung" }[run.answerTier as "light" | "standard" | "heavy"];
+  await expect(info.getByTestId("run-info-text")).toContainText(label);
 });

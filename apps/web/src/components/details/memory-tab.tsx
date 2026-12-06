@@ -4,6 +4,7 @@ import type { Bot } from "@redaktionen/shared";
 import { errorMessage } from "@/lib/api";
 import { useMemory } from "@/lib/queries";
 import { Spinner } from "../ui/spinner";
+import { SkillsSection } from "../skills/skills-section";
 import { MemoryList } from "./memory-list";
 
 export function MemoryTab({ bot }: { bot: Bot }) {
@@ -20,6 +21,7 @@ export function MemoryTab({ bot }: { bot: Bot }) {
   const own = memory.data.filter((n) => n.scope === "bot");
   return (
     <div className="flex flex-col gap-6">
+      <SkillsSection bot={bot} />
       <p className="text-[12.5px] leading-relaxed text-text-2">
         Boten skriver bara ner sådant du själv har skrivit, och varje anteckning visar varifrån den kommer.
       </p>

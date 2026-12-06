@@ -10,6 +10,8 @@ import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, R
 import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
 import { ExchangeStatusText } from "../exchanges/exchange-parts";
 import { RunFacts, tierModelText } from "../proactive/run-info";
+import { CodeRun } from "../chat/code-run";
+import { useSaveAsSkill } from "../skills/skill-parts";
 import { useShell } from "../shell/shell-context";
 import { Segmented } from "../ui/segmented";
 import { Badge } from "../ui/badge";
@@ -22,6 +24,15 @@ function statusTone(run: Run) {
   if (s === "waiting_approval") return run.waitingForExchangeId ? ("accent" as const) : ("attention" as const);
   if (s === "running" || s === "queued") return "accent" as const;
   return "neutral" as const;
+}
+
+function SaveAsSkillButton({ botId, runId }: { botId: string; runId: string }) {
+  const save = useSaveAsSkill();
+  return (
+    <Button size="sm" className="self-start" disabled={save.busy} onClick={() => save.start(botId, runId)} data-testid="run-save-skill">
+      Spara som färdighet
+    </Button>
+  );
 }
 
 function RunToolCalls({ runId }: { runId: string }) {
@@ -46,12 +57,19 @@ function RunToolCalls({ runId }: { runId: string }) {
                 {OUTCOME_LABELS[t.outcome]}
               </span>
               {t.durationMs !== null && <span className="tabular text-text-3">{formatDuration(t.durationMs)}</span>}
-              {t.error && <span className="w-full text-text-3">{t.error}</span>}
+              {t.tool === "run_code" ? (
+                <div className="mt-1 w-full rounded-md border border-line bg-surface px-2.5 py-2">
+                  <CodeRun toolCall={t} />
+                </div>
+              ) : (
+                t.error && <span className="w-full text-text-3">{t.error}</span>
+              )}
             </li>
           ))}
         </ul>
       )}
       <p className="tabular text-xs text-text-3">{run.steps} steg</p>
+      {run.status === "completed" && run.trigger !== "scan" && <SaveAsSkillButton botId={run.botId} runId={run.id} />}
       {run.exchangeId && (
         <Link href={`/fraga/${run.exchangeId}`} className="inline-flex items-center gap-0.5 text-xs font-medium text-accent-text hover:underline">
           Öppna frågan uppdraget svarade på
@@ -87,6 +105,14 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
               {run.waitingForExchangeId ? (run.statusLine ?? "Väntar på en annan bot") : RUN_STATUS_LABELS[run.status]}
             </Badge>
             {run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>}
+            {run.skillName && (
+              <Badge>
+                <span data-testid="run-row-skill">
+                  {run.skillName}
+                  {run.skillVersion ? ` v${run.skillVersion}` : ""}
+                </span>
+              </Badge>
+            )}
           </span>
           <span className="tabular mt-0.5 block text-xs text-text-3">
             {tierModelText(run) ?? "Ingen modell"}

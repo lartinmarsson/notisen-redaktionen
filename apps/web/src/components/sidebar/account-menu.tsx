@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, LogOut, Settings } from "lucide-react";
+import { ChevronsUpDown, FolderOpen, LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { api } from "@/lib/api";
@@ -54,6 +54,10 @@ export function AccountMenu() {
             className="z-50 w-[var(--radix-dropdown-menu-trigger-width)] min-w-[220px] rounded-lg border border-line bg-surface p-1 text-[13px] shadow-pop"
           >
             <div className="px-2.5 py-1.5 text-xs text-text-3">{me.email}</div>
+            <DropdownMenu.Item className={ITEM} onSelect={() => router.push("/arbetsyta")} data-testid="menu-workspace">
+              <FolderOpen className="size-3.5" aria-hidden />
+              Arbetsyta
+            </DropdownMenu.Item>
             <DropdownMenu.Item className={ITEM} onSelect={() => openSettings("general")}>
               <Settings className="size-3.5" aria-hidden />
               Inställningar

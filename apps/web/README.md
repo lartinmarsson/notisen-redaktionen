@@ -197,6 +197,34 @@ logged or put in the query cache. Leaving the page closes the socket, which hand
 vault, logins (add, edit, delete; the password field is write-only, never prefilled and emptied when
 sent), per login which bots may use it and "Fråga varje gång" (on by default), and the usage log.
 
+**Skills, files and code (milestone 5, steps B and C).** One term per concept: a skill is a
+*färdighet*. Kunskap starts with Färdigheter (`skills/skills-section.tsx`): one row each (name,
+description, uses and last use, on/off), sectioned by Egen grupp with "Utan grupp" last. The side
+sheet (`skills/skill-sheet.tsx`, state in `skill-store.ts`, mounted once in the shell) shows a skill
+(steps, requirements, the tools it always asks for, versions with restore, Kör with an optional input)
+and edits it (`skill-editor.tsx`: ordered lists, and the askTools picked from the bot's own tools with
+the sentence that a skill can only make the bot ask more, never less). "Spara som färdighet" in the
+answer's "…" menu and on a run in Aktivitet opens the editor on the hub's draft
+(`POST /runs/:id/skill-draft`). A `propose_skill` card shows the proposal itself and has no Tillåt
+alltid; in a run that has read outside content it carries that warning. Run info and Aktivitet name
+the skill and version; a `skill` reason card explains why it asks every time. Routines, webhooks and
+board watches choose a skill (`SkillSelect`), shown on the row. Egen grupp (`ui/group-field.tsx`) is
+set from a row's "…", the detail sheet and the create forms; the list is `GET /automations`; the
+routine editor previews the schedule with `POST /bots/:id/routines/preview`.
+
+Files: the composer's paperclip (DMs only, never in groups) and drag and drop upload to
+`bifogat/<stamp>/` in the workspace with progress, the size limit in the button's label and the
+hub's error words; the message carries the files. `files/file-chips.tsx` shows a message's files as
+chips with an inline viewer: images, PDF (in a frame; the hub sends a sandbox CSP) and text as plain
+text in a `pre` (never HTML); other files download. `/arbetsyta` (account menu → Arbetsyta,
+`files/workspace-page.tsx`) browses the workspace with open, download and upload (replace asks first);
+nothing is deleted or renamed there. `run_code` (`chat/code-run.tsx`, the one mapping of the
+structured result `ToolCall.code` when present) shows the code collapsed, the outcome in words
+(time-out and memory limit from `errorCode`, otherwise the hub's error text as plain text, or "Koden
+kördes."), and output, value and written files once the hub sends them. Tool rules are one compact
+row per tool (name, Läs/Skriv, the rule limited to `allowedRules`, on/off, the description behind
+the info mark); the address-guard card for `web_fetch` and `browser_open` shows the full address.
+
 ## Tests
 
 ```bash
@@ -242,4 +270,9 @@ serves one on `http://localhost:4190` (links, a contact form, a login page; it r
 posted) and the e2e hub runs with `BROWSER_EXECUTABLE_PATH` (the local Chromium, `PW_CHROMIUM_PATH`
 or `/opt/pw-browsers/chromium`) and `BROWSER_TEST_ALLOW_ORIGINS=http://localhost:4190`. The live-view
 tests record the frames the page sends on the socket to check that typed text goes as `text`.
+Tests 48–50 cover steps B and C: skills (demo model "använd färdigheten <namn>", "föreslå färdighet
+<namn>: a; b krav: x fråga först: t"), files and code ("kör kod: <js>", "dela fil <sökväg>"; the e2e
+hub runs with `CODE_TIMEOUT_MS=3000` and `WORKSPACE_MAX_TOTAL_BYTES=26214400`) and the tool rules.
+The tests of run_code's output, value and written files are `test.fixme` until the hub sends
+`ToolCall.code`.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

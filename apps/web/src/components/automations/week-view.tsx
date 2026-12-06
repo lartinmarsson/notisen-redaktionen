@@ -161,7 +161,7 @@ export function WeekView({ items, bots, onOpen }: { items: Automation[]; bots: B
           ))}
         </ul>
       )}
-      <div className="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="grid grid-cols-[minmax(92px,auto)_repeat(7,minmax(0,1fr))] overflow-hidden rounded-xl border border-line bg-surface">
         <div className="border-b border-line" />
         {days.map((d) => {
           const wd = WEEKDAYS[weekdayOfKey(d) - 1]!;
@@ -183,7 +183,7 @@ export function WeekView({ items, bots, onOpen }: { items: Automation[]; bots: B
         })}
         {bands.map((band, bi) => (
           <div key={band.id} className="contents" data-testid="week-band" data-band={band.id}>
-            <div className={`px-2 py-2 text-[11.5px] font-medium text-text-3 ${bi < bands.length - 1 ? "border-b border-line" : ""}`}>{band.label}</div>
+            <div className={`py-2 pr-3 pl-2.5 text-[11.5px] font-medium whitespace-nowrap text-text-3 ${bi < bands.length - 1 ? "border-b border-line" : ""}`}>{band.label}</div>
             {days.map((d) => {
               const pills = grid.get(d)!.get(band.id)!;
               return (
@@ -205,6 +205,11 @@ export function WeekView({ items, bots, onOpen }: { items: Automation[]; bots: B
           </div>
         ))}
       </div>
+      {items.some((a) => a.runTimesCapped) && (
+        <p className="text-[12.5px] text-text-3" data-testid="week-capped">
+          Några körs oftare än veckovyn kan visa: {items.filter((a) => a.runTimesCapped).map((a) => a.name).join(", ")}. Bara de första tiderna syns här.
+        </p>
+      )}
       {events.length > 0 && (
         <p className="text-[12.5px] text-text-3">
           Dessutom {events.length === 1 ? "en som startar" : `${events.length} som startar`} vid händelse: {events.map((e) => e.name).join(", ")}.

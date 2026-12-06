@@ -1,14 +1,39 @@
 "use client";
 
 import type { Message, ModelTier } from "@redaktionen/shared";
-import { ArrowUp, Check, ChevronDown, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Paperclip, Square, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
+import { errorMessage, UPLOAD_MAX_BYTES, uploadWorkspaceFile } from "@/lib/api";
+import { formatBytes } from "@/lib/skills-queries";
 import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
 import { Button } from "../ui/button";
 
-export type ComposerHandle = { focus: () => void };
+export type ComposerHandle = { focus: () => void; addFiles: (files: File[]) => void };
+
+/** The hub's limit per uploaded file (WORKSPACE_UPLOAD_MAX_BYTES), shown as a hint; the hub enforces it. */
+export const UPLOAD_LIMIT_TEXT = `högst ${UPLOAD_MAX_BYTES / 1024 / 1024} MB per fil`;
+const MAX_FILES = 10;
+
+type Attachment = {
+  id: string;
+  name: string;
+  size: number;
+  /** 0–1 while uploading. */
+  progress: number;
+  /** The workspace path once uploaded. */
+  path: string | null;
+  error: string | null;
+  abort: AbortController;
+};
+
+/** Uploads land in their own folder per upload, so a file never replaces an earlier one with the same name. */
+function uploadPath(name: string): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
+  const safe = name.replace(/[\\/]/g, "_").slice(0, 120) || "fil";
+  return `bifogat/${stamp}-${Math.random().toString(36).slice(2, 6)}/${safe}`;
+}
 
 /** One choice in the @ list of a group's composer. */
 export type MentionOption = { id: string; name: string; hint?: string };
@@ -29,7 +54,9 @@ type Props = {
   working: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
-  onSend: (text: string, tier: ModelTier | null) => Promise<boolean>;
+  onSend: (text: string, tier: ModelTier | null, files: string[]) => Promise<boolean>;
+  /** A bot's DM: the paperclip (files go to your workspace and are attached). Never in groups. */
+  attachments?: boolean;
   onStop: () => void;
   stopping: boolean;
   error: string | null;
@@ -37,7 +64,7 @@ type Props = {
 
 /** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -50,7 +77,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [active, setActive] = useState(0);
   const listId = useId();
 
-  useImperativeHandle(ref, () => ({ focus: () => area.current?.focus() }), []);
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const patchFile = (id: string, p: Partial<Attachment>) => setFiles((fs) => fs.map((f) => (f.id === id ? { ...f, ...p } : f)));
+
+  const addFiles = (list: File[]) => {
+    if (!attachments || list.length === 0) return;
+    setFileNote(null);
+    const room = MAX_FILES - files.length;
+    if (list.length > room) setFileNote(`Högst ${MAX_FILES} filer per meddelande.`);
+    for (const file of list.slice(0, Math.max(0, room))) {
+      const a: Attachment = { id: crypto.randomUUID(), name: file.name, size: file.size, progress: 0, path: null, error: null, abort: new AbortController() };
+      setFiles((fs) => [...fs, a]);
+      uploadWorkspaceFile(uploadPath(file.name), file, (progress) => patchFile(a.id, { progress }), a.abort.signal)
+        .then((res) => patchFile(a.id, { path: res.file.path, progress: 1 }))
+        .catch((err: unknown) => {
+          if (a.abort.signal.aborted) return;
+          patchFile(a.id, { error: errorMessage(err) });
+        });
+    }
+  };
+  const removeFile = (a: Attachment) => {
+    a.abort.abort();
+    setFiles((fs) => fs.filter((f) => f.id !== a.id));
+  };
+  const uploading = files.some((f) => !f.path && !f.error);
+  const ready = files.filter((f) => f.path).map((f) => f.path!);
+
+  useImperativeHandle(ref, () => ({ focus: () => area.current?.focus(), addFiles }));
 
   // Drafts survive switching bots and groups.
   useEffect(() => {
@@ -100,14 +155,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }, [text]);
 
   const submit = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
+    // A message needs words; files alone get a plain line saying so.
+    const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
+    if (!t || sending || uploading) return;
     setSending(true);
-    const ok = await onSend(t, working ? null : tier);
+    const ok = await onSend(t, working ? null : tier, ready);
     setSending(false);
     if (ok) {
       setText("");
       setTier(null);
+      setFiles([]);
+      setFileNote(null);
     }
     area.current?.focus();
   };
@@ -132,7 +190,74 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </button>
             </div>
           )}
+          {files.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5 border-b border-line px-3 py-2" aria-label="Bifogade filer" data-testid="composer-files">
+              {files.map((f) => (
+                <li
+                  key={f.id}
+                  className={`relative flex h-9 max-w-full items-center gap-2 overflow-hidden rounded-lg border px-2.5 text-[12.5px] ${
+                    f.error ? "border-danger/40 bg-danger-soft" : "border-line bg-surface-2"
+                  }`}
+                  data-testid="composer-file"
+                  data-state={f.error ? "error" : f.path ? "done" : "uploading"}
+                >
+                  {!f.path && !f.error && (
+                    <span className="absolute inset-y-0 left-0 bg-accent/15" style={{ width: `${Math.round(f.progress * 100)}%` }} aria-hidden />
+                  )}
+                  <span className="relative min-w-0 truncate font-medium">{f.name}</span>
+                  <span className="tabular relative shrink-0 text-text-3">
+                    {f.error ? "" : f.path ? formatBytes(f.size) : `${Math.round(f.progress * 100)} %`}
+                  </span>
+                  <button type="button" onClick={() => removeFile(f)} aria-label={`Ta bort ${f.name}`} className="relative rounded p-0.5 hover:bg-surface-3">
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                  {f.error && (
+                    <span role="alert" className="sr-only">
+                      {f.name}: {f.error}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {(files.some((f) => f.error) || fileNote) && (
+            <div className="border-b border-line px-3.5 py-1.5 text-[12.5px] text-danger" data-testid="composer-file-error">
+              {files
+                .filter((f) => f.error)
+                .map((f) => (
+                  <p key={f.id}>
+                    {f.name}: {f.error}
+                  </p>
+                ))}
+              {fileNote && <p>{fileNote}</p>}
+            </div>
+          )}
           <div className="relative flex items-end gap-2 p-2 pl-3.5">
+            {attachments && (
+              <>
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    addFiles(Array.from(e.target.files ?? []));
+                    e.target.value = "";
+                  }}
+                  data-testid="composer-file-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => picker.current?.click()}
+                  aria-label={`Bifoga filer (${UPLOAD_LIMIT_TEXT})`}
+                  title={`Bifoga filer, ${UPLOAD_LIMIT_TEXT}`}
+                  className="-ml-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-2 hover:text-text"
+                  data-testid="composer-attach"
+                >
+                  <Paperclip className="size-4" aria-hidden />
+                </button>
+              </>
+            )}
             {listOpen && (
               <ul
                 id={listId}
@@ -223,7 +348,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={!text.trim() || sending}
+              disabled={(!text.trim() && ready.length === 0) || sending || uploading}
               aria-label={working ? "Skicka som styrning" : "Skicka"}
               className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-30"
               data-testid="send-button"
@@ -234,6 +359,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </div>
         <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:block">
           Enter skickar · Shift+Enter ny rad{mentions ? " · @ nämner en bot" : ""}
+          {attachments ? ` · bifoga eller dra hit filer, ${UPLOAD_LIMIT_TEXT}` : ""}
           {working ? " · ett meddelande nu styr det pågående uppdraget" : ""}
         </p>
       </div>

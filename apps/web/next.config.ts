@@ -21,6 +21,9 @@ const config: NextConfig = {
     // @redaktionen/shared is TypeScript source with NodeNext-style "./x.js" imports.
     // Webpack maps them to the .ts files; Turbopack cannot yet, so dev and build use --webpack.
     extensionAlias: { ".js": [".ts", ".tsx", ".js"] },
+    // Uploads go through the /api rewrite. Next cuts proxied bodies at 10 MB by default; the hub
+    // has its own limit (WORKSPACE_UPLOAD_MAX_BYTES), so the proxy must not cut below it.
+    proxyClientMaxBodySize: "64mb",
   },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${hubUrl}/:path*` }];

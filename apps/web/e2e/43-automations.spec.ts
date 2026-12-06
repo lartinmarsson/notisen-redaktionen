@@ -51,7 +51,7 @@ test("Automationer: groupings by time, rhythm and bot (remembered), filter and s
   await expect(pausedRow.getByTestId("status")).toHaveAttribute("data-tone", "off");
   // The row: schedule in words, the bot, next run relative with the exact time on hover.
   const row = automationRow(list, `${t} Veckosammanställning`);
-  await expect(row.getByTestId("automation-when")).toHaveText("Varje fredag kl. 15.00");
+  await expect(row.getByTestId("automation-when")).toHaveText("Varje fredag kl. 15:00");
   await expect(row.getByTestId("automation-bot")).toContainText(news.name);
   await expect(row.getByTestId("automation-next")).toHaveText(/^om /);
   await expect(row.getByTestId("automation-next")).toHaveAttribute("title", /kl\. 15:00/);
@@ -71,11 +71,54 @@ test("Automationer: groupings by time, rhythm and bot (remembered), filter and s
   await expect(section(`bot-${ads.id}`)).toContainText("Annonsförsäljning och avtal");
   await expect(automationRow(section(`bot-${ads.id}`), `${t} Månadssiffror`)).toBeVisible();
   await expect(automationRow(section(`bot-${news.id}`), `${t} Kvällskoll`)).toBeVisible();
-  // "Egen grupp" waits for the hub (no group field yet).
-  await expect(list.getByTestId("automation-grouping").getByRole("radio", { name: "Egen grupp" })).toHaveCount(0);
   await page.reload();
   await list.getByTestId("automation-search").fill(t);
   await expect(list.getByTestId("automation-grouping").getByRole("radio", { name: "Bot" })).toHaveAttribute("aria-checked", "true");
+  await list.getByTestId("automation-grouping").getByRole("radio", { name: "Tid" }).click();
+
+  // Egen grupp: set a new group from the row's "…", pick the existing one in another item's details,
+  // change to a new one and clear it. Items without a group come last, under "Utan grupp".
+  const grp = `Ekonomi ${t}`;
+  const groupDialog = page.getByTestId("group-dialog");
+  const viaMenu = async (name: string) => {
+    const r = automationRow(list, name);
+    await r.hover();
+    await r.getByTestId("row-menu").click();
+    await page.getByTestId("row-menu-group").click();
+    await expect(groupDialog).toBeVisible();
+  };
+  await viaMenu(`${t} Månadssiffror`);
+  await groupDialog.getByTestId("group-input").fill(grp);
+  await groupDialog.getByTestId("group-save").click();
+  await expect(groupDialog).toBeHidden();
+  await expect(automationRow(list, `${t} Månadssiffror`).getByTestId("group-mark")).toHaveText(grp);
+  await list.getByTestId("automation-grouping").getByRole("radio", { name: "Egen grupp" }).click();
+  await expect(automationRow(section(`group-${grp}`), `${t} Månadssiffror`)).toBeVisible();
+  await expect(automationRow(section("ungrouped"), `${t} Kvällskoll`)).toBeVisible();
+  await expect(section("ungrouped")).toContainText("Utan grupp");
+  const order = await list.getByTestId("automation-section").evaluateAll((els) => els.map((e) => e.getAttribute("data-section")));
+  expect(order.at(-1)).toBe("ungrouped");
+  await automationRow(list, `${t} Ordrar in`).getByTestId("automation-open").click();
+  const groupDetail = page.getByTestId("automation-detail");
+  await expect(groupDetail.getByTestId("detail-group")).toHaveText("Ingen");
+  await groupDetail.getByTestId("detail-group-change").click();
+  await groupDialog.getByTestId("group-option").filter({ hasText: grp }).click();
+  await expect(groupDialog.getByTestId("group-input")).toHaveValue(grp);
+  await groupDialog.getByTestId("group-save").click();
+  await expect(groupDetail.getByTestId("detail-group")).toHaveText(grp);
+  await groupDetail.getByTestId("detail-close").click();
+  await expect(automationRow(section(`group-${grp}`), `${t} Ordrar in`)).toBeVisible();
+  await viaMenu(`${t} Månadssiffror`);
+  await expect(groupDialog.getByTestId("group-input")).toHaveValue(grp);
+  await groupDialog.getByTestId("group-input").fill(`Rapporter ${t}`);
+  await groupDialog.getByTestId("group-save").click();
+  await expect(automationRow(section(`group-Rapporter ${t}`), `${t} Månadssiffror`)).toBeVisible();
+  await viaMenu(`${t} Månadssiffror`);
+  await groupDialog.getByTestId("group-clear").click();
+  await expect(groupDialog).toBeHidden();
+  await expect(automationRow(section("ungrouped"), `${t} Månadssiffror`)).toBeVisible();
+  await expect(automationRow(list, `${t} Månadssiffror`).getByTestId("group-mark")).toHaveCount(0);
+  await expect(section(`group-Rapporter ${t}`)).toHaveCount(0);
   await list.getByTestId("automation-grouping").getByRole("radio", { name: "Tid" }).click();
 
   // Filter and search (name, task text and bot name).
@@ -138,6 +181,13 @@ test("Automationer: groupings by time, rhythm and bot (remembered), filter and s
   const week = page.getByTestId("week-view");
   await expect(week.getByTestId("week-day")).toHaveCount(7);
   await expect(week.locator('[data-testid="week-day"][data-today="true"]')).toHaveCount(1);
+  // The part-of-day labels have room: "Eftermiddag" ends well inside its column.
+  const gap = await week.locator('[data-testid="week-band"][data-band="afternoon"] > div').first().evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    return el.getBoundingClientRect().right - r.getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(8);
   await expect(week.getByTestId("week-legend")).toContainText(news.name);
   await expect(week.getByTestId("week-legend")).toContainText(ads.name);
   const pills = (name: string) => week.getByTestId("week-pill").filter({ hasText: name });
