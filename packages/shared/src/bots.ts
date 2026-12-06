@@ -40,8 +40,13 @@ export const BotSchema = z.object({
   status: BotStatusSchema,
   /** Swedish explanation of the last failure while status is "error". */
   errorMessage: z.string().nullable(),
-  /** True when the bot needs its owner (waiting for approval or in error). */
+  /**
+   * True when the bot needs its owner: waiting for approval, in error, or a connector it may
+   * use needs the owner to sign in again (see connectorsNeedingAuth).
+   */
   attention: z.boolean(),
+  /** Connectors this bot has access to whose owner connection needs signing in again. */
+  connectorsNeedingAuth: z.array(IdSchema),
   paused: z.boolean(),
   archived: z.boolean(),
   pinned: z.boolean(),

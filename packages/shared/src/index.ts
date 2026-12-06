@@ -10,4 +10,5 @@ export * from "./providers.js";
 export * from "./settings.js";
 export * from "./activity.js";
 export * from "./outbox.js";
+export * from "./connectors.js";
 export * from "./realtime.js";

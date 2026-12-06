@@ -1,4 +1,4 @@
-import type { ActionCategory, ToolClass } from "@redaktionen/shared";
+import type { ActionCategory, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 
@@ -52,6 +52,16 @@ export interface RegisteredTool {
   summarize(args: Record<string, unknown>): string;
   describeForApproval(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
   execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+  /** JSON schema offered to the model when it is not derived from `schema` (connector tools). */
+  jsonSchema?: Record<string, unknown>;
+  /** Set for tools from a connector (MCP server). */
+  connector?: { id: string; name: string };
+  /** False for connector tools no admin has reviewed yet. */
+  reviewed?: boolean;
+  /** Overrides the default rule derived from class and categories. */
+  defaultRule?: ToolRule;
+  /** The server's display title (connector tools). */
+  title?: string | null;
 }
 
 /** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */
@@ -74,16 +84,24 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
 
 /** The tool ran but failed; the Swedish message goes back to the model. */
 export class ToolError extends Error {
-  constructor(message: string) {
+  /** True when the message carries content from outside (e.g. a connector's error text): taints the run. */
+  readonly external: boolean;
+  /** Machine-readable reason (recorded on the tool call); "tool_failed" when not given. */
+  readonly code: ToolCallErrorCode;
+  constructor(message: string, opts: { external?: boolean; code?: ToolCallErrorCode } = {}) {
     super(message);
     this.name = "ToolError";
+    this.external = opts.external ?? false;
+    this.code = opts.code ?? "tool_failed";
   }
 }
 
 /** The gateway or the tool refused to act (recorded with outcome "refused"). */
 export class ToolRefusal extends Error {
-  constructor(message: string) {
+  readonly code: ToolCallErrorCode;
+  constructor(message: string, code: ToolCallErrorCode = "refused") {
     super(message);
     this.name = "ToolRefusal";
+    this.code = code;
   }
 }

@@ -6,6 +6,7 @@ import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
 import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
 import type { Config } from "./config.js";
 import type { AppContext } from "./context.js";
+import { ConnectorService } from "./connectors/service.js";
 import { createDatabase, type Database } from "./db/client.js";
 import { createEmailTransport } from "./email/transport.js";
 import { RunEngine } from "./engine/engine.js";
@@ -20,6 +21,7 @@ import { registerRealtimeRoutes } from "./realtime/routes.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
 import { registerBotRoutes } from "./routes/bots.js";
+import { registerConnectorRoutes } from "./routes/connectors.js";
 import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerMessageRoutes } from "./routes/messages.js";
 import { registerRunRoutes } from "./routes/runs.js";
@@ -52,6 +54,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     email: createEmailTransport(config.emailTransport, database.db),
   } as AppContext;
   ctx.gateway = new ToolGateway(ctx);
+  ctx.connectors = new ConnectorService(ctx);
   ctx.engine = new RunEngine(ctx);
 
   const app = Fastify({
@@ -69,7 +72,9 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
-      return reply.code(err.statusCode).send({ error: { code: err.code, message: err.message } });
+      return reply
+        .code(err.statusCode)
+        .send({ error: { code: err.code, message: err.message, ...(err.fields ? { fields: err.fields } : {}) } });
     }
     const e = err as { statusCode?: number; code?: string; message?: string };
     if (e.statusCode && e.statusCode < 500) {
@@ -98,6 +103,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerApprovalRoutes(app, ctx);
   registerMemoryRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
+  registerConnectorRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
@@ -106,6 +112,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   });
   app.addHook("onClose", async () => {
     await ctx.engine.shutdown();
+    await ctx.connectors.pool.shutdown();
     await database.close();
   });
 

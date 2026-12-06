@@ -1,5 +1,6 @@
 import type { Avatar, Bot, BotStatus, CreateBotRequest } from "@redaktionen/shared";
 import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -87,8 +88,12 @@ export async function markThreadRead(db: DbOrTx, threadId: string, userId: strin
 /** The owner's view of a bot (unreadCount is the owner's). */
 export async function toBotView(db: DbOrTx, bot: BotRow): Promise<Bot> {
   const threadId = await privateThreadId(db, bot.id);
-  const [spent, unread] = await Promise.all([spentTodayUsd(db, bot.id), unreadCount(db, threadId, bot.ownerId)]);
-  return toBot(bot, { threadId, spentTodayUsd: spent, unreadCount: unread });
+  const [spent, unread, needingAuth] = await Promise.all([
+    spentTodayUsd(db, bot.id),
+    unreadCount(db, threadId, bot.ownerId),
+    connectorsNeedingAuth(db, bot.id, bot.ownerId),
+  ]);
+  return toBot(bot, { threadId, spentTodayUsd: spent, unreadCount: unread, connectorsNeedingAuth: needingAuth });
 }
 
 export async function findBot(db: DbOrTx, botId: string): Promise<BotRow | undefined> {

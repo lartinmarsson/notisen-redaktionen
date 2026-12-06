@@ -1,4 +1,5 @@
 import type { Config } from "./config.js";
+import type { ConnectorService } from "./connectors/service.js";
 import type { Db } from "./db/client.js";
 import type { EmailTransport } from "./email/transport.js";
 import type { AgentEngine } from "./engine/types.js";
@@ -17,4 +18,5 @@ export interface AppContext {
   gateway: ToolGateway;
   engine: AgentEngine;
   email: EmailTransport;
+  connectors: ConnectorService;
 }

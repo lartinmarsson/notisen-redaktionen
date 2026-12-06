@@ -2,6 +2,11 @@ import type {
   ActionCategory,
   ActivityEventType,
   ApprovalStatus,
+  ConnectionStatus,
+  ConnectorAccess,
+  ConnectorActivityEventType,
+  ConnectorAuthMode,
+  ConnectorTransport,
   BotStatus,
   RunStatus,
   ToolCallOutcome,
@@ -41,6 +46,57 @@ export function toolDescription(tool: string, fallback: string): string {
 export function toolName(tool: string): string {
   return TOOL_NAMES[tool] ?? tool;
 }
+
+/**
+ * A connector tool's model-facing name is `<slug>__<tool>`; people see the server's own tool
+ * name after the connector's name ("Gmail · send_message"). Built-in tools keep their Swedish name.
+ */
+export function connectorToolName(tool: string): string {
+  const i = tool.indexOf("__");
+  return i === -1 ? tool : tool.slice(i + 2);
+}
+
+/** "Gmail · Skicka mejl": the connector's name and the server's title (or the tool's own name). */
+export function displayToolName(tool: string, connectorName: string | null | undefined, title?: string | null): string {
+  return connectorName ? `${connectorName} · ${title || connectorToolName(tool)}` : toolName(tool);
+}
+
+export const CONNECTION_STATUS_LABELS: Record<ConnectionStatus, string> = {
+  not_connected: "Inte kopplad",
+  needs_auth: "Behöver inloggning",
+  connected: "Kopplad",
+  disabled: "Avstängd av admin",
+};
+
+export const ACCESS_LABELS: Record<ConnectorAccess, string> = {
+  off: "Av",
+  read: "Läs",
+  read_write: "Läs och skriv",
+};
+
+export const AUTH_MODE_LABELS: Record<ConnectorAuthMode, string> = {
+  none: "Ingen inloggning",
+  shared_secret: "Delad nyckel (admin anger en för alla)",
+  user_secret: "Egen nyckel per person",
+  oauth: "Inloggning (OAuth)",
+};
+
+export const TRANSPORT_LABELS: Record<ConnectorTransport, string> = {
+  auto: "Automatiskt",
+  streamable_http: "Streamable HTTP",
+  sse: "HTTP + SSE (äldre)",
+};
+
+/** Why an OAuth sign-in came back with connection=error (the hub's reason codes). */
+export const OAUTH_ERROR_LABELS: Record<string, string> = {
+  invalid_state: "Inloggningen kunde inte kopplas till dig. Försök igen.",
+  expired: "Inloggningen tog för lång tid och gick ut. Försök igen.",
+  wrong_session: "Inloggningen startades i en annan webbläsare eller session. Försök igen härifrån.",
+  denied: "Du nekade åtkomst hos tjänsten.",
+  provider_error: "Tjänsten svarade med ett fel.",
+  exchange_failed: "Tjänsten godtog inte inloggningen. Försök igen.",
+  missing_state: "Svaret från tjänsten saknade uppgifter. Försök igen.",
+};
 
 /** Labels for argument keys shown on approval cards and tool rows. */
 const ARG_LABELS: Record<string, string> = {
@@ -149,8 +205,27 @@ const EVENT_LABELS: Record<ActivityEventType, string> = {
   "model.deleted": "Modell togs bort",
 };
 
+const CONNECTOR_EVENT_LABELS: Record<ConnectorActivityEventType, string> = {
+  "connector.created": "Koppling lades till",
+  "connector.updated": "Koppling ändrades",
+  "connector.deleted": "Koppling togs bort",
+  "connector.synced": "Kopplingens verktyg hämtades",
+  "connector.sync_failed": "Hämtning av verktyg misslyckades",
+  "connector.tool_changed": "Ett verktyg ändrades och behöver granskas",
+  "connector.tool_reviewed": "Verktyg granskades",
+  "connection.connected": "Konto kopplades",
+  "connection.disconnected": "Konto kopplades från",
+  "connection.needs_auth": "Kontot behöver ny inloggning",
+  "bot.connector_access": "Åtkomst till koppling ändrades",
+};
+
+/** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
-  return (EVENT_LABELS as Record<string, string>)[type] ?? type;
+  return (
+    (EVENT_LABELS as Record<string, string>)[type] ??
+    (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
+    "Händelse"
+  );
 }
 
 export const ACTOR_LABELS = { user: "Person", bot: "Bot", system: "Systemet" } as const;

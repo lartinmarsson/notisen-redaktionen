@@ -3,7 +3,7 @@
 import type { Bot, User } from "@redaktionen/shared";
 import { createContext, useContext } from "react";
 
-export type SettingsSection = "general" | "about" | "admin" | "outbox";
+export type SettingsSection = "general" | "about" | "admin" | "connectors" | "outbox";
 
 export type Shell = {
   me: User;

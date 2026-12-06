@@ -208,14 +208,14 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/bots/:id/tools", async (req): Promise<BotToolsResponse> => {
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
-    return { tools: await ctx.gateway.listForBot(bot.id) };
+    return { tools: await ctx.gateway.listForBot(bot.id), connectors: await ctx.connectors.botConnectors(bot) };
   });
 
   app.put("/bots/:id/tools/:tool", async (req): Promise<BotToolResponse> => {
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const name = (req.params as { tool: string }).tool;
-    const tool = ctx.tools.get(name);
+    const tool = await ctx.gateway.lookupTool(name);
     if (!tool) throw notFound("Verktyget");
     const patch = parse(UpdateToolRuleRequestSchema, req.body);
     await ctx.gateway.setRule(bot.id, tool.name, patch);

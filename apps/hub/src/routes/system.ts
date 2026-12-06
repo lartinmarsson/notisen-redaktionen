@@ -7,7 +7,7 @@ import { outbox, users } from "../db/schema.js";
 import { iso } from "../lib/time.js";
 import { listModels } from "../services/providers.js";
 import { toUser } from "../services/serialize.js";
-import { getSettings } from "../services/settings.js";
+import { getSettings, settingsResponse } from "../services/settings.js";
 
 export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -24,8 +24,8 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): voi
   });
 
   app.get("/settings", async (req): Promise<SettingsResponse> => {
-    requireUser(req);
-    return { settings: await getSettings(db), authMode: ctx.config.authMode };
+    const user = requireUser(req);
+    return settingsResponse(ctx.config, user, await getSettings(db));
   });
 
   app.get("/users", async (req): Promise<UsersResponse> => {

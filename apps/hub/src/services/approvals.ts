@@ -1,3 +1,4 @@
+import { describeFieldErrors, validateToolArgs } from "../gateway/args.js";
 import type { ApprovalStatus, DecideApprovalRequest } from "@redaktionen/shared";
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -36,12 +37,16 @@ export async function decideApproval(
   let edited: Record<string, unknown> | null = null;
   if (req.arguments !== undefined) {
     if (req.decision === "deny") throw badRequest("Ändrade argument kan bara skickas med när du tillåter.");
-    const tool = ctx.tools.get(approval.tool);
+    const tool = await ctx.gateway.lookupTool(approval.tool);
     if (!tool) throw new AppError(500, "internal_error", "Verktyget finns inte längre.");
-    const parsed = tool.schema.safeParse(req.arguments);
-    if (!parsed.success) {
-      const detail = parsed.error.issues.map((i) => `${i.path.join(".") || "(rot)"}: ${i.message}`).join("; ");
-      throw new AppError(400, "validation_error", `De ändrade uppgifterna är ogiltiga: ${detail}`);
+    const parsed = validateToolArgs(tool, req.arguments);
+    if (!parsed.ok) {
+      throw new AppError(
+        400,
+        "validation_error",
+        `De ändrade uppgifterna är ogiltiga: ${describeFieldErrors(parsed.fields)}`,
+        parsed.fields,
+      );
     }
     edited = parsed.data;
   }

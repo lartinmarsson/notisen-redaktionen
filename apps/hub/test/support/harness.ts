@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import WebSocket from "ws";
 import { buildApp, type Hub } from "../../src/app.js";
 import type { Config } from "../../src/config.js";
+import type { ConnectorNet } from "../../src/connectors/net.js";
 import { models, providers } from "../../src/db/schema.js";
 import { DEMO_MODEL_NAME, seed } from "../../src/db/seed.js";
 import type { RegisteredTool } from "../../src/gateway/types.js";
@@ -138,10 +139,13 @@ export interface StartOptions {
   config?: Partial<Config>;
   extraTools?: RegisteredTool[];
   script?: ScriptedProvider;
+  /** Resolver/transport for the connector SSRF rules (simulates public addresses). */
+  connectorNet?: Partial<ConnectorNet>;
 }
 
 export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
   const config = testConfig(opts.config);
+  if (opts.connectorNet) config.connectors = { ...config.connectors, net: opts.connectorNet };
   const script = opts.script ?? new ScriptedProvider();
   const hub = await buildApp({
     config,
@@ -171,6 +175,11 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
 
   await hub.app.listen({ host: "127.0.0.1", port: 0 });
   const baseUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+  // No web proxy in tests: the OAuth provider redirects straight to the hub.
+  if (!opts.config?.connectors) {
+    config.connectors.oauthRedirectUri = `${baseUrl}/connectors/oauth/callback`;
+    config.connectors.returnUrl = "http://app.test/kopplingar";
+  }
   const devUsers = (await (await fetch(`${baseUrl}/auth/dev-users`)).json()) as { users: User[] };
   const users = Object.fromEntries(devUsers.users.map((u) => [u.name, u]));
 

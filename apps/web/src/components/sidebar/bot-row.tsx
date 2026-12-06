@@ -21,9 +21,11 @@ function StatusDot({ status }: { status: Bot["status"] }) {
 export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean; onNavigate?: () => void }) {
   const unread = bot.unreadCount ?? 0;
   const needsYou = bot.status === "waiting";
+  const needsSignIn = (bot.connectorsNeedingAuth?.length ?? 0) > 0;
   const stateText = [
     bot.isPrimary ? "huvudbot" : null,
     needsYou ? "behöver dig" : bot.status === "working" ? "arbetar" : bot.status === "error" ? "fel" : null,
+    needsSignIn ? "en app behöver ny inloggning" : null,
     bot.paused ? "pausad" : null,
     unread > 0 ? `${unread} olästa` : null,
   ]
@@ -64,6 +66,11 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
               </span>
             ) : bot.status === "error" ? (
               <span className="block truncate text-xs text-danger">Något gick fel</span>
+            ) : needsSignIn ? (
+              <span className="flex items-center gap-1 text-xs font-semibold text-attention" data-testid="bot-needs-sign-in">
+                <span className="size-1.5 rounded-full bg-attention" aria-hidden />
+                App behöver inloggning
+              </span>
             ) : (
               bot.label && <span className="block truncate text-xs text-text-3">{bot.label}</span>
             )}

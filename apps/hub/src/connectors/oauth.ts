@@ -1,0 +1,214 @@
+import {
+  discoverOAuthServerInfo,
+  exchangeAuthorization,
+  refreshAuthorization,
+  registerClient,
+  startAuthorization,
+} from "@modelcontextprotocol/sdk/client/auth.js";
+import type {
+  AuthorizationServerMetadata,
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { ConnectorOAuthState } from "../db/schema.js";
+import { decryptSecret, encryptSecret } from "../lib/crypto.js";
+import {
+  type ConnectorNet,
+  ConnectorNetError,
+  checkBrowserUrl,
+  checkPublishedUrl,
+  guardedFetch,
+  hostScope,
+} from "./net.js";
+import type { ConnectorRow } from "./types.js";
+
+/**
+ * OAuth 2.1 for remote connectors, built from the SDK's helpers: discovery (protected
+ * resource metadata → authorization server metadata), dynamic client registration when the
+ * server offers it, authorization code + PKCE (S256), refresh. The hub is the OAuth client;
+ * each person's tokens are stored encrypted per (connector, person).
+ */
+
+export class OAuthSetupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OAuthSetupError";
+  }
+}
+
+export interface ResolvedOAuth {
+  authorizationServerUrl: string;
+  metadata: AuthorizationServerMetadata | undefined;
+  resource: URL | undefined;
+  clientInformation: OAuthClientInformationMixed;
+  /** Updated oauthState to persist (discovery cache, registration). */
+  state: ConnectorOAuthState;
+  changed: boolean;
+  /** Fetch for every OAuth request: guarded when the connector is on a public address. */
+  fetchFn: typeof fetch;
+}
+
+const PUBLISHED_ENDPOINTS = [
+  ["authorization_endpoint", "inloggningssidan"],
+  ["token_endpoint", "tokenadressen"],
+  ["registration_endpoint", "registreringsadressen"],
+  ["revocation_endpoint", "återkallningsadressen"],
+] as const;
+
+/**
+ * Discovers the authorization server and makes sure the hub has a client there.
+ * Discovery is cached on the connector; `fresh` forces a new lookup.
+ */
+export async function resolveOAuth(
+  connector: ConnectorRow,
+  opts: { key: Buffer; redirectUri: string; clientSecret: string | null; net: ConnectorNet; fresh?: boolean },
+): Promise<ResolvedOAuth> {
+  if (!connector.url) throw new OAuthSetupError("Kopplingen saknar adress.");
+  const state: ConnectorOAuthState = { ...(connector.oauthState ?? {}) };
+  let changed = false;
+  // A connector on a public address may only make the hub call public https addresses.
+  const strict = (await hostScope(new URL(connector.url), opts.net)) === "public";
+  const violations: Error[] = [];
+  const fetchFn: typeof fetch = strict ? guardedFetch(opts.net, violations) : fetch;
+  const refuse = (err: unknown): never => {
+    if (err instanceof ConnectorNetError) throw new OAuthSetupError(err.message);
+    throw err;
+  };
+
+  if (opts.fresh || !state.authorizationServerUrl) {
+    let info;
+    try {
+      info = await discoverOAuthServerInfo(connector.url, { fetchFn });
+    } catch (err) {
+      if (violations[0]) refuse(violations[0]);
+      throw new OAuthSetupError(`Kunde inte läsa serverns inloggningsuppgifter: ${(err as Error).message}`);
+    }
+    state.authorizationServerUrl = info.authorizationServerUrl;
+    state.metadata = info.authorizationServerMetadata as Record<string, unknown> | undefined;
+    // RFC 8707: only send `resource` when the server publishes protected-resource metadata.
+    state.resource = info.resourceMetadata?.resource ?? null;
+    changed = true;
+    // Discovery swallows some failed lookups (then falls back): a refused address still counts.
+    if (violations[0]) refuse(violations[0]);
+  }
+  if (strict) {
+    // Checked on every use, also for cached metadata: DNS can change.
+    await checkPublishedUrl(state.authorizationServerUrl!, "inloggningsservern", opts.net).catch(refuse);
+    const published = (state.metadata ?? {}) as Record<string, unknown>;
+    for (const [field, what] of PUBLISHED_ENDPOINTS) {
+      const value = published[field];
+      if (typeof value === "string") await checkPublishedUrl(value, what, opts.net).catch(refuse);
+    }
+  }
+  const metadata = state.metadata as AuthorizationServerMetadata | undefined;
+  const resource = state.resource ? new URL(state.resource) : undefined;
+
+  let clientInformation: OAuthClientInformationMixed;
+  const configured = connector.oauth?.clientId ?? null;
+  if (configured) {
+    clientInformation = { client_id: configured, ...(opts.clientSecret ? { client_secret: opts.clientSecret } : {}) };
+  } else {
+    let reg = state.registered;
+    if (!reg || reg.redirectUri !== opts.redirectUri) {
+      if (!metadata?.registration_endpoint) {
+        throw new OAuthSetupError(
+          "Servern erbjuder inte automatisk registrering av klienter. En admin behöver ange klient-id (och ev. klienthemlighet) för kopplingen.",
+        );
+      }
+      let full;
+      try {
+        full = await registerClient(state.authorizationServerUrl!, {
+          metadata,
+          fetchFn,
+          clientMetadata: {
+            client_name: "Redaktionen",
+            redirect_uris: [opts.redirectUri],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "client_secret_post",
+            ...(connector.oauth?.scope ? { scope: connector.oauth.scope } : {}),
+          },
+        });
+      } catch (err) {
+        if (violations[0]) refuse(violations[0]);
+        throw new OAuthSetupError(`Registreringen hos servern misslyckades: ${(err as Error).message}`);
+      }
+      reg = {
+        clientId: full.client_id,
+        clientSecretEnc: full.client_secret ? encryptSecret(full.client_secret, opts.key) : null,
+        redirectUri: opts.redirectUri,
+        registeredAt: new Date().toISOString(),
+      };
+      state.registered = reg;
+      changed = true;
+    }
+    clientInformation = {
+      client_id: reg.clientId,
+      ...(reg.clientSecretEnc ? { client_secret: decryptSecret(reg.clientSecretEnc, opts.key) } : {}),
+    };
+  }
+  return { authorizationServerUrl: state.authorizationServerUrl!, metadata, resource, clientInformation, state, changed, fetchFn };
+}
+
+export async function buildAuthorizationUrl(
+  o: ResolvedOAuth,
+  opts: { redirectUri: string; scope: string | null; state: string },
+): Promise<{ authorizationUrl: URL; codeVerifier: string }> {
+  const started = await startAuthorization(o.authorizationServerUrl, {
+    metadata: o.metadata,
+    clientInformation: o.clientInformation,
+    redirectUrl: opts.redirectUri,
+    state: opts.state,
+    ...(opts.scope ? { scope: opts.scope } : {}),
+    ...(o.resource ? { resource: o.resource } : {}),
+  });
+  try {
+    checkBrowserUrl(started.authorizationUrl);
+  } catch (err) {
+    throw new OAuthSetupError((err as Error).message);
+  }
+  return started;
+}
+
+export async function exchangeCode(
+  o: ResolvedOAuth,
+  opts: { code: string; codeVerifier: string; redirectUri: string },
+): Promise<OAuthTokens> {
+  return exchangeAuthorization(o.authorizationServerUrl, {
+    metadata: o.metadata,
+    clientInformation: o.clientInformation,
+    authorizationCode: opts.code,
+    codeVerifier: opts.codeVerifier,
+    redirectUri: opts.redirectUri,
+    fetchFn: o.fetchFn,
+    ...(o.resource ? { resource: o.resource } : {}),
+  });
+}
+
+export async function refreshTokens(o: ResolvedOAuth, refreshToken: string): Promise<OAuthTokens> {
+  return refreshAuthorization(o.authorizationServerUrl, {
+    metadata: o.metadata,
+    clientInformation: o.clientInformation,
+    refreshToken,
+    fetchFn: o.fetchFn,
+    ...(o.resource ? { resource: o.resource } : {}),
+  });
+}
+
+/** Best effort (RFC 7009): tells the server to forget a token. Never throws. */
+export async function revokeToken(o: ResolvedOAuth, token: string, hint: "refresh_token" | "access_token"): Promise<void> {
+  const endpoint = (o.metadata as { revocation_endpoint?: string } | undefined)?.revocation_endpoint;
+  if (!endpoint) return;
+  const body = new URLSearchParams({ token, token_type_hint: hint, client_id: o.clientInformation.client_id });
+  if (o.clientInformation.client_secret) body.set("client_secret", o.clientInformation.client_secret);
+  try {
+    await o.fetchFn(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    // The tokens are deleted locally either way.
+  }
+}

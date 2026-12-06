@@ -29,7 +29,7 @@ test("admin adds a provider with a key, syncs and prices its models, and a bot a
 
     // Sync models from the fake (it checks the key), then price one of them.
     await card.getByRole("button", { name: "Hämta modeller" }).click();
-    await expect(page.getByText("2 nya modeller, 0 fanns redan.", { exact: false })).toBeVisible();
+    await expect(page.getByText("3 nya modeller, 0 fanns redan.", { exact: false })).toBeVisible();
     expect(fake.calls.filter((c) => c.path === "/v1/models").at(-1)?.authorization).toBe(`Bearer ${FAKE_KEY}`);
     const row = card.locator("li").filter({ hasText: "fejk-snabb" });
     await expect(row).toBeVisible();

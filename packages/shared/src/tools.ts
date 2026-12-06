@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { JsonObjectSchema } from "./common.js";
+import { IdSchema, JsonObjectSchema } from "./common.js";
 
 export const ToolClassSchema = z.enum(["read", "write"]);
 export type ToolClass = z.infer<typeof ToolClassSchema>;
@@ -35,7 +35,12 @@ export type ToolRule = z.infer<typeof ToolRuleSchema>;
 
 export const BotToolSchema = z.object({
   name: z.string(),
-  /** Swedish description, as given to the model. */
+  /** The server's display title for a connector tool, if it gives one; null otherwise. */
+  title: z.string().nullable(),
+  /**
+   * Description of what the tool does. For connector tools this is the server's text as is;
+   * the model also sees the connector's name in front of it.
+   */
   description: z.string(),
   toolClass: ToolClassSchema,
   categories: z.array(ActionCategorySchema),
@@ -47,12 +52,22 @@ export const BotToolSchema = z.object({
   isDefaultRule: z.boolean(),
   /** True for never-allowed categories: the tool is refused whatever the rule says. */
   forbidden: z.boolean(),
+  /** Set for tools from a connector (MCP server); null for built-in tools. */
+  connectorId: IdSchema.nullable(),
+  connectorName: z.string().nullable(),
+  /**
+   * False for a connector tool no admin has reviewed yet: it is then handled as
+   * write + send_external (always asks), whatever the server claims. Always true for built-ins.
+   */
+  reviewed: z.boolean(),
+  /**
+   * True when the model is offered the tool right now: enabled, not blocked, not forbidden
+   * and, for a connector tool, the connector is on, the tool still exists, the owner has
+   * connected an account and the bot's access covers it (under `read` only reviewed read tools).
+   */
+  offered: z.boolean(),
 });
 export type BotTool = z.infer<typeof BotToolSchema>;
-
-/** GET /bots/:id/tools */
-export const BotToolsResponseSchema = z.object({ tools: z.array(BotToolSchema) });
-export type BotToolsResponse = z.infer<typeof BotToolsResponseSchema>;
 
 /** PUT /bots/:id/tools/:tool */
 export const UpdateToolRuleRequestSchema = z

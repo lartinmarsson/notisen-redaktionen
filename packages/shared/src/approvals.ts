@@ -30,9 +30,14 @@ export const ApprovalSchema = z.object({
   runId: IdSchema,
   threadId: IdSchema,
   tool: z.string(),
+  /** The server's display title for a connector tool, if it gives one; null otherwise. */
+  title: z.string().nullable(),
   categories: z.array(ActionCategorySchema),
   /** Swedish, human-readable: exactly what will happen. */
   summary: z.string(),
+  /** Set when the tool comes from a connector: the card names it. */
+  connectorId: IdSchema.nullable(),
+  connectorName: z.string().nullable(),
   reason: ApprovalReasonSchema,
   /** The exact arguments the bot asked to run the tool with. */
   arguments: JsonObjectSchema,

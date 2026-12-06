@@ -18,6 +18,9 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     DATA_DIR: mkdtempSync(path.join(tmpdir(), "redaktionen-test-")),
     PROVIDERS_FILE: path.join(tmpdir(), "does-not-exist-providers.json"),
     WEB_FETCH_ALLOW_LOOPBACK: "true",
+    CONNECTOR_COMMANDS_ENABLED: "true",
+    MCP_TOOL_TIMEOUT_MS: "3000",
+    MCP_CONNECT_TIMEOUT_MS: "5000",
   });
   return { ...base, ...overrides };
 }

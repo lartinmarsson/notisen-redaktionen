@@ -14,6 +14,10 @@ import {
   type Bot,
   type BotPublic,
   type BotPublicResponse,
+  type BotTool,
+  type BotToolsResponse,
+  type Connector,
+  type ConnectorsResponse,
   type ColleagueBotsResponse,
   type MessagesResponse,
   type Run,
@@ -44,7 +48,12 @@ export const qk = {
   memory: (botId: string | null) => ["memory", botId ?? "user"] as const,
   events: (botId: string) => ["events", botId] as const,
   outbox: ["outbox"] as const,
+  connectors: ["connectors"] as const,
   admin: {
+    connectors: ["admin", "connectors"] as const,
+    connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
+    /** Under admin.connectors, so refreshing the list refreshes the counts too. */
+    connectorUsage: (id: string) => ["admin", "connectors", id, "usage"] as const,
     settings: ["admin", "settings"] as const,
     providers: ["admin", "providers"] as const,
     models: ["admin", "models"] as const,
@@ -79,6 +88,15 @@ export function useSettings() {
 /** The hub's login mode, from GET /settings. */
 export function useAuthMode() {
   return useQuery({ queryKey: qk.settings, queryFn: api.settings, select: (d) => d.authMode });
+}
+
+/** Admins only (absent for others): command connectors allowed, and the hub's OAuth redirect URL. */
+export function useConnectorHubInfo() {
+  return useQuery({
+    queryKey: qk.settings,
+    queryFn: api.settings,
+    select: (d) => ({ commandsEnabled: d.connectorCommandsEnabled ?? false, oauthRedirectUri: d.oauthRedirectUri ?? null }),
+  });
 }
 
 export function useModels() {
@@ -175,8 +193,44 @@ export function usePendingApprovals() {
   });
 }
 
+/** Built-in tools (`tools`) and one group per enabled connector (`connectors`). */
 export function useTools(botId: string) {
-  return useQuery({ queryKey: qk.tools(botId), queryFn: () => api.tools(botId), select: (d) => d.tools });
+  return useQuery({ queryKey: qk.tools(botId), queryFn: () => api.tools(botId) });
+}
+
+/** A bot's tool by its model-facing name, built-in or from a connector. */
+export function findBotTool(data: BotToolsResponse | undefined, name: string): BotTool | undefined {
+  if (!data) return undefined;
+  return data.tools.find((t) => t.name === name) ?? data.connectors.flatMap((c) => c.tools).find((t) => t.name === name);
+}
+
+/** Every connector with your own connection status ("Koppla appar"). */
+export function useConnectors() {
+  return useQuery({ queryKey: qk.connectors, queryFn: api.connectors, select: (d) => d.connectors });
+}
+
+export function useAdminConnectors(enabled = true) {
+  return useQuery({
+    queryKey: qk.admin.connectors,
+    queryFn: api.admin.connectors,
+    select: (d) => d.connectors,
+    enabled,
+  });
+}
+
+export function useConnectorTools(connectorId: string) {
+  return useQuery({
+    queryKey: qk.admin.connectorTools(connectorId),
+    queryFn: () => api.admin.connectorTools(connectorId),
+    select: (d) => d.tools,
+  });
+}
+
+/** Replaces one connector (with your status) in the cached list. */
+export function upsertConnector(qc: QueryClient, connector: Connector): void {
+  qc.setQueryData<ConnectorsResponse>(qk.connectors, (old) =>
+    old ? { connectors: old.connectors.map((c) => (c.id === connector.id ? connector : c)) } : old,
+  );
 }
 
 export function useMemory(botId: string | null) {

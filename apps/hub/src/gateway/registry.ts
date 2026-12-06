@@ -23,6 +23,7 @@ export class ToolRegistry {
 }
 
 export function jsonSchemaOf(tool: RegisteredTool): Record<string, unknown> {
+  if (tool.jsonSchema) return tool.jsonSchema;
   const { $schema: _ignored, ...rest } = z.toJSONSchema(tool.schema, { io: "input" }) as Record<string, unknown>;
   return rest;
 }

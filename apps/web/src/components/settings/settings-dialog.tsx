@@ -6,6 +6,7 @@ import { useDevMode } from "@/lib/queries";
 import { type SettingsSection, useShell } from "../shell/shell-context";
 import { AboutYouSection } from "./about-you-section";
 import { AdminSection } from "./admin-section";
+import { ConnectorsAdmin } from "./connectors-admin";
 import { GeneralSection } from "./general-section";
 import { OutboxSection } from "./outbox-section";
 
@@ -13,6 +14,7 @@ const TITLES: Record<SettingsSection, string> = {
   general: "Allmänt",
   about: "Om dig",
   admin: "Admin",
+  connectors: "Kopplingar",
   outbox: "Utkorg (utvecklingsläge)",
 };
 
@@ -26,7 +28,7 @@ export function SettingsDialog({
   const { me } = useShell();
   const devMode = useDevMode();
   const sections: SettingsSection[] = ["general", "about"];
-  if (me.role === "admin") sections.push("admin");
+  if (me.role === "admin") sections.push("admin", "connectors");
   if (devMode) sections.push("outbox");
   const current = section && sections.includes(section) ? section : "general";
 
@@ -70,6 +72,7 @@ export function SettingsDialog({
               {current === "general" && <GeneralSection />}
               {current === "about" && <AboutYouSection />}
               {current === "admin" && <AdminSection />}
+              {current === "connectors" && <ConnectorsAdmin />}
               {current === "outbox" && <OutboxSection />}
             </div>
           </div>

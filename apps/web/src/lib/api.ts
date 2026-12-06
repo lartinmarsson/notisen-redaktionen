@@ -1,5 +1,19 @@
 import type {
   ActivityResponse,
+  AdminConnectorResponse,
+  AdminConnectorsResponse,
+  BotConnectorResponse,
+  ConnectorAccess,
+  ConnectorResponse,
+  ConnectorsResponse,
+  ConnectorToolResponse,
+  ConnectorToolsResponse,
+  ConnectRequest,
+  ConnectResponse,
+  CreateConnectorRequest,
+  ReviewConnectorToolRequest,
+  SyncConnectorResponse,
+  UpdateConnectorRequest,
   ApprovalResponse,
   ApprovalsResponse,
   ApprovalStatus,
@@ -33,6 +47,8 @@ import type {
   SendMessageRequest,
   SendMessageResponse,
   SettingsResponse,
+  CreateConnectorResponse,
+  ConnectorUsageResponse,
   StopRunResponse,
   SyncModelsResponse,
   UpdateBotRequest,
@@ -58,6 +74,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Validation errors on tool arguments: JSON pointer per problem ("/message/subject"). */
+    readonly fields: { path: string; message: string }[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -92,7 +110,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   }
   if (!res.ok) {
-    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message);
+    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields ?? []);
     if (res.status >= 500) {
       throw new ApiError(res.status, "unreachable", "Hubben svarar inte just nu. Försök igen om en stund.");
     }
@@ -163,6 +181,13 @@ export const api = {
     get<ApprovalsResponse>(`/approvals${qs(params)}`),
   decide: (id: string, body: DecideApprovalRequest) => post<ApprovalResponse>(`/approvals/${id}/decision`, body),
 
+  // connectors ("Koppla appar"): every connector with your own status
+  connectors: () => get<ConnectorsResponse>("/connectors"),
+  connect: (id: string, body: ConnectRequest = {}) => post<ConnectResponse>(`/connectors/${id}/connect`, body),
+  disconnect: (id: string) => del<ConnectorResponse>(`/connectors/${id}/connection`),
+  setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess) =>
+    put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access }),
+
   // memory
   memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
   updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
@@ -181,6 +206,16 @@ export const api = {
     syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
     models: () => get<ModelsResponse>("/admin/models"),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
+    connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),
+    createConnector: (body: CreateConnectorRequest) => post<CreateConnectorResponse>("/admin/connectors", body),
+    connectorUsage: (id: string) => get<ConnectorUsageResponse>(`/admin/connectors/${id}/usage`),
+    updateConnector: (id: string, body: UpdateConnectorRequest) =>
+      patch<AdminConnectorResponse>(`/admin/connectors/${id}`, body),
+    deleteConnector: (id: string) => del<OkResponse>(`/admin/connectors/${id}`),
+    syncConnector: (id: string) => post<SyncConnectorResponse>(`/admin/connectors/${id}/sync`),
+    connectorTools: (id: string) => get<ConnectorToolsResponse>(`/admin/connectors/${id}/tools`),
+    reviewTool: (connectorId: string, toolId: string, body: ReviewConnectorToolRequest) =>
+      patch<ConnectorToolResponse>(`/admin/connectors/${connectorId}/tools/${toolId}`, body),
   },
 };
 
