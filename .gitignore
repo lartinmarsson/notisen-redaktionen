@@ -8,3 +8,5 @@ coverage/
 .turbo/
 data/
 providers.local.json
+# Driftens hemligheter (mall: .env.prod.example)
+.env.prod

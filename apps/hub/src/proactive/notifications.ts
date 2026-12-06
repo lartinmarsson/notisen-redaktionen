@@ -84,7 +84,8 @@ export class NotificationService {
   async notify(input: NotifyInput): Promise<NotificationRow | null> {
     const { db } = this.app;
     const [user] = await db.select().from(users).where(eq(users.id, input.userId));
-    if (!user) return null;
+    // M7: a deactivated person cannot read them; nothing is stored for them.
+    if (!user || user.deactivatedAt) return null;
     const [bot] = input.botId ? await db.select().from(bots).where(eq(bots.id, input.botId)) : [];
     if (!this.wants(input.kind, user, bot ?? null)) return null;
     const now = this.now();

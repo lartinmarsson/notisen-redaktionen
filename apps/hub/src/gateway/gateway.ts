@@ -12,7 +12,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, browserLogins, messages, runs, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -848,6 +848,11 @@ export class ToolGateway {
                 : (prepared?.summary ?? tool.summarize(args));
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
+    // M7 step A2: a card from a Slack conversation says where it came from.
+    const [slackThread] = await db
+      .select({ id: slackThreads.id, channelName: slackThreads.channelName, isDm: slackThreads.isDm })
+      .from(slackThreads)
+      .where(eq(slackThreads.threadId, inv.threadId));
     const { row, approval } = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(toolCalls)
@@ -883,6 +888,7 @@ export class ToolGateway {
           groupId: runRow?.groupId ?? null,
           arguments: args,
           browser: prepared?.browser ?? null,
+          slack: slackThread ? { slackThreadId: slackThread.id, channelName: slackThread.channelName, isDm: slackThread.isDm } : null,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })
         .returning();

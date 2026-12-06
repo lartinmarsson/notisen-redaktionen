@@ -9,13 +9,14 @@ import {
   type SlackConnectionStatus,
   type SlackIdentity,
   type SlackMessageInfo,
+  type SlackParticipant,
   type SlackRequest,
   type SlackThread,
   type SlackThreadDetailResponse,
   type SlackThreadsQuery,
   type SlackThreadsResponse,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -30,6 +31,7 @@ import {
   slackEvents,
   slackRequests,
   slackThreads,
+  threadReads,
   threads,
   toolCalls,
   users,
@@ -41,7 +43,7 @@ import { decryptSecret, encryptSecret } from "../lib/crypto.js";
 import { AppError, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
-import { botBlockReason, type BlockReason, findBot, isUniqueViolation } from "../services/bots.js";
+import { botBlockReason, type BlockReason, findBot, isUniqueViolation, markThreadRead } from "../services/bots.js";
 import { decideApproval } from "../services/approvals.js";
 import { type BotRow, type MessageRow, type RunRow, type UserRow, toApproval, toMessage, toRun, toToolCall } from "../services/serialize.js";
 import { AUTH_ERRORS, SlackApi, SlackApiError, fullMemberOf } from "./api.js";
@@ -104,6 +106,11 @@ export class SlackService {
   private readonly inflight = new Set<Promise<unknown>>();
   /** One event at a time per Slack thread (and per bot for interactions), in arrival order. */
   private readonly chains = new Map<string, Promise<void>>();
+  /**
+   * M7 step A2: owner and admin changes to one bot's connection (connect, on/off, remove, suspend, resume) run one
+   * at a time, so two quick PATCHes cannot interleave their writes, starts and events.
+   */
+  private readonly control = new Map<string, Promise<unknown>>();
 
   constructor(private readonly app: AppContext) {
     app.realtime.observe((userId, event) => this.observeRealtime(userId, event));
@@ -156,6 +163,27 @@ export class SlackService {
       if (this.chains.get(key) === next) this.chains.delete(key);
     });
     return this.track(next);
+  }
+
+  private exclusive<T>(botId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.control.get(botId) ?? Promise.resolve();
+    const run = prev.then(fn);
+    const tail = run.catch(() => undefined);
+    this.control.set(botId, tail);
+    void tail.then(() => {
+      if (this.control.get(botId) === tail) this.control.delete(botId);
+    });
+    return run;
+  }
+
+  /**
+   * Sends the connection as it is in the database now. Called before the transport starts, so every status the
+   * transport reports later (through the status chain) is sent after it: the last event is the final state.
+   */
+  private async publishCurrent(botId: string, ownerId: string): Promise<ConnectionRow | null> {
+    const [row] = await this.app.db.select().from(slackConnections).where(eq(slackConnections.botId, botId));
+    this.publishConnection(row ?? null, botId, ownerId);
+    return row ?? null;
   }
 
   private apiFor(conn: ConnectionRow): SlackApi {
@@ -281,6 +309,16 @@ export class SlackService {
     if (taken && taken.botId !== bot.id) {
       throw new AppError(409, "slack_app_in_use", "Den här Slack-appen är redan kopplad till en annan bot. Varje bot behöver en egen Slack-app.");
     }
+    return this.exclusive(bot.id, () => this.saveTokens(user, bot, input, auth));
+  }
+
+  private async saveTokens(
+    user: UserRow,
+    bot: BotRow,
+    input: ConnectSlackRequest,
+    auth: Awaited<ReturnType<SlackApi["authTest"]>>,
+  ): Promise<SlackConnection> {
+    const { db, config } = this.app;
     await this.stop(bot.id);
     const values = {
       ownerId: bot.ownerId,
@@ -319,20 +357,31 @@ export class SlackService {
       ownerId: bot.ownerId,
       payload: { teamId: auth.teamId, botUserId: auth.userId, canReadEmail: row.canReadEmail, byOwner: true },
     });
-    this.publishConnection(row);
-    this.start(row);
-    return this.toConnection(row);
+    const current = (await this.publishCurrent(bot.id, bot.ownerId)) ?? row;
+    this.start(current);
+    return this.toConnection(current);
   }
 
   async setEnabled(user: UserRow, bot: BotRow, enabled: boolean): Promise<SlackConnection> {
+    return this.exclusive(bot.id, () => this.applyEnabled(user, bot, enabled));
+  }
+
+  private async applyEnabled(user: UserRow, bot: BotRow, enabled: boolean): Promise<SlackConnection> {
+    // Already on and running: nothing to restart, and the status it has is kept (not reset to "connecting").
+    if (enabled && this.live.has(bot.id)) {
+      const current = await this.publishCurrent(bot.id, bot.ownerId);
+      if (!current) throw notFound("Slack-kopplingen");
+      return this.toConnection(current);
+    }
     // Off: stop first, so no status write from the running connection can land after "off".
     if (!enabled) await this.stop(bot.id);
-    const [row] = await this.app.db
+    const [updated] = await this.app.db
       .update(slackConnections)
       .set({ enabled, status: enabled ? "connecting" : "off", statusReason: null, updatedAt: new Date() })
       .where(eq(slackConnections.botId, bot.id))
       .returning();
-    if (!row) throw notFound("Slack-kopplingen");
+    if (!updated) throw notFound("Slack-kopplingen");
+    const row = (await this.publishCurrent(bot.id, bot.ownerId)) ?? updated;
     if (enabled) this.start(row);
     await logActivity(this.app.db, {
       actorType: "user",
@@ -344,7 +393,6 @@ export class SlackService {
       ownerId: bot.ownerId,
       payload: { enabled },
     });
-    this.publishConnection(row);
     return this.toConnection(row);
   }
 
@@ -354,30 +402,42 @@ export class SlackService {
    */
   async suspendOwner(userId: string): Promise<void> {
     const rows = await this.app.db.select().from(slackConnections).where(eq(slackConnections.ownerId, userId));
-    for (const c of rows) await this.stop(c.botId);
-    const updated = await this.app.db
-      .update(slackConnections)
-      .set({ status: "off", statusReason: "Ägaren är avstängd i Redaktionen.", updatedAt: new Date() })
-      .where(and(eq(slackConnections.ownerId, userId), eq(slackConnections.enabled, true)))
-      .returning();
-    for (const row of updated) this.publishConnection(row);
+    for (const c of rows) {
+      await this.exclusive(c.botId, async () => {
+        await this.stop(c.botId);
+        const [row] = await this.app.db
+          .update(slackConnections)
+          .set({ status: "off", statusReason: "Ägaren är avstängd i Redaktionen.", updatedAt: new Date() })
+          .where(and(eq(slackConnections.botId, c.botId), eq(slackConnections.enabled, true)))
+          .returning();
+        if (row) await this.publishCurrent(c.botId, userId);
+      });
+    }
   }
 
   /** M7: the person was reactivated: the connections they had on start again. */
   async resumeOwner(userId: string): Promise<void> {
-    const updated = await this.app.db
-      .update(slackConnections)
-      .set({ status: "connecting", statusReason: null, updatedAt: new Date() })
-      .where(and(eq(slackConnections.ownerId, userId), eq(slackConnections.enabled, true)))
-      .returning();
-    for (const row of updated) {
-      this.start(row);
-      this.publishConnection(row);
+    const rows = await this.app.db.select().from(slackConnections).where(eq(slackConnections.ownerId, userId));
+    for (const c of rows) {
+      await this.exclusive(c.botId, async () => {
+        const [row] = await this.app.db
+          .update(slackConnections)
+          .set({ status: "connecting", statusReason: null, updatedAt: new Date() })
+          .where(and(eq(slackConnections.botId, c.botId), eq(slackConnections.enabled, true)))
+          .returning();
+        if (!row) return;
+        const current = (await this.publishCurrent(c.botId, userId)) ?? row;
+        this.start(current);
+      });
     }
   }
 
   /** DELETE /bots/:id/slack: disconnects and deletes the tokens; the Slack threads stay. */
   async remove(user: UserRow, bot: BotRow): Promise<void> {
+    return this.exclusive(bot.id, () => this.removeNow(user, bot));
+  }
+
+  private async removeNow(user: UserRow, bot: BotRow): Promise<void> {
     await this.stop(bot.id);
     const deleted = await this.app.db.delete(slackConnections).where(eq(slackConnections.botId, bot.id)).returning({ id: slackConnections.id });
     if (deleted.length === 0) throw notFound("Slack-kopplingen");
@@ -427,6 +487,12 @@ export class SlackService {
    * a bot or someone from another workspace (shared channel) is never matched by e-mail.
    */
   private async personFor(live: Live, slackUserId: string): Promise<UserRow | null> {
+    // M7: a deactivated person is not a person in Redaktionen while deactivated (answered as a stranger).
+    const person = await this.matchPerson(live, slackUserId);
+    return person && !person.deactivatedAt ? person : null;
+  }
+
+  private async matchPerson(live: Live, slackUserId: string): Promise<UserRow | null> {
     const { db } = this.app;
     const [byId] = await db.select().from(users).where(eq(users.slackMemberId, slackUserId));
     if (byId) return byId;
@@ -1448,7 +1514,9 @@ export class SlackService {
           ? `${ownerName} lät ${bot.name} svara.`
           : r.status === "denied"
             ? `${ownerName} nekade.`
-            : "Frågan gick ut utan beslut.";
+            : r.status === "cancelled"
+              ? `Stängdes utan beslut: ${ownerName} är avstängd i Redaktionen.`
+              : "Frågan gick ut utan beslut.";
       const cards = await db
         .select()
         .from(slackCards)
@@ -1469,12 +1537,39 @@ export class SlackService {
         }
       } else if (r.status === "denied") {
         await this.post(live, bot, st, `${ownerName} sa nej den här gången, så jag svarar inte på det.`, "request_denied");
+      } else if (r.status === "cancelled") {
+        await this.post(live, bot, st, `${ownerName} är avstängd i Redaktionen och kan inte svara, så jag svarar inte på det.`, "request_cancelled");
       } else {
         await this.post(live, bot, st, `Jag fick inget besked från ${ownerName} i tid, så jag svarar inte på det.`, "request_expired");
       }
     }
     const [fresh] = await db.select().from(slackRequests).where(eq(slackRequests.id, r.id));
     if (fresh) await this.publishRequest(fresh);
+  }
+
+  /** M7: the owner was deactivated: colleagues' questions waiting for them close now (status "cancelled"). */
+  async closeRequestsForInactiveOwner(userId: string): Promise<number> {
+    const { db } = this.app;
+    const closed = await db
+      .update(slackRequests)
+      .set({ status: "cancelled", decidedAt: new Date() })
+      .where(and(eq(slackRequests.ownerId, userId), eq(slackRequests.status, "pending")))
+      .returning();
+    if (closed.length === 0) return 0;
+    const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
+    for (const r of closed) {
+      await logActivity(db, {
+        actorType: "system",
+        type: "slack.request_decided",
+        objectType: "slack_request",
+        objectId: r.id,
+        botId: r.botId,
+        ownerId: r.ownerId,
+        payload: { decision: "cancelled", reason: "owner_deactivated", slackThreadId: r.slackThreadId },
+      });
+      await this.afterRequest(r, owner?.name ?? "Ägaren");
+    }
+    return closed.length;
   }
 
   async expireRequests(): Promise<void> {
@@ -1506,17 +1601,37 @@ export class SlackService {
 
   async threadViews(rows: SlackThreadRow[]): Promise<SlackThread[]> {
     if (rows.length === 0) return [];
-    const counts = await this.app.db
+    const { db } = this.app;
+    const ids = rows.map((r) => r.threadId);
+    const counts = await db
       .select({ threadId: messages.threadId, n: sql<number>`count(*)::int` })
       .from(messages)
+      .where(inArray(messages.threadId, ids))
+      .groupBy(messages.threadId);
+    const byThread = new Map(counts.map((c) => [c.threadId, c.n]));
+    // The owner's read marker (Slack threads are the owner's only), as for the bot's own thread.
+    const reads = await db
+      .select({ threadId: threadReads.threadId, lastReadAt: threadReads.lastReadAt })
+      .from(threadReads)
+      .innerJoin(slackThreads, and(eq(slackThreads.threadId, threadReads.threadId), eq(slackThreads.ownerId, threadReads.userId)))
+      .where(inArray(threadReads.threadId, ids));
+    const readAt = new Map(reads.map((r) => [r.threadId, r.lastReadAt]));
+    // Unread: what the owner did not write themselves, after the marker.
+    const unread = await db
+      .select({ threadId: messages.threadId, n: sql<number>`count(*)::int` })
+      .from(messages)
+      .innerJoin(slackThreads, eq(slackThreads.threadId, messages.threadId))
+      .leftJoin(threadReads, and(eq(threadReads.threadId, messages.threadId), eq(threadReads.userId, slackThreads.ownerId)))
       .where(
-        inArray(
-          messages.threadId,
-          rows.map((r) => r.threadId),
+        and(
+          inArray(messages.threadId, ids),
+          or(isNull(messages.senderUserId), ne(messages.senderUserId, slackThreads.ownerId)),
+          sql`${messages.createdAt} > coalesce(${threadReads.lastReadAt}, '-infinity')`,
         ),
       )
       .groupBy(messages.threadId);
-    const byThread = new Map(counts.map((c) => [c.threadId, c.n]));
+    const unreadBy = new Map(unread.map((u) => [u.threadId, u.n]));
+    const participants = await this.participants(rows);
     return rows.map((r) => ({
       id: r.id,
       botId: r.botId,
@@ -1528,8 +1643,71 @@ export class SlackService {
       title: r.title,
       messageCount: byThread.get(r.threadId) ?? 0,
       lastMessageAt: isoOrNull(r.lastMessageAt),
+      participants: participants.get(r.threadId) ?? [],
+      unreadCount: unreadBy.get(r.threadId) ?? 0,
+      lastReadAt: isoOrNull(readAt.get(r.threadId) ?? null),
       createdAt: iso(r.createdAt),
     }));
+  }
+
+  /** Who wrote in each conversation (not the bot itself), first message first; names as they are now. */
+  private async participants(rows: SlackThreadRow[]): Promise<Map<string, SlackParticipant[]>> {
+    const { db } = this.app;
+    const msgs = await db
+      .select({ threadId: messages.threadId, slack: messages.slack, userId: messages.senderUserId, botId: messages.senderBotId })
+      .from(messages)
+      .where(
+        and(
+          inArray(
+            messages.threadId,
+            rows.map((r) => r.threadId),
+          ),
+          isNotNull(messages.slackTs),
+        ),
+      )
+      .orderBy(asc(messages.createdAt), asc(messages.id));
+    const userIds = [...new Set(msgs.map((m) => m.userId).filter((x): x is string => !!x))];
+    const botIds = [...new Set(msgs.map((m) => m.botId).filter((x): x is string => !!x))];
+    const [userRows, botRows] = await Promise.all([
+      userIds.length ? db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : Promise.resolve([]),
+      botIds.length ? db.select({ id: bots.id, name: bots.name }).from(bots).where(inArray(bots.id, botIds)) : Promise.resolve([]),
+    ]);
+    const userName = new Map(userRows.map((u) => [u.id, u.name]));
+    const botName = new Map(botRows.map((b) => [b.id, b.name]));
+    const ownerOf = new Map(rows.map((r) => [r.threadId, r.ownerId]));
+    const out = new Map<string, SlackParticipant[]>();
+    const seen = new Set<string>();
+    for (const m of msgs) {
+      const info = m.slack;
+      if (!info || info.from === "self") continue;
+      const list = out.get(m.threadId) ?? [];
+      if (list.length >= 20) continue;
+      let p: SlackParticipant;
+      if ((info.from === "owner" || info.from === "person") && m.userId) {
+        const owner = m.userId === ownerOf.get(m.threadId);
+        p = { name: userName.get(m.userId) ?? info.name, kind: owner ? "owner" : "person", known: true, userId: m.userId, botId: null };
+      } else if ((info.from === "bot" || info.from === "own_bot") && m.botId) {
+        p = { name: botName.get(m.botId) ?? info.name, kind: "bot", known: true, userId: null, botId: m.botId };
+      } else {
+        p = { name: info.name, kind: "stranger", known: false, userId: null, botId: null };
+      }
+      const key = `${m.threadId}:${p.userId ?? p.botId ?? `s:${info.slackUserId ?? info.name}`}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(p);
+      out.set(m.threadId, list);
+    }
+    return out;
+  }
+
+  /** POST /slack/threads/:id/read — the owner read the conversation up to now. */
+  async markRead(user: UserRow, id: string): Promise<SlackThread> {
+    const [st] = await this.app.db.select().from(slackThreads).where(eq(slackThreads.id, id));
+    if (!st || st.ownerId !== user.id) throw notFound("Slack-tråden");
+    await markThreadRead(this.app.db, st.threadId, user.id);
+    const [view] = await this.threadViews([st]);
+    this.app.realtime.toUser(st.ownerId, { type: "slack_thread.updated", botId: st.botId, thread: view! });
+    return view!;
   }
 
   async listThreads(bot: BotRow, q: SlackThreadsQuery): Promise<SlackThreadsResponse> {

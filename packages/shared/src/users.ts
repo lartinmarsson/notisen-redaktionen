@@ -25,7 +25,7 @@ export type DevLoginRequest = z.infer<typeof DevLoginRequestSchema>;
 export const MeResponseSchema = z.object({ user: UserSchema });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
-/** GET /users — everyone in the company (colleagues). */
+/** GET /users — everyone in the company (colleagues). M7: active people only (admins see everyone in GET /admin/users). */
 export const UsersResponseSchema = z.object({ users: z.array(UserSchema) });
 export type UsersResponse = z.infer<typeof UsersResponseSchema>;
 
@@ -51,6 +51,8 @@ export const AdminUserSchema = UserSchema.extend({
   googleLinked: z.boolean(),
   /** Bots the person owns (archived included). */
   botCount: z.number().int(),
+  /** The person's Slack member id (as GET/PUT /admin/users/:id/slack), null when not set. */
+  slackMemberId: z.string().nullable(),
   createdAt: TimestampSchema,
 });
 export type AdminUser = z.infer<typeof AdminUserSchema>;

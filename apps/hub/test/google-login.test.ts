@@ -242,6 +242,50 @@ describe("Google sign-in (M7, U-01)", () => {
     expect((await t.hub.ctx.db.select().from(users).where(eq(users.email, email))).length).toBe(0);
   });
 
+  it("refusal events (with the verified e-mail) are readable by admins only", async () => {
+    const email = `okand-${uniq()}@example.com`;
+    expect((await signIn({ sub: `sub-${uniq()}`, email, email_verified: true })).status).toBe(403);
+    const sessionOf = async (person: { email: string }) => {
+      const r = await signIn({ sub: `sub-${uniq()}`, email: person.email, email_verified: true });
+      expect(r.status).toBe(302);
+      const cookie = `redaktionen_session=${r.cookies.redaktionen_session}`;
+      return (path: string) => fetch(`${t.baseUrl}${path}`, { headers: { cookie } });
+    };
+    const member = await sessionOf(await addUser());
+    const admin = await sessionOf(await addUser({ role: "admin" }));
+
+    // A member: no admin log, and the bot logs (their own bots) never carry account events.
+    expect((await member("/admin/events")).status).toBe(403);
+    const me = (await (await member("/auth/me")).json()) as { user: { id: string } };
+    const own = await t.hub.ctx.db.select({ id: bots.id }).from(bots).where(eq(bots.ownerId, me.user.id));
+    expect(own.length).toBeGreaterThan(0);
+    for (const b of own) {
+      const res = await member(`/bots/${b.id}/events?limit=200`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { events: { type: string }[] };
+      expect(body.events.some((e) => e.type.startsWith("auth.") || e.type.startsWith("user."))).toBe(false);
+      expect(JSON.stringify(body)).not.toContain(email);
+    }
+    // Even an event wrongly tied to a bot is not shown in the bot log.
+    await t.hub.ctx.db
+      .insert(events)
+      .values({ actorType: "system", type: "auth.login_refused", botId: own[0]!.id, payload: { method: "google", email } });
+    expect(JSON.stringify(await (await member(`/bots/${own[0]!.id}/events?limit=200`)).json())).not.toContain(email);
+
+    // An admin sees it in /admin/events.
+    let cursor: string | null = null;
+    let found = false;
+    for (let page = 0; page < 10 && !found; page++) {
+      const res = await admin(`/admin/events?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { events: { type: string; payload: Record<string, unknown> }[]; nextCursor: string | null };
+      found = body.events.some((e) => e.type === "auth.login_refused" && e.payload.email === email);
+      cursor = body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(found).toBe(true);
+  });
+
   it("an allowed domain lets a Workspace member in as a member on first sign-in; a consumer account with the same domain is not enough", async () => {
     const email = `ny-${uniq()}@${DOMAIN}`;
     // No hd claim: a private Google account that merely uses the address. Google's docs: check hd.

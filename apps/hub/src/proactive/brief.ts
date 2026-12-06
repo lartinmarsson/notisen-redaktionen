@@ -124,7 +124,8 @@ export class BriefService {
       const [user] = await tx
         .select()
         .from(users)
-        .where(and(eq(users.briefEnabled, true), or(isNull(users.briefNextAt), lte(users.briefNextAt, now))))
+        // M7: a deactivated person gets no brief (it waits, planned, until they are back).
+        .where(and(eq(users.briefEnabled, true), isNull(users.deactivatedAt), or(isNull(users.briefNextAt), lte(users.briefNextAt, now))))
         .orderBy(asc(users.briefNextAt))
         .limit(1)
         .for("update", { skipLocked: true });

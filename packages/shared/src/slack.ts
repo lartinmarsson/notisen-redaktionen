@@ -84,7 +84,7 @@ export const SlackMemberIdSchema = z
   .regex(/^[UW][A-Z0-9]{2,30}$/, "Ett Slack-medlems-id ser ut som U0123ABCD");
 export const SlackIdentitySchema = z.object({ userId: IdSchema, slackMemberId: z.string().nullable() });
 export type SlackIdentity = z.infer<typeof SlackIdentitySchema>;
-/** GET /me/slack, PUT /me/slack, PUT /admin/users/:id/slack */
+/** GET /me/slack, PUT /me/slack, GET and PUT /admin/users/:id/slack (admin) */
 export const UpdateSlackIdentityRequestSchema = z.object({ slackMemberId: SlackMemberIdSchema.nullable() });
 export type UpdateSlackIdentityRequest = z.infer<typeof UpdateSlackIdentityRequestSchema>;
 export const SlackIdentityResponseSchema = z.object({ identity: SlackIdentitySchema });
@@ -97,6 +97,23 @@ export type SlackIdentityResponse = z.infer<typeof SlackIdentityResponseSchema>;
  * thread; a direct message with the bot is one conversation). Owner only: a colleague's bot's Slack threads
  * are not yours to read.
  */
+/**
+ * Who has written in a Slack conversation (the bot itself not included), in order of their first message.
+ * kind: owner (you, the bot's owner), person (a colleague in Redaktionen), bot (another bot connected to the hub),
+ * stranger (a Slack user the hub does not know, e.g. a freelancer). `known` is true for owner, person and bot.
+ * No e-mail addresses. A person's name is their current name in Redaktionen; a stranger's is their Slack name.
+ */
+export const SlackParticipantSchema = z.object({
+  name: z.string(),
+  kind: z.enum(["owner", "person", "bot", "stranger"]),
+  known: z.boolean(),
+  /** owner/person: the person in Redaktionen. */
+  userId: IdSchema.nullable(),
+  /** bot: the bot in Redaktionen. */
+  botId: IdSchema.nullable(),
+});
+export type SlackParticipant = z.infer<typeof SlackParticipantSchema>;
+
 export const SlackThreadSchema = z.object({
   id: IdSchema,
   botId: IdSchema,
@@ -113,6 +130,14 @@ export const SlackThreadSchema = z.object({
   title: z.string(),
   messageCount: z.number().int(),
   lastMessageAt: TimestampSchema.nullable(),
+  /** Everyone but the bot itself who wrote in the conversation (at most 20). */
+  participants: z.array(SlackParticipantSchema),
+  /**
+   * For the owner (the only one who sees Slack threads): messages after `lastReadAt` that the owner did not write
+   * themselves. Marked read with POST /slack/threads/:id/read (as POST /bots/:id/read for the bot's own thread).
+   */
+  unreadCount: z.number().int(),
+  lastReadAt: TimestampSchema.nullable(),
   createdAt: TimestampSchema,
 });
 export type SlackThread = z.infer<typeof SlackThreadSchema>;
@@ -126,6 +151,13 @@ export const SlackThreadsQuerySchema = z.object({
 export type SlackThreadsQuery = z.infer<typeof SlackThreadsQuerySchema>;
 export const SlackThreadsResponseSchema = z.object({ threads: z.array(SlackThreadSchema), nextBefore: TimestampSchema.nullable() });
 export type SlackThreadsResponse = z.infer<typeof SlackThreadsResponseSchema>;
+
+/**
+ * POST /slack/threads/:id/read — marks the conversation read up to now (owner only). Returns the thread
+ * (unreadCount 0) and sends slack_thread.updated to the owner's other sessions.
+ */
+export const SlackThreadResponseSchema = z.object({ thread: SlackThreadSchema });
+export type SlackThreadResponse = z.infer<typeof SlackThreadResponseSchema>;
 
 /** GET /slack/threads/:id — the whole conversation as the hub stored it, with what the bot did (owner only). */
 export const SlackThreadDetailResponseSchema = z.object({
@@ -144,7 +176,8 @@ export type SlackThreadDetailResponse = z.infer<typeof SlackThreadDetailResponse
  * first (policy "ask" without an "allow" entry, or an "ask_each" entry). The owner decides in the app
  * (POST /slack/requests/:id/decision, Väntar på dig) or with the buttons in the bot's direct message.
  */
-export const SlackRequestStatusSchema = z.enum(["pending", "allowed", "denied", "expired"]);
+/** cancelled (M7): closed without a decision because the owner was deactivated. */
+export const SlackRequestStatusSchema = z.enum(["pending", "allowed", "denied", "expired", "cancelled"]);
 export type SlackRequestStatus = z.infer<typeof SlackRequestStatusSchema>;
 export const SlackRequestSchema = z.object({
   id: IdSchema,

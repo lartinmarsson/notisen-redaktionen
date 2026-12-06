@@ -1,0 +1,117 @@
+# Redaktionen i drift: PostgreSQL 16, migreringar (engångstjänst), hubben, appen och Caddy (HTTPS).
+# Hemligheter finns INTE här: de läses från .env.prod (git-ignorerad, mall i .env.prod.example).
+# Starta (se docs/drift.md):
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+# Bara Caddy har öppna portar (80, 443). Hubben och databasen nås bara inne i Docker-nätet.
+
+x-logging: &logging # Loggarna går till stdout/stderr; Docker sparar dem roterade (docker compose logs -f hub).
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hub-env: &hub-env
+  DATABASE_URL: postgres://redaktionen:${POSTGRES_PASSWORD:?Sätt POSTGRES_PASSWORD i .env.prod}@postgres:5432/redaktionen
+  # Hubben litar bara på X-Forwarded-For från Docker-nätet nedan (appen och Caddy), aldrig utifrån.
+  TRUST_PROXY: 172.29.240.0/24
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: redaktionen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Sätt POSTGRES_PASSWORD i .env.prod}
+      POSTGRES_DB: redaktionen
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redaktionen -d redaktionen"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+    logging: *logging
+
+  # Kör migreringarna en gång per uppstart och avslutas; hubben startar först när den lyckats.
+  # Migreringarna tar dessutom ett lås i databasen (pg_advisory_lock), så två körningar aldrig krockar.
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/hub.Dockerfile
+    image: redaktionen-hub:${REDAKTIONEN_VERSION:-latest}
+    command: ["node", "dist/migrate.js"]
+    env_file: ${REDAKTIONEN_ENV_FILE:-.env.prod}
+    environment: *hub-env
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    logging: *logging
+
+  hub:
+    # Samma avbild som migrate (byggs en gång; andra bygget tas ur cachen).
+    build:
+      context: .
+      dockerfile: docker/hub.Dockerfile
+    image: redaktionen-hub:${REDAKTIONEN_VERSION:-latest}
+    restart: unless-stopped
+    env_file: ${REDAKTIONEN_ENV_FILE:-.env.prod}
+    environment: *hub-env
+    volumes:
+      # Arbetsytor, webbläsarprofiler och skärmbilder per person.
+      - hubdata:/data
+    # Chromium behöver mer delat minne än Dockers standard (64 MB).
+    shm_size: "1gb"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [internal]
+    logging: *logging
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        HUB_URL: http://hub:4000
+    image: redaktionen-app:${REDAKTIONEN_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      hub:
+        condition: service_healthy
+    networks: [internal]
+    logging: *logging
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Sätt SITE_ADDRESS i .env.prod}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [internal]
+    logging: *logging
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.29.240.0/24
+
+volumes:
+  pgdata:
+  hubdata:
+  caddy_data:
+  caddy_config:

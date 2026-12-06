@@ -3,12 +3,12 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { endAllSessions } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, runQueue, users } from "../db/schema.js";
+import { approvals, bots, runQueue, users } from "../db/schema.js";
 import { AppError, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "./activity.js";
 import { isUniqueViolation } from "./bots.js";
-import type { UserRow } from "./serialize.js";
+import { toApproval, type UserRow } from "./serialize.js";
 
 /**
  * M7: the people who may sign in, managed by admins (GET/POST/PATCH /admin/users).
@@ -20,6 +20,8 @@ import type { UserRow } from "./serialize.js";
  *   stays done), queued work for the bots is cancelled, and the bots take no new work: messages, routines,
  *   webhooks, scans, suggestions, the reflection and questions from other bots are skipped or refused
  *   with the reason owner_inactive;
+ * - questions, hand-overs, approval cards and colleagues' Slack questions waiting for their decision close
+ *   now as cancelled, with the reason (step A2), instead of waiting for their deadline;
  * - their Slack connections stop and show "off" (reason given); `enabled` is kept;
  * - nothing is deleted: bots, threads, memory, routines and connections stay as they are.
  * Reactivating clears the flag and starts their enabled Slack connections again; routines continue at their
@@ -38,6 +40,7 @@ export async function toAdminUser(db: DbOrTx, u: UserRow): Promise<AdminUser> {
     lastLoginAt: isoOrNull(u.lastLoginAt),
     googleLinked: u.googleSub !== null,
     botCount: Number(n),
+    slackMemberId: u.slackMemberId,
     createdAt: iso(u.createdAt),
   };
 }
@@ -56,6 +59,7 @@ export async function listAdminUsers(db: DbOrTx): Promise<AdminUser[]> {
     lastLoginAt: isoOrNull(u.lastLoginAt),
     googleLinked: u.googleSub !== null,
     botCount: byOwner.get(u.id) ?? 0,
+    slackMemberId: u.slackMemberId,
     createdAt: iso(u.createdAt),
   }));
 }
@@ -104,6 +108,32 @@ async function activeAdmins(db: DbOrTx, exceptId: string): Promise<number> {
     .from(users)
     .where(and(eq(users.role, "admin"), isNull(users.deactivatedAt), ne(users.id, exceptId)));
   return Number(n);
+}
+
+/**
+ * Approval cards owned by a deactivated person that are still open (stopping their bots' runs closes the cards
+ * of those runs; this catches any other): closed as cancelled with the reason, and a run parked on one stops.
+ */
+async function closeApprovalsOf(ctx: AppContext, userId: string): Promise<number> {
+  const closed = await ctx.db
+    .update(approvals)
+    .set({ status: "cancelled", resolutionNote: "Stängdes utan beslut eftersom ägaren är avstängd.", decidedAt: new Date() })
+    .where(and(eq(approvals.ownerId, userId), eq(approvals.status, "pending")))
+    .returning();
+  for (const a of closed) {
+    ctx.realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
+    await logActivity(ctx.db, {
+      actorType: "system",
+      type: "approval.closed",
+      objectType: "approval",
+      objectId: a.id,
+      botId: a.botId,
+      ownerId: a.ownerId,
+      payload: { tool: a.tool, runId: a.runId, reason: "owner_deactivated" },
+    });
+    await ctx.engine.stop(a.runId, "owner_deactivated");
+  }
+  return closed.length;
 }
 
 export async function updateUser(ctx: AppContext, actor: UserRow, userId: string, patch: UpdateUserRequest): Promise<UserRow> {
@@ -159,6 +189,10 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
     const socketsClosed = ctx.realtime.closeUser(userId);
     const owned = await db.select({ id: bots.id }).from(bots).where(eq(bots.ownerId, userId));
     for (const b of owned) await ctx.engine.stopBotRuns(b.id, "owner_deactivated");
+    // What waits for the person's decision closes now, truthfully, instead of waiting for its deadline.
+    const permissionsClosed = await ctx.exchanges.closeForInactiveOwner(userId);
+    const approvalsClosed = await closeApprovalsOf(ctx, userId);
+    const slackRequestsClosed = await ctx.slack.closeRequestsForInactiveOwner(userId);
     await ctx.slack.suspendOwner(userId);
     // Work already queued for the bots is cancelled (owner_inactive) instead of waiting.
     if (owned.length) {
@@ -176,7 +210,7 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
         );
       for (const q of queued) await ctx.engine.drain(q.threadId);
     }
-    await audit("user.deactivated", { sessionsEnded, socketsClosed, bots: owned.length });
+    await audit("user.deactivated", { sessionsEnded, socketsClosed, bots: owned.length, permissionsClosed, approvalsClosed, slackRequestsClosed });
   }
   if (reactivate) {
     await ctx.slack.resumeOwner(userId);

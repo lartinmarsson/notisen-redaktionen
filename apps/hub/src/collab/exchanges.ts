@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DecideExchangePermissionRequest, Exchange, ExchangeStatus, InboxItem, ToolCallErrorCode, ToolCallOutcome } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, isNotNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -544,6 +544,8 @@ export class ExchangeService {
             { code: "ask_failed", message: `${name} kunde inte svara: uppdraget misslyckades.` },
             { costUsd: run.costUsd },
           );
+        } else if (run.stopKind === "owner_deactivated") {
+          await this.finish(ex, "stopped", { code: "ask_bot_owner_inactive", message: OWNER_INACTIVE_MESSAGE }, { costUsd: run.costUsd });
         } else {
           await this.finish(
             ex,
@@ -575,7 +577,9 @@ export class ExchangeService {
     const [target] = await this.app.db.select({ name: bots.name }).from(bots).where(eq(bots.id, ex.targetBotId));
     const name = target?.name ?? "Boten";
     if (status === "completed") await this.close(ex, "completed", null, { costUsd: run.costUsd });
-    else if (status === "failed") {
+    else if (run.stopKind === "owner_deactivated") {
+      await this.close(ex, "stopped", { code: "ask_bot_owner_inactive", message: OWNER_INACTIVE_MESSAGE }, { costUsd: run.costUsd });
+    } else if (status === "failed") {
       await this.close(ex, "failed", { code: "ask_failed", message: `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
     } else {
       await this.close(ex, "stopped", { code: "ask_failed", message: `${name}s uppdrag med överlämningen stoppades.` }, { costUsd: run.costUsd });
@@ -595,6 +599,27 @@ export class ExchangeService {
       });
       if (closed?.targetRunId) await this.app.engine.stop(closed.targetRunId, "user");
     }
+  }
+
+  /**
+   * M7: the person was deactivated. Questions and hand-overs waiting for their permission close at once
+   * (status "cancelled", code ask_bot_owner_inactive) instead of waiting for the deadline, and the asking bot
+   * continues with that result. Their bots' running answers are stopped by the engine (runEnded above).
+   */
+  async closeForInactiveOwner(userId: string): Promise<number> {
+    const open = await this.app.db
+      .select()
+      .from(exchanges)
+      .where(and(eq(exchanges.targetOwnerId, userId), eq(exchanges.status, "awaiting_permission")));
+    let n = 0;
+    for (const ex of open) {
+      const closed = await this.close(ex, "cancelled", { code: "ask_bot_owner_inactive", message: OWNER_INACTIVE_MESSAGE });
+      if (!closed) continue;
+      n++;
+      if (closed.kind === "handoff") await discardHandoffFiles(this.app.config.dataDir, closed.id);
+      this.wakeAsker(closed);
+    }
+    return n;
   }
 
   /** Open questions past their deadline expire; the asker continues with "no answer came". */
@@ -985,7 +1010,8 @@ export class ExchangeService {
       .select({ id: bots.id, name: bots.name, label: bots.label, area: bots.area, ownerId: bots.ownerId, ownerName: users.name })
       .from(bots)
       .innerJoin(users, eq(users.id, bots.ownerId))
-      .where(eq(bots.archived, false))
+      // M7: a deactivated person's bots take no questions, so they are not in the directory.
+      .where(and(eq(bots.archived, false), isNull(users.deactivatedAt)))
       .orderBy(asc(users.name), asc(bots.name));
     const others = rows.filter((r) => r.id !== bot.id);
     const own = others.filter((r) => r.ownerId === bot.ownerId);
@@ -1206,3 +1232,6 @@ export class ExchangeService {
 }
 
 const sql_subjectBotNotNull = isNotNull(botAskEntries.subjectBotId);
+
+/** M7: what the asking bot is told when the recipient's owner was deactivated. */
+export const OWNER_INACTIVE_MESSAGE = "Ägaren är avstängd och kan inte svara.";

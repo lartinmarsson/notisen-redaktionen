@@ -21,7 +21,7 @@ import {
   UpdateReflectionSettingsRequestSchema,
   UpdateReviewSettingsRequestSchema,
 } from "@redaktionen/shared";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireAdmin, requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
@@ -96,7 +96,7 @@ export async function reviewSettingsOf(db: DbOrTx, user: Pick<UserRow, "id">): P
 
 /** The admin changed the default review model: everyone's review settings changed. */
 export async function publishReviewSettingsToAll(ctx: AppContext): Promise<void> {
-  for (const u of await ctx.db.select({ id: users.id }).from(users)) {
+  for (const u of await ctx.db.select({ id: users.id }).from(users).where(isNull(users.deactivatedAt))) {
     ctx.realtime.toUser(u.id, { type: "review_settings.updated", settings: await reviewSettingsOf(ctx.db, u) });
   }
 }
