@@ -311,11 +311,31 @@ Tool loading (M7 step B, `details/tools-tab.tsx`): under Verktyg och appar, "Hur
 `Bot.toolLoading` (Automatiskt / Alla verktyg / Vid behov (sökning)) with two plain lines; for Automatiskt
 it says what is in effect from `GET /bots/:id/tools` → `toolLoading` ("Just nu: vid behov – 42 verktyg från
 kopplingar"), and the group's summary reads "Verktyg laddas vid behov (sökning)" when the effective mode is
-search. Shown once the bot has a connector. A `search_tools` call is one quiet line in the thread
-("Sökte bland verktygen: ”…”", expandable to what it means). The hub does not send the hits yet, so no
-count or names are shown; `chat/tool-row.tsx` reads a future `ToolCall.search.hits` defensively and lists
-them when present. `tool_not_loaded` and `tool_search_off` have their own lines, and a run with
+search. Shown once the bot has a connector, at the top of the tab (above the tool list, compact). A
+`search_tools` call is one quiet line in the thread ("Sökte bland verktygen: ”…” · 3 träffar"), expandable
+to the tools found (`ToolCall.search.hits`, M7 step C), an unreviewed hit marked "ej granskat, frågar dig
+först". `tool_not_loaded` and `tool_search_off` have their own lines, and a run with
 `toolLoading: "search"` says "· verktyg via sökning" in its run info and in Aktivitet.
+
+Mail and file triggers (M7 step C, R-08; `proactive/connector-trigger-parts.tsx`, `settings/trigger-sources-admin.tsx`):
+"Nytt mejl" and "Ny fil" sit beside webhook and board triggers under Starta vid händelse and in
+Automationer (kinds `mail`/`file` from the trigger's own copy). The form picks a connector from
+`GET /bots/:id/connector-trigger-sources` (none: says an admin must set up a source first, and gives admins
+a button to Inställningar → Kopplingar), then name, task, filter (mail: sender, subject, any words,
+folder/label; file: name pattern, words, folder), how often (15 min to once a day) and batch/each with a
+one-line explanation, Slack channel, skill and group. The contract has no "has attachment" or file-type
+filter, so neither is shown. The detail shows Bevakar från (`watchingSince`), last check with its
+outcome, next check, a needs-sign-in hint, the pause reason in Swedish (`connectorPauseText`: three
+failures with the last error, or not pollable with the hub's `pauseNote`), Kör nu (polls; hidden while
+paused, the hub's 409), Ändra (PATCH; connector and kind fixed), the events (items as plain data, skipped
+with reason, Visa uppdraget) and a quiet "Visa kontroller" with the poll log (counts and error codes only).
+A watch that paused by itself is also an item in Väntar på dig (`trigger_paused`, Återuppta). The thread row
+(`kind: "connector_trigger"`) is a card with "Innehåll utifrån" and the items (title, sender, time, an
+http(s) link only); the row carries the trigger, not the event, so the card takes the event created
+closest to the row (by title in each-mode). Admins set the source per connector and kind under Kopplingar
+→ Källa för triggers: the tool (warned when it is not reviewed as a read tool), arguments as JSON with the
+placeholders explained inline, the JSON paths, Spara/Ta bort, and Testa (five items as a table, the counts,
+or the hub's Swedish error).
 
 ## Tests
 
@@ -391,4 +411,9 @@ hub's threshold, and the fake model calling `search_tools` and then the tool it 
 `zz-screenshots-m6` renders the milestone 6 screens from number 100, `zz-screenshots-m6b` the Slack
 round from 120, `zz-screenshots-m7` sign-in and Personer from 140, `zz-screenshots-m7b` step A2 from 160,
 `zz-screenshots-m7c` step B from 170.
+Test 60 covers M7 step C against the e2e fake MCP's `list_mail` (`startFakeMcp({triggerTools: true})`, the hub
+README's worked example): the no-source message, the admin's source with a failing and a working Testa, the
+owner's form, the hub's baseline poll, Kör nu firing one new invoice into the thread, the poll log, pause and
+resume, three failures (paused, in Väntar på dig, resumed there) and a removed source (not pollable).
+`zz-screenshots-m7d` renders step C from 180.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

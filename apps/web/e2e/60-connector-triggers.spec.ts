@@ -156,11 +156,24 @@ test("mail trigger: admin source with Testa, owner creates it, baseline, a new m
     await expect(failed.first().getByTestId("connector-poll-error")).toBeVisible();
     await expect(page.locator("body")).not.toContainText("Tjänsten är nere");
 
-    // Back up and resumed; then the admin removes the source: Kör nu pauses it as not pollable.
+    // Väntar på dig: the paused watch, with the hub's reason; Återuppta there once the service is back.
     mcp.listMode = "structured";
-    await detail.getByTestId("detail-toggle").click();
+    await page.goto("/vantar");
+    const inbox = page.getByTestId("pending-list").getByTestId("inbox-trigger-paused").filter({ hasText: triggerName });
+    await expect(inbox).toHaveAttribute("data-reason", "failures");
+    await expect(inbox).toContainText(`Nytt mejl: ”${triggerName}” pausades`);
+    await expect(inbox.getByTestId("inbox-trigger-reason")).not.toBeEmpty();
+    await expect(inbox.getByTestId("inbox-trigger-open")).toHaveAttribute("href", `/bot/${bot.id}?flik=automatik`);
+    await inbox.getByTestId("inbox-trigger-resume").click();
+    await expect(inbox).toHaveCount(0);
+
+    // Resumed; then the admin removes the source: Kör nu pauses it as not pollable.
+    await page.goto(`/bot/${bot.id}`);
+    panel = await openDetails(page, "Automatik");
+    await automationRow(panel.getByTestId("automation-list"), triggerName).getByTestId("automation-open").click();
     await expect(detail.getByTestId("status")).toHaveText("Aktiv");
     await expect(detail.getByTestId("automation-attention-reason")).toHaveCount(0);
+    await detail.getByTestId("connector-polls-toggle").click();
     await ownPoll();
     expect((await page.request.delete(`/api/admin/connectors/${connectorId}/trigger-sources/mail`)).status()).toBe(200);
     await detail.getByTestId("detail-run-now").click();

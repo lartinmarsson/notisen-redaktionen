@@ -64,7 +64,7 @@ export type Automation = {
   lastRunId: string | null;
   /** Needs the owner: why, in one sentence. */
   attention: string | null;
-  attentionKind: "paused_after_failures" | "last_run_failed" | "budget" | null;
+  attentionKind: "paused_after_failures" | "paused_not_pollable" | "last_run_failed" | "budget" | null;
   schedule: RoutineSchedule | null;
   rhythm: Rhythm;
   /** The owner's own group (Egen grupp); null = none. Scans and the brief have none. */
@@ -159,7 +159,7 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     when = connectorFilterText(source.trigger);
     // The trigger's own copy is fresher (realtime) and says why it paused.
     const t = source.trigger;
-    attentionKind = t.paused && (t.pausedReason === "failures" || t.pausedReason === "not_pollable") ? "paused_after_failures" : null;
+    attentionKind = !t.paused ? null : t.pausedReason === "failures" ? "paused_after_failures" : t.pausedReason === "not_pollable" ? "paused_not_pollable" : null;
   }
   if (source.kind === "scan") ({ task, schedule } = { task: SCAN_TASK, schedule: source.scan.schedule });
   if (kind === "brief") task = BRIEF_TASK;

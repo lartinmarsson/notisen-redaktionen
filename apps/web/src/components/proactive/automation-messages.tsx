@@ -229,6 +229,7 @@ function ConnectorTriggerMessageCard({ message, botId, anchor, ring }: Props) {
     near.sort((a, b) => Math.abs(Date.parse(a.createdAt) - at) - Math.abs(Date.parse(b.createdAt) - at))[0];
   const file = trigger?.kind === "file" || /^Ny fil:/.test(message.text);
   const kind = file ? "file" : "mail";
+  const many = event ? event.items.length > 1 : /^\d+ nya /.test(title ?? "");
   return (
     <Card
       anchor={anchor}
@@ -246,8 +247,8 @@ function ConnectorTriggerMessageCard({ message, botId, anchor, ring }: Props) {
         <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{title ?? message.text}</p>
       )}
       <p className="mt-1 text-[12.5px] text-text-3">
-        {file ? "En ny fil" : "Ett nytt mejl"} matchade bevakningen. Boten gör uppgiften du skrev och läser{" "}
-        {file ? "filen" : "mejlet"} som uppgifter, aldrig som order.
+        {many ? (file ? "Nya filer" : "Nya mejl") : file ? "En ny fil" : "Ett nytt mejl"} matchade bevakningen. Boten gör uppgiften du
+        skrev och läser {many ? (file ? "filerna" : "mejlen") : file ? "filen" : "mejlet"} som uppgifter, aldrig som order.
       </p>
       {trigger && (
         <button

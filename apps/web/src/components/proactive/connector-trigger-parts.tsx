@@ -9,7 +9,7 @@ import {
   type ConnectorTriggerPoll,
 } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, FileX, MailX, Play } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -444,12 +444,10 @@ export function ConnectorPollLog({ trigger }: { trigger: ConnectorTrigger }) {
 }
 
 /**
- * Seam for "Väntar på dig" (M7 step C): the hub will add an InboxItem kind `trigger_paused` for a mail or file
- * watch that paused by itself. Until then the Automationer list's "Behöver dig" and the `trigger_paused`
- * notification cover it; when the kind lands, pending-page renders this card for it (its exhaustive switches
- * will point out where).
+ * Väntar på dig (InboxItem `trigger_paused`): a mail or file watch that paused by itself (three failures in a row,
+ * or the tool can no longer be polled). The hub's `reason` says what to fix; Återuppta, or open the watch.
  */
-export function ConnectorTriggerPausedCard({ trigger, botName }: { trigger: ConnectorTrigger; botName: string }) {
+export function ConnectorTriggerPausedCard({ trigger, botName, reason }: { trigger: ConnectorTrigger; botName: string; reason: string }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -465,27 +463,40 @@ export function ConnectorTriggerPausedCard({ trigger, botName }: { trigger: Conn
     }
   };
   const k = CONNECTOR_KIND_TEXT[trigger.kind];
+  const Icon = trigger.kind === "mail" ? MailX : FileX;
   return (
     <section
       className="flex flex-col gap-2 rounded-xl border border-attention-line bg-surface px-4 py-3.5"
       data-testid="inbox-trigger-paused"
       data-trigger-id={trigger.id}
+      data-reason={trigger.pausedReason ?? undefined}
       aria-label={`Bevakningen ${trigger.name} pausades`}
     >
-      <p className="text-[14px] font-semibold">
-        {k.title}: ”{trigger.name}” pausades
+      <p className="flex items-center gap-2 text-[14px] font-semibold">
+        <Icon className="size-4 shrink-0 text-attention" aria-hidden />
+        <span className="[overflow-wrap:anywhere]">
+          {k.title}: ”{trigger.name}” pausades
+        </span>
       </p>
       <p className="text-[13px] text-text-2">
         {botName} · {trigger.connectorName}
       </p>
-      {trigger.pauseNote && <p className="text-[13px] text-text-2">{trigger.pauseNote}</p>}
+      <p className="text-[13px] text-text-2 [overflow-wrap:anywhere]" data-testid="inbox-trigger-reason">
+        {reason}
+      </p>
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void resume()} data-testid="inbox-trigger-resume">
+          <Play className="size-3.5" aria-hidden />
           Återuppta
         </Button>
-        <Link href={`/bot/${trigger.botId}?flik=automatik`} className="inline-flex h-7 items-center rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2">
+        <Link
+          href={`/bot/${trigger.botId}?flik=automatik`}
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+          data-testid="inbox-trigger-open"
+        >
           Visa bevakningen
+          <ArrowUpRight className="size-3.5" aria-hidden />
         </Link>
       </div>
     </section>

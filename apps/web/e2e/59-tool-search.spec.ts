@@ -38,6 +38,9 @@ test("tool search: Automatiskt searches with many tools; the search, the found t
     await expect(loading.getByTestId("tool-loading-now")).toHaveAttribute("data-effective", "search");
     await expect(loading.getByTestId("tool-loading-now")).toContainText(/^Just nu: vid behov – \d+ verktyg från kopplingar\. Vid behov när boten har fler än 25\.$/);
     await expect(loading).toContainText("Godkännanden gäller som vanligt.");
+    // On top of the tab, above the tool lists.
+    const above = (await loading.boundingBox())!.y < (await panel.getByTestId("builtin-tools").boundingBox())!.y;
+    expect(above).toBe(true);
 
     // The bot searches, then calls what it found.
     await send(page, `anropa search_tools {"query":"verktyg_07 rapport nummer 7"} sedan anropa ${slug}__verktyg_07 {}`);
