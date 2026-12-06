@@ -36,7 +36,7 @@ export async function decideApproval(
   let edited: Record<string, unknown> | null = null;
   if (req.arguments !== undefined) {
     if (req.decision === "deny") throw badRequest("Ändrade argument kan bara skickas med när du tillåter.");
-    const tool = ctx.tools.get(approval.tool);
+    const tool = await ctx.gateway.lookupTool(approval.tool);
     if (!tool) throw new AppError(500, "internal_error", "Verktyget finns inte längre.");
     const parsed = tool.schema.safeParse(req.arguments);
     if (!parsed.success) {

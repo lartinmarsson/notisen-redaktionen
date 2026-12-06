@@ -65,7 +65,7 @@ export class ToolGateway {
       .select()
       .from(toolRules)
       .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
-    const fallback = defaultRule(tool.toolClass, tool.categories);
+    const fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
     return {
       enabled: row?.enabled ?? true,
       rule: row?.rule ?? fallback,
@@ -91,7 +91,15 @@ export class ToolGateway {
       rule: eff.rule,
       isDefaultRule: eff.isDefault,
       forbidden: isForbidden(tool.categories),
+      connectorId: tool.connector?.id ?? null,
+      connectorName: tool.connector?.name ?? null,
+      reviewed: tool.reviewed ?? true,
     };
+  }
+
+  /** A tool by its model-facing name (built-in or connector), with no access checks. */
+  async lookupTool(name: string): Promise<RegisteredTool | null> {
+    return this.app.tools.get(name) ?? (await this.app.connectors.toolByModelName(name));
   }
 
   async setRule(botId: string, toolName: string, patch: { enabled?: boolean; rule?: ToolRule }): Promise<void> {
@@ -108,10 +116,14 @@ export class ToolGateway {
       });
   }
 
-  /** Tool specs offered to the model: enabled, not blocked, never the forbidden categories. */
-  async specsForBot(botId: string): Promise<ToolSpec[]> {
+  /**
+   * Tool specs offered to the model: enabled, not blocked, never the forbidden categories.
+   * With the owner's id, the connector tools the bot may use are included.
+   */
+  async specsForBot(botId: string, ownerId?: string): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
-    for (const tool of this.app.tools.all()) {
+    const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
+    for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
@@ -120,8 +132,8 @@ export class ToolGateway {
     return specs;
   }
 
-  statusLineFor(call: ModelToolCall): string {
-    const tool = this.app.tools.get(call.name);
+  async statusLineFor(call: ModelToolCall): Promise<string> {
+    const tool = await this.lookupTool(call.name);
     if (!tool) return "Arbetar …";
     const parsed = tool.schema.safeParse(safeJson(call.arguments) ?? {});
     return parsed.success ? tool.statusLine(parsed.data) : "Arbetar …";
@@ -129,7 +141,9 @@ export class ToolGateway {
 
   async invoke(inv: Invocation): Promise<GatewayOutcome> {
     const { call } = inv;
-    const tool = this.app.tools.get(call.name);
+    const builtin = this.app.tools.get(call.name);
+    const resolved = builtin ? null : await this.app.connectors.resolveForBot(inv.botId, inv.ownerId, call.name);
+    const tool = builtin ?? resolved?.tool;
     const rawArgs = safeJson(call.arguments);
 
     if (!tool) {
@@ -140,6 +154,17 @@ export class ToolGateway {
     if (isForbidden(tool.categories)) {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", FORBIDDEN_RESULT);
       return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
+    }
+    // Connector tools: the bot's access and its owner's own connection (S-05).
+    if (resolved?.refusal) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", resolved.refusal);
+      return result(tool.name, `Fel: ${resolved.refusal}`);
+    }
+    if (resolved?.needsAuth) {
+      await this.app.connectors.tellOwnerNeedsAuth(inv, resolved.connector.name);
+      const msg = `${resolved.connector.name} kräver att ägaren loggar in igen. Ägaren har fått besked i tråden.`;
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg);
+      return result(tool.name, `Fel: ${msg}`);
     }
     const eff = await this.effectiveRule(inv.botId, tool);
     if (!eff.enabled) {
@@ -178,7 +203,9 @@ export class ToolGateway {
 
   /** Continues a parked call after the owner's decision. */
   async completeApproval(approval: ApprovalRow, inv: Omit<Invocation, "call">): Promise<GatewayOutcome> {
-    const tool = this.app.tools.get(approval.tool);
+    const builtin = this.app.tools.get(approval.tool);
+    const resolved = builtin ? null : await this.app.connectors.resolveForBot(inv.botId, inv.ownerId, approval.tool);
+    const tool = builtin ?? resolved?.tool;
     const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, approval.toolCallId));
     if (!tool || !row) return result(approval.tool, "Fel: Verktygsanropet kunde inte återupptas.");
 
@@ -186,6 +213,17 @@ export class ToolGateway {
       if (isForbidden(tool.categories)) {
         await this.finish(row, "refused", FORBIDDEN_RESULT, null, inv);
         return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
+      }
+      // Access or the owner's connection may have changed while the card waited.
+      if (resolved?.refusal) {
+        await this.finish(row, "refused", resolved.refusal, null, inv);
+        return result(tool.name, `Fel: ${resolved.refusal}`);
+      }
+      if (resolved?.needsAuth) {
+        await this.app.connectors.tellOwnerNeedsAuth(inv, resolved.connector.name);
+        const msg = `${resolved.connector.name} kräver att ägaren loggar in igen. Ägaren har fått besked i tråden.`;
+        await this.finish(row, "refused", msg, null, inv);
+        return result(tool.name, `Fel: ${msg}`);
       }
       const args = tool.schema.parse(approval.editedArguments ?? approval.arguments);
       if (approval.editedArguments) {
@@ -228,6 +266,7 @@ export class ToolGateway {
           categories: tool.categories,
           arguments: redactObject(args),
           outcome: "pending_approval",
+          connectorId: tool.connector?.id ?? null,
         })
         .returning();
       const [approval] = await tx
@@ -242,6 +281,8 @@ export class ToolGateway {
           categories: tool.categories,
           summary,
           reason,
+          connectorId: tool.connector?.id ?? null,
+          connectorName: tool.connector?.name ?? null,
           arguments: args,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })
@@ -301,6 +342,7 @@ export class ToolGateway {
           categories: tool.categories,
           arguments: redactObject(args),
           outcome: "running",
+          connectorId: tool.connector?.id ?? null,
         })
         .returning();
       realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });
@@ -326,8 +368,9 @@ export class ToolGateway {
       }
       const message =
         err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
-      await this.finish(row!, "error", message, duration, inv);
-      return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false };
+      await this.finish(row!, "error", message.slice(0, 2000), duration, inv);
+      // An error text written by an outside server is outside content too.
+      return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: err instanceof ToolError && err.external };
     }
   }
 
@@ -379,6 +422,7 @@ export class ToolGateway {
         categories: tool?.categories ?? [],
         arguments: redactObject(args),
         outcome: "running",
+        connectorId: tool?.connector?.id ?? null,
       })
       .returning();
     this.app.realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });

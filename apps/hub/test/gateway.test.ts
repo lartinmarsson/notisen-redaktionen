@@ -85,6 +85,8 @@ describe("tool gateway", () => {
         tool: "transfer_money",
         categories: ["move_money"],
         summary: "x",
+        connectorId: null,
+        connectorName: null,
         reason: "rule",
         arguments: { amount: 5, to: "SE1" },
         editedArguments: null,

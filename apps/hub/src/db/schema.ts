@@ -18,6 +18,10 @@ import type {
   ApprovalReason,
   ApprovalStatus,
   Avatar,
+  ConnectorAccess,
+  ConnectorAuthMode,
+  ConnectorKind,
+  ConnectorTransport,
   BotStatus,
   FeedbackRating,
   MemoryScope,
@@ -287,6 +291,9 @@ export const approvals = pgTable(
     summary: text("summary").notNull(),
     /** rule: the bot's rule asked; external_content: memory write in a run that read outside content. */
     reason: text("reason").$type<ApprovalReason>().notNull().default("rule"),
+    /** Connector tools: which connector (no FK, the card outlives a deleted connector). */
+    connectorId: uuid("connector_id"),
+    connectorName: text("connector_name"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
@@ -323,6 +330,7 @@ export const toolCalls = pgTable(
     error: text("error"),
     durationMs: integer("duration_ms"),
     approvalId: uuid("approval_id"),
+    connectorId: uuid("connector_id"),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },
@@ -389,3 +397,162 @@ export const outbox = pgTable("outbox", {
   transport: text("transport").notNull(),
   createdAt: createdAt(),
 });
+
+// ---------------------------------------------------------------- connectors (milestone 2)
+
+/** Encrypted JSON blobs: "v1:…" strings from lib/crypto (G-10). Never returned by the API. */
+export interface ConnectorSecrets {
+  /** Static headers, name → value. */
+  headers?: Record<string, string>;
+  /** shared_secret value. */
+  sharedSecret?: string;
+  /** oauth: admin-entered client secret. */
+  clientSecret?: string;
+  /** Command: environment variables. */
+  env?: Record<string, string>;
+}
+
+export interface ConnectorOAuthConfig {
+  scope: string | null;
+  /** Admin-entered client id; null → dynamic client registration. */
+  clientId: string | null;
+}
+
+/** Cached discovery and dynamic registration (client secret, if any, is encrypted separately). */
+export interface ConnectorOAuthState {
+  authorizationServerUrl?: string;
+  metadata?: Record<string, unknown>;
+  resource?: string | null;
+  registered?: { clientId: string; clientSecretEnc: string | null; redirectUri: string; registeredAt: string };
+}
+
+export const connectors = pgTable(
+  "connectors",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    iconInitial: text("icon_initial").notNull(),
+    iconColor: text("icon_color").notNull(),
+    kind: text("kind").$type<ConnectorKind>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    url: text("url"),
+    transport: text("transport").$type<ConnectorTransport>().notNull().default("auto"),
+    detectedTransport: text("detected_transport").$type<"streamable_http" | "sse">(),
+    headerNames: jsonb("header_names").$type<string[]>().notNull().default([]),
+    authMode: text("auth_mode").$type<ConnectorAuthMode>().notNull(),
+    authHeaderName: text("auth_header_name"),
+    authPrefix: text("auth_prefix"),
+    secretLabel: text("secret_label"),
+    oauth: jsonb("oauth").$type<ConnectorOAuthConfig>(),
+    oauthState: jsonb("oauth_state").$type<ConnectorOAuthState>().notNull().default({}),
+    command: text("command"),
+    args: jsonb("args").$type<string[]>().notNull().default([]),
+    envNames: jsonb("env_names").$type<string[]>().notNull().default([]),
+    userSecretEnv: text("user_secret_env"),
+    /** Encrypted JSON of ConnectorSecrets. */
+    secretsEnc: text("secrets_enc"),
+    /** Bumped when anything a live session depends on changes (sessions reconnect). */
+    configVersion: integer("config_version").notNull().default(1),
+    lastSyncAt: ts("last_sync_at"),
+    lastSyncError: text("last_sync_error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("connectors_slug_uq").on(t.slug), uniqueIndex("connectors_name_uq").on(sql`lower(${t.name})`)],
+);
+
+export const connectorTools = pgTable(
+  "connector_tools",
+  {
+    id: id(),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    /** Name on the MCP server. */
+    name: text("name").notNull(),
+    /** Name offered to models. */
+    modelName: text("model_name").notNull(),
+    title: text("title"),
+    description: text("description").notNull(),
+    inputSchema: jsonb("input_schema").$type<Record<string, unknown>>().notNull(),
+    annotations: jsonb("annotations").$type<Record<string, unknown>>().notNull().default({}),
+    /** sha256 of description + schema + annotations; a change drops the review. */
+    contentHash: text("content_hash").notNull(),
+    suggestedClass: text("suggested_class").$type<ToolClass>().notNull(),
+    suggestedCategories: jsonb("suggested_categories").$type<ActionCategory[]>().notNull(),
+    toolClass: text("tool_class").$type<ToolClass>().notNull(),
+    categories: jsonb("categories").$type<ActionCategory[]>().notNull(),
+    reviewed: boolean("reviewed").notNull().default(false),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: ts("reviewed_at"),
+    available: boolean("available").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("connector_tools_name_uq").on(t.connectorId, t.name),
+    uniqueIndex("connector_tools_model_name_uq").on(t.modelName),
+  ],
+);
+
+/** One person's account on one connector. */
+export const connectorConnections = pgTable(
+  "connector_connections",
+  {
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").$type<"connected" | "needs_auth">().notNull(),
+    statusMessage: text("status_message"),
+    /** user_secret: the person's key, encrypted. */
+    secretEnc: text("secret_enc"),
+    /** oauth: encrypted access and refresh tokens. */
+    accessTokenEnc: text("access_token_enc"),
+    refreshTokenEnc: text("refresh_token_enc"),
+    tokenType: text("token_type"),
+    scope: text("scope"),
+    expiresAt: ts("expires_at"),
+    connectedAt: ts("connected_at"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.connectorId, t.userId] })],
+);
+
+/** An OAuth sign-in in progress. Single use, bound to the session that started it, 10 minutes. */
+export const connectorOAuthStates = pgTable("connector_oauth_states", {
+  /** sha256 of the state parameter. */
+  stateHash: text("state_hash").primaryKey(),
+  connectorId: uuid("connector_id")
+    .notNull()
+    .references(() => connectors.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** sha256 of the session token that started the sign-in. */
+  sessionHash: text("session_hash").notNull(),
+  codeVerifierEnc: text("code_verifier_enc").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: createdAt(),
+});
+
+export const botConnectors = pgTable(
+  "bot_connectors",
+  {
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    access: text("access").$type<ConnectorAccess>().notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.botId, t.connectorId] })],
+);

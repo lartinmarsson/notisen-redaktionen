@@ -28,6 +28,8 @@ export type ScriptStep = ScriptTurn | ((messages: ChatMessage[]) => ScriptTurn);
 export class ScriptedProvider implements ModelProvider {
   private queue: ScriptStep[] = [];
   readonly requests: ChatMessage[][] = [];
+  /** Names of the tools offered with each request. */
+  readonly offered: string[][] = [];
   private counter = 0;
 
   push(...steps: ScriptStep[]): void {
@@ -37,6 +39,12 @@ export class ScriptedProvider implements ModelProvider {
   reset(): void {
     this.queue = [];
     this.requests.length = 0;
+    this.offered.length = 0;
+  }
+
+  /** Tool names offered with the latest request. */
+  lastTools(): string[] {
+    return this.offered.at(-1) ?? [];
   }
 
   get remaining(): number {
@@ -45,6 +53,7 @@ export class ScriptedProvider implements ModelProvider {
 
   async streamTurn(req: ModelRequest): Promise<ModelTurn> {
     this.requests.push(structuredClone(req.messages));
+    this.offered.push((req.tools ?? []).map((t) => t.name));
     const step = this.queue.shift() ?? { text: "OK." };
     const turn = typeof step === "function" ? step(req.messages) : step;
     const chunks = turn.chunks ?? (turn.text ? [turn.text] : []);

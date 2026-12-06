@@ -1,4 +1,4 @@
-import type { ActivityEventType, ActorType } from "@redaktionen/shared";
+import type { ActorType, AnyActivityEventType } from "@redaktionen/shared";
 import { and, desc, eq, lt, type SQL, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
 import { events } from "../db/schema.js";
@@ -9,7 +9,7 @@ import type { EventRow } from "./serialize.js";
 export interface ActivityEntry {
   actorType: ActorType;
   actorId?: string | null;
-  type: ActivityEventType;
+  type: AnyActivityEventType;
   objectType?: string | null;
   objectId?: string | null;
   botId?: string | null;

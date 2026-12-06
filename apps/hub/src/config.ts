@@ -32,6 +32,16 @@ const EnvSchema = z.object({
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
+  /** Where OAuth providers send people back after sign-in (must be registered with the provider). */
+  OAUTH_REDIRECT_URI: z.url().optional(),
+  /** Where the hub sends the browser after the OAuth callback. */
+  CONNECTOR_RETURN_URL: z.url().optional(),
+  /** Command (stdio) connectors start processes on the hub's machine: off unless enabled. */
+  CONNECTOR_COMMANDS_ENABLED: boolFromEnv,
+  MCP_TOOL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  MCP_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  MCP_SESSION_IDLE_MS: z.coerce.number().int().positive().default(5 * 60_000),
+  MCP_RESULT_MAX_CHARS: z.coerce.number().int().positive().default(20_000),
 });
 
 export interface Config {
@@ -52,6 +62,23 @@ export interface Config {
   webFetchAllowLoopback: boolean;
   devAuthAllowRemote: boolean;
   logLevel: string;
+  connectors: ConnectorConfig;
+}
+
+export interface ConnectorConfig {
+  oauthRedirectUri: string;
+  returnUrl: string;
+  commandsEnabled: boolean;
+  toolTimeoutMs: number;
+  connectTimeoutMs: number;
+  sessionIdleMs: number;
+  resultMaxChars: number;
+  /** Most tools stored per connector; the rest are ignored at sync. */
+  maxTools: number;
+  /** Longest tool description kept (characters). */
+  maxDescription: number;
+  /** Largest input schema kept (JSON characters). */
+  maxSchemaChars: number;
 }
 
 /** True for addresses that only accept connections from this machine. */
@@ -99,5 +126,17 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
+    connectors: {
+      oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
+      returnUrl: e.CONNECTOR_RETURN_URL ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/`,
+      commandsEnabled: e.CONNECTOR_COMMANDS_ENABLED,
+      toolTimeoutMs: e.MCP_TOOL_TIMEOUT_MS,
+      connectTimeoutMs: e.MCP_CONNECT_TIMEOUT_MS,
+      sessionIdleMs: e.MCP_SESSION_IDLE_MS,
+      resultMaxChars: e.MCP_RESULT_MAX_CHARS,
+      maxTools: 100,
+      maxDescription: 2000,
+      maxSchemaChars: 32_000,
+    },
   };
 }

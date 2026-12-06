@@ -41,6 +41,26 @@ export const ActivityEventTypeSchema = z.enum([
 export type ActivityEventType = z.infer<typeof ActivityEventTypeSchema>;
 
 /**
+ * Event types added with connectors (milestone 2). Kept as a separate enum so code that maps
+ * every ActivityEventType exhaustively keeps compiling; `ActivityEvent.type` accepts both.
+ */
+export const ConnectorActivityEventTypeSchema = z.enum([
+  "connector.created",
+  "connector.updated",
+  "connector.deleted",
+  "connector.synced",
+  "connector.sync_failed",
+  "connector.tool_changed",
+  "connector.tool_reviewed",
+  "connection.connected",
+  "connection.disconnected",
+  "connection.needs_auth",
+  "bot.connector_access",
+]);
+export type ConnectorActivityEventType = z.infer<typeof ConnectorActivityEventTypeSchema>;
+export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType;
+
+/**
  * Append-only activity log entry. Payloads hold ids and metadata only —
  * never message text, memory text or tool arguments (admins can read events).
  */
@@ -49,7 +69,7 @@ export const ActivityEventSchema = z.object({
   createdAt: TimestampSchema,
   actorType: ActorTypeSchema,
   actorId: IdSchema.nullable(),
-  type: ActivityEventTypeSchema,
+  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),
   botId: IdSchema.nullable(),

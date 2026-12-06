@@ -171,6 +171,11 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
 
   await hub.app.listen({ host: "127.0.0.1", port: 0 });
   const baseUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+  // No web proxy in tests: the OAuth provider redirects straight to the hub.
+  if (!opts.config?.connectors) {
+    config.connectors.oauthRedirectUri = `${baseUrl}/connectors/oauth/callback`;
+    config.connectors.returnUrl = "http://app.test/kopplingar";
+  }
   const devUsers = (await (await fetch(`${baseUrl}/auth/dev-users`)).json()) as { users: User[] };
   const users = Object.fromEntries(devUsers.users.map((u) => [u.name, u]));
 

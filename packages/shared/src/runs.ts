@@ -46,6 +46,8 @@ export const ToolCallSchema = z.object({
   error: z.string().nullable(),
   durationMs: z.number().int().nullable(),
   approvalId: IdSchema.nullable(),
+  /** Set for connector tools. */
+  connectorId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
 });

@@ -1,4 +1,4 @@
-import type { ActionCategory, ToolClass } from "@redaktionen/shared";
+import type { ActionCategory, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 
@@ -52,6 +52,14 @@ export interface RegisteredTool {
   summarize(args: Record<string, unknown>): string;
   describeForApproval(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
   execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+  /** JSON schema offered to the model when it is not derived from `schema` (connector tools). */
+  jsonSchema?: Record<string, unknown>;
+  /** Set for tools from a connector (MCP server). */
+  connector?: { id: string; name: string };
+  /** False for connector tools no admin has reviewed yet. */
+  reviewed?: boolean;
+  /** Overrides the default rule derived from class and categories. */
+  defaultRule?: ToolRule;
 }
 
 /** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */
@@ -74,9 +82,12 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
 
 /** The tool ran but failed; the Swedish message goes back to the model. */
 export class ToolError extends Error {
-  constructor(message: string) {
+  /** True when the message carries content from outside (e.g. a connector's error text): taints the run. */
+  readonly external: boolean;
+  constructor(message: string, opts: { external?: boolean } = {}) {
     super(message);
     this.name = "ToolError";
+    this.external = opts.external ?? false;
   }
 }
 

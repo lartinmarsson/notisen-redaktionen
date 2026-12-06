@@ -1,6 +1,6 @@
 import type {
   ActivityEvent,
-  ActivityEventType,
+  AnyActivityEventType,
   Approval,
   Bot,
   BotPublic,
@@ -28,7 +28,11 @@ export type EventRow = typeof s.events.$inferSelect;
 
 export const toUser = (u: UserRow): User => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 
-export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: number; unreadCount: number }): Bot {
+export function toBot(
+  b: BotRow,
+  extra: { threadId: string; spentTodayUsd: number; unreadCount: number; connectorsNeedingAuth?: string[] },
+): Bot {
+  const needingAuth = extra.connectorsNeedingAuth ?? [];
   return {
     id: b.id,
     ownerId: b.ownerId,
@@ -40,7 +44,8 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     modelId: b.modelId,
     status: b.status,
     errorMessage: b.errorMessage,
-    attention: b.status === "waiting" || b.status === "error",
+    attention: b.status === "waiting" || b.status === "error" || needingAuth.length > 0,
+    connectorsNeedingAuth: needingAuth,
     paused: b.paused,
     archived: b.archived,
     pinned: b.pinned,
@@ -129,6 +134,7 @@ export function toToolCall(t: ToolCallRow): ToolCall {
     error: t.error,
     durationMs: t.durationMs,
     approvalId: t.approvalId,
+    connectorId: t.connectorId,
     createdAt: iso(t.createdAt),
     finishedAt: isoOrNull(t.finishedAt),
   };
@@ -143,6 +149,8 @@ export function toApproval(a: ApprovalRow): Approval {
     tool: a.tool,
     categories: a.categories,
     summary: a.summary,
+    connectorId: a.connectorId,
+    connectorName: a.connectorName,
     reason: a.reason,
     arguments: a.arguments,
     editedArguments: a.editedArguments,
@@ -206,7 +214,7 @@ export function toActivityEvent(e: EventRow): ActivityEvent {
     createdAt: iso(e.createdAt),
     actorType: e.actorType,
     actorId: e.actorId,
-    type: e.type as ActivityEventType,
+    type: e.type as AnyActivityEventType,
     objectType: e.objectType,
     objectId: e.objectId,
     botId: e.botId,

@@ -1,0 +1,1232 @@
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type {
+  AdminConnector,
+  AnyActivityEventType,
+  BotConnector,
+  ConnectionStatus,
+  Connector,
+  ConnectorAccess,
+  ConnectorTool,
+  CreateConnectorRequest,
+  ReviewConnectorToolRequest,
+  UpdateConnectorRequest,
+} from "@redaktionen/shared";
+import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { AppContext } from "../context.js";
+import {
+  botConnectors,
+  bots,
+  connectorConnections,
+  connectorOAuthStates,
+  connectors,
+  type ConnectorSecrets,
+  connectorTools,
+  messages,
+  toolRules,
+} from "../db/schema.js";
+import { type RegisteredTool, type ToolContext, ToolError } from "../gateway/types.js";
+import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto.js";
+import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
+import { iso, isoOrNull } from "../lib/time.js";
+import { logActivity } from "../services/activity.js";
+import { publishBot } from "../services/bots.js";
+import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
+import type { BotRow, UserRow } from "../services/serialize.js";
+import {
+  accessAllows,
+  cleanJson,
+  cleanText,
+  effectiveClassification,
+  modelToolName,
+  slugFromName,
+  suggestFromAnnotations,
+  toolContentHash,
+} from "./classify.js";
+import { buildAuthorizationUrl, exchangeCode, OAuthSetupError, refreshTokens, resolveOAuth, revokeToken } from "./oauth.js";
+import { describeError, isConnectionError, McpPool } from "./pool.js";
+import { formatToolResult } from "./result.js";
+import {
+  type ConnectionRow,
+  type ConnectorRow,
+  type ConnectorToolRow,
+  ConnectorUnavailableError,
+  NeedsAuthError,
+} from "./types.js";
+import { isForbidden } from "../gateway/rules.js";
+
+const OAUTH_STATE_TTL_MS = 10 * 60_000;
+/** Refresh this long before the access token expires. */
+const REFRESH_MARGIN_MS = 30_000;
+const DEFAULT_COLOR = "#4f46e5";
+/** Headers the hub or the transport own; an admin cannot set them. */
+const RESERVED_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|accept|cookie|mcp-.*|last-event-id)$/i;
+
+export const NEEDS_AUTH_MESSAGE = "Inloggningen har gått ut eller återkallats. Koppla om kontot.";
+export const PENDING_SIGNIN_MESSAGE = "Inloggningen påbörjades men har inte slutförts.";
+
+type Actor = { type: "user"; user: UserRow } | { type: "system" };
+
+/**
+ * Connectors: admin configuration, each person's connection (keys and OAuth tokens), tool
+ * sync and review, per-bot access, and the connector tools handed to the gateway.
+ */
+export class ConnectorService {
+  readonly pool: McpPool;
+  private readonly refreshing = new Map<string, Promise<void>>();
+  private readonly syncing = new Map<string, Promise<unknown>>();
+  private readonly validator = new AjvJsonSchemaValidator();
+
+  constructor(private readonly app: AppContext) {
+    this.pool = new McpPool(app.config.connectors, {
+      loadConnector: (id) => this.load(id),
+      credentials: (c, userId) => this.credentials(c, userId),
+      onUnauthorized: (c, userId, retried) => this.onUnauthorized(c, userId, retried),
+      onToolsChanged: (connectorId, _userId, tools) => {
+        this.load(connectorId)
+          .then((c) => this.applyToolList(c, tools, { type: "system" }))
+          .catch((err) => console.error("tool list update failed", err));
+      },
+      onTransportDetected: (connectorId, transport) => {
+        this.app.db
+          .update(connectors)
+          .set({ detectedTransport: transport })
+          .where(eq(connectors.id, connectorId))
+          .catch(() => undefined);
+      },
+    });
+  }
+
+  private get key(): Buffer {
+    return this.app.config.secretsKey;
+  }
+
+  // ---------------------------------------------------------------- loading and views
+
+  async load(id: string): Promise<ConnectorRow> {
+    const [row] = await this.app.db.select().from(connectors).where(eq(connectors.id, id));
+    if (!row) throw notFound("Kopplingen");
+    return row;
+  }
+
+  secrets(row: ConnectorRow): ConnectorSecrets {
+    return row.secretsEnc ? (JSON.parse(decryptSecret(row.secretsEnc, this.key)) as ConnectorSecrets) : {};
+  }
+
+  private encSecrets(s: ConnectorSecrets): string | null {
+    const clean = Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined && v !== null));
+    return Object.keys(clean).length ? encryptSecret(JSON.stringify(clean), this.key) : null;
+  }
+
+  async listAdmin(): Promise<AdminConnector[]> {
+    const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
+    return Promise.all(rows.map((r) => this.toAdmin(r)));
+  }
+
+  async toAdmin(row: ConnectorRow): Promise<AdminConnector> {
+    const [counts] = await this.app.db
+      .select({
+        tools: sql<number>`count(*) filter (where ${connectorTools.available})::int`,
+        unreviewed: sql<number>`count(*) filter (where ${connectorTools.available} and not ${connectorTools.reviewed})::int`,
+      })
+      .from(connectorTools)
+      .where(eq(connectorTools.connectorId, row.id));
+    const secrets = this.secrets(row);
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      icon: { initial: row.iconInitial, color: row.iconColor },
+      kind: row.kind,
+      enabled: row.enabled,
+      url: row.url,
+      transport: row.transport,
+      detectedTransport: row.detectedTransport,
+      headerNames: row.headerNames,
+      auth: {
+        mode: row.authMode,
+        headerName: row.authMode === "shared_secret" || row.authMode === "user_secret" ? (row.authHeaderName ?? "Authorization") : null,
+        prefix: row.authPrefix,
+        secretLabel: row.secretLabel,
+        hasSharedSecret: !!secrets.sharedSecret,
+        oauth:
+          row.authMode === "oauth"
+            ? {
+                scope: row.oauth?.scope ?? null,
+                clientId: row.oauth?.clientId ?? null,
+                hasClientSecret: !!secrets.clientSecret,
+                hasRegisteredClient: !!row.oauthState?.registered,
+              }
+            : null,
+      },
+      command:
+        row.kind === "command"
+          ? { command: row.command ?? "", args: row.args, envNames: row.envNames, userSecretEnv: row.userSecretEnv }
+          : null,
+      lastSyncAt: isoOrNull(row.lastSyncAt),
+      lastSyncError: row.lastSyncError,
+      toolCount: counts?.tools ?? 0,
+      unreviewedCount: counts?.unreviewed ?? 0,
+      createdAt: iso(row.createdAt),
+      updatedAt: iso(row.updatedAt),
+    };
+  }
+
+  async connection(connectorId: string, userId: string): Promise<ConnectionRow | undefined> {
+    const [row] = await this.app.db
+      .select()
+      .from(connectorConnections)
+      .where(and(eq(connectorConnections.connectorId, connectorId), eq(connectorConnections.userId, userId)));
+    return row;
+  }
+
+  private async pendingSignIn(connectorId: string, userId: string): Promise<boolean> {
+    const [row] = await this.app.db
+      .select({ h: connectorOAuthStates.stateHash })
+      .from(connectorOAuthStates)
+      .where(
+        and(
+          eq(connectorOAuthStates.connectorId, connectorId),
+          eq(connectorOAuthStates.userId, userId),
+          sql`${connectorOAuthStates.expiresAt} > now()`,
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
+  async statusFor(row: ConnectorRow, userId: string): Promise<{ status: ConnectionStatus; message: string | null; conn?: ConnectionRow }> {
+    const conn = await this.connection(row.id, userId);
+    if (!row.enabled) return { status: "disabled", message: "Kopplingen är avstängd av en admin.", conn };
+    if (conn?.status === "connected") return { status: "connected", message: null, conn };
+    if (conn?.status === "needs_auth") return { status: "needs_auth", message: conn.statusMessage ?? NEEDS_AUTH_MESSAGE, conn };
+    if (row.authMode === "oauth" && (await this.pendingSignIn(row.id, userId))) {
+      return { status: "needs_auth", message: PENDING_SIGNIN_MESSAGE, conn };
+    }
+    return { status: "not_connected", message: null, conn };
+  }
+
+  /** The person's own view of a connector, with their own status — never anyone else's. */
+  async toPersonal(row: ConnectorRow, userId: string): Promise<Connector> {
+    const st = await this.statusFor(row, userId);
+    const [count] = await this.app.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(connectorTools)
+      .where(and(eq(connectorTools.connectorId, row.id), eq(connectorTools.available, true)));
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      icon: { initial: row.iconInitial, color: row.iconColor },
+      kind: row.kind,
+      authMode: row.authMode,
+      enabled: row.enabled,
+      status: st.status,
+      statusMessage: st.message,
+      connectedAt: st.conn?.status === "connected" ? isoOrNull(st.conn.connectedAt) : null,
+      secretLabel: row.authMode === "user_secret" ? (row.secretLabel ?? "API-nyckel") : null,
+      toolCount: count?.n ?? 0,
+    };
+  }
+
+  async listPersonal(userId: string): Promise<Connector[]> {
+    await this.app.db.delete(connectorOAuthStates).where(lt(connectorOAuthStates.expiresAt, new Date()));
+    const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
+    return Promise.all(rows.map((r) => this.toPersonal(r, userId)));
+  }
+
+  // ---------------------------------------------------------------- admin: create / update / delete
+
+  async create(user: UserRow, input: CreateConnectorRequest): Promise<ConnectorRow> {
+    const slug = input.slug ?? slugFromName(input.name);
+    this.validateConfig(
+      {
+        kind: input.kind,
+        url: input.url ?? null,
+        authMode: input.auth.mode,
+        command: input.command?.command ?? null,
+        userSecretEnv: input.command?.userSecretEnv ?? null,
+        clientId: input.auth.oauth?.clientId ?? null,
+      },
+      { sharedSecret: input.auth.secret, clientSecret: input.auth.oauth?.clientSecret ?? undefined },
+    );
+    const headers = this.checkHeaders(input.headers ?? {});
+    const secrets: ConnectorSecrets = {
+      headers: Object.keys(headers).length ? headers : undefined,
+      sharedSecret: input.auth.mode === "shared_secret" ? input.auth.secret : undefined,
+      clientSecret: input.auth.mode === "oauth" ? (input.auth.oauth?.clientSecret ?? undefined) : undefined,
+      env: input.kind === "command" && input.command && Object.keys(input.command.env).length ? input.command.env : undefined,
+    };
+    await this.assertUnique(slug, input.name, null);
+    const [row] = await this.app.db
+      .insert(connectors)
+      .values({
+        slug,
+        name: input.name,
+        description: input.description ?? null,
+        iconInitial: input.icon?.initial ?? (input.name.trim().charAt(0).toUpperCase() || "?"),
+        iconColor: input.icon?.color ?? DEFAULT_COLOR,
+        kind: input.kind,
+        enabled: input.enabled ?? true,
+        url: input.kind === "remote" ? (input.url ?? null) : null,
+        transport: input.transport ?? "auto",
+        headerNames: Object.keys(headers),
+        authMode: input.auth.mode,
+        authHeaderName: input.auth.headerName ?? null,
+        authPrefix: input.auth.prefix === undefined ? defaultPrefix(input.auth.mode, input.auth.headerName ?? null) : input.auth.prefix,
+        secretLabel: input.auth.secretLabel ?? null,
+        oauth:
+          input.auth.mode === "oauth"
+            ? { scope: input.auth.oauth?.scope ?? null, clientId: input.auth.oauth?.clientId ?? null }
+            : null,
+        command: input.kind === "command" ? (input.command?.command ?? null) : null,
+        args: input.command?.args ?? [],
+        envNames: Object.keys(input.command?.env ?? {}),
+        userSecretEnv: input.command?.userSecretEnv ?? null,
+        secretsEnc: this.encSecrets(secrets),
+        createdBy: user.id,
+      })
+      .returning();
+    await this.log({ type: "user", user }, "connector.created", row!, { kind: row!.kind, authMode: row!.authMode });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: row!.id, deleted: false });
+    return row!;
+  }
+
+  async update(user: UserRow, id: string, input: UpdateConnectorRequest): Promise<ConnectorRow> {
+    const row = await this.load(id);
+    const secrets = this.secrets(row);
+    const authMode = input.auth?.mode ?? row.authMode;
+    const authModeChanged = authMode !== row.authMode;
+    const urlChanged = input.url !== undefined && input.url !== row.url;
+    const oauthClientId =
+      input.auth?.oauth?.clientId !== undefined ? input.auth.oauth.clientId : (row.oauth?.clientId ?? null);
+
+    if (input.headers !== undefined) {
+      const headers = this.checkHeaders(input.headers);
+      secrets.headers = Object.keys(headers).length ? headers : undefined;
+    }
+    if (input.auth?.secret !== undefined) secrets.sharedSecret = input.auth.secret;
+    if (authMode !== "shared_secret") secrets.sharedSecret = undefined;
+    if (input.auth?.oauth?.clientSecret !== undefined) secrets.clientSecret = input.auth.oauth.clientSecret ?? undefined;
+    if (authMode !== "oauth") secrets.clientSecret = undefined;
+    if (input.command?.env !== undefined) secrets.env = Object.keys(input.command.env).length ? input.command.env : undefined;
+
+    this.validateConfig(
+      {
+        kind: row.kind,
+        url: input.url ?? row.url,
+        authMode,
+        command: input.command?.command ?? row.command,
+        userSecretEnv: input.command?.userSecretEnv !== undefined ? input.command.userSecretEnv : row.userSecretEnv,
+        clientId: oauthClientId,
+      },
+      { sharedSecret: secrets.sharedSecret, clientSecret: secrets.clientSecret },
+    );
+    if (input.name && input.name !== row.name) await this.assertUnique(null, input.name, row.id);
+
+    const connectionAffecting =
+      urlChanged ||
+      authModeChanged ||
+      input.transport !== undefined ||
+      input.headers !== undefined ||
+      input.auth !== undefined ||
+      input.command !== undefined ||
+      input.enabled !== undefined;
+    const oauthState =
+      urlChanged || authModeChanged || (input.auth?.oauth?.clientId !== undefined && oauthClientId !== row.oauth?.clientId)
+        ? {}
+        : row.oauthState;
+
+    const [updated] = await this.app.db
+      .update(connectors)
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.icon !== undefined ? { iconInitial: input.icon.initial, iconColor: input.icon.color } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.url !== undefined && row.kind === "remote" ? { url: input.url } : {}),
+        ...(input.transport !== undefined ? { transport: input.transport, detectedTransport: null } : {}),
+        ...(urlChanged ? { detectedTransport: null } : {}),
+        ...(input.headers !== undefined ? { headerNames: Object.keys(secrets.headers ?? {}) } : {}),
+        authMode,
+        ...(input.auth?.headerName !== undefined ? { authHeaderName: input.auth.headerName } : {}),
+        ...(input.auth?.prefix !== undefined ? { authPrefix: input.auth.prefix } : {}),
+        ...(input.auth?.secretLabel !== undefined ? { secretLabel: input.auth.secretLabel } : {}),
+        oauth:
+          authMode === "oauth"
+            ? {
+                scope: input.auth?.oauth?.scope !== undefined ? input.auth.oauth.scope : (row.oauth?.scope ?? null),
+                clientId: oauthClientId,
+              }
+            : null,
+        oauthState,
+        ...(input.command?.command !== undefined ? { command: input.command.command } : {}),
+        ...(input.command?.args !== undefined ? { args: input.command.args } : {}),
+        ...(input.command?.env !== undefined ? { envNames: Object.keys(input.command.env) } : {}),
+        ...(input.command?.userSecretEnv !== undefined ? { userSecretEnv: input.command.userSecretEnv } : {}),
+        secretsEnc: this.encSecrets(secrets),
+        ...(connectionAffecting ? { configVersion: row.configVersion + 1 } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(connectors.id, id))
+      .returning();
+
+    if (connectionAffecting) await this.pool.close({ connectorId: id });
+    // Credentials made for another way of signing in (or another server) mean nothing now.
+    if (authModeChanged || urlChanged) {
+      const dropped = await this.app.db.delete(connectorConnections).where(eq(connectorConnections.connectorId, id)).returning();
+      await this.app.db.delete(connectorOAuthStates).where(eq(connectorOAuthStates.connectorId, id));
+      for (const c of dropped) this.publishConnection(updated!, c.userId, "not_connected", null);
+    }
+    await this.log({ type: "user", user }, "connector.updated", updated!, {
+      fields: Object.keys(input),
+      connectionsReset: authModeChanged || urlChanged,
+    });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: id, deleted: false });
+    if (input.enabled !== undefined) await this.publishBotsUsing(id);
+    return updated!;
+  }
+
+  async remove(user: UserRow, id: string): Promise<void> {
+    const row = await this.load(id);
+    const affectedBots = await this.botsUsing(id);
+    await this.pool.close({ connectorId: id });
+    const tools = await this.app.db.select({ m: connectorTools.modelName }).from(connectorTools).where(eq(connectorTools.connectorId, id));
+    await this.app.db.transaction(async (tx) => {
+      if (tools.length) await tx.delete(toolRules).where(inArray(toolRules.tool, tools.map((t) => t.m)));
+      await tx.delete(connectors).where(eq(connectors.id, id)); // cascades tools, connections, states, bot access
+      await this.log({ type: "user", user }, "connector.deleted", row, { name: row.name }, tx);
+    });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: id, deleted: true });
+    for (const b of affectedBots) await publishBot(this.app, b);
+  }
+
+  private validateConfig(
+    c: { kind: string; url: string | null; authMode: string; command: string | null; userSecretEnv: string | null; clientId: string | null },
+    s: { sharedSecret?: string; clientSecret?: string },
+  ): true {
+    if (c.kind === "remote") {
+      if (!c.url) throw badRequest("En fjärrkoppling behöver en adress (url).");
+      const u = new URL(c.url);
+      if (u.protocol !== "https:" && u.protocol !== "http:") throw badRequest("Adressen måste börja med https:// (eller http://).");
+    } else {
+      if (!this.app.config.connectors.commandsEnabled) {
+        throw new AppError(
+          403,
+          "forbidden",
+          "Kommandokopplingar startar program på hubbens dator och är avstängda. Sätt CONNECTOR_COMMANDS_ENABLED=true för att tillåta dem.",
+        );
+      }
+      if (!c.command) throw badRequest("En kommandokoppling behöver ett kommando.");
+      if (c.authMode !== "none" && c.authMode !== "user_secret") {
+        throw badRequest("En kommandokoppling kan bara använda ingen inloggning eller en personlig nyckel.");
+      }
+      if (c.authMode === "user_secret" && !c.userSecretEnv) {
+        throw badRequest("Ange vilken miljövariabel varje persons nyckel ska läggas i (userSecretEnv).");
+      }
+    }
+    if (c.authMode === "shared_secret" && !s.sharedSecret) throw badRequest("Ange den delade nyckeln (auth.secret).");
+    if (c.authMode === "oauth" && s.clientSecret && !c.clientId) throw badRequest("En klienthemlighet kräver ett klient-id.");
+    return true;
+  }
+
+  private checkHeaders(headers: Record<string, string>): Record<string, string> {
+    for (const name of Object.keys(headers)) {
+      if (RESERVED_HEADERS.test(name)) throw badRequest(`Headern ${name} sätts av hubben och kan inte anges.`);
+    }
+    return headers;
+  }
+
+  private async assertUnique(slug: string | null, name: string, exceptId: string | null): Promise<void> {
+    const rows = await this.app.db
+      .select({ id: connectors.id, slug: connectors.slug, name: connectors.name })
+      .from(connectors)
+      .where(
+        and(
+          slug ? sql`(${connectors.slug} = ${slug} or lower(${connectors.name}) = lower(${name}))` : sql`lower(${connectors.name}) = lower(${name})`,
+          exceptId ? ne(connectors.id, exceptId) : undefined,
+        ),
+      );
+    if (rows.some((r) => r.slug === slug)) throw conflict(`Kortnamnet ${slug} används redan av en annan koppling.`);
+    if (rows.length) throw conflict(`Det finns redan en koppling som heter ${name}.`);
+  }
+
+  // ---------------------------------------------------------------- each person's connection
+
+  /**
+   * Connects the person's account. oauth: returns the authorization URL (the connection
+   * is made in the callback). user_secret: stores the key after the server accepted it.
+   */
+  async connect(user: UserRow, connectorId: string, secret: string | undefined, sessionToken: string): Promise<string | null> {
+    const row = await this.load(connectorId);
+    if (!row.enabled) throw badRequest(`Kopplingen ${row.name} är avstängd.`);
+
+    if (row.authMode === "oauth") return this.startOAuth(user, row, sessionToken);
+
+    if (row.authMode === "user_secret") {
+      if (!secret) throw badRequest(`Ange din ${(row.secretLabel ?? "API-nyckel").toLowerCase()} för ${row.name}.`);
+      await this.saveConnection(row, user.id, { secretEnc: encryptSecret(secret, this.key) });
+      await this.pool.close({ connectorId: row.id, userId: user.id });
+      try {
+        const tools = await this.pool.listTools(row.id, user.id);
+        if (!row.lastSyncAt) await this.applyToolList(row, tools, { type: "user", user }).catch(() => undefined);
+      } catch (err) {
+        if (err instanceof NeedsAuthError) {
+          await this.app.db
+            .delete(connectorConnections)
+            .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, user.id)));
+          this.publishConnection(row, user.id, "not_connected", null);
+          throw badRequest(`${row.name} godtog inte nyckeln. Kontrollera den och försök igen.`);
+        }
+        // Unreachable right now: keep the key, it is tried again at the next use.
+      }
+    } else {
+      await this.saveConnection(row, user.id, {});
+      if (!row.lastSyncAt) void this.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
+    }
+    await this.connected(row, user);
+    return null;
+  }
+
+  private async saveConnection(row: ConnectorRow, userId: string, patch: Partial<typeof connectorConnections.$inferInsert>) {
+    const now = new Date();
+    await this.app.db
+      .insert(connectorConnections)
+      .values({ connectorId: row.id, userId, status: "connected", statusMessage: null, connectedAt: now, ...patch })
+      .onConflictDoUpdate({
+        target: [connectorConnections.connectorId, connectorConnections.userId],
+        set: { status: "connected", statusMessage: null, connectedAt: now, updatedAt: now, ...patch },
+      });
+  }
+
+  private async connected(row: ConnectorRow, user: UserRow): Promise<void> {
+    await this.log({ type: "user", user }, "connection.connected", row, { userId: user.id }, undefined, user.id);
+    this.publishConnection(row, user.id, "connected", null);
+    await this.publishBotsOf(row.id, user.id);
+  }
+
+  async disconnect(user: UserRow, connectorId: string): Promise<void> {
+    const row = await this.load(connectorId);
+    const conn = await this.connection(row.id, user.id);
+    await this.pool.close({ connectorId: row.id, userId: user.id });
+    if (conn && row.authMode === "oauth" && (conn.refreshTokenEnc || conn.accessTokenEnc)) {
+      try {
+        const o = await this.oauthFor(row);
+        if (conn.refreshTokenEnc) await revokeToken(o, decryptSecret(conn.refreshTokenEnc, this.key), "refresh_token");
+        if (conn.accessTokenEnc) await revokeToken(o, decryptSecret(conn.accessTokenEnc, this.key), "access_token");
+      } catch {
+        // Local deletion is what matters.
+      }
+    }
+    await this.app.db
+      .delete(connectorConnections)
+      .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, user.id)));
+    await this.app.db
+      .delete(connectorOAuthStates)
+      .where(and(eq(connectorOAuthStates.connectorId, row.id), eq(connectorOAuthStates.userId, user.id)));
+    if (conn) await this.log({ type: "user", user }, "connection.disconnected", row, { userId: user.id }, undefined, user.id);
+    this.publishConnection(row, user.id, row.enabled ? "not_connected" : "disabled", null);
+    await this.publishBotsOf(row.id, user.id);
+  }
+
+  /** Marks the person's connection as needing a new sign-in; logs and tells them live. */
+  async markNeedsAuth(row: ConnectorRow, userId: string, message: string): Promise<void> {
+    const [updated] = await this.app.db
+      .update(connectorConnections)
+      .set({ status: "needs_auth", statusMessage: message, updatedAt: new Date() })
+      .where(
+        and(
+          eq(connectorConnections.connectorId, row.id),
+          eq(connectorConnections.userId, userId),
+          eq(connectorConnections.status, "connected"),
+        ),
+      )
+      .returning();
+    // The session itself is dropped by the pool when the NeedsAuthError reaches it.
+    if (!updated) return; // already needs_auth (or gone)
+    await this.log({ type: "system" }, "connection.needs_auth", row, { userId }, undefined, userId);
+    this.publishConnection(row, userId, "needs_auth", message);
+    await this.publishBotsOf(row.id, userId);
+  }
+
+  private publishConnection(row: ConnectorRow, userId: string, status: ConnectionStatus, statusMessage: string | null) {
+    this.app.realtime.toUser(userId, { type: "connection.updated", connectorId: row.id, status, statusMessage });
+  }
+
+  // ---------------------------------------------------------------- OAuth
+
+  private async oauthFor(row: ConnectorRow, fresh = false) {
+    const o = await resolveOAuth(row, {
+      key: this.key,
+      redirectUri: this.app.config.connectors.oauthRedirectUri,
+      clientSecret: this.secrets(row).clientSecret ?? null,
+      fresh,
+    });
+    if (o.changed) {
+      await this.app.db.update(connectors).set({ oauthState: o.state }).where(eq(connectors.id, row.id));
+      row.oauthState = o.state;
+    }
+    return o;
+  }
+
+  private async startOAuth(user: UserRow, row: ConnectorRow, sessionToken: string): Promise<string> {
+    const redirectUri = this.app.config.connectors.oauthRedirectUri;
+    let o;
+    try {
+      o = await this.oauthFor(row, true);
+    } catch (err) {
+      if (err instanceof OAuthSetupError) throw badRequest(err.message);
+      throw err;
+    }
+    const state = randomToken(32);
+    const { authorizationUrl, codeVerifier } = await buildAuthorizationUrl(o, {
+      redirectUri,
+      scope: row.oauth?.scope ?? null,
+      state,
+    });
+    await this.app.db
+      .delete(connectorOAuthStates)
+      .where(and(eq(connectorOAuthStates.connectorId, row.id), eq(connectorOAuthStates.userId, user.id)));
+    await this.app.db.insert(connectorOAuthStates).values({
+      stateHash: sha256(state),
+      connectorId: row.id,
+      userId: user.id,
+      sessionHash: sha256(sessionToken),
+      codeVerifierEnc: encryptSecret(codeVerifier, this.key),
+      redirectUri,
+      expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+    });
+    const current = await this.connection(row.id, user.id);
+    if (!current) this.publishConnection(row, user.id, "needs_auth", PENDING_SIGNIN_MESSAGE);
+    return authorizationUrl.toString();
+  }
+
+  /**
+   * The provider's redirect. The state is single use: it is deleted whatever happens, and it
+   * only counts for the person and browser session that started the sign-in.
+   */
+  async finishOAuth(
+    q: { state?: string; code?: string; error?: string },
+    user: UserRow | null,
+    sessionToken: string | undefined,
+  ): Promise<{ connectorId: string | null; ok: boolean; reason: string | null }> {
+    if (!q.state) return { connectorId: null, ok: false, reason: "missing_state" };
+    const [st] = await this.app.db
+      .delete(connectorOAuthStates)
+      .where(eq(connectorOAuthStates.stateHash, sha256(q.state)))
+      .returning();
+    if (!st) return { connectorId: null, ok: false, reason: "invalid_state" };
+    if (st.expiresAt.getTime() < Date.now()) return { connectorId: st.connectorId, ok: false, reason: "expired" };
+    if (!user || !sessionToken || user.id !== st.userId || sha256(sessionToken) !== st.sessionHash) {
+      return { connectorId: st.connectorId, ok: false, reason: "wrong_session" };
+    }
+    const row = await this.load(st.connectorId);
+    if (q.error || !q.code) {
+      this.publishConnection(row, user.id, (await this.statusFor(row, user.id)).status, null);
+      return { connectorId: row.id, ok: false, reason: q.error === "access_denied" ? "denied" : "provider_error" };
+    }
+    let tokens;
+    try {
+      const o = await this.oauthFor(row);
+      tokens = await exchangeCode(o, {
+        code: q.code,
+        codeVerifier: decryptSecret(st.codeVerifierEnc, this.key),
+        redirectUri: st.redirectUri,
+      });
+    } catch (err) {
+      console.error(`OAuth code exchange failed for connector ${row.id}: ${describeError(err)}`);
+      return { connectorId: row.id, ok: false, reason: "exchange_failed" };
+    }
+    await this.saveConnection(row, user.id, this.tokenColumns(tokens, null));
+    await this.pool.close({ connectorId: row.id, userId: user.id });
+    await this.connected(row, user);
+    if (!row.lastSyncAt) void this.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
+    return { connectorId: row.id, ok: true, reason: null };
+  }
+
+  private tokenColumns(
+    tokens: { access_token: string; refresh_token?: string; expires_in?: number; token_type?: string; scope?: string },
+    previousRefreshEnc: string | null,
+  ) {
+    return {
+      accessTokenEnc: encryptSecret(tokens.access_token, this.key),
+      // Servers may rotate refresh tokens or keep the old one.
+      refreshTokenEnc: tokens.refresh_token ? encryptSecret(tokens.refresh_token, this.key) : previousRefreshEnc,
+      tokenType: tokens.token_type ?? "Bearer",
+      scope: tokens.scope ?? null,
+      expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
+    };
+  }
+
+  /** Refreshes the person's access token (one refresh at a time per connection). */
+  private async refresh(row: ConnectorRow, userId: string): Promise<void> {
+    const k = `${row.id}:${userId}`;
+    const running = this.refreshing.get(k);
+    if (running) return running;
+    const p = (async () => {
+      const conn = await this.connection(row.id, userId);
+      if (!conn || conn.status !== "connected") throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
+      if (!conn.refreshTokenEnc) {
+        await this.markNeedsAuth(row, userId, NEEDS_AUTH_MESSAGE);
+        throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
+      }
+      let tokens;
+      try {
+        const o = await this.oauthFor(row);
+        tokens = await refreshTokens(o, decryptSecret(conn.refreshTokenEnc, this.key));
+      } catch (err) {
+        if (err instanceof OAuthError || err instanceof OAuthSetupError) {
+          await this.markNeedsAuth(row, userId, NEEDS_AUTH_MESSAGE);
+          throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
+        }
+        throw new ConnectorUnavailableError(`Kunde inte förnya inloggningen hos ${row.name}: ${describeError(err)}`);
+      }
+      await this.app.db
+        .update(connectorConnections)
+        .set({ ...this.tokenColumns(tokens, conn.refreshTokenEnc), updatedAt: new Date() })
+        .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, userId)));
+    })().finally(() => this.refreshing.delete(k));
+    this.refreshing.set(k, p);
+    return p;
+  }
+
+  // ---------------------------------------------------------------- credentials for the pool
+
+  async credentials(row: ConnectorRow, userId: string): Promise<{ headers: Record<string, string>; env: Record<string, string> }> {
+    const secrets = this.secrets(row);
+    const headers: Record<string, string> = { ...(secrets.headers ?? {}) };
+    const env: Record<string, string> = { ...(secrets.env ?? {}) };
+    const authHeader = row.authHeaderName ?? "Authorization";
+    const withPrefix = (v: string) => (row.authPrefix ? `${row.authPrefix} ${v}` : v);
+
+    switch (row.authMode) {
+      case "none":
+        break;
+      case "shared_secret":
+        if (secrets.sharedSecret) headers[authHeader] = withPrefix(secrets.sharedSecret);
+        break;
+      case "user_secret": {
+        const conn = await this.connection(row.id, userId);
+        if (!conn?.secretEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`);
+        if (conn.status !== "connected") throw new NeedsAuthError(row.id, userId, conn.statusMessage ?? NEEDS_AUTH_MESSAGE);
+        const secret = decryptSecret(conn.secretEnc, this.key);
+        if (row.kind === "command") env[row.userSecretEnv!] = secret;
+        else headers[authHeader] = withPrefix(secret);
+        break;
+      }
+      case "oauth": {
+        let conn = await this.connection(row.id, userId);
+        if (!conn?.accessTokenEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`);
+        if (conn.status !== "connected") throw new NeedsAuthError(row.id, userId, conn.statusMessage ?? NEEDS_AUTH_MESSAGE);
+        if (conn.expiresAt && conn.expiresAt.getTime() - REFRESH_MARGIN_MS < Date.now()) {
+          await this.refresh(row, userId);
+          conn = (await this.connection(row.id, userId))!;
+        }
+        headers.Authorization = `Bearer ${decryptSecret(conn.accessTokenEnc!, this.key)}`;
+        break;
+      }
+    }
+    return { headers, env };
+  }
+
+  async onUnauthorized(row: ConnectorRow, userId: string, alreadyRetried: boolean): Promise<void> {
+    if (row.authMode === "shared_secret") {
+      throw new ConnectorUnavailableError(`${row.name} godtog inte den delade nyckeln. Be en admin kontrollera kopplingen.`);
+    }
+    if (row.authMode === "oauth" && !alreadyRetried) {
+      await this.refresh(row, userId); // throws NeedsAuthError when it cannot
+      return;
+    }
+    const message =
+      row.authMode === "user_secret" ? "Nyckeln godtas inte längre. Ange en ny nyckel." : NEEDS_AUTH_MESSAGE;
+    await this.markNeedsAuth(row, userId, message);
+    throw new NeedsAuthError(row.id, userId, message);
+  }
+
+  // ---------------------------------------------------------------- tool sync and review
+
+  /** Lists the server's tools with `viaUserId`'s credentials and stores them. */
+  async sync(connectorId: string, viaUserId: string, actor: Actor) {
+    const row = await this.load(connectorId);
+    let tools: Tool[];
+    try {
+      tools = await this.pool.listTools(row.id, viaUserId);
+    } catch (err) {
+      const message =
+        err instanceof NeedsAuthError || err instanceof ConnectorUnavailableError
+          ? err.message
+          : `Kunde inte hämta verktygen: ${describeError(err)}`;
+      await this.app.db.update(connectors).set({ lastSyncError: message }).where(eq(connectors.id, row.id));
+      await this.log(actor, "connector.sync_failed", row, { error: message.slice(0, 300) });
+      this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
+      throw new AppError(502, "provider_error", message);
+    }
+    return this.applyToolList(row, tools, actor);
+  }
+
+  /** Stores a tool list (from a sync or a list_changed notification). One at a time per connector. */
+  async applyToolList(row: ConnectorRow, tools: Tool[], actor: Actor) {
+    const prev = this.syncing.get(row.id) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() => this.applyToolListNow(row, tools, actor));
+    this.syncing.set(row.id, next);
+    try {
+      return await next;
+    } finally {
+      if (this.syncing.get(row.id) === next) this.syncing.delete(row.id);
+    }
+  }
+
+  private async applyToolListNow(row: ConnectorRow, tools: Tool[], actor: Actor) {
+    const cfg = this.app.config.connectors;
+    const added: string[] = [];
+    const changed: string[] = [];
+    const removed: string[] = [];
+    const seen = new Set<string>();
+
+    await this.app.db.transaction(async (tx) => {
+      const existing = await tx.select().from(connectorTools).where(eq(connectorTools.connectorId, row.id));
+      const byName = new Map(existing.map((t) => [t.name, t]));
+      const taken = new Set((await tx.select({ m: connectorTools.modelName }).from(connectorTools)).map((r) => r.m));
+
+      for (const tool of tools) {
+        if (seen.size >= cfg.maxTools) break;
+        const name = cleanText(tool.name, 128);
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        const description = cleanText(tool.description ?? "", cfg.maxDescription) || "(Ingen beskrivning.)";
+        const inputSchema = sanitizeSchema(tool.inputSchema, cfg.maxSchemaChars);
+        const annotations = pickAnnotations(tool.annotations);
+        const title = cleanText(tool.title ?? annotations.title ?? "", 200) || null;
+        const hash = toolContentHash({ description, inputSchema, annotations });
+        const suggestion = suggestFromAnnotations(annotations);
+        const old = byName.get(name);
+        if (!old) {
+          const modelName = modelToolName(row.slug, name, taken);
+          taken.add(modelName);
+          await tx.insert(connectorTools).values({
+            connectorId: row.id,
+            name,
+            modelName,
+            title,
+            description,
+            inputSchema,
+            annotations,
+            contentHash: hash,
+            suggestedClass: suggestion.toolClass,
+            suggestedCategories: suggestion.categories,
+            toolClass: suggestion.toolClass,
+            categories: suggestion.categories,
+          });
+          added.push(name);
+        } else if (old.contentHash !== hash) {
+          // The server changed what the tool says it does: the review no longer holds.
+          const keptForbidden = old.categories.filter((c) => isForbidden([c]));
+          await tx
+            .update(connectorTools)
+            .set({
+              title,
+              description,
+              inputSchema,
+              annotations,
+              contentHash: hash,
+              suggestedClass: suggestion.toolClass,
+              suggestedCategories: suggestion.categories,
+              toolClass: suggestion.toolClass,
+              categories: [...new Set([...suggestion.categories, ...keptForbidden])],
+              reviewed: false,
+              reviewedBy: null,
+              reviewedAt: null,
+              available: true,
+              updatedAt: new Date(),
+            })
+            .where(eq(connectorTools.id, old.id));
+          changed.push(name);
+          await this.log(actor, "connector.tool_changed", row, { tool: name, wasReviewed: old.reviewed }, tx);
+        } else if (!old.available || old.title !== title) {
+          await tx.update(connectorTools).set({ available: true, title, updatedAt: new Date() }).where(eq(connectorTools.id, old.id));
+          if (!old.available) added.push(name);
+        }
+      }
+      for (const t of existing) {
+        if (!seen.has(t.name) && t.available) {
+          await tx.update(connectorTools).set({ available: false, updatedAt: new Date() }).where(eq(connectorTools.id, t.id));
+          removed.push(t.name);
+        }
+      }
+      await tx.update(connectors).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(connectors.id, row.id));
+      await this.log(actor, "connector.synced", row, {
+        tools: seen.size,
+        offered: tools.length,
+        added: added.length,
+        changed: changed.length,
+        removed: removed.length,
+      }, tx);
+    });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
+    const fresh = await this.load(row.id);
+    return { connector: fresh, tools: await this.listTools(row.id), added, changed, removed };
+  }
+
+  async listTools(connectorId: string): Promise<ConnectorTool[]> {
+    const rows = await this.app.db
+      .select()
+      .from(connectorTools)
+      .where(eq(connectorTools.connectorId, connectorId))
+      .orderBy(connectorTools.name);
+    return rows.map(toConnectorTool);
+  }
+
+  async reviewTool(user: UserRow, connectorId: string, toolId: string, input: ReviewConnectorToolRequest): Promise<ConnectorTool> {
+    const row = await this.load(connectorId);
+    const [tool] = await this.app.db
+      .select()
+      .from(connectorTools)
+      .where(and(eq(connectorTools.id, toolId), eq(connectorTools.connectorId, connectorId)));
+    if (!tool) throw notFound("Verktyget");
+    const reviewed = input.reviewed ?? true;
+    const [updated] = await this.app.db
+      .update(connectorTools)
+      .set({
+        ...(input.toolClass !== undefined ? { toolClass: input.toolClass } : {}),
+        ...(input.categories !== undefined ? { categories: [...new Set(input.categories)] } : {}),
+        reviewed,
+        reviewedBy: reviewed ? user.id : null,
+        reviewedAt: reviewed ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(connectorTools.id, tool.id))
+      .returning();
+    await this.log({ type: "user", user }, "connector.tool_reviewed", row, {
+      tool: tool.name,
+      toolClass: updated!.toolClass,
+      categories: updated!.categories,
+      reviewed,
+    });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
+    return toConnectorTool(updated!);
+  }
+
+  // ---------------------------------------------------------------- bots
+
+  async access(botId: string, connectorId: string): Promise<ConnectorAccess> {
+    const [row] = await this.app.db
+      .select({ access: botConnectors.access })
+      .from(botConnectors)
+      .where(and(eq(botConnectors.botId, botId), eq(botConnectors.connectorId, connectorId)));
+    return row?.access ?? "off";
+  }
+
+  async setAccess(user: UserRow, bot: BotRow, connectorId: string, access: ConnectorAccess): Promise<void> {
+    const row = await this.load(connectorId);
+    await this.app.db
+      .insert(botConnectors)
+      .values({ botId: bot.id, connectorId: row.id, access })
+      .onConflictDoUpdate({ target: [botConnectors.botId, botConnectors.connectorId], set: { access, updatedAt: new Date() } });
+    await logActivity(this.app.db, {
+      actorType: "user",
+      actorId: user.id,
+      type: "bot.connector_access",
+      objectType: "connector",
+      objectId: row.id,
+      botId: bot.id,
+      ownerId: bot.ownerId,
+      payload: { access },
+    });
+    await publishBot(this.app, bot.id);
+  }
+
+  /** Every connector as seen from this bot (owner's view): access, owner's status, tools. */
+  async botConnectors(bot: BotRow): Promise<BotConnector[]> {
+    const all = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
+    const out: BotConnector[] = [];
+    for (const row of all) out.push(await this.botConnector(bot, row));
+    return out;
+  }
+
+  async botConnector(bot: BotRow, row: ConnectorRow): Promise<BotConnector> {
+    const [connector, access, toolRows] = await Promise.all([
+      this.toPersonal(row, bot.ownerId),
+      this.access(bot.id, row.id),
+      this.app.db
+        .select()
+        .from(connectorTools)
+        .where(and(eq(connectorTools.connectorId, row.id), eq(connectorTools.available, true)))
+        .orderBy(connectorTools.name),
+    ]);
+    const tools = [];
+    for (const t of toolRows) tools.push(await this.app.gateway.describe(bot.id, this.toolFromRow(t, row)));
+    return { connector, access, tools };
+  }
+
+  /**
+   * Connector tools the model may be offered for this bot: connector enabled, owner connected
+   * (or needing a new sign-in, so the bot can tell them), access allows the tool's class.
+   */
+  async toolsForBot(botId: string, ownerId: string): Promise<RegisteredTool[]> {
+    const rows = await this.app.db
+      .select({ tool: connectorTools, connector: connectors, access: botConnectors.access })
+      .from(botConnectors)
+      .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
+      .innerJoin(
+        connectorConnections,
+        and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, ownerId)),
+      )
+      .innerJoin(connectorTools, eq(connectorTools.connectorId, connectors.id))
+      .where(
+        and(
+          eq(botConnectors.botId, botId),
+          ne(botConnectors.access, "off"),
+          eq(connectors.enabled, true),
+          eq(connectorTools.available, true),
+        ),
+      )
+      .orderBy(connectors.name, connectorTools.name);
+    return rows
+      .filter((r) => accessAllows(r.access, effectiveClassification(r.tool).toolClass))
+      .map((r) => this.toolFromRow(r.tool, r.connector));
+  }
+
+  /**
+   * Resolves a model-facing connector tool name for a bot. `refusal` explains why it cannot
+   * be used; `needsAuth` means the owner must sign in again. The tool is returned in every
+   * case so the gateway can apply never-allowed categories first.
+   */
+  async resolveForBot(
+    botId: string,
+    ownerId: string,
+    modelName: string,
+  ): Promise<{ tool: RegisteredTool; connector: ConnectorRow; refusal: string | null; needsAuth: boolean } | null> {
+    const [r] = await this.app.db
+      .select({ tool: connectorTools, connector: connectors })
+      .from(connectorTools)
+      .innerJoin(connectors, eq(connectors.id, connectorTools.connectorId))
+      .where(eq(connectorTools.modelName, modelName));
+    if (!r) return null;
+    const tool = this.toolFromRow(r.tool, r.connector);
+    const name = r.connector.name;
+    const base = { tool, connector: r.connector, needsAuth: false };
+    if (!r.connector.enabled) return { ...base, refusal: `Kopplingen ${name} är avstängd av en admin.` };
+    if (!r.tool.available) return { ...base, refusal: `Verktyget finns inte längre hos ${name}.` };
+    const access = await this.access(botId, r.connector.id);
+    if (access === "off") return { ...base, refusal: `Boten har inte tillgång till ${name}.` };
+    if (!accessAllows(access, tool.toolClass)) {
+      return { ...base, refusal: `Boten får bara läsa från ${name}, inte ändra något där.` };
+    }
+    const conn = await this.connection(r.connector.id, ownerId);
+    if (!conn) return { ...base, refusal: `Ägaren har inte kopplat sitt konto hos ${name}.` };
+    if (conn.status === "needs_auth") return { ...base, refusal: null, needsAuth: true };
+    return { ...base, refusal: null };
+  }
+
+  /** Looks up a connector tool by model name with no access checks (approval cards). */
+  async toolByModelName(modelName: string): Promise<RegisteredTool | null> {
+    const [r] = await this.app.db
+      .select({ tool: connectorTools, connector: connectors })
+      .from(connectorTools)
+      .innerJoin(connectors, eq(connectors.id, connectorTools.connectorId))
+      .where(eq(connectorTools.modelName, modelName));
+    return r ? this.toolFromRow(r.tool, r.connector) : null;
+  }
+
+  /** The text the bot posts in its thread when a connector needs the owner to sign in again. */
+  needsAuthText(name: string): string {
+    return `Jag kommer inte åt ${name} just nu: inloggningen behöver förnyas. Gå till Koppla appar och koppla om ditt konto hos ${name}, så kan jag fortsätta.`;
+  }
+
+  /** The bot tells its owner in the thread (once per run and connector). */
+  async tellOwnerNeedsAuth(ctx: { botId: string; ownerId: string; threadId: string; runId: string }, name: string): Promise<void> {
+    const text = this.needsAuthText(name);
+    const [already] = await this.app.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.runId, ctx.runId), eq(messages.text, text)))
+      .limit(1);
+    if (already) return;
+    const row = await insertMessageRow(this.app.db, {
+      threadId: ctx.threadId,
+      senderType: "bot",
+      senderBotId: ctx.botId,
+      text,
+      runId: ctx.runId,
+    });
+    publishMessageCreated(this.app, { id: ctx.botId, ownerId: ctx.ownerId }, row);
+  }
+
+  toolFromRow(row: ConnectorToolRow, connector: ConnectorRow): RegisteredTool {
+    const eff = effectiveClassification(row);
+    const label = row.title ?? row.name;
+    const validate = this.compile(row);
+    const summarize = (args: Record<string, unknown>) =>
+      [
+        `${connector.name}: ${label}`,
+        ...(row.reviewed ? [] : ["(Verktyget är inte granskat av en admin ännu, så jag frågar först.)"]),
+        "",
+        "Uppgifter som skickas:",
+        formatArgs(args),
+      ].join("\n");
+    return {
+      name: row.modelName,
+      description: `[${connector.name}] ${row.description}`,
+      schema: z.record(z.string(), z.unknown()).superRefine((v, ctx) => {
+        const res = validate(v);
+        if (res) ctx.addIssue({ code: "custom", message: res });
+      }),
+      jsonSchema: row.inputSchema,
+      toolClass: eff.toolClass,
+      categories: eff.categories,
+      returnsExternalContent: true,
+      writesMemory: false,
+      connector: { id: connector.id, name: connector.name },
+      reviewed: row.reviewed,
+      // Anything that changes something in an outside system asks by default.
+      defaultRule: eff.toolClass === "read" ? "allow" : "ask",
+      statusLine: () => `Använder ${connector.name} …`,
+      summarize,
+      describeForApproval: async (args) => summarize(args),
+      execute: (args, ctx) => this.execute(connector, row, args, ctx),
+    };
+  }
+
+  private compile(row: ConnectorToolRow): (v: unknown) => string | null {
+    try {
+      const check = this.validator.getValidator(row.inputSchema as never);
+      return (v) => {
+        const r = check(v);
+        return r.valid ? null : r.errorMessage;
+      };
+    } catch {
+      return () => null; // a schema Ajv cannot compile: the server validates instead
+    }
+  }
+
+  /** Runs a connector tool with the bot owner's credentials (S-05) — never anyone else's. */
+  private async execute(connector: ConnectorRow, row: ConnectorToolRow, args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
+    const cfg = this.app.config.connectors;
+    let result: unknown;
+    try {
+      result = await this.pool.callTool(connector.id, ctx.ownerId, row.name, args, ctx.signal);
+    } catch (err) {
+      if (ctx.signal.aborted) throw err;
+      const needsAuth =
+        err instanceof NeedsAuthError || (await this.connection(connector.id, ctx.ownerId))?.status === "needs_auth";
+      if (needsAuth) {
+        await this.tellOwnerNeedsAuth(ctx, connector.name);
+        throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Koppla appar.`);
+      }
+      if (err instanceof McpError && err.code === ErrorCode.RequestTimeout) {
+        throw new ToolError(`${connector.name} svarade inte inom ${Math.round(cfg.toolTimeoutMs / 1000)} sekunder.`);
+      }
+      if (err instanceof ConnectorUnavailableError) throw new ToolError(err.message);
+      if (isConnectionError(err)) {
+        throw new ToolError(`Anslutningen till ${connector.name} bröts under anropet. Det är oklart om åtgärden hann utföras.`);
+      }
+      throw new ToolError(`Anropet till ${connector.name} misslyckades: ${describeError(err).slice(0, 300)}`);
+    }
+    const { text, isError } = formatToolResult(result, cfg.resultMaxChars);
+    if (isError) throw new ToolError(`${connector.name} svarade med ett fel: ${text}`, { external: true });
+    return text;
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  private async botsUsing(connectorId: string): Promise<string[]> {
+    const rows = await this.app.db
+      .select({ id: botConnectors.botId })
+      .from(botConnectors)
+      .where(and(eq(botConnectors.connectorId, connectorId), ne(botConnectors.access, "off")));
+    return rows.map((r) => r.id);
+  }
+
+  private async publishBotsUsing(connectorId: string): Promise<void> {
+    for (const id of await this.botsUsing(connectorId)) await publishBot(this.app, id);
+  }
+
+  /** The person's bots with access to the connector (their attention state may change). */
+  private async publishBotsOf(connectorId: string, userId: string): Promise<void> {
+    const rows = await this.app.db
+      .select({ id: bots.id })
+      .from(botConnectors)
+      .innerJoin(bots, eq(bots.id, botConnectors.botId))
+      .where(and(eq(botConnectors.connectorId, connectorId), eq(bots.ownerId, userId), ne(botConnectors.access, "off")));
+    for (const r of rows) await publishBot(this.app, r.id);
+  }
+
+  private async log(
+    actor: Actor,
+    type: AnyActivityEventType,
+    row: ConnectorRow,
+    payload: Record<string, unknown>,
+    db: Parameters<typeof logActivity>[0] = this.app.db,
+    ownerId: string | null = null,
+  ): Promise<void> {
+    await logActivity(db, {
+      actorType: actor.type,
+      actorId: actor.type === "user" ? actor.user.id : null,
+      type,
+      objectType: "connector",
+      objectId: row.id,
+      ownerId,
+      payload: { connector: row.slug, ...payload },
+    });
+  }
+}
+
+function defaultPrefix(mode: string, headerName: string | null): string | null {
+  if (mode !== "shared_secret" && mode !== "user_secret") return null;
+  return !headerName || headerName.toLowerCase() === "authorization" ? "Bearer" : null;
+}
+
+function pickAnnotations(a: unknown): Record<string, unknown> & { title?: string } {
+  const src = (a ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+    if (typeof src[k] === "boolean") out[k] = src[k];
+  }
+  if (typeof src.title === "string") out.title = cleanText(src.title, 200);
+  return out as Record<string, unknown> & { title?: string };
+}
+
+function sanitizeSchema(schema: unknown, maxChars: number): Record<string, unknown> {
+  const cleaned = cleanJson(schema ?? {}) as Record<string, unknown>;
+  const obj = cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) ? cleaned : {};
+  if (JSON.stringify(obj).length > maxChars) {
+    return { type: "object", description: "(Serverns schema var för stort och har tagits bort.)" };
+  }
+  return { ...obj, type: "object" };
+}
+
+function formatArgs(args: Record<string, unknown>): string {
+  const text = JSON.stringify(args, null, 2);
+  return text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text;
+}
+
+export function toConnectorTool(t: ConnectorToolRow): ConnectorTool {
+  const eff = effectiveClassification(t);
+  return {
+    id: t.id,
+    connectorId: t.connectorId,
+    name: t.name,
+    modelName: t.modelName,
+    title: t.title,
+    description: t.description,
+    inputSchema: t.inputSchema,
+    annotations: t.annotations,
+    suggestedClass: t.suggestedClass,
+    suggestedCategories: t.suggestedCategories,
+    toolClass: t.toolClass,
+    categories: t.categories,
+    reviewed: t.reviewed,
+    reviewedBy: t.reviewedBy,
+    reviewedAt: isoOrNull(t.reviewedAt),
+    effectiveClass: eff.toolClass,
+    effectiveCategories: eff.categories,
+    forbidden: isForbidden(eff.categories),
+    available: t.available,
+    createdAt: iso(t.createdAt),
+    updatedAt: iso(t.updatedAt),
+  };
+}

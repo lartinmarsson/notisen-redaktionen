@@ -440,7 +440,7 @@ export class RunEngine implements AgentEngine {
     const { db } = this.app;
     const notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
     const system = buildSystemPrompt({ bot: rc.bot, owner: rc.owner, notes, now: new Date() });
-    const tools = await this.app.gateway.specsForBot(rc.bot.id);
+    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id);
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
     let text = "";
@@ -526,7 +526,7 @@ export class RunEngine implements AgentEngine {
     for (let i = start; i < calls.length; i++) {
       const call = calls[i]!;
       rc.signal.throwIfAborted();
-      await this.updateRun(rc, { statusLine: this.app.gateway.statusLineFor(call) });
+      await this.updateRun(rc, { statusLine: await this.app.gateway.statusLineFor(call) });
       const out = await this.app.gateway.invoke({
         runId: rc.run.id,
         botId: rc.bot.id,

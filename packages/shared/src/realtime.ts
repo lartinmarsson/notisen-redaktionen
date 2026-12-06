@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
+import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 
@@ -42,6 +43,18 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
     botId: IdSchema.nullable(),
   }),
   z.object({ type: z.literal("system.emergency_stop"), active: z.boolean() }),
+  /**
+   * To everyone: a connector was added, changed, (re)synced, had a tool reviewed, or was
+   * deleted (deleted: true). Refetch GET /connectors (and tool lists for affected bots).
+   */
+  z.object({ type: z.literal("connector.changed"), connectorId: IdSchema, deleted: z.boolean() }),
+  /** To the person only: their own connection status changed. */
+  z.object({
+    type: z.literal("connection.updated"),
+    connectorId: IdSchema,
+    status: ConnectionStatusSchema,
+    statusMessage: z.string().nullable(),
+  }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];
