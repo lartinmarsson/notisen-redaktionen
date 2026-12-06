@@ -679,7 +679,7 @@ Schedules: `weekly {days 1–7 (Mon=1), times ["HH:MM"]}`, `monthly {day 1–31,
 the month's end runs on its last day) and `interval {minutes ≥ 15}`. At most 50 routines per bot
 (409 `routine_limit`).
 
-`POST /bots/:id/routines/parse {text}` reads Swedish ("varje fredag 15.00: sammanställ veckans
+`POST /bots/:id/routines/parse {text}` reads Swedish ("varje fredag 15:00 (or 15.00): sammanställ veckans
 annonsintäkter", "vardagar kl 8: …", "var 30:e minut: …", "den 1:a varje månad kl 9: …") with a
 rule-based parser first, the bot's Lätt model as a fallback (not the demo model), and returns a
 proposal with `name`, `task`, `schedule`, `description` and the next three runs; 422
@@ -688,6 +688,7 @@ proposal with `name`, `task`, `schedule`, `description` and the next three runs;
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
 | POST | `/bots/:id/routines/parse` | `ParseRoutineRequest` → `ParseRoutineResponse` | Owner. |
+| POST | `/bots/:id/routines/preview` | `PreviewRoutineRequest` → `PreviewRoutineResponse` (nothing saved) | Owner. |
 | GET / POST | `/bots/:id/routines` | `CreateRoutineRequest` → `RoutinesResponse` / `RoutineResponse` (201) | Owner. |
 | GET / PATCH / DELETE | `/routines/:id` | `UpdateRoutineRequest` → `RoutineResponse` / `OkResponse` | Owner (404 for anyone else). A new schedule recomputes `nextRunAt`. |
 | POST | `/routines/:id/pause`, `/routines/:id/resume` | → `RoutineResponse` | Owner. Resume resets the failure count. |
@@ -904,7 +905,7 @@ elsewhere with `primary_only`). Its system text tells it to share out work with 
 
 ### Demo commands (no key needed)
 
-With the demo model: `rutin: varje fredag 15.00: <uppgift>` and `föreslå rutin: …` make the bot
+With the demo model: `rutin: varje fredag 15:00: <uppgift>` and `föreslå rutin: …` make the bot
 call `propose_routine` (a confirm card); a routine or webhook run gets a short demo answer; with
 `selfCheck` set to `always`, a message containing `underkänn` makes the review fail and shows
 the correction round. A scan makes one predictable suggestion ("Ta hand om "<rubrik>"" for the
@@ -1187,7 +1188,7 @@ attach a file. Added:
 | Route | Schemas | Notes |
 |---|---|---|
 | `GET /workspace?path=` | `WorkspaceQuery` → `WorkspaceResponse {path, entries}` | the requester's own workspace; folders first |
-| `PUT /workspace/file?path=` | raw bytes, `Content-Type: application/octet-stream` → 201 `WorkspaceFileResponse {file}` | creates folders; overwrites; 413 `file_too_large` over `WORKSPACE_UPLOAD_MAX_BYTES` (10 MB) |
+| `PUT /workspace/file?path=` | raw bytes, `Content-Type: application/octet-stream` → 201 `WorkspaceFileResponse {file}` | creates folders; overwrites; 413 `file_too_large` over `WORKSPACE_UPLOAD_MAX_BYTES` (10 MB), 413 `workspace_full` over `WORKSPACE_MAX_TOTAL_BYTES` (1 GB) |
 | `GET /workspace/file?path=&inline=1` | the file | `attachment` unless `inline=1` and a safe type (png, jpg, gif, webp, pdf, txt, csv, md, json; text served as `text/plain`); never HTML or SVG inline; `nosniff`, CSP `sandbox`, `no-store` |
 
 Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; outside → 400.
@@ -1219,6 +1220,64 @@ Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; out
   their own rules).
 - `run_code`: QuickJS is a separate interpreter in WebAssembly in a worker, not an OS sandbox. A
   bug in QuickJS or in the WebAssembly engine could escape it; it shares the hub's process.
+
+## Milestone 5 step C: flaky tests, groups, the automation overview and small additions
+
+### Two sporadic failures, fixed at the cause
+
+- `stop()` on a run whose loop was just unwinding after parking (an `ask_bot` waiting for its answer):
+  the loop exited without seeing the abort and the run stayed `waiting_approval`. `stop()` now closes
+  such a run like any parked run once the loop has ended (not on shutdown, where parked runs stay
+  parked).
+- A routine's run could be seen as ended before its failure count and the pause after three failures
+  were saved (and the scheduler's `SKIP LOCKED` skipped a routine still locked by that update). The
+  run's history row, the failure count, the pause and its system message are now one transaction;
+  events and the notification go out after it.
+
+### Groups
+
+Optional `group` on routines, webhooks, board triggers and skills: a short name (at most 60
+characters, trimmed; `null` or `""` = none) in create and update and in the responses. No group
+table: the app groups by the name. Changing only a skill's group adds no version.
+
+### Everything automatic: `GET /automations?days=7`
+
+`days` 1–14 (default 7). Owner only: the logged-in person's own bots (not archived) and their
+morning brief. One `AutomationItem` per routine, webhook, board trigger, per bot's scan and the brief:
+kind, id, bot, name, group, `scheduled`, `description` (schedule, or what starts it), `state`
+(active / paused / off) and `pausedReason` (owner / failures / budget), `attention`
+(`paused_after_failures`, `last_run_failed`), `lastRun` (time, outcome, run; skipped runs do not
+count), `nextRunAt`, and `runTimes` from now to the end of the window (at most 100 per item,
+`runTimesCapped` when there were more). Webhooks and board triggers have no times.
+
+### Schedule preview
+
+`POST /bots/:id/routines/preview {schedule}` → `{schedule, description, nextRuns}` (five times; an
+interval counts from now). Validated exactly as on create (400 `validation_error`), nothing saved.
+
+### Small additions
+
+- Times of day are written `kl. 15:00` everywhere (descriptions, the parser's messages); the parser
+  still reads both `15.00` and `15:00`.
+- A scan's run is sent as `run.updated` (marked `run.trigger === "scan"`, its own `threadId`); its
+  messages, tool calls and approvals are still not sent.
+- `notification_settings.updated {settings}` reaches all the person's sessions when their own or a
+  bot's notification settings change.
+- `Run.answerTier`: the tier that produced the delivered answer (the correction round's when the
+  self-check corrected it).
+- Snoozing a suggestion keeps `deliveredAt` (new on `Suggestion`); a snooze is `status: "snoozed"`
+  with `snoozedUntil`.
+- "Gör till rutin" on a suggestion that says nothing about when: 422 `suggestion_no_schedule`.
+
+### Workspace limit
+
+`WORKSPACE_MAX_TOTAL_BYTES` (default 1 GB): the most one person's workspace may hold, all their bots
+together. Checked before `write_file`, `run_code`'s `files.write` (a run that hit the limit fails with
+`workspace_full`, also if the code caught the error), `PUT /workspace/file` (413 `workspace_full`)
+and a hand-over's files (refused at `hand_off` with `workspace_full`; if they no longer fit at
+delivery, the task is delivered without them and says so). The message is Swedish and names the use
+and the limit. Two writes at the same moment can each pass the check alone: the limit can be passed
+by at most about one write.
 
 ## Model providers
 

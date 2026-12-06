@@ -87,6 +87,12 @@ const EnvSchema = z.object({
     .int()
     .positive()
     .default(10 * 1024 * 1024),
+  /** M5 step C: the most a person's whole workspace (all their bots) may hold. Default 1 GB. */
+  WORKSPACE_MAX_TOTAL_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1024 * 1024 * 1024),
   /** V-06, run_code: wall time, memory, source and output limits. */
   CODE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   CODE_MEMORY_MB: z.coerce.number().int().positive().default(64),
@@ -129,7 +135,7 @@ export interface Config {
   publicUrl: string;
   browser: BrowserConfig;
   /** V-07: the workspace's upload limit. */
-  workspace: { uploadMaxBytes: number };
+  workspace: { uploadMaxBytes: number; maxTotalBytes: number };
   /** V-06: run_code's limits. */
   code: CodeConfig;
 }
@@ -234,7 +240,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       staleCheckMs: 2000,
       sandbox: resolveSandbox(e.BROWSER_SANDBOX),
     },
-    workspace: { uploadMaxBytes: e.WORKSPACE_UPLOAD_MAX_BYTES },
+    workspace: { uploadMaxBytes: e.WORKSPACE_UPLOAD_MAX_BYTES, maxTotalBytes: e.WORKSPACE_MAX_TOTAL_BYTES },
     code: {
       timeoutMs: e.CODE_TIMEOUT_MS,
       memoryBytes: e.CODE_MEMORY_MB * 1024 * 1024,

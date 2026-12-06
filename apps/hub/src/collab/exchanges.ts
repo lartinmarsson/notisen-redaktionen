@@ -31,7 +31,15 @@ import { getSettings } from "../services/settings.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { askEntryFor } from "./access.js";
 import { safeName } from "../engine/prompt.js";
-import { checkHandoffFiles, deliverHandoffFiles, discardHandoffFiles, HandoffFileError, handoffFolder, stageHandoffFiles } from "./handoff-files.js";
+import {
+  checkHandoffFiles,
+  deliverHandoffFiles,
+  discardHandoffFiles,
+  HandoffFileError,
+  handoffFolder,
+  handoffRoomProblem,
+  stageHandoffFiles,
+} from "./handoff-files.js";
 
 /** S-09: at most this many questions in one chain (A asks B asks C … ). */
 export const MAX_ASK_DEPTH = 6;
@@ -218,6 +226,13 @@ export class ExchangeService {
     const resolved = await this.resolveRecipient(input.recipient);
     if (resolved.kind !== "ok") return { ...resolved, exchangeId: null };
     const target = resolved.party;
+    const tooBig = await handoffRoomProblem(
+      config.dataDir,
+      target.owner.id,
+      config.workspace.maxTotalBytes,
+      files.reduce((n, f) => n + f.size, 0),
+    );
+    if (tooBig) return { kind: "refused", code: "workspace_full", message: `${tooBig} Inget lämnades över.`, exchangeId: null };
     const chain = [...(input.askerExchange?.chain ?? []), asker.bot.id];
     const { status, refusal, depth, crossOwner } = await this.admit(db, asker, target, chain, "handoff");
 
@@ -297,14 +312,15 @@ export class ExchangeService {
       return;
     }
     const asker = await this.party(db, ex.askerBotId);
-    await deliverHandoffFiles(config.dataDir, ex.id, target.owner.id);
+    const filesProblem = await deliverHandoffFiles(config.dataDir, ex.id, target.owner.id, config.workspace.maxTotalBytes);
     const threadId = await privateThreadId(db, target.bot.id);
     const sender = asker ? `${asker.bot.name} (${asker.owner.name}s bot)` : "En annan bot";
     const text = [
       `Överlämning från ${sender}`,
       `Sammanfattning: ${ex.question}`,
       ...(ex.remaining ? [`Återstår: ${ex.remaining}`] : []),
-      ...(ex.files.length ? [`Filer: ${ex.files.join(", ")}`] : []),
+      ...(ex.files.length && !filesProblem ? [`Filer: ${ex.files.join(", ")}`] : []),
+      ...(filesProblem ? [`Filerna (${ex.files.join(", ")}) kunde inte lämnas över: ${filesProblem}`] : []),
     ].join("\n");
     const delivered = await db.transaction(async (tx) => {
       const [locked] = await tx.select().from(exchanges).where(eq(exchanges.id, ex.id)).for("update");

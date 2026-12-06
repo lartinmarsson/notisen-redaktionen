@@ -17,6 +17,8 @@ export interface CodeLimits {
   maxReadBytes: number;
   /** Per file written (write_file's limit). */
   maxWriteChars: number;
+  /** Bytes still free in the owner's workspace (WORKSPACE_MAX_TOTAL_BYTES) when the run starts. */
+  workspaceFreeBytes: number;
 }
 
 export interface CodeResult {
@@ -32,6 +34,8 @@ export interface CodeResult {
   value?: string;
   /** Workspace paths written ("/workspace/…"). */
   written: string[];
+  /** A files.write did not fit in the workspace's total limit (also when the code caught the error). */
+  workspaceFull: boolean;
   /** A workspace file was read (the result is outside content). */
   readFiles: boolean;
   ms: number;
@@ -112,7 +116,7 @@ const q = require(workerData.quickjsPath);
 const { root, source, prelude, limits } = workerData;
 
 let logs = ""; let logBytes = 0; let truncated = false;
-const written = []; let readFiles = false;
+const written = []; let readFiles = false; let workspaceFull = false; let free = limits.workspaceFreeBytes;
 
 function addOutput(text) {
   if (truncated) return;
@@ -183,9 +187,16 @@ const display = (p) => { const r = path.relative(root, p).split(path.sep).join("
     if (file === root) throw new Error("Ange ett filnamn.");
     let s = null; try { s = fs.statSync(file); } catch {}
     if (s && s.isDirectory()) throw new Error("Det finns redan en mapp med det namnet.");
+    const bytes = Buffer.byteLength(text, "utf8");
+    const grows = bytes - (s && s.isFile() ? s.size : 0);
+    if (grows > free) {
+      workspaceFull = true;
+      throw new Error("Arbetsytan är full: " + bytes + " byte till får inte plats (" + free + " byte kvar av gränsen för alla dina bots). Inget skrevs.");
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     resolve(input); // again, now that the folders exist
     fs.writeFileSync(file, text, "utf8");
+    free -= grows;
     if (!written.includes(display(file))) written.push(display(file));
     return vm.newString(display(file));
   });
@@ -204,7 +215,7 @@ const display = (p) => { const r = path.relative(root, p).split(path.sep).join("
   });
   const r = vm.evalCode(source, "kod.js");
   const ms = Date.now() - started;
-  const base = { logs, truncated, written, readFiles, ms };
+  const base = { logs, truncated, written, readFiles, workspaceFull, ms };
   if (r.error) {
     let e; try { e = vm.dump(r.error); } catch { e = { message: "okänt fel" }; }
     r.error.dispose();
@@ -230,7 +241,7 @@ const display = (p) => { const r = path.relative(root, p).split(path.sep).join("
   }
   try { vm.dispose(); rt.dispose(); } catch {}
 })().catch((err) => {
-  parentPort.postMessage({ ok: false, kind: "error", message: String(err && err.message || err), line: null, logs, truncated, written, readFiles, ms: 0 });
+  parentPort.postMessage({ ok: false, kind: "error", message: String(err && err.message || err), line: null, logs, truncated, written, readFiles, workspaceFull, ms: 0 });
 });
 `;
 
@@ -265,6 +276,7 @@ export function runCode(source: string, root: string, limits: CodeLimits, signal
             truncated: false,
             written: [],
             readFiles: false,
+            workspaceFull: false,
             ms: limits.timeoutMs,
           }),
         ),
@@ -285,6 +297,7 @@ export function runCode(source: string, root: string, limits: CodeLimits, signal
           truncated: false,
           written: [],
           readFiles: false,
+          workspaceFull: false,
           ms: 0,
         }),
       ),
@@ -300,6 +313,7 @@ export function runCode(source: string, root: string, limits: CodeLimits, signal
           truncated: false,
           written: [],
           readFiles: false,
+          workspaceFull: false,
           ms: 0,
         }),
       ),

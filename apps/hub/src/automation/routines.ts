@@ -8,6 +8,7 @@ import {
   type RoutineProposal,
   type RoutineRun,
   type RoutineRunTrigger,
+  type RoutineSchedule,
   RoutineScheduleSchema,
   type RunStatus,
   type UpdateRoutineRequest,
@@ -23,7 +24,8 @@ import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { assertUsableModel, type BlockReason, botBlockReason, findBot, privateThreadId, publishBot } from "../services/bots.js";
-import { insertMessageRow, postSystemMessage, publishMessageCreated } from "../services/messages.js";
+import { groupOf } from "../lib/group.js";
+import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { parseRoutineText, ROUTINE_EXAMPLES, routineName } from "./parse.js";
 import { describeSchedule, nextOccurrence, nextRuns, normalizeSchedule } from "./schedule.js";
@@ -113,6 +115,7 @@ export class RoutineService {
       lastRunAt: isoOrNull(r.lastRunAt),
       proposedByBot: r.proposedByBot,
       skillId: r.skillId,
+      group: r.group,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -192,7 +195,7 @@ export class RoutineService {
    * Our own Swedish parser first; the bot's Lätt model only when it fails (and is not the demo
    * model). Unparseable text: 422 with the reason and examples.
    */
-  async propose(bot: BotRow, text: string): Promise<RoutineProposal> {
+  async propose(bot: BotRow, text: string, opts: { fromSuggestion?: boolean } = {}): Promise<RoutineProposal> {
     const parsed = parseRoutineText(text);
     const now = this.now();
     if (parsed.ok) return this.proposal(parsed.schedule, parsed.task, parsed.name, "parser", now);
@@ -200,7 +203,22 @@ export class RoutineService {
       const viaModel = await this.parseWithModel(bot, text).catch(() => null);
       if (viaModel) return this.proposal(viaModel.schedule, viaModel.task, viaModel.name, "model", now);
     }
+    if (opts.fromSuggestion && parsed.noTime) {
+      // "Gör till rutin" on a suggestion that says nothing about when: the app asks for the time (M5 step C).
+      throw new AppError(
+        422,
+        "suggestion_no_schedule",
+        `Förslaget säger inte när det ska göras. Ange när rutinen ska köras, till exempel "varje måndag kl 9" eller "vardagar kl 8".`,
+      );
+    }
     throw new AppError(422, "routine_unparseable", `Jag kunde inte tolka rutinen: ${parsed.reason} ${ROUTINE_EXAMPLES}`);
+  }
+
+  /** POST /bots/:id/routines/preview: description and the next five run times; nothing is saved. */
+  preview(schedule: RoutineSchedule): { schedule: RoutineSchedule; description: string; nextRuns: string[] } {
+    const s = normalizeSchedule(schedule);
+    const now = this.now();
+    return { schedule: s, description: describeSchedule(s), nextRuns: nextRuns(s, now, now, 5).map(iso) };
   }
 
   private proposal(
@@ -301,6 +319,7 @@ export class RoutineService {
           modelId: input.modelId ?? null,
           delivery: input.delivery ?? "thread",
           skillId: input.skillId ?? null,
+          group: groupOf(input.group) ?? null,
           nextRunAt: nextOccurrence(schedule, now, now),
           proposedByBot: opts.proposedByBot ?? false,
         })
@@ -329,6 +348,7 @@ export class RoutineService {
     if (input.modelId !== undefined) patch.modelId = input.modelId;
     if (input.delivery !== undefined) patch.delivery = input.delivery;
     if (input.skillId !== undefined) patch.skillId = input.skillId;
+    if (input.group !== undefined) patch.group = groupOf(input.group) ?? null;
     if (input.schedule) {
       patch.schedule = normalizeSchedule(input.schedule);
       patch.anchorAt = now;
@@ -614,14 +634,26 @@ export class RoutineService {
       endedAt: new Date(),
     };
     if (end.status === "completed" && routine) Object.assign(patch, await this.deliver(routine, run, answer, end.tainted === true));
-    await db.update(routineRuns).set(patch).where(eq(routineRuns.id, rr.id));
-    if (routine) {
+    // One commit: the history row's end, the failure count and a pause (with its row in the thread).
+    // Whoever sees the run as ended (GET …/runs, routine_run.updated) also sees the routine's state,
+    // and the routine row is never held locked after the run looks ended (the scheduler skips locked rows).
+    const out = await db.transaction(async (tx) => {
+      await tx.update(routineRuns).set(patch).where(eq(routineRuns.id, rr.id));
+      if (!routine) return null;
       if (end.status === "completed") {
-        const [r] = await db.update(routines).set({ consecutiveFailures: 0 }).where(eq(routines.id, routine.id)).returning();
-        this.publish(r!);
-      } else if (end.status === "failed") {
-        await this.countFailure(routine, run);
+        const [r] = await tx.update(routines).set({ consecutiveFailures: 0 }).where(eq(routines.id, routine.id)).returning();
+        return { routine: r!, paused: false, message: null };
       }
+      if (end.status !== "failed") return null;
+      return this.countFailure(tx, routine, run);
+    });
+    if (out) {
+      if (out.message) {
+        const bot = await findBot(db, out.routine.botId);
+        if (bot) publishMessageCreated(this.app, bot, out.message);
+      }
+      if (out.paused) await this.afterPause(out.routine, run);
+      this.publish(out.routine);
     }
     await this.publishRun(rr.id);
   }
@@ -648,36 +680,37 @@ export class RoutineService {
     }
   }
 
-  /** Three failed runs in a row pause the routine, with a row in the thread and a card in Väntar på dig. */
-  private async countFailure(routine: RoutineRow, run: RunRow): Promise<void> {
-    const { db } = this.app;
-    const [r] = await db
+  /**
+   * Three failed runs in a row pause the routine, with a row in the thread (in the caller's
+   * transaction) and a card in Väntar på dig.
+   */
+  private async countFailure(
+    tx: DbOrTx,
+    routine: RoutineRow,
+    run: RunRow,
+  ): Promise<{ routine: RoutineRow; paused: boolean; message: MessageRow | null }> {
+    const [r] = await tx
       .update(routines)
       .set({ consecutiveFailures: sql`${routines.consecutiveFailures} + 1` })
       .where(eq(routines.id, routine.id))
       .returning();
-    if (!r) return;
-    if (r.consecutiveFailures < MAX_CONSECUTIVE_FAILURES || r.status !== "active") {
-      this.publish(r);
-      return;
-    }
-    const [paused] = await db
+    if (r!.consecutiveFailures < MAX_CONSECUTIVE_FAILURES || r!.status !== "active") return { routine: r!, paused: false, message: null };
+    const [paused] = await tx
       .update(routines)
       .set({ status: "paused", pausedReason: "failures", nextRunAt: null, updatedAt: new Date() })
-      .where(eq(routines.id, r.id))
+      .where(eq(routines.id, r!.id))
       .returning();
-    const bot = await findBot(db, r.botId);
-    if (bot) {
-      await postSystemMessage(
-        this.app,
-        bot,
-        run.threadId,
-        `Rutinen "${r.name}" har misslyckats ${MAX_CONSECUTIVE_FAILURES} gånger i rad och är pausad. Senaste felet: ${run.error ?? "okänt"}. Återuppta den under Rutiner när felet är åtgärdat.`,
-      );
-    }
-    await this.log(paused!, "system", "routine.paused", { reason: "failures", failures: r.consecutiveFailures });
-    // routine.updated also refreshes the owner's Väntar på dig count.
-    this.publish(paused!);
+    const message = await insertMessageRow(tx, {
+      threadId: run.threadId,
+      senderType: "system",
+      text: `Rutinen "${r!.name}" har misslyckats ${MAX_CONSECUTIVE_FAILURES} gånger i rad och är pausad. Senaste felet: ${run.error ?? "okänt"}. Återuppta den under Rutiner när felet är åtgärdat.`,
+    });
+    return { routine: paused!, paused: true, message };
+  }
+
+  private async afterPause(r: RoutineRow, run: RunRow): Promise<void> {
+    await this.log(r, "system", "routine.paused", { reason: "failures", failures: r.consecutiveFailures });
+    // routine.updated (published by the caller) also refreshes the owner's Väntar på dig count.
     await this.app.notifications.notify({
       userId: r.ownerId,
       kind: "routine_paused",

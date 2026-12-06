@@ -8,6 +8,7 @@ import type {
   WebhookEvent,
 } from "@redaktionen/shared";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { groupOf } from "../lib/group.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { runQueue, runs, webhookEvents, webhooks } from "../db/schema.js";
@@ -83,6 +84,7 @@ export class WebhookService {
       lastEventAt: isoOrNull(r.lastEventAt),
       secretCreatedAt: iso(r.secretCreatedAt),
       skillId: r.skillId,
+      group: r.group,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -175,6 +177,7 @@ export class WebhookService {
         secretCreatedAt: new Date(),
         maxPerHour: input.maxPerHour ?? 60,
         skillId: input.skillId ?? null,
+        group: groupOf(input.group) ?? null,
       })
       .returning();
     await this.log(row!, "webhook.created");
@@ -191,6 +194,7 @@ export class WebhookService {
         ...(input.task !== undefined ? { task: input.task.trim() } : {}),
         ...(input.maxPerHour !== undefined ? { maxPerHour: input.maxPerHour } : {}),
         ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
+        ...(input.group !== undefined ? { group: groupOf(input.group) ?? null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(webhooks.id, row.id))

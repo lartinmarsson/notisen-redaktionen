@@ -227,6 +227,11 @@ export const ToolCallErrorCodeSchema = z.enum([
   "code_timeout",
   /** run_code: the code used more memory than the limit. */
   "code_memory_limit",
+  /**
+   * write_file, run_code (files it writes) and the hand-over copy: the owner's workspace would exceed
+   * WORKSPACE_MAX_TOTAL_BYTES (default 1 GB, all their bots together). Nothing was written.
+   */
+  "workspace_full",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -321,6 +326,11 @@ export const RunSchema = z.object({
   fallbackFromModelName: z.string().nullable(),
   /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
   selfCheck: RunSelfCheckSchema.nullable(),
+  /**
+   * M5 step C: the tier that produced the delivered answer: the correction round's tier when the self-check
+   * corrected the answer (selfCheck.status "corrected"), otherwise `tier`. null when `tier` is null.
+   */
+  answerTier: ModelTierSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

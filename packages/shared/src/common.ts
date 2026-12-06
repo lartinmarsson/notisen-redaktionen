@@ -6,6 +6,13 @@ export type Id = z.infer<typeof IdSchema>;
 
 /** All timestamps are ISO 8601 strings in UTC (e.g. "2026-12-05T21:30:00.000Z"). */
 export const TimestampSchema = z.iso.datetime({ offset: true });
+
+/**
+ * The owner's own grouping of routines, webhooks, board triggers and skills: a short name (trimmed,
+ * at most 60 characters). null (or an empty string) = no group. There is no group list of its
+ * own: the app derives the groups from the values.
+ */
+export const GroupNameSchema = z.string().trim().max(60).nullable();
 export type Timestamp = z.infer<typeof TimestampSchema>;
 
 /** Arbitrary JSON object (tool arguments, event payloads). */
@@ -41,6 +48,17 @@ export const ErrorCodeSchema = z.enum([
   "bot_busy",
   /** PUT /workspace/file: the file is larger than WORKSPACE_UPLOAD_MAX_BYTES (413). */
   "file_too_large",
+  /**
+   * POST /suggestions/:id/routine: the suggested action says nothing about when (no time, day or interval found,
+   * and the Lätt model found none either) (422). The app asks for a time and uses POST /bots/:id/routines/parse
+   * or /preview. Other unreadable text is still "routine_unparseable".
+   */
+  "suggestion_no_schedule",
+  /**
+   * PUT /workspace/file: your workspace would exceed WORKSPACE_MAX_TOTAL_BYTES (default 1 GB, all your bots
+   * together) (413). Swedish message with the use and the limit.
+   */
+  "workspace_full",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

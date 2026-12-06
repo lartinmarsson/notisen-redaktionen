@@ -4,6 +4,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, runs, skills, skillVersions } from "../db/schema.js";
 import { AppError, badRequest, notFound } from "../lib/errors.js";
+import { groupOf } from "../lib/group.js";
 import { logActivity } from "../services/activity.js";
 import { isUniqueViolation } from "../services/bots.js";
 import type { BotRow } from "../services/serialize.js";
@@ -138,7 +139,7 @@ export class SkillService {
       row = await this.app.db.transaction(async (tx) => {
         const [created] = await tx
           .insert(skills)
-          .values({ botId: bot.id, ownerId: bot.ownerId, ...fields, enabled: input.enabled ?? true, version: 1 })
+          .values({ botId: bot.id, ownerId: bot.ownerId, ...fields, enabled: input.enabled ?? true, version: 1, group: groupOf(input.group) ?? null })
           .returning();
         await this.addVersion(tx, created!, "created", null, opts.author);
         await this.log(tx, bot, created!, "skill.created", opts, { author: opts.author });
@@ -160,8 +161,15 @@ export class SkillService {
       askTools: patch.askTools ? dedupe(patch.askTools) : current.askTools,
       enabled: patch.enabled ?? current.enabled,
     };
-    if (sameFields(current, next)) return this.view(bot, current);
-    return this.saveVersion(bot, current, next, "updated", null, actorId);
+    // The group is the owner's filing, not the skill's content: it changes without a new version.
+    const group = groupOf(patch.group);
+    let row = current;
+    if (group !== undefined && group !== current.group) {
+      [row] = (await this.app.db.update(skills).set({ group, updatedAt: new Date() }).where(eq(skills.id, current.id)).returning()) as [SkillRow];
+      if (sameFields(row, next)) return this.publish(bot, row);
+    }
+    if (sameFields(row, next)) return this.view(bot, row);
+    return this.saveVersion(bot, row, next, "updated", null, actorId);
   }
 
   /** Makes an old version current again, as a new version (L-06). */
@@ -335,6 +343,7 @@ export class SkillService {
         requirements: r.requirements,
         askTools: r.askTools,
         askToolsUnknown: r.askTools.filter((t) => !known.has(t)),
+        group: r.group,
         enabled: r.enabled,
         version: r.version,
         stats: {

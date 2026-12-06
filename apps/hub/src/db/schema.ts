@@ -929,6 +929,8 @@ export const routines = pgTable(
     proposedByBot: boolean("proposed_by_bot").notNull().default(false),
     /** R-10: the bot's skill every run uses; a deleted or disabled skill fails the run. */
     skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -994,6 +996,8 @@ export const webhooks = pgTable(
     lastEventAt: ts("last_event_at"),
     /** R-10: the bot's skill every event's run uses. */
     skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1158,6 +1162,8 @@ export const boardTriggers = pgTable(
     lastEventAt: ts("last_event_at"),
     /** R-10: the bot's skill every matching post's run uses. */
     skillId: uuid("skill_id"),
+    /** The owner's own grouping (a short name), null = none. */
+    group: text("group_name"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1344,6 +1350,8 @@ export const skills = pgTable(
     askTools: jsonb("ask_tools").$type<string[]>().notNull(),
     enabled: boolean("enabled").notNull().default(true),
     version: integer("version").notNull().default(1),
+    /** The owner's own grouping (a short name), null = none; not part of the versioned content. */
+    group: text("group_name"),
     deletedAt: ts("deleted_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

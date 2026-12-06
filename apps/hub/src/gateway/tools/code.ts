@@ -2,6 +2,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { z } from "zod";
 import { runCode } from "../../code/runner.js";
 import { defineTool, ToolError } from "../types.js";
+import { formatBytes, workspaceUsage } from "../../files/quota.js";
 import { MAX_READ_BYTES, MAX_WRITE_CHARS, workspaceRoot } from "./workspace.js";
 
 const SHOW_CHARS = 20_000;
@@ -40,6 +41,8 @@ export const runCodeTool = defineTool({
     const dir = workspaceRoot(ctx.app.config.dataDir, ctx.ownerId);
     await mkdir(dir, { recursive: true });
     const root = await realpath(dir);
+    const { maxTotalBytes } = ctx.app.config.workspace;
+    const used = await workspaceUsage(ctx.app.config.dataDir, ctx.ownerId);
     const r = await runCode(
       args.code,
       root,
@@ -49,6 +52,7 @@ export const runCodeTool = defineTool({
         maxOutputBytes: limits.maxOutputBytes,
         maxReadBytes: MAX_READ_BYTES,
         maxWriteChars: MAX_WRITE_CHARS,
+        workspaceFreeBytes: Math.max(0, maxTotalBytes - used),
       },
       ctx.signal,
     );
@@ -56,6 +60,14 @@ export const runCodeTool = defineTool({
     if (r.logs) parts.push(`Utskrift:\n${r.logs.replace(/\n$/, "")}`);
     if (r.truncated) parts.push(`[Utskriften kortades: högst ${kb(limits.maxOutputBytes)}.]`);
     if (r.written.length) parts.push(`Skrivna filer: ${r.written.join(", ")}`);
+    if (r.workspaceFull) {
+      // Also when the code caught the error: the run must know a file it meant to write is missing.
+      const head = `Arbetsytan är full: en fil fick inte plats (gränsen är ${formatBytes(maxTotalBytes)} för alla dina bots tillsammans, ${formatBytes(used)} användes när koden startade). Radera filer i arbetsytan först.`;
+      throw new ToolError([head, ...(r.ok ? [] : [`Koden gav ett fel: ${r.message ?? "okänt fel"}`]), ...parts].join("\n"), {
+        code: "workspace_full",
+        external: r.readFiles,
+      });
+    }
     if (!r.ok) {
       const head =
         r.kind === "timeout"

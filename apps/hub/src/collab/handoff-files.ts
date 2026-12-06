@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { checkRoom, formatBytes } from "../files/quota.js";
 import { resolveInWorkspace, workspaceRoot } from "../gateway/tools/workspace.js";
 import { ToolRefusal } from "../gateway/types.js";
 
@@ -15,6 +16,7 @@ export class HandoffFileError extends Error {}
 interface Checked {
   abs: string;
   name: string;
+  size: number;
 }
 
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
@@ -66,7 +68,7 @@ export async function checkHandoffFiles(dataDir: string, senderOwnerId: string, 
     let name = base;
     for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base.slice(0, base.length - ext.length)}-${i}${ext}`;
     used.add(name.toLowerCase());
-    out.push({ abs, name });
+    out.push({ abs, name, size: info.size });
   }
   return out;
 }
@@ -79,15 +81,42 @@ export async function stageHandoffFiles(dataDir: string, exchangeId: string, fil
   for (const f of files) await copyFile(f.abs, path.join(dir, f.name));
 }
 
-/** Delivery: moves the staged files into the recipient's workspace. Returns nothing if there were none. */
-export async function deliverHandoffFiles(dataDir: string, exchangeId: string, recipientOwnerId: string): Promise<void> {
+/**
+ * The recipient's workspace limit (WORKSPACE_MAX_TOTAL_BYTES): null when the files fit, else the Swedish reason.
+ */
+export async function handoffRoomProblem(dataDir: string, recipientOwnerId: string, maxTotalBytes: number, bytes: number): Promise<string | null> {
+  if (bytes === 0) return null;
+  const room = await checkRoom(dataDir, recipientOwnerId, maxTotalBytes, bytes);
+  if (room.ok) return null;
+  return `Mottagarens arbetsyta har inte plats för filerna (${formatBytes(bytes)}; ${formatBytes(room.used)} av ${formatBytes(room.limit)} används).`;
+}
+
+/**
+ * Delivery: moves the staged files into the recipient's workspace. If they no longer fit there (the limit is
+ * checked again: time may have passed since the hand-over started), nothing is copied, the staged files are
+ * dropped and the reason is returned; null otherwise (also when there were no files).
+ */
+export async function deliverHandoffFiles(
+  dataDir: string,
+  exchangeId: string,
+  recipientOwnerId: string,
+  maxTotalBytes: number,
+): Promise<string | null> {
   const src = stagingDir(dataDir, exchangeId);
   const names = await readdir(src).catch(() => [] as string[]);
-  if (names.length === 0) return;
+  if (names.length === 0) return null;
+  let bytes = 0;
+  for (const n of names) bytes += (await stat(path.join(src, n)).catch(() => null))?.size ?? 0;
+  const problem = await handoffRoomProblem(dataDir, recipientOwnerId, maxTotalBytes, bytes);
+  if (problem) {
+    await discardHandoffFiles(dataDir, exchangeId);
+    return problem;
+  }
   const dest = path.join(workspaceRoot(dataDir, recipientOwnerId), HANDOFF_DIR, exchangeId.slice(0, 8));
   await mkdir(dest, { recursive: true });
   for (const n of names) await copyFile(path.join(src, n), path.join(dest, n));
   await discardHandoffFiles(dataDir, exchangeId);
+  return null;
 }
 
 /** A hand-over that will never be delivered (declined, expired, refused). */

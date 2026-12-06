@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
+import { GroupNameSchema, IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ModelTierSchema } from "./bots.js";
 
 // ------------------------------------------------------------------ routines (R-01–R-05)
@@ -63,7 +63,7 @@ export const RoutineSchema = z.object({
   /** The plain text the routine was created from (null when created from fields only). */
   sourceText: z.string().nullable(),
   schedule: RoutineScheduleSchema,
-  /** Swedish, e.g. "Varje fredag kl. 15.00". */
+  /** Swedish, e.g. "Varje fredag kl. 15:00". */
   description: z.string(),
   /** The routine's tier (B-05); null = Standard. A set tier or model locks the routine (B-08). */
   tier: ModelTierSchema.nullable(),
@@ -82,6 +82,8 @@ export const RoutineSchema = z.object({
   proposedByBot: z.boolean(),
   /** The bot's skill each run uses (R-10); a deleted or disabled skill makes the run fail. */
   skillId: IdSchema.nullable(),
+  /** The owner's own group (GroupNameSchema); null = none. */
+  group: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -109,6 +111,21 @@ export type ParseRoutineRequest = z.infer<typeof ParseRoutineRequestSchema>;
 export const ParseRoutineResponseSchema = z.object({ proposal: RoutineProposalSchema });
 export type ParseRoutineResponse = z.infer<typeof ParseRoutineResponseSchema>;
 
+/**
+ * POST /bots/:id/routines/preview — what a schedule means before it is saved: the Swedish description and the
+ * next five run times (an interval counts from now, as it would if saved now). The schedule is validated exactly
+ * as on create (400 validation_error with a Swedish message, e.g. an interval under 15 minutes). Nothing is saved.
+ */
+export const PreviewRoutineRequestSchema = z.object({ schedule: RoutineScheduleSchema });
+export type PreviewRoutineRequest = z.infer<typeof PreviewRoutineRequestSchema>;
+export const PreviewRoutineResponseSchema = z.object({
+  /** Normalised (times sorted, duplicates removed), as it would be stored. */
+  schedule: RoutineScheduleSchema,
+  description: z.string(),
+  nextRuns: z.array(TimestampSchema),
+});
+export type PreviewRoutineResponse = z.infer<typeof PreviewRoutineResponseSchema>;
+
 /** POST /bots/:id/routines — 201 { routine }; 409 code "routine_limit" past 50 per bot. */
 export const CreateRoutineRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -122,6 +139,8 @@ export const CreateRoutineRequestSchema = z.object({
   suggestionId: IdSchema.optional(),
   /** One of the same bot's skills, attached to every run (null: none). */
   skillId: IdSchema.nullable().optional(),
+  /** The owner's own group; null or "" = none. */
+  group: GroupNameSchema.optional(),
 });
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 
@@ -226,6 +245,8 @@ export const WebhookSchema = z.object({
   secretCreatedAt: TimestampSchema,
   /** The bot's skill each event's run uses (R-10); a deleted or disabled skill makes the run fail. */
   skillId: IdSchema.nullable(),
+  /** The owner's own group (GroupNameSchema); null = none. */
+  group: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -238,6 +259,8 @@ export const CreateWebhookRequestSchema = z.object({
   maxPerHour: z.number().int().min(1).max(1000).optional(),
   /** One of the same bot's skills, attached to every event's run (null: none). */
   skillId: IdSchema.nullable().optional(),
+  /** The owner's own group; null or "" = none. */
+  group: GroupNameSchema.optional(),
 });
 export type CreateWebhookRequest = z.infer<typeof CreateWebhookRequestSchema>;
 export const UpdateWebhookRequestSchema = CreateWebhookRequestSchema.partial();

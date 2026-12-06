@@ -155,6 +155,7 @@ export function toRun(r: RunRow): Run {
           escalatedModelName: r.escalatedModelName,
         }
       : null,
+    answerTier: r.checkStatus === "corrected" ? (r.escalatedTier ?? r.tier) : r.tier,
     steps: r.steps,
     tokensIn: r.tokensIn,
     tokensOut: r.tokensOut,

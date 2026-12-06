@@ -125,9 +125,9 @@ function listSv(items: string[]): string {
   return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} och ${items.at(-1)}`;
 }
 
-const clock = (t: string) => `kl. ${t.replace(":", ".")}`;
+const clock = (t: string) => `kl. ${t}`;
 
-/** "Varje fredag kl. 15.00", "Vardagar kl. 08.00 och 16.00", "Var 30:e minut", "Den 1:a varje månad kl. 09.00". */
+/** "Varje fredag kl. 15:00", "Vardagar kl. 08:00 och 16:00", "Var 30:e minut", "Den 1:a varje månad kl. 09:00". */
 export function describeSchedule(s: RoutineSchedule): string {
   if (s.kind === "interval") {
     if (s.minutes % 60 === 0) {

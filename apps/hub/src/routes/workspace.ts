@@ -5,8 +5,9 @@ import { WorkspaceFileQuerySchema, type WorkspaceFileResponse, WorkspaceQuerySch
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
+import { checkRoom, workspaceFullMessage } from "../files/quota.js";
 import { displayPath, entryOf, resolveForApi, rootOf, servedAs } from "../files/workspace.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { AppError, badRequest, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 
 /**
@@ -41,6 +42,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     if (file === root) throw badRequest("Ange ett filnamn.");
     const existing = await stat(file).catch(() => null);
     if (existing?.isDirectory()) throw badRequest("Det finns redan en mapp med det namnet.");
+    const room = await checkRoom(config.dataDir, user.id, config.workspace.maxTotalBytes, req.body.length, existing?.size ?? 0);
+    if (!room.ok) throw new AppError(413, "workspace_full", workspaceFullMessage(room.used, req.body.length, room.limit));
     await mkdir(path.dirname(file), { recursive: true });
     // Resolve again now that the folders exist (a symlink could have been created meanwhile).
     await resolveForApi(root, q.path);

@@ -7,6 +7,7 @@ import type {
   UpdateBoardTriggerRequest,
 } from "@redaktionen/shared";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { groupOf } from "../lib/group.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { boardPosts, boardTriggerEvents, boardTriggers, runQueue, runs } from "../db/schema.js";
@@ -65,6 +66,7 @@ export class BoardTriggerService {
       paused: r.paused,
       lastEventAt: isoOrNull(r.lastEventAt),
       skillId: r.skillId,
+      group: r.group,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -148,6 +150,7 @@ export class BoardTriggerService {
         task: input.task.trim(),
         filter: normalizeFilter(input.filter),
         skillId: input.skillId ?? null,
+        group: groupOf(input.group) ?? null,
       })
       .returning();
     await this.log(row!, "board_trigger.created");
@@ -164,6 +167,7 @@ export class BoardTriggerService {
         ...(input.task !== undefined ? { task: input.task.trim() } : {}),
         ...(input.filter !== undefined ? { filter: normalizeFilter({ ...row.filter, ...input.filter }) } : {}),
         ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
+        ...(input.group !== undefined ? { group: groupOf(input.group) ?? null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(boardTriggers.id, row.id))

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, TimestampSchema } from "./common.js";
+import { GroupNameSchema, IdSchema, TimestampSchema } from "./common.js";
 import { RunStatusSchema } from "./runs.js";
 
 /**
@@ -47,6 +47,8 @@ export const SkillSchema = SkillFieldsSchema.extend({
    */
   askToolsUnknown: z.array(z.string()),
   stats: SkillStatsSchema,
+  /** The owner's own group (GroupNameSchema); null = none. Not versioned. */
+  group: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -73,11 +75,17 @@ export const CreateSkillRequestSchema = SkillFieldsSchema.extend({
   requirements: SkillFieldsSchema.shape.requirements.optional(),
   askTools: SkillFieldsSchema.shape.askTools.optional(),
   enabled: z.boolean().optional(),
+  /** The owner's own group; null or "" = none. */
+  group: GroupNameSchema.optional(),
 });
 export type CreateSkillRequest = z.infer<typeof CreateSkillRequestSchema>;
 
 /** PATCH /bots/:id/skills/:skillId — any field; a real change adds a version. */
-export const UpdateSkillRequestSchema = SkillFieldsSchema.partial().extend({ enabled: z.boolean().optional() });
+export const UpdateSkillRequestSchema = SkillFieldsSchema.partial().extend({
+  enabled: z.boolean().optional(),
+  /** Changing only the group adds no version. */
+  group: GroupNameSchema.optional(),
+});
 export type UpdateSkillRequest = z.infer<typeof UpdateSkillRequestSchema>;
 
 /** POST /bots/:id/skills/:skillId/restore — makes that version current, as a new version. */

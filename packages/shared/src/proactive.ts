@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, TimestampSchema } from "./common.js";
+import { GroupNameSchema, IdSchema, TimestampSchema } from "./common.js";
 import {
   AutomationRunStatusSchema,
   AutomationSkipReasonSchema,
@@ -27,7 +27,7 @@ export const ScanSettingsSchema = z.object({
   enabled: z.boolean(),
   /** Same shapes as a routine's schedule (Europe/Stockholm). */
   schedule: RoutineScheduleSchema,
-  /** Swedish, e.g. "måndag–fredag kl. 07.00, 11.00, 15.00 och 19.00". */
+  /** Swedish, e.g. "Vardagar kl. 07:00, kl. 11:00, kl. 15:00 och kl. 19:00". */
   description: z.string(),
   /** null while off (or paused by the budget until pausedUntil). */
   nextScanAt: TimestampSchema.nullable(),
@@ -129,8 +129,14 @@ export const SuggestionSchema = z.object({
   status: SuggestionStatusSchema,
   /** Among the day's top 5 for the bot (P-06); false = in the list only. */
   featured: z.boolean(),
-  /** False while held outside the owner's working hours (P-10). */
+  /** False while held outside the owner's working hours (P-10). A snooze does not change it (M5 step C). */
   delivered: z.boolean(),
+  /**
+   * M5 step C: when it last reached the owner (null while held). Kept while snoozed; set anew when a snoozed
+   * suggestion comes back (or null if it comes back outside working hours and is held).
+   */
+  deliveredAt: TimestampSchema.nullable(),
+  /** Set while status is "snoozed": when it comes back. A snooze is status + this, never `delivered`. */
   snoozedUntil: TimestampSchema.nullable(),
   decidedAt: TimestampSchema.nullable(),
   /** accepted: the run (null until it has started, e.g. while the thread is busy). */
@@ -193,6 +199,8 @@ export type SnoozeSuggestionRequest = z.infer<typeof SnoozeSuggestionRequestSche
 /**
  * POST /suggestions/:id/routine — a routine proposal from the suggested action (parser, then the
  * Lätt model). The owner confirms with POST /bots/:id/routines and `suggestionId`.
+ * 422 "suggestion_no_schedule" when the action says nothing about when (M5 step C); 422 "routine_unparseable"
+ * for other text that cannot be read.
  */
 export const SuggestionRoutineResponseSchema = z.object({ suggestion: SuggestionSchema, proposal: RoutineProposalSchema });
 export type SuggestionRoutineResponse = z.infer<typeof SuggestionRoutineResponseSchema>;
@@ -405,6 +413,8 @@ export const BoardTriggerSchema = z.object({
   lastEventAt: TimestampSchema.nullable(),
   /** The bot's skill each matching post's run uses (R-10); a deleted or disabled skill makes the run fail. */
   skillId: IdSchema.nullable(),
+  /** The owner's own group (GroupNameSchema); null = none. */
+  group: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -416,6 +426,8 @@ export const CreateBoardTriggerRequestSchema = z.object({
   filter: BoardTriggerFilterSchema.partial().optional(),
   /** One of the same bot's skills, attached to every run (null: none). */
   skillId: IdSchema.nullable().optional(),
+  /** The owner's own group; null or "" = none. */
+  group: GroupNameSchema.optional(),
 });
 export type CreateBoardTriggerRequest = z.infer<typeof CreateBoardTriggerRequestSchema>;
 export const UpdateBoardTriggerRequestSchema = CreateBoardTriggerRequestSchema.partial();

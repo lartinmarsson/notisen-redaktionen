@@ -15,6 +15,8 @@ export type ParseResult =
       reason: string;
       /** True when a model cannot help either (too short an interval, no task). */
       final: boolean;
+      /** True when the text says nothing about when (no time, day or interval), or has a day but no time. */
+      noTime?: boolean;
     };
 
 // Swedish letters are not word characters for \b: our own boundaries.
@@ -155,7 +157,7 @@ function scan(src: string): Found | { error: string } {
   // Times: "kl 15", "kl. 8.30", "klockan 15:00", "15.00", "08:30", "kl 7 och 16", "halv nio".
   const addTime = (h: number, min: number, pm: boolean) => {
     if (pm && h < 12) h += 12;
-    if (h > 23 || min > 59) return `Tiden ${h}.${pad(min)} finns inte.`;
+    if (h > 23 || min > 59) return `Tiden ${h}:${pad(min)} finns inte.`;
     f.times.push(`${pad(h)}:${pad(min)}`);
     return undefined;
   };
@@ -236,20 +238,20 @@ export function parseRoutineText(text: string): ParseResult {
     schedule = { kind: "interval", minutes: found.interval };
   } else if (found.monthDay !== null) {
     if (found.monthDay < 1 || found.monthDay > 31) return { ok: false, reason: `Dag ${found.monthDay} finns inte i någon månad.`, final: true };
-    if (!hasTimes) return { ok: false, reason: "Ange vilken tid rutinen ska köras, till exempel kl 9.", final: false };
+    if (!hasTimes) return { ok: false, reason: "Ange vilken tid rutinen ska köras, till exempel kl 9.", final: false, noTime: true };
     if (hasDays) return { ok: false, reason: "Dag i månaden går inte att kombinera med veckodagar.", final: false };
     schedule = { kind: "monthly", day: found.monthDay, times: found.times };
   } else if (hasDays || hasTimes) {
-    if (!hasTimes) return { ok: false, reason: "Ange vilken tid rutinen ska köras, till exempel kl 8.", final: false };
+    if (!hasTimes) return { ok: false, reason: "Ange vilken tid rutinen ska köras, till exempel kl 8.", final: false, noTime: true };
     const days = hasDays ? [...found.days] : [1, 2, 3, 4, 5, 6, 7];
     schedule = { kind: "weekly", days, times: found.times };
   } else {
-    return { ok: false, reason: "Jag hittade ingen tid eller dag i texten.", final: false };
+    return { ok: false, reason: "Jag hittade ingen tid eller dag i texten.", final: false, noTime: true };
   }
   if (!task) return { ok: false, reason: "Skriv också vad boten ska göra, till exempel efter ett kolon.", final: true };
   return { ok: true, schedule: normalizeSchedule(schedule), task, name: routineName(task) };
 }
 
 export const ROUTINE_EXAMPLES =
-  'Skriv till exempel "varje fredag 15.00: sammanställ veckans annonsintäkter", "vardagar kl 8: …", ' +
-  '"måndagar och torsdagar kl 9.30: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".';
+  'Skriv till exempel "varje fredag 15:00: sammanställ veckans annonsintäkter", "vardagar kl 8: …", ' +
+  '"måndagar och torsdagar kl 9:30: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".';

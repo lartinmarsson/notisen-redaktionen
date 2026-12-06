@@ -201,7 +201,10 @@ export class RunEngine implements AgentEngine {
     if (loop) {
       loop.controller.abort(new StopSignal(kind));
       await loop.done;
-      return;
+      // Shutdown keeps parked runs parked: they continue after the restart.
+      if (kind === "shutdown") return;
+      // A loop that was just unwinding after parking (on a card, a question, a login) exits without
+      // seeing the abort and leaves the run parked: close it below like any parked run.
     }
     const [run] = await this.app.db.select().from(runs).where(eq(runs.id, runId));
     if (run && ACTIVE.includes(run.status as (typeof ACTIVE)[number])) {

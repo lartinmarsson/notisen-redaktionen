@@ -329,7 +329,7 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
       `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
       `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>", ` +
-      `"rutin: varje fredag 15.00: <uppgift>", "kör kod: <javascript>", "dela fil <sökväg>", ` +
+      `"rutin: varje fredag 15:00: <uppgift>", "kör kod: <javascript>", "dela fil <sökväg>", ` +
       `"föreslå färdighet <namn>: steg 1; steg 2 krav: …", "använd färdigheten <namn>" eller "använd <verktyg> {…}" ` +
       `(med självgranskning på "alltid" underkänns ett utkast när meddelandet innehåller "underkänn") ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
