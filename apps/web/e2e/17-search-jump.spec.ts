@@ -28,7 +28,9 @@ test("search jumps straight to a hit far back in a long thread, then pages on in
 
   await page.getByTestId("search-toggle").click();
   await page.getByTestId("search-input").fill("Finngrundet");
-  await page.getByTestId("search-result").filter({ hasText: "Finngrundet" }).first().click();
+  // The bot may quote the message in its answer (when it came in as steering): pick the
+  // person's own message, not the quote.
+  await page.getByTestId("search-result").filter({ hasText: "Finngrundet" }).filter({ hasNotText: "Du skrev" }).click();
   const hit = page.getByTestId("user-message").filter({ hasText: "Fyrskeppet Finngrundet" });
   await expect(hit).toBeInViewport();
 

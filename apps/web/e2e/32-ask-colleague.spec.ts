@@ -29,15 +29,18 @@ test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reac
       martin.page,
       new RegExp(`/api/bots/${asker.id}/(runs|messages)`),
       (_path, body) => {
-        const b = body as { runs?: RunLite[] };
-        return (b.runs ?? []).slice(0, 3).map(runText).join(" | ");
+        const b = body as { runs?: RunLite[]; toolCalls?: { tool: string }[] };
+        const calls = b.toolCalls ? ` toolCalls=[${b.toolCalls.map((t) => t.tool).join(",")}]` : "";
+        return (b.runs ?? []).slice(0, 3).map(runText).join(" | ") + calls;
       },
       (e) =>
         e.type === "run.updated"
           ? runText(e.run as RunLite)
           : e.type === "exchange.updated"
             ? `status=${(e.exchange as { status: string }).status}`
-            : e.type === "bot.updated"
+            : e.type === "tool_call.started" || e.type === "tool_call.finished"
+              ? (e.toolCall as { tool: string }).tool
+              : e.type === "bot.updated"
               ? `${(e.bot as { name: string }).name} status=${(e.bot as { status: string }).status}`
               : e.type === "hello"
                 ? ""
@@ -49,13 +52,17 @@ test("a colleague's bot: a card for its owner, Tillåt en gång, the answer reac
 
     // The asker waits for Fredrik: shown as working, not as something Martin must act on.
     const row = lastExchangeRow(martin.page);
-    await expect(row).toHaveAttribute("data-status", "awaiting_permission", { timeout: 20_000 });
+    const hubRuns = async () =>
+      ((await (await martin.page.request.get(`/api/bots/${asker.id}/runs`)).json()) as { runs: RunLite[] }).runs.slice(0, 3).map(runText).join("\n");
+    await explainFailure(testInfo, traffic, hubRuns, () =>
+      expect(row).toHaveAttribute("data-status", "awaiting_permission", { timeout: 20_000 }),
+    );
     await expect(row.getByTestId("exchange-title")).toHaveText(`${asker.name} frågar ${target.name} (Fredriks bot)`);
     await expect(row.getByTestId("exchange-status")).toHaveText("Väntar på tillstånd");
     await explainFailure(
       testInfo,
       traffic,
-      async () => ((await (await martin.page.request.get(`/api/bots/${asker.id}/runs`)).json()) as { runs: RunLite[] }).runs.slice(0, 3).map(runText).join("\n"),
+      hubRuns,
       () => expect(martin.page.getByTestId("status-line")).toHaveText("Väntar på Fredrik"),
     );
     await expect(martin.page.getByTestId("status-line")).not.toContainText("godkännande");

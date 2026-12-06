@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { RealtimeEvent } from "@redaktionen/shared";
 import { useEffect, useState } from "react";
+import { refresh } from "./queries";
 import { applyRealtimeEvent } from "./realtime-cache";
 
 export type ConnectionState = "connecting" | "open" | "reconnecting";
@@ -61,7 +62,7 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
         const event = parseEvent(e.data);
         // Nothing is missed from "hello" on; anything loaded earlier (before the first socket, or
         // during a break) may be stale, so refetch it all.
-        if (event?.type === "hello") void qc.invalidateQueries();
+        if (event?.type === "hello") void refresh(qc);
         else if (event) applyRealtimeEvent(qc, event);
       };
       socket.onclose = (e) => {

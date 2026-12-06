@@ -12,6 +12,11 @@ import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
 import type { TimelineItem } from "./use-timeline";
 
+/** The wrapper of one transcript item (message, tool row, card) by its item id. */
+function itemNode(scroller: HTMLElement, id: string): HTMLElement | null {
+  return scroller.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(id)}"]`);
+}
+
 export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrollToBottom: () => void };
 
 type Props = {
@@ -81,7 +86,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const pinnable = useRef(!hasNewer);
   pinnable.current = !hasNewer;
   const prevFirst = useRef<string | null>(null);
-  const prevHeight = useRef(0);
+  const prevFirstTop = useRef<number | null>(null);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
@@ -107,17 +112,21 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   );
 
   // Before paint: keep position when older items were prepended, else follow the bottom.
+  // The previous first item is the anchor: the view moves by exactly as much as it moved, so
+  // pages appended below in the same render (or a page replaced by a jump, where the anchor is
+  // gone) never shift what is on screen.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const first = items[0]?.id ?? null;
-    if (prevFirst.current && first !== prevFirst.current && el.scrollHeight > prevHeight.current && !atBottom.current) {
-      el.scrollTop += el.scrollHeight - prevHeight.current;
+    const anchor = prevFirst.current && first !== prevFirst.current ? itemNode(el, prevFirst.current) : null;
+    if (anchor && prevFirstTop.current !== null && !atBottom.current) {
+      el.scrollTop += anchor.offsetTop - prevFirstTop.current;
     } else if (atBottom.current && pinnable.current) {
       el.scrollTop = el.scrollHeight;
     }
     prevFirst.current = first;
-    prevHeight.current = el.scrollHeight;
+    prevFirstTop.current = first ? (itemNode(el, first)?.offsetTop ?? null) : null;
   }, [items]);
 
   // Content can also grow without new items (images, markdown reflow, cards expanding).
@@ -127,7 +136,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     if (!el || !content) return;
     const ro = new ResizeObserver(() => {
       if (atBottom.current && pinnable.current) el.scrollTop = el.scrollHeight;
-      prevHeight.current = el.scrollHeight;
+      if (prevFirst.current) prevFirstTop.current = itemNode(el, prevFirst.current)?.offsetTop ?? null;
     });
     ro.observe(content);
     return () => ro.disconnect();
@@ -164,7 +173,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    // After a jump the newest messages may not be loaded: the end of what is loaded is not the
+    // bottom of the thread, so appending the next page must not pull the view down.
+    atBottom.current = pinnable.current && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
   };
 
   return (
@@ -215,7 +226,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             prev.message.kind === "chat" &&
             prev.message.senderBotId === item.message.senderBotId;
           return (
-            <div key={item.id} className="flex flex-col gap-3">
+            <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
               {newDay && (
                 <div className="flex items-center gap-3 py-1 text-[11.5px] font-medium text-text-3" role="separator">
                   <span className="h-px flex-1 bg-line" />

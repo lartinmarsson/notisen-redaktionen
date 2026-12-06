@@ -61,7 +61,13 @@ plus the runs, tool calls and approval cards they refer to, merged by time. Page
 time order and load in both directions (`nextBefore` / `nextAfter`); a search hit is opened with
 `?around=<id>` and paging continues up and down from there ("Till senaste meddelandet" goes back).
 Realtime writes into those pages; a copy of a run with an older `updatedAt` than the one held is
-ignored, whether it comes from an event or a fetch. Markdown images in bot text are never loaded:
+ignored, whether it comes from an event or a fetch (a fetched answer is compared with the cache as
+it is when the answer lands), a fetched message that is still streaming never replaces a copy
+that is further along, and tool calls and cards of the page's runs that the cache already holds
+are kept when the answer lacks them (or has them in an earlier state). Invalidations go through `refresh` (`queries.ts`): TanStack Query does not
+cancel a query's first load when it is invalidated, so such a query is invalidated once more after
+that load lands; an event for a thread or list whose first load is running does the same
+(`refetchIfFirstLoad`). Markdown images in bot text are never loaded:
 they become a plain link with the alt text.
 
 **Connectors (milestone 2).** `components/connectors/` is Koppla appar (status per person, connect,

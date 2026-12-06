@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
-import { findBotTool, qk, upsertApproval, useTools } from "@/lib/queries";
+import { findBotTool, qk, refresh, upsertApproval, useTools } from "@/lib/queries";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Select, TextArea, TextInput } from "../ui/field";
@@ -171,7 +171,7 @@ export function ApprovalCard({
       const res = await api.decide(approval.id, args ? { decision, arguments: args } : { decision });
       upsertApproval(qc, res.approval);
       setEditing(false);
-      if (decision === "allow_always") void qc.invalidateQueries({ queryKey: qk.tools(approval.botId) });
+      if (decision === "allow_always") void refresh(qc, { queryKey: qk.tools(approval.botId) });
     } catch (err) {
       const message = errorMessage(err);
       // The hub checks edited arguments against the tool's schema: show its answer at the field.
@@ -180,13 +180,13 @@ export function ApprovalCard({
       }
       setError(message);
       if (!(err instanceof ApiError && err.status === 400)) {
-        void qc.invalidateQueries({ queryKey: approval.exchangeId
+        void refresh(qc, { queryKey: approval.exchangeId
             ? qk.exchange(approval.exchangeId)
             : approval.groupId
               ? qk.groupMessages(approval.groupId)
               : qk.messages(approval.botId),
         });
-        void qc.invalidateQueries({ queryKey: qk.inbox });
+        void refresh(qc, { queryKey: qk.inbox });
       }
     } finally {
       setBusy(null);

@@ -4,7 +4,7 @@ import type { Bot, Message } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { loadAroundMessage, qk, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
+import { loadAroundMessage, qk, refresh, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
 import { useToast } from "../ui/toast";
@@ -79,7 +79,7 @@ export function ChatView({ bot }: { bot: Bot }) {
         else upsertMessage(qc, bot.id, res.message);
         // Picks up the run this message started (or steered); run.updated may already be
         // ahead of this response, and upsertRun / useRuns keep the newer copy by updatedAt.
-        void qc.invalidateQueries({ queryKey: qk.runs(bot.id) });
+        void refresh(qc, { queryKey: qk.runs(bot.id) });
         return true;
       } catch (err) {
         setSendError(errorMessage(err));

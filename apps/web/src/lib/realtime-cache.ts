@@ -4,6 +4,8 @@ import {
   addBoardComment,
   type MessagesData,
   qk,
+  refetchIfFirstLoad,
+  refresh,
   removeBoardPost,
   removeGroup,
   type ThreadKey,
@@ -27,6 +29,7 @@ export function upsertMessage(qc: QueryClient, botId: string, message: Message):
 }
 
 export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Message): void {
+  refetchIfFirstLoad(qc, key);
   qc.setQueryData<MessagesData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
     let found = false;
@@ -50,6 +53,7 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
 }
 
 function appendDelta(qc: QueryClient, key: ThreadKey, messageId: string, delta: string): void {
+  refetchIfFirstLoad(qc, key);
   qc.setQueryData<MessagesData>(key, (old) => {
     if (!old) return old;
     const pages = old.pages.map((p) => {
@@ -81,9 +85,9 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       upsertRun(qc, event.run);
       if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
         // The run is over: make sure the log tab is complete.
-        void qc.invalidateQueries({ queryKey: qk.run(event.run.id) });
-        void qc.invalidateQueries({ queryKey: qk.events(event.botId) });
-        void qc.invalidateQueries({ queryKey: qk.bots });
+        void refresh(qc, { queryKey: qk.run(event.run.id) });
+        void refresh(qc, { queryKey: qk.events(event.botId) });
+        void refresh(qc, { queryKey: qk.bots });
       }
       return;
     case "tool_call.started":
@@ -94,9 +98,9 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "approval.resolved":
       upsertApproval(qc, event.approval);
       // A card in an exchange: refetch the exchange's steps (they are not sent over realtime).
-      if (event.approval.exchangeId) void qc.invalidateQueries({ queryKey: qk.exchange(event.approval.exchangeId) });
+      if (event.approval.exchangeId) void refresh(qc, { queryKey: qk.exchange(event.approval.exchangeId) });
       if (event.type === "approval.resolved" && event.approval.status === "allowed_always") {
-        void qc.invalidateQueries({ queryKey: qk.tools(event.botId) });
+        void refresh(qc, { queryKey: qk.tools(event.botId) });
       }
       return;
     case "bot.updated":
@@ -109,11 +113,11 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       qc.setQueryData<{ bots: { id: string }[] }>(qk.bots, (old) =>
         old ? { ...old, bots: old.bots.filter((b) => b.id !== event.botId) } : old,
       );
-      void qc.invalidateQueries({ queryKey: qk.colleagues });
-      void qc.invalidateQueries({ queryKey: qk.inbox });
+      void refresh(qc, { queryKey: qk.colleagues });
+      void refresh(qc, { queryKey: qk.inbox });
       return;
     case "memory.changed":
-      void qc.invalidateQueries({ queryKey: ["memory"] });
+      void refresh(qc, { queryKey: ["memory"] });
       return;
     case "connector.changed":
       // Added, changed, synced, a tool reviewed, or deleted: the lists and every bot's tools.
@@ -123,11 +127,11 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         );
         qc.removeQueries({ queryKey: qk.admin.connectorTools(event.connectorId) });
       } else {
-        void qc.invalidateQueries({ queryKey: qk.admin.connectorTools(event.connectorId) });
+        void refresh(qc, { queryKey: qk.admin.connectorTools(event.connectorId) });
       }
-      void qc.invalidateQueries({ queryKey: qk.connectors });
-      void qc.invalidateQueries({ queryKey: qk.admin.connectors });
-      void qc.invalidateQueries({ queryKey: ["tools"] });
+      void refresh(qc, { queryKey: qk.connectors });
+      void refresh(qc, { queryKey: qk.admin.connectors });
+      void refresh(qc, { queryKey: ["tools"] });
       return;
     case "connection.updated":
       // Your own connection: show the new status at once, then fetch the rest (connectedAt).
@@ -140,28 +144,28 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
             }
           : old,
       );
-      void qc.invalidateQueries({ queryKey: qk.connectors });
-      void qc.invalidateQueries({ queryKey: ["tools"] });
+      void refresh(qc, { queryKey: qk.connectors });
+      void refresh(qc, { queryKey: ["tools"] });
       return;
     case "exchange.updated":
       // Sent to both owners, each with their own view. The recipient's steps are only in
       // GET /exchanges/:id, so a loaded exchange is refetched.
       upsertExchange(qc, event.exchange);
-      void qc.invalidateQueries({ queryKey: qk.exchange(event.exchange.id) });
+      void refresh(qc, { queryKey: qk.exchange(event.exchange.id) });
       for (const botId of new Set([event.botId, event.exchange.asker.botId, event.exchange.target.botId])) {
-        void qc.invalidateQueries({ queryKey: ["exchanges", botId] });
-        void qc.invalidateQueries({ queryKey: qk.events(botId) });
+        void refresh(qc, { queryKey: ["exchanges", botId] });
+        void refresh(qc, { queryKey: qk.events(botId) });
       }
       return;
     case "exchange.activity":
       // Something happened in the exchange's own thread (sent to the recipient's owner, at most
       // a few per second): its steps are only in GET /exchanges/:id.
-      void qc.invalidateQueries({ queryKey: qk.exchange(event.exchangeId) });
+      void refresh(qc, { queryKey: qk.exchange(event.exchangeId) });
       return;
     case "inbox.updated":
       // The count is the truth for the sidebar at once; the items follow with a refetch.
       qc.setQueryData<InboxResponse>(qk.inbox, (old) => (old ? { ...old, count: event.count } : old));
-      void qc.invalidateQueries({ queryKey: qk.inbox });
+      void refresh(qc, { queryKey: qk.inbox });
       return;
     // The board: one for everyone.
     case "board.updated":
@@ -190,8 +194,8 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "group.run.updated":
       upsertRun(qc, event.run.groupId ? event.run : { ...event.run, groupId: event.groupId });
       if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
-        void qc.invalidateQueries({ queryKey: qk.run(event.run.id) });
-        void qc.invalidateQueries({ queryKey: qk.events(event.botId) });
+        void refresh(qc, { queryKey: qk.run(event.run.id) });
+        void refresh(qc, { queryKey: qk.events(event.botId) });
       }
       return;
     case "group.tool_call.started":
@@ -202,15 +206,15 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "group.approval.resolved":
       upsertApproval(qc, event.approval.groupId ? event.approval : { ...event.approval, groupId: event.groupId });
       if (event.type === "group.approval.resolved" && event.approval.status === "allowed_always") {
-        void qc.invalidateQueries({ queryKey: qk.tools(event.botId) });
+        void refresh(qc, { queryKey: qk.tools(event.botId) });
       }
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>
         old ? { ...old, settings: { ...old.settings, emergencyStop: event.active } } : old,
       );
-      void qc.invalidateQueries({ queryKey: qk.settings });
-      void qc.invalidateQueries({ queryKey: qk.admin.settings });
+      void refresh(qc, { queryKey: qk.settings });
+      void refresh(qc, { queryKey: qk.admin.settings });
       return;
     default:
       event satisfies never;

@@ -2,6 +2,7 @@
 
 import {
   type InfiniteData,
+  type InvalidateQueryFilters,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -31,6 +32,7 @@ import {
   type ExchangeResponse,
   type InboxItem,
   type InboxResponse,
+  type Message,
   type MessagesResponse,
   type Run,
   type RunDetailResponse,
@@ -39,6 +41,34 @@ import {
   type UpdateBotRequest,
 } from "@redaktionen/shared";
 import { api, ApiError, type BoardFilters, type MessagesPageParam } from "./api";
+
+/**
+ * Marks queries stale and refetches them, like invalidateQueries, but also when a first load
+ * (no data yet) is already running: invalidation does not cancel such a load, it joins it, and
+ * that answer may have been read before the change (it then counts as fresh). Such queries are
+ * invalidated once more after that load has landed.
+ */
+const refetchesAfterFirstLoad = new Set<string>();
+
+export function refetchIfFirstLoad(qc: QueryClient, queryKey: readonly unknown[]): void {
+  // An event for a query whose first load is still running has nowhere to go (no data yet),
+  // and that load may have been read before the event: fetch once more after it lands (once,
+  // however many events arrive meanwhile — deltas come many times a second).
+  if (qc.getQueryData(queryKey) !== undefined || qc.getQueryState(queryKey)?.fetchStatus !== "fetching") return;
+  const hash = JSON.stringify(queryKey);
+  if (refetchesAfterFirstLoad.has(hash)) return;
+  refetchesAfterFirstLoad.add(hash);
+  void refresh(qc, { queryKey, exact: true }).finally(() => refetchesAfterFirstLoad.delete(hash));
+}
+
+export async function refresh(qc: QueryClient, filters: InvalidateQueryFilters = {}): Promise<void> {
+  const firstLoads = qc
+    .getQueryCache()
+    .findAll(filters)
+    .filter((q) => q.state.data === undefined && q.state.fetchStatus === "fetching");
+  await qc.invalidateQueries(filters);
+  await Promise.all(firstLoads.map((q) => refresh(qc, { queryKey: q.queryKey, exact: true })));
+}
 
 /**
  * The single data layer: TanStack Query for every piece of server state. Realtime events
@@ -170,7 +200,12 @@ function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => 
   return useInfiniteQuery({
     queryKey: key,
     // A page fetched while run.updated events arrived must not put older run copies back.
-    queryFn: async ({ pageParam }) => keepNewerRunsInPage(qc.getQueryData<MessagesData>(key), await fetchPage(pageParam)),
+    // Compare with the cache as it is when the answer lands (not when the fetch started): a
+    // run.updated that arrived meanwhile is newer than the page.
+    queryFn: async ({ pageParam }) => {
+      const page = await fetchPage(pageParam);
+      return keepNewerRunsInPage(qc.getQueryData<MessagesData>(key), page);
+    },
     initialPageParam: {} as MessagesPageParam,
     getPreviousPageParam: (first): MessagesPageParam | undefined =>
       first.nextBefore ? { before: first.nextBefore } : undefined,
@@ -200,7 +235,8 @@ export async function loadAroundIn(
   const data = qc.getQueryData<MessagesData>(key);
   if (data?.pages.some((p) => p.messages.some((m) => m.id === messageId))) return;
   await qc.cancelQueries({ queryKey: key });
-  const page = keepNewerRunsInPage(data, await fetchAround(messageId));
+  const fetched = await fetchAround(messageId);
+  const page = keepNewerRunsInPage(qc.getQueryData<MessagesData>(key), fetched);
   qc.setQueryData<MessagesData>(key, { pages: [page], pageParams: [{ around: messageId }] });
 }
 
@@ -213,8 +249,12 @@ export function useRuns(botId: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qk.runs(botId),
-    // A refetch that started before a run.updated must not put the older copy back.
-    queryFn: async () => keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), await api.runs(botId)),
+    // A refetch that started before a run.updated must not put the older copy back: compare
+    // with the cache as it is when the answer lands, not when the fetch started.
+    queryFn: async () => {
+      const next = await api.runs(botId);
+      return keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), next);
+    },
     select: (d) => d.runs,
   });
 }
@@ -393,10 +433,49 @@ function keepNewerRunsInList(old: RunsResponse | undefined, next: RunsResponse):
   return { ...next, runs: next.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }) };
 }
 
+/** True when the held copy of a message is further along than the fetched one. */
+function messageAhead(held: Message, fetched: Message): boolean {
+  if (fetched.status !== "streaming") return false;
+  // Finished (message.completed) beats still streaming; while both stream, the copy with more
+  // of the text (deltas already appended) wins.
+  return held.status !== "streaming" || (held.text.length > fetched.text.length && held.text.startsWith(fetched.text));
+}
+
+/**
+ * Merges a fetched page with what the cache holds when the answer lands: the answer may have
+ * been read before events that arrived meanwhile. Newer runs and messages further along are
+ * kept, and tool calls and cards of the page's runs that the answer lacks (they are never
+ * deleted) or that the cache holds in a later state.
+ */
 function keepNewerRunsInPage(old: MessagesData | undefined, page: MessagesResponse): MessagesResponse {
   if (!old) return page;
   const held = newestRuns(old.pages.flatMap((p) => p.runs));
-  return { ...page, runs: page.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }) };
+  const heldMessages = new Map(old.pages.flatMap((p) => p.messages).map((m) => [m.id, m]));
+  // Runs the page's messages refer to but the answer lacks (read before the run was linked).
+  const fetchedRuns = new Set(page.runs.map((r) => r.id));
+  const missingRuns = [...new Set(page.messages.map((m) => m.runId ?? heldMessages.get(m.id)?.runId).filter((id): id is string => !!id && !fetchedRuns.has(id)))]
+    .map((id) => held.get(id))
+    .filter((r): r is Run => r !== undefined);
+  const runIds = new Set([...fetchedRuns, ...missingRuns.map((r) => r.id)]);
+  const heldCalls = old.pages.flatMap((p) => p.toolCalls).filter((t) => runIds.has(t.runId));
+  const heldCards = old.pages.flatMap((p) => p.approvals).filter((a) => runIds.has(a.runId));
+  const calls = new Map(page.toolCalls.map((t) => [t.id, t]));
+  for (const t of heldCalls) {
+    const f = calls.get(t.id);
+    if (!f || (f.finishedAt === null && t.finishedAt !== null)) calls.set(t.id, t);
+  }
+  const cards = new Map(page.approvals.map((a) => [a.id, a]));
+  for (const a of heldCards) {
+    const f = cards.get(a.id);
+    if (!f || (f.status === "pending" && a.status !== "pending")) cards.set(a.id, a);
+  }
+  return {
+    ...page,
+    runs: [...page.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }), ...missingRuns],
+    messages: page.messages.map((m) => { const h = heldMessages.get(m.id); return h && messageAhead(h, m) ? h : m; }),
+    toolCalls: [...calls.values()],
+    approvals: [...cards.values()],
+  };
 }
 
 /**
@@ -409,6 +488,7 @@ function updateRunPages(
   runId: string,
   update: (page: MessagesResponse) => MessagesResponse,
 ): void {
+  refetchIfFirstLoad(qc, key);
   qc.setQueryData<MessagesData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
     const holding = old.pages.map((p) => p.runs.some((r) => r.id === runId));
@@ -461,7 +541,7 @@ export function upsertApproval(qc: QueryClient, approval: Approval): void {
     // (only the hub knows who asked or which group it is).
     return items.map((i) => (i.kind === "approval" && i.approval.id === approval.id ? { ...i, approval } : i));
   });
-  if (approval.status === "pending") void qc.invalidateQueries({ queryKey: qk.inbox });
+  if (approval.status === "pending") void refresh(qc, { queryKey: qk.inbox });
 }
 
 /** Changes the cached inbox's items; the count follows the items. */
@@ -492,10 +572,7 @@ export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
-  // The list is still loading: its answer may predate this event, so fetch it again.
-  if (qc.getQueryData(qk.runs(run.botId)) === undefined && qc.getQueryState(qk.runs(run.botId))?.fetchStatus === "fetching") {
-    void qc.invalidateQueries({ queryKey: qk.runs(run.botId) });
-  }
+  refetchIfFirstLoad(qc, qk.runs(run.botId));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
     const i = old.runs.findIndex((r) => r.id === run.id);
@@ -538,7 +615,7 @@ export function useBotAction() {
           return api.unarchiveBot(botId);
       }
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: qk.bots }),
+    onSettled: () => refresh(qc, { queryKey: qk.bots }),
   });
 }
 
@@ -604,14 +681,14 @@ export function upsertBoardPost(qc: QueryClient, post: BoardPost): void {
   qc.setQueriesData<BoardData>({ queryKey: ["board", "list"] }, (old) =>
     old ? { ...old, pages: old.pages.map((p) => ({ ...p, posts: p.posts.map((x) => (x.id === post.id && x.updatedAt <= post.updatedAt ? post : x)) })) } : old,
   );
-  void qc.invalidateQueries({ queryKey: ["board", "list"] });
+  void refresh(qc, { queryKey: ["board", "list"] });
 }
 
 export function removeBoardPost(qc: QueryClient, postId: string): void {
   qc.setQueriesData<BoardData>({ queryKey: ["board", "list"] }, (old) =>
     old ? { ...old, pages: old.pages.map((p) => ({ ...p, posts: p.posts.filter((x) => x.id !== postId) })) } : old,
   );
-  void qc.invalidateQueries({ queryKey: qk.boardPost(postId) });
+  void refresh(qc, { queryKey: qk.boardPost(postId) });
 }
 
 export function addBoardComment(qc: QueryClient, postId: string, comment: BoardComment): void {
@@ -620,5 +697,5 @@ export function addBoardComment(qc: QueryClient, postId: string, comment: BoardC
       ? old
       : { post: { ...old.post, commentCount: old.post.commentCount + 1 }, comments: [...old.comments, comment] },
   );
-  void qc.invalidateQueries({ queryKey: ["board", "list"] });
+  void refresh(qc, { queryKey: ["board", "list"] });
 }
