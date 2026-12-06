@@ -1,4 +1,9 @@
 import type {
+  AdminUserResponse,
+  AdminUsersResponse,
+  AuthConfigResponse,
+  CreateUserRequest,
+  UpdateUserRequest,
   ConnectSlackRequest,
   SlackConnectionResponse,
   SlackIdentityResponse,
@@ -243,6 +248,8 @@ function qs(params: Record<string, string | number | undefined>): string {
 
 export const api = {
   // auth & system
+  /** Public: how the login page signs people in (dev picker or Google). */
+  authConfig: () => get<AuthConfigResponse>("/auth/config"),
   devUsers: () => get<DevUsersResponse>("/auth/dev-users"),
   devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
   me: () => get<MeResponse>("/auth/me"),
@@ -471,6 +478,10 @@ export const api = {
 
   // admin
   admin: {
+    users: () => get<AdminUsersResponse>("/admin/users"),
+    createUser: (body: CreateUserRequest) => post<AdminUserResponse>("/admin/users", body),
+    updateUser: (id: string, body: UpdateUserRequest) => patch<AdminUserResponse>(`/admin/users/${id}`, body),
+    events: (cursor?: string) => get<ActivityResponse>(`/admin/events${qs({ cursor, limit: 200 })}`),
     settings: () => get<SettingsResponse>("/admin/settings"),
     updateSettings: (body: UpdateSettingsRequest) => patch<SettingsResponse>("/admin/settings", body),
     emergencyStop: (active: boolean) => post<SettingsResponse>("/admin/emergency-stop", { active }),

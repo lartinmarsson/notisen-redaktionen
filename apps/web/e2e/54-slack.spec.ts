@@ -349,7 +349,7 @@ test("Ditt Slack-id: how to find it, the format, saved; an admin sets a colleagu
   // Admin: a colleague's id; one taken by someone else is refused with the hub's words.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  const admin = await openSettings(page, "admin");
+  const admin = await openSettings(page, "people");
   const ids = admin.getByTestId("admin-slack-ids");
   await ids.getByTestId("admin-slack-user").selectOption({ label: "Fredrik (fredrik@redaktionen.local)" });
   await ids.getByTestId("admin-slack-member").fill(mine);

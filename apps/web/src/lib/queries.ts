@@ -77,6 +77,7 @@ export async function refresh(qc: QueryClient, filters: InvalidateQueryFilters =
  */
 export const qk = {
   me: ["me"] as const,
+  authConfig: ["authConfig"] as const,
   devUsers: ["devUsers"] as const,
   users: ["users"] as const,
   settings: ["settings"] as const,
@@ -151,6 +152,8 @@ export const qk = {
   slackThread: (id: string) => ["slackThread", id] as const,
   mySlack: ["mySlack"] as const,
   admin: {
+    users: ["admin", "users"] as const,
+    events: ["admin", "events"] as const,
     toolWishes: ["admin", "toolWishes"] as const,
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,

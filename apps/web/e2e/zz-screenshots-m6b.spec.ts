@@ -174,7 +174,7 @@ async function shoot(browser: Browser, scheme: "light" | "dark", device: "deskto
     await page.getByTestId("settings-dialog").getByTestId("my-slack-id").scrollIntoViewIfNeeded();
     await shot("127-ditt-slack-id");
     await page.keyboard.press("Escape");
-    await page.goto("/?installningar=admin");
+    await page.goto("/?installningar=personer");
     await page.getByTestId("admin-slack-ids").scrollIntoViewIfNeeded();
     await shot("128-admin-slack-id");
     await page.keyboard.press("Escape");

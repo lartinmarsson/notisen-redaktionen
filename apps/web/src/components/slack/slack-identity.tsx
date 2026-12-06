@@ -100,7 +100,7 @@ export function MySlackIdSection() {
 }
 
 /**
- * Admin → Slack-id för personer: set a colleague's member id when their bots' apps cannot match by
+ * Personer → Slack-id för personer: set a colleague's member id when their bots' apps cannot match by
  * e-mail. The hub does not list the ids it has, so this only sets (or clears) one.
  */
 export function AdminSlackIds() {
