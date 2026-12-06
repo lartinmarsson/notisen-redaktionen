@@ -79,6 +79,9 @@ test("people: list, add, duplicate e-mail, edit, and no self-deactivation", asyn
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Logga ut" }).click();
   await expect(page.getByTestId("dev-user-Selma Sund")).toBeVisible();
+  // The hub closes this window's socket on sign-out (4401): that is not "your session ended".
+  await expect(page).toHaveURL(/\/logga-in$/);
+  await expect(page.getByTestId("session-ended")).toHaveCount(0);
 });
 
 test("deactivate: the person is signed out, a parked task stops, nothing is deleted; reactivate", async ({ browser, page }) => {

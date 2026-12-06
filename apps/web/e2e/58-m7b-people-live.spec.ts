@@ -121,7 +121,7 @@ test("a question waiting for an owner who is switched off closes as cancelled, s
 
     await setActive(page.request, ulla.id, false);
     await expect(row).toHaveAttribute("data-status", "cancelled", { timeout: 20_000 });
-    await expect(row.getByTestId("exchange-reason")).toHaveText(`${ulla.name} är avstängd, så ${target.name} tar inte emot frågor eller överlämningar.`);
+    await expect(row.getByTestId("exchange-reason")).toHaveText(`${ulla.name} är avstängd, så ${target.name} (${ulla.name}s bot) tar inte emot frågor eller överlämningar.`);
     // Ulla's browser is sent to the login page.
     await expect(u.page).toHaveURL(/orsak=session/);
   } finally {

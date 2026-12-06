@@ -274,9 +274,9 @@ four tabs. Opening one sets `?slack=<id>` on the bot's page, and the main area s
 (`slack/slack-conversation.tsx`) with the DM's transcript read only: the owner's words as "Du i
 Slack", colleagues, their bots and unknown people by name and kind, the bot's answers with run info,
 tool rows and cards; who took part comes from the hub (`SlackThread.participants`, shown in the header and
-on each row). `slack_thread.updated` and `slack_message.created` keep both live. Unread: each row has the
-hub's `unreadCount` and the Slack-samtal switch the sum over the loaded conversations (the hub has no total
-per bot); an open conversation is marked read (`POST /slack/threads/:id/read`), again when a message
+on each row; on a phone it gets its own line under the header instead of being cut off). `slack_thread.updated`
+and `slack_message.created` keep both live. Unread: each row has the hub's `unreadCount`, and the Slack-samtal
+switch the bot's total from `GET /me/slack/unread`, kept live by `slack_unread.updated` (M7 step B); an open conversation is marked read (`POST /slack/threads/:id/read`), again when a message
 arrives while it is open. There is no Slack badge in the sidebar. Väntar på dig has the colleague's request
 (`slack/slack-request-card.tsx`, Låt boten svara / Neka) under Behöver ditt beslut, and an approval
 from Slack gets "Från Slack · #kanal" with a link to the conversation, from the card's own `slack`
@@ -295,11 +295,27 @@ Inställningar → Personer (admins, `settings/people-admin.tsx`, milestone 7): 
 by name and the avstängda dimmed under their own heading last. Lägg till person (name, e-mail, role);
 a row opens to edit name, role, e-mail (with the note that a new address unlinks Google) and Slack-id, and to
 Stäng av / Återaktivera behind a dialog that says what happens. Your own row cannot change role or be
-switched off; the hub's 409s (taken e-mail, yourself, the last admin) are shown in its Swedish words.
+switched off; the hub's 409 codes (M7 step B: `user_email_taken`, `user_self_deactivate`, `user_self_demote`,
+`user_last_admin`) get their own Swedish lines, and a taken e-mail is shown on the e-mail field.
 Händelser (`settings/account-events.tsx`) lists refused sign-ins (reason and e-mail) and changes to
-people from `/admin/events`, filtered here because the hub has no type filter. A row says "Slack kopplat"
+people, filtered by the hub (`/admin/events?types=…`); "Visa alla inloggningar" switches to the whole
+account group (`group=account`: ordinary sign-ins and sign-outs too). A row says "Slack kopplat"
 when the person has a Slack-id. Deactivated people are left out of GET /users and /bots/colleagues by
-the hub, so every picker (ask access, mentions) skips them; history keeps their names.
+the hub, so every picker (ask access, mentions) skips them; history keeps their names. Live (M7 step B):
+`user.changed` updates Personer for admins (and the signed-in person's own name and role), and
+`colleagues.changed` refetches GET /users and /bots/colleagues, so pickers follow without a reload.
+Signing out marks the window first, so the hub closing its socket (4401) does not read as "Din session
+har avslutats".
+
+Tool loading (M7 step B, `details/tools-tab.tsx`): under Verktyg och appar, "Hur verktygen laddas" sets
+`Bot.toolLoading` (Automatiskt / Alla verktyg / Vid behov (sökning)) with two plain lines; for Automatiskt
+it says what is in effect from `GET /bots/:id/tools` → `toolLoading` ("Just nu: vid behov – 42 verktyg från
+kopplingar"), and the group's summary reads "Verktyg laddas vid behov (sökning)" when the effective mode is
+search. Shown once the bot has a connector. A `search_tools` call is one quiet line in the thread
+("Sökte bland verktygen: ”…”", expandable to what it means). The hub does not send the hits yet, so no
+count or names are shown; `chat/tool-row.tsx` reads a future `ToolCall.search.hits` defensively and lists
+them when present. `tool_not_loaded` and `tool_search_off` have their own lines, and a run with
+`toolLoading: "search"` says "· verktyg via sökning" in its run info and in Aktivitet.
 
 ## Tests
 
@@ -367,6 +383,12 @@ hub's fake OpenID provider (`apps/hub/src/auth/fake`), which `e2e/start-hub.sh` 
 `AUTH_MODE=google` against it (same database), `nextGoogleIdentity` says who signs in next, and the
 file switches back to dev mode at the end. The e2e hub runs with `LOGIN_RATE_LIMIT_PER_MIN=1000`, since
 every test browser signs in from 127.0.0.1.
+Test 58 covers M7 step B's live people updates (two admin windows and a colleague's picker), the e-mail
+409 on its field, the hub-filtered Händelser, and what deactivating closes: a question to the person's bot
+(`ask_bot_owner_inactive`) and a colleague's Slack question waiting for them. Test 59 covers tool loading
+with the fake MCP server's 30 extra tools (`startFakeMcp({ extraTools: 30 })`), which puts the bot over the
+hub's threshold, and the fake model calling `search_tools` and then the tool it found.
 `zz-screenshots-m6` renders the milestone 6 screens from number 100, `zz-screenshots-m6b` the Slack
-round from 120, `zz-screenshots-m7` sign-in and Personer from 140, `zz-screenshots-m7b` step A2 from 160.
+round from 120, `zz-screenshots-m7` sign-in and Personer from 140, `zz-screenshots-m7b` step A2 from 160,
+`zz-screenshots-m7c` step B from 170.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.
