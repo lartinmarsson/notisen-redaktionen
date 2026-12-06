@@ -2200,7 +2200,13 @@ the bot is paused) → `{poll, trigger}`, `GET /connector-triggers/:id/events` a
 - Realtime (owner): `connector_trigger.updated {botId, trigger}`, `connector_trigger.deleted {botId,
   triggerId}`, `connector_trigger.event.updated {botId, event}`, `connector_trigger.polled {botId, poll}`.
 - `GET /automations` lists connector triggers (`scheduled: false`, `description` "När ett nytt mejl i X
-  matchar (kollar var 15:e minut)", `attention: "paused_after_failures"` when paused for failures).
+  matchar (kollar var 15:e minut)", `attention: "paused_after_failures"` when paused for failures, and the new
+  `AutomationAttention` value `"paused_not_pollable"` when its tool can no longer be polled).
+- "Väntar på dig": a new `InboxItem` kind `trigger_paused` `{trigger, botName, reason, resume: {method: "POST",
+  path}}` for a trigger that paused by itself (failures or not pollable; never the owner's own pause). It goes
+  away when the trigger is resumed or deleted; `connector_trigger.updated|deleted` recount the inbox
+  (`inbox.updated`). Routines paused after failures already show as `routine_paused`; webhooks and board
+  triggers only pause when the owner pauses them, so they have no item.
 
 ### What cannot be guaranteed (step C, step 1)
 
@@ -2210,8 +2216,6 @@ the bot is paused) → `{poll, trigger}`, `GET /connector-triggers/:id/events` a
 - The loop guard only knows ids that the bot's write returned and that the listing later shows with the same
   id. A server that gives a draft another id when it is sent is not caught by it (the daily cap still
   holds).
-- "Väntar på dig" has no item for a paused connector trigger yet (the notification and the overview's
-  `attention` cover it); adding an `InboxItem` kind needs the app to handle it first.
 
 ## Model providers
 

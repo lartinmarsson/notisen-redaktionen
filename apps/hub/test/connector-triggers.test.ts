@@ -8,6 +8,8 @@ import {
   ConnectorTriggerPollsResponseSchema,
   ConnectorTriggerResponseSchema,
   ConnectorTriggersResponseSchema,
+  type InboxItem,
+  InboxResponseSchema,
   MessagesResponseSchema,
   RunSchema,
   TestTriggerSourceResponseSchema,
@@ -283,7 +285,7 @@ describe("polling", () => {
     // Realtime: the poll, the trigger and the event.
     await ws.waitFor((e) => e.type === "connector_trigger.polled" && e.poll.id === poll!.id);
     await ws.waitFor((e) => e.type === "connector_trigger.event.updated" && e.event.id === event!.id && e.event.status === "completed");
-    expect(ws.ofType("connector_trigger.updated").some((e) => e.trigger.id === trigger.id && e.trigger.lastPollOutcome === "ok")).toBe(true);
+    await ws.waitFor((e) => e.type === "connector_trigger.updated" && e.trigger.id === trigger.id && e.trigger.lastPollOutcome === "ok");
     ws.close();
   });
 
@@ -701,6 +703,59 @@ describe("failures, pauses and the owner", () => {
     await tick();
     expect((await polls(trigger.id))[0]).toMatchObject({ outcome: "baseline", fired: 0 });
     expect((await triggerOf(trigger.id)).watchingSince).toBe(clock.now().toISOString());
+  });
+});
+
+describe("Väntar på dig and the overview", () => {
+  const pausedItems = async (c: Client = martin) => {
+    const inbox = InboxResponseSchema.parse((await c.get("/inbox")).body);
+    expect(inbox.count).toBe(inbox.items.length);
+    return inbox.items.filter((i): i is Extract<InboxItem, { kind: "trigger_paused" }> => i.kind === "trigger_paused");
+  };
+
+  it("a trigger that paused by itself (failures or not pollable) shows until resumed or deleted; an owner's pause never does", async () => {
+    const ws = await martin.ws();
+    const failing = await watching();
+    const blocked = await watching();
+    const owner = await watching();
+    await martin.post(`/connector-triggers/${owner.trigger.id}/pause`);
+    const listMail = await modelName(martin, connector.id, "list_mail");
+    await martin.put(`/bots/${blocked.bot.id}/tools/${listMail}`, { rule: "block" });
+    // Only the failing trigger's bot gets the error: the blocked one is refused before the call.
+    fake.listMode = "error";
+    for (let i = 0; i < 3; i++) {
+      advance(15);
+      await tick();
+    }
+    fake.listMode = "structured";
+
+    const items = await pausedItems();
+    expect(items.map((i) => i.trigger.id).sort()).toEqual([failing.trigger.id, blocked.trigger.id].sort());
+    const f = items.find((i) => i.trigger.id === failing.trigger.id)!;
+    expect(f).toMatchObject({
+      botName: failing.bot.name,
+      trigger: { pausedReason: "failures", connectorName: connector.name },
+      resume: { method: "POST", path: `/connector-triggers/${failing.trigger.id}/resume` },
+    });
+    expect(f.reason).toContain("misslyckats 3 gånger i rad");
+    const b = items.find((i) => i.trigger.id === blocked.trigger.id)!;
+    expect(b).toMatchObject({ trigger: { pausedReason: "not_pollable" } });
+    expect(b.reason).toContain("spärrat");
+    await ws.waitFor((e) => e.type === "inbox.updated");
+
+    // The overview: both need a look, each with its own reason; the owner's pause does not.
+    const overview = AutomationsResponseSchema.parse((await martin.get("/automations?days=1")).body);
+    const attention = (id: string) => overview.items.find((i) => i.id === id)!.attention;
+    expect(attention(failing.trigger.id)).toBe("paused_after_failures");
+    expect(attention(blocked.trigger.id)).toBe("paused_not_pollable");
+    expect(attention(owner.trigger.id)).toBeNull();
+
+    // The resume path in the item works; deleting removes the other.
+    expect((await martin.post(f.resume.path)).status).toBe(200);
+    expect((await martin.del(`/connector-triggers/${blocked.trigger.id}`)).status).toBe(200);
+    expect(await pausedItems()).toEqual([]);
+    expect((await fredrik.get("/inbox")).body.items.some((i: InboxItem) => i.kind === "trigger_paused")).toBe(false);
+    ws.close();
   });
 });
 
