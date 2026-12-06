@@ -6,6 +6,7 @@ import {
   ROUTINE_MAX_PER_BOT,
   type Routine,
   type RoutineProposal,
+  type RoutineDelivery,
   type RoutineRun,
   type RoutineRunTrigger,
   type RoutineSchedule,
@@ -19,7 +20,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, routineRuns, routines, runQueue, runs, users } from "../db/schema.js";
 import { costOf, isDemoModel, loadUsableModel, tierModelId } from "../engine/tiers.js";
-import { AppError, notFound } from "../lib/errors.js";
+import { AppError, badRequest, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
@@ -52,6 +53,7 @@ const DELIVERY_TEXT = {
   thread: "Svaret visas här i tråden.",
   board: "Svaret läggs upp på anslagstavlan som ett inlägg från dig.",
   email: "Svaret mejlas till din ägare.",
+  slack: "Svaret postas av dig i en Slack-kanal som andra kan läsa.",
 } as const;
 
 /** The end of a run as the engine reports it. */
@@ -59,6 +61,8 @@ export interface AutomationRunEnd {
   status: Extract<RunStatus, "completed" | "failed" | "stopped">;
   answer?: string | null;
   tainted?: boolean;
+  /** M6 step B: the system line the run ended with (failed / stopped), for the Slack bridge. */
+  note?: string | null;
 }
 
 export function excerpt(text: string | null | undefined, max = 500): string | null {
@@ -117,6 +121,7 @@ export class RoutineService {
       skillId: r.skillId,
       group: r.group,
       important: r.important,
+      slackChannelId: r.delivery === "slack" ? r.slackChannelId : null,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -295,6 +300,7 @@ export class RoutineService {
     // "Gör till rutin" (P-07): the suggestion must be this bot's and still open.
     if (input.suggestionId) await this.app.suggestions.assertConvertible(bot, input.suggestionId);
     await this.app.skills.assertOwn(bot.id, input.skillId);
+    const slackChannelId = await this.slackChannelFor(bot.id, input.delivery ?? "thread", input.slackChannelId);
     const now = this.now();
     const row = await db.transaction(async (tx) => {
       // One at a time per bot, so the limit holds.
@@ -319,6 +325,7 @@ export class RoutineService {
           tier: input.tier ?? null,
           modelId: input.modelId ?? null,
           delivery: input.delivery ?? "thread",
+          slackChannelId,
           skillId: input.skillId ?? null,
           group: groupOf(input.group) ?? null,
           nextRunAt: nextOccurrence(schedule, now, now),
@@ -338,6 +345,14 @@ export class RoutineService {
     return this.toRoutine(row);
   }
 
+  /** X-08: delivery "slack" needs a channel and a bot with a Slack connection; other deliveries keep none. */
+  private async slackChannelFor(botId: string, delivery: RoutineDelivery, channel: string | null | undefined): Promise<string | null> {
+    if (delivery !== "slack") return null;
+    if (!channel) throw badRequest("Välj en Slack-kanal (slackChannelId) för leverans till Slack.");
+    await this.app.slack.assertDeliverable(botId);
+    return channel;
+  }
+
   async update(row: RoutineRow, input: UpdateRoutineRequest): Promise<Routine> {
     if (input.modelId) await assertUsableModel(this.app.db, input.modelId);
     await this.app.skills.assertOwn(row.botId, input.skillId);
@@ -349,6 +364,14 @@ export class RoutineService {
     if (input.tier !== undefined) patch.tier = input.tier;
     if (input.modelId !== undefined) patch.modelId = input.modelId;
     if (input.delivery !== undefined) patch.delivery = input.delivery;
+    if (input.delivery !== undefined || input.slackChannelId !== undefined) {
+      const delivery = input.delivery ?? row.delivery;
+      patch.slackChannelId = await this.slackChannelFor(
+        row.botId,
+        delivery,
+        input.slackChannelId !== undefined ? input.slackChannelId : row.slackChannelId,
+      );
+    }
     if (input.skillId !== undefined) patch.skillId = input.skillId;
     if (input.group !== undefined) patch.group = groupOf(input.group) ?? null;
     if (input.important !== undefined) patch.important = input.important;
@@ -593,6 +616,8 @@ export class RoutineService {
       requestedModelId: row.routine.modelId,
       skillId: row.routine.skillId,
       important: row.routine.important,
+      // M6 step C: "Kör nu" on a routine marks its run as manual, as for a scan or a brief.
+      manual: row.rr.trigger === "manual",
     };
   }
 
@@ -638,12 +663,19 @@ export class RoutineService {
       endedAt: new Date(),
     };
     if (end.status === "completed" && routine) Object.assign(patch, await this.deliver(routine, run, answer, end.tainted === true));
+    // X-08: a Slack delivery that failed counts like any failed run (R-05), with the reason.
+    const deliveryFailed = end.status === "completed" && routine?.delivery === "slack" && !!patch.deliveryError;
+    if (deliveryFailed) {
+      patch.status = "failed";
+      patch.error = patch.deliveryError!;
+    }
     // One commit: the history row's end, the failure count and a pause (with its row in the thread).
     // Whoever sees the run as ended (GET …/runs, routine_run.updated) also sees the routine's state,
     // and the routine row is never held locked after the run looks ended (the scheduler skips locked rows).
     const out = await db.transaction(async (tx) => {
       await tx.update(routineRuns).set(patch).where(eq(routineRuns.id, rr.id));
       if (!routine) return null;
+      if (deliveryFailed) return this.countFailure(tx, routine, { ...run, error: patch.deliveryError! });
       if (end.status === "completed") {
         const [r] = await tx.update(routines).set({ consecutiveFailures: 0 }).where(eq(routines.id, routine.id)).returning();
         return { routine: r!, paused: false, message: null };
@@ -667,6 +699,12 @@ export class RoutineService {
     if (routine.delivery === "thread") return { deliveredTo: "thread" };
     const bot = await findBot(this.app.db, routine.botId);
     if (!bot) return { deliveryError: "Boten finns inte längre." };
+    if (routine.delivery === "slack") {
+      const error = routine.slackChannelId
+        ? await this.app.slack.deliver(bot.id, routine.slackChannelId, `*Rutin: ${routine.name}*\n\n${body}`, "routine")
+        : "Ingen Slack-kanal är vald för rutinen.";
+      return error ? { deliveryError: error } : { deliveredTo: "slack" };
+    }
     try {
       if (routine.delivery === "board") {
         const post = await this.app.board.create(

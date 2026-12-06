@@ -147,6 +147,9 @@ export const models = pgTable(
     /** The maker (L-02): set by an admin when vendorSet, else guessed from the name (see engine/vendor.ts). */
     vendor: text("vendor"),
     vendorSet: boolean("vendor_set").notNull().default(false),
+    /** M6 step C: prompt caching (OpenRouter only), default off; price per million cached input tokens. */
+    promptCaching: boolean("prompt_caching").notNull().default(false),
+    cachedInputPricePerMTok: money("cached_input_price_per_mtok"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("models_provider_name_uq").on(t.providerId, t.name)],
@@ -481,6 +484,8 @@ export const approvals = pgTable(
     browser: jsonb("browser").$type<BrowserApproval>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
     resolutionNote: text("resolution_note"),
+    /** M6 step C: closed without a decision because a new message was written (status "cancelled"). */
+    closedByMessage: boolean("closed_by_message").notNull().default(false),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
     decidedAt: ts("decided_at"),
     expiresAt: ts("expires_at").notNull(),
@@ -1570,36 +1575,33 @@ export const toolWishes = pgTable(
 // ------------------------------------------------------------------ milestone 6 step B: the Slack bridge (X-01–X-09)
 
 /** One Slack app per bot (X-02). The tokens are encrypted (lib/crypto) and never returned (G-10). */
-export const slackConnections = pgTable(
-  "slack_connections",
-  {
-    id: id(),
-    botId: uuid("bot_id")
-      .notNull()
-      .unique()
-      .references(() => bots.id, { onDelete: "cascade" }),
-    ownerId: uuid("owner_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    appTokenEnc: text("app_token_enc").notNull(),
-    botTokenEnc: text("bot_token_enc").notNull(),
-    enabled: boolean("enabled").notNull().default(true),
-    status: text("status").$type<SlackConnectionStatus>().notNull().default("off"),
-    statusReason: text("status_reason"),
-    teamId: text("team_id"),
-    teamName: text("team_name"),
-    /** The app's bot user (unique: one Slack app is connected to one bot). */
-    botUserId: text("bot_user_id").unique(),
-    botUserName: text("bot_user_name"),
-    /** Slack's bot id (B…) of the app, as on messages the app posts. */
-    slackBotId: text("slack_bot_id"),
-    canReadEmail: boolean("can_read_email").notNull().default(false),
-    connectedAt: ts("connected_at"),
-    lastEventAt: ts("last_event_at"),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-);
+export const slackConnections = pgTable("slack_connections", {
+  id: id(),
+  botId: uuid("bot_id")
+    .notNull()
+    .unique()
+    .references(() => bots.id, { onDelete: "cascade" }),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  appTokenEnc: text("app_token_enc").notNull(),
+  botTokenEnc: text("bot_token_enc").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  status: text("status").$type<SlackConnectionStatus>().notNull().default("off"),
+  statusReason: text("status_reason"),
+  teamId: text("team_id"),
+  teamName: text("team_name"),
+  /** The app's bot user (unique: one Slack app is connected to one bot). */
+  botUserId: text("bot_user_id").unique(),
+  botUserName: text("bot_user_name"),
+  /** Slack's bot id (B…) of the app, as on messages the app posts. */
+  slackBotId: text("slack_bot_id"),
+  canReadEmail: boolean("can_read_email").notNull().default(false),
+  connectedAt: ts("connected_at"),
+  lastEventAt: ts("last_event_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 /** A Slack conversation a bot takes part in, stored as a hub thread of type "slack" (X-09). */
 export const slackThreads = pgTable(

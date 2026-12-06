@@ -35,11 +35,19 @@ export interface ModelRequest {
   signal: AbortSignal;
   /** Called with each text chunk as it arrives. */
   onDelta: (delta: string) => void;
+  /** M6 step C: the model has prompt caching on (only an OpenRouter provider acts on it). */
+  promptCache?: boolean;
 }
 
 export interface ModelUsage {
   inputTokens: number;
   outputTokens: number;
+  /** M6 step C: input tokens read from the provider's prompt cache (part of inputTokens). */
+  cachedInputTokens?: number;
+  /** Input tokens written to the cache. */
+  cacheWriteTokens?: number;
+  /** What the provider says the call cost, in USD (OpenRouter's usage.cost). Used instead of the prices when given. */
+  costUsd?: number;
 }
 
 export interface ModelTurn {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { events as activityLog, models, providers } from "../src/db/schema.js";
 import { DEMO_REVIEW_MODEL_NAME } from "../src/db/seed.js";
 import { parseIndependentReview, sameProvider } from "../src/engine/review.js";
+import { guessVendor } from "../src/lib/vendor.js";
 import { defineTool } from "../src/gateway/types.js";
 import { updateSettings } from "../src/services/settings.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -307,5 +308,62 @@ describe("independent review (L-02)", () => {
     expect(remarks.review!.remarks).toHaveLength(2);
     const msgs = await messagesOf(martin, bot.id);
     expect(msgs.at(-1)!.text).toMatch(/^Rättat svar \(demo\): den oberoende granskaren/);
+  });
+
+  it("M6 step B: the maker is guessed from the model id, shown in the model views and set by an admin", async () => {
+    expect(guessVendor("claude-sonnet-5-5")).toBe("Anthropic");
+    expect(guessVendor("anthropic/claude-haiku-5-5")).toBe("Anthropic");
+    expect(guessVendor("us.anthropic.claude-3-haiku")).toBe("Anthropic");
+    expect(guessVendor("openai/gpt-5")).toBe("OpenAI");
+    expect(guessVendor("o3-mini")).toBe("OpenAI");
+    expect(guessVendor("x-ai/grok-4")).toBe("xAI");
+    expect(guessVendor("google/gemini-2.5-pro")).toBe("Google");
+    expect(guessVendor("meta-llama/llama-4")).toBe("Meta");
+    expect(guessVendor("scripted")).toBeNull();
+    expect(guessVendor("min-egen-modell")).toBeNull();
+
+    const { db } = t.hub.ctx;
+    const [p] = await db.select().from(providers).where(eq(providers.name, "Testgranskare"));
+    const created = await martin.post("/admin/models", { providerId: p!.id, name: "openrouter/anthropic/claude-test", displayName: "Claude test" });
+    expect(created.status).toBe(201);
+    expect(created.body.model).toMatchObject({ vendor: "Anthropic", vendorGuessed: true });
+    const set = await martin.patch(`/admin/models/${created.body.model.id}`, { vendor: "Egen tillverkare" });
+    expect(set.body.model).toMatchObject({ vendor: "Egen tillverkare", vendorGuessed: false });
+    const back = await martin.patch(`/admin/models/${created.body.model.id}`, { vendor: "auto" });
+    expect(back.body.model).toMatchObject({ vendor: "Anthropic", vendorGuessed: true });
+    const unknown = await martin.patch(`/admin/models/${created.body.model.id}`, { vendor: null });
+    expect(unknown.body.model).toMatchObject({ vendor: null, vendorGuessed: false });
+    const list = await martin.get("/admin/models");
+    expect(list.body.models.find((m: { id: string }) => m.id === created.body.model.id)).toMatchObject({ vendor: null });
+    await martin.del(`/admin/models/${created.body.model.id}`);
+  });
+
+  it("M6 step B: independence is by maker when both are known; same maker on another provider is not independent", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    // The answer model (Testleverantör) and the reviewer (Testgranskare) say they are from the same maker.
+    await martin.patch(`/admin/models/${t.scriptedModelId}`, { vendor: "Anthropic" });
+    await martin.patch(`/admin/models/${reviewer}`, { vendor: "anthropic" });
+    try {
+      t.script.push({ text: "Svar D." });
+      const d = await run(martin, bot.id, "Fråga D", { important: true });
+      expect(t.script.models).toEqual(["scripted"]);
+      expect(d.review).toMatchObject({ status: "not_available", reviewerModelId: null });
+      expect(d.review!.note).toMatch(/samma tillverkare \(anthropic\)/i);
+
+      // Another maker: reviewed, and the run says which makers were compared.
+      await martin.patch(`/admin/models/${reviewer}`, { vendor: "OpenAI" });
+      t.script.push({ text: "Svar E." }, { text: '{"ok": true}' });
+      const e = await run(martin, bot.id, "Fråga E", { important: true });
+      expect(e.review).toMatchObject({ status: "approved", independence: "vendor", answerVendor: "Anthropic", reviewerVendor: "OpenAI" });
+
+      // One maker unknown: today's rule (another provider entry and address).
+      await martin.patch(`/admin/models/${reviewer}`, { vendor: null });
+      t.script.push({ text: "Svar F." }, { text: '{"ok": true}' });
+      const f = await run(martin, bot.id, "Fråga F", { important: true });
+      expect(f.review).toMatchObject({ status: "approved", independence: "provider", answerVendor: "Anthropic", reviewerVendor: null });
+    } finally {
+      await martin.patch(`/admin/models/${t.scriptedModelId}`, { vendor: "auto" });
+      await martin.patch(`/admin/models/${reviewer}`, { vendor: "auto" });
+    }
   });
 });

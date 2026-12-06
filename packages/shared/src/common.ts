@@ -66,6 +66,12 @@ export const ErrorCodeSchema = z.enum([
   "proposal_outdated",
   /** M6: POST /improvements/:id/undo: the thing was changed again since the proposal was applied (409). */
   "undo_conflict",
+  /** M6 step B: Slack did not accept the bot token (PUT /bots/:id/slack). */
+  "slack_auth_failed",
+  /** M6 step B: the Slack app is already connected to another bot. */
+  "slack_app_in_use",
+  /** M6 step B: delivery to Slack chosen for a bot without a Slack connection. */
+  "slack_not_connected",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

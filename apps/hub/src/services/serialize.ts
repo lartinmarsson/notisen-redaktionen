@@ -233,6 +233,7 @@ export function toApproval(a: ApprovalRow): Approval {
     browser: a.browser ?? null,
     status: a.status,
     resolutionNote: a.resolutionNote,
+    closedByMessage: a.closedByMessage,
     decidedBy: a.decidedBy,
     decidedAt: isoOrNull(a.decidedAt),
     expiresAt: iso(a.expiresAt),
@@ -282,6 +283,8 @@ export function toModel(m: ModelRow, providerName: string): Model {
     supportsImages: m.supportsImages,
     vendor: vendorOf(m),
     vendorGuessed: !m.vendorSet,
+    promptCaching: m.promptCaching,
+    cachedInputPricePerMTok: m.cachedInputPricePerMTok ?? null,
   };
 }
 

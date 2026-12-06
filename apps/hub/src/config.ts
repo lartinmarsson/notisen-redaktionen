@@ -29,6 +29,8 @@ const EnvSchema = z.object({
   EMAIL_TRANSPORT: z.enum(["dev-outbox"]).default("dev-outbox"),
   APPROVAL_TTL_HOURS: z.coerce.number().positive().default(24),
   CONTEXT_HISTORY_TOKENS: z.coerce.number().int().positive().default(8000),
+  /** M6 step C: how many of the latest earlier runs in the history carry their tool trace (0 = none). */
+  CONTEXT_TOOL_TRACE_RUNS: z.coerce.number().int().min(0).default(5),
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
@@ -132,6 +134,8 @@ export interface Config {
   emailTransport: "dev-outbox";
   approvalTtlMs: number;
   contextHistoryTokens: number;
+  /** M6 step C: the latest earlier runs whose answers carry their tool calls in the history. */
+  contextToolTraceRuns: number;
   webFetchAllowLoopback: boolean;
   devAuthAllowRemote: boolean;
   logLevel: string;
@@ -247,6 +251,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     emailTransport: e.EMAIL_TRANSPORT,
     approvalTtlMs: e.APPROVAL_TTL_HOURS * 3600 * 1000,
     contextHistoryTokens: e.CONTEXT_HISTORY_TOKENS,
+    contextToolTraceRuns: e.CONTEXT_TOOL_TRACE_RUNS,
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,

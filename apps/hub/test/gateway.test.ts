@@ -96,6 +96,7 @@ describe("tool gateway", () => {
         browser: null,
         status: "allowed_always",
         resolutionNote: null,
+        closedByMessage: false,
         decidedBy: martin.user.id,
         decidedAt: new Date(),
         expiresAt: new Date(),

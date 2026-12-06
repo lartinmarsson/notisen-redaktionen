@@ -51,7 +51,9 @@ export function slackToPlain(text: string, names: (userId: string) => string | u
     .replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g, (_m, id: string, label?: string) => `#${label || id}`)
     .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g, "@$1")
     .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]+))?>/g, (_m, label?: string) => label ?? "@grupp")
-    .replace(/<(mailto:)?([^>|\s]+)\|([^>]+)>/g, (_m, _mail: string | undefined, url: string, label: string) => (label === url ? url : `${label} (${url})`))
+    .replace(/<(mailto:)?([^>|\s]+)\|([^>]+)>/g, (_m, _mail: string | undefined, url: string, label: string) =>
+      label === url ? url : `${label} (${url})`,
+    )
     .replace(/<((?:https?|mailto):[^>\s]+)>/g, (_m, url: string) => url.replace(/^mailto:/, ""))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

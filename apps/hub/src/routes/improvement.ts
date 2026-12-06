@@ -21,12 +21,14 @@ import {
   UpdateReflectionSettingsRequestSchema,
   UpdateReviewSettingsRequestSchema,
 } from "@redaktionen/shared";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireAdmin, requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { models, providers, users } from "../db/schema.js";
+import { DEMO_REVIEW_MODEL_NAME } from "../db/seed.js";
+import { badRequest } from "../lib/errors.js";
 import { botMetrics } from "../improvement/metrics.js";
 import { instructionVersions } from "../improvement/instructions.js";
 import { paramId, parse } from "../lib/validate.js";
@@ -45,10 +47,42 @@ async function modelInfo(db: DbOrTx, id: string | null): Promise<{ name: string 
   return { name: row?.name ?? null, provider: row?.provider ?? null };
 }
 
+/** M6 step C: the seeded demo reviewer (it only ever reviews the demo model's answers). */
+export async function isDemoReviewer(db: DbOrTx, modelId: string | null): Promise<boolean> {
+  if (!modelId) return false;
+  const [row] = await db
+    .select({ id: models.id })
+    .from(models)
+    .innerJoin(providers, eq(providers.id, models.providerId))
+    .where(and(eq(models.id, modelId), eq(models.name, DEMO_REVIEW_MODEL_NAME), eq(providers.kind, "mock")));
+  return !!row;
+}
+
+/** An enabled model on an enabled provider that is not a built-in mock (demo, test) one. */
+export async function realModelExists(db: DbOrTx): Promise<boolean> {
+  const [row] = await db
+    .select({ id: models.id })
+    .from(models)
+    .innerJoin(providers, eq(providers.id, models.providerId))
+    .where(and(eq(models.enabled, true), eq(providers.enabled, true), ne(providers.kind, "mock")))
+    .limit(1);
+  return !!row;
+}
+
+export const DEMO_REVIEWER_REFUSED =
+  "Demogranskaren granskar bara demomodellens svar och kan inte väljas när det finns riktiga modeller. Välj en riktig modell från en annan tillverkare.";
+
+/** An explicit choice of the demo reviewer (own or the admin's default) is refused while a real model exists. */
+export async function assertReviewerChoice(db: DbOrTx, modelId: string | null): Promise<void> {
+  if ((await isDemoReviewer(db, modelId)) && (await realModelExists(db))) throw badRequest(DEMO_REVIEWER_REFUSED);
+}
+
 export async function reviewSettingsOf(db: DbOrTx, user: Pick<UserRow, "id">): Promise<ReviewSettings> {
   const [u] = await db.select({ reviewModelId: users.reviewModelId }).from(users).where(eq(users.id, user.id));
   const own = u?.reviewModelId ?? null;
-  const def = (await getSettings(db)).defaultReviewModelId;
+  let def = (await getSettings(db)).defaultReviewModelId;
+  // M6 step C: the demo reviewer is not presented as the default when a real model exists (it would not review its answers).
+  if ((await isDemoReviewer(db, def)) && (await realModelExists(db))) def = null;
   const [o, d] = await Promise.all([modelInfo(db, own), modelInfo(db, def)]);
   return {
     reviewModelId: own,
@@ -87,6 +121,7 @@ export function registerImprovementRoutes(app: FastifyInstance, ctx: AppContext)
     const user = requireUser(req);
     const input = parse(UpdateReviewSettingsRequestSchema, req.body);
     if (input.reviewModelId) await assertUsableModel(db, input.reviewModelId);
+    await assertReviewerChoice(db, input.reviewModelId);
     await db.update(users).set({ reviewModelId: input.reviewModelId }).where(eq(users.id, user.id));
     await logActivity(db, {
       actorType: "user",

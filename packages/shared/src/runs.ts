@@ -371,7 +371,7 @@ export const RunSchema = z.object({
   /** trigger "board_trigger": the trigger (GET /board-triggers/:id) and its event. */
   boardTriggerId: IdSchema.nullable(),
   boardTriggerEventId: IdSchema.nullable(),
-  /** A scan or morning brief started with "Kör nu". */
+  /** Started with "Kör nu": a scan, a morning brief, a weekly reflection or (M6 step C) a routine. */
   manual: z.boolean(),
   /**
    * The skill the run uses (R-10): attached from the start (POST /bots/:id/skills/:id/run, a

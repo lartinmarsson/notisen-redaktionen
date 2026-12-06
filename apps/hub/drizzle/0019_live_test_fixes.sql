@@ -1,0 +1,1 @@
+ALTER TABLE "approvals" ADD COLUMN "closed_by_message" boolean DEFAULT false NOT NULL;

@@ -39,6 +39,13 @@ export const ModelSchema = z.object({
   vendor: z.string().nullable(),
   /** True when `vendor` is the hub's guess from the name, not set by an admin. */
   vendorGuessed: z.boolean(),
+  /**
+   * M6 step C: prompt caching for this model, default off. Only sent to OpenRouter (top-level automatic
+   * caching, `cache_control: {type: "ephemeral"}`); other providers never get the field.
+   */
+  promptCaching: z.boolean(),
+  /** M6 step C: price per million cached input tokens (null = the ordinary input price). */
+  cachedInputPricePerMTok: z.number().nullable(),
 });
 export type Model = z.infer<typeof ModelSchema>;
 
@@ -114,6 +121,8 @@ export const CreateModelRequestSchema = z.object({
   supportsImages: z.boolean().optional(),
   /** Omitted: the hub guesses from the name. null: unknown. */
   vendor: ModelVendorSchema.optional(),
+  promptCaching: z.boolean().optional(),
+  cachedInputPricePerMTok: z.number().min(0).nullable().optional(),
 });
 export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 
@@ -126,6 +135,8 @@ export const UpdateModelRequestSchema = z.object({
   supportsImages: z.boolean().optional(),
   /** A name sets the maker; null = unknown; "auto" = back to the hub's guess from the name. */
   vendor: z.union([ModelVendorSchema, z.literal("auto")]).optional(),
+  promptCaching: z.boolean().optional(),
+  cachedInputPricePerMTok: z.number().min(0).nullable().optional(),
 });
 export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 export const ModelResponseSchema = z.object({ model: ModelSchema });

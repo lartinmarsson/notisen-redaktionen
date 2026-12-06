@@ -45,7 +45,7 @@ import { getSettings } from "../services/settings.js";
 import { sleep, within } from "../lib/time.js";
 import { AppError } from "../lib/errors.js";
 import { sameVendor, vendorOf } from "../lib/vendor.js";
-import { buildHistory, withFileNote } from "./history.js";
+import { buildHistory, traceOutcome, withFileNote } from "./history.js";
 import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
@@ -63,6 +63,7 @@ import {
   distinctTierModels,
   fallbackModelId,
   isDemoModel,
+  isDemoReviewModel,
   loadUsableModel,
   type ResolvedModel,
   TIER_LABEL,
@@ -81,7 +82,7 @@ import {
   sameProvider,
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
-import type { SkillSnapshot } from "../skills/service.js";
+import { type SkillSnapshot, skillText } from "../skills/service.js";
 
 export const MAX_STEPS = 25;
 
@@ -282,7 +283,7 @@ export class RunEngine implements AgentEngine {
       const approvalId = run.state?.pending?.approvalId;
       if (!approvalId) continue;
       const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
-      if (approval && ["allowed_once", "allowed_always", "denied"].includes(approval.status)) {
+      if (approval && (["allowed_once", "allowed_always", "denied"].includes(approval.status) || approval.closedByMessage)) {
         this.launch(run.id, run.botId);
       }
     }
@@ -668,6 +669,7 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "scan") return this.initScanState(rc);
     if (rc.run.trigger === "reflection") return this.initReflectionState(rc);
     if (rc.run.trigger === "brief") return this.initBriefState(rc);
+    if (rc.run.trigger === "slack") return this.initSlackState(rc);
     if (rc.run.trigger === "suggestion") {
       const turn = await this.app.suggestions.runTurn(rc.run, rc.owner.name);
       if (!turn) throw new RunFailure("Förslaget finns inte längre.");
@@ -679,7 +681,10 @@ export class RunEngine implements AgentEngine {
       return this.initFromTrigger(rc, turn);
     }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
-    rc.state.history = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens);
+    rc.state.history = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens, {
+      botId: rc.bot.id,
+      traceRuns: config.contextToolTraceRuns,
+    });
     await this.saveState(rc);
   }
 
@@ -806,10 +811,34 @@ export class RunEngine implements AgentEngine {
     await this.saveState(rc);
   }
 
+  /**
+   * M6 step B: a run answering in Slack (X-04): the whole Slack thread as context, no DM history. The
+   * owner's messages are the owner's words; everything else is marked as data and taints the run. Asked by
+   * anyone but the owner: no memory changes (memoryBlocked); a colleague or a colleague's bot also gets
+   * the colleague-bot rules in the gateway (state.slack.crossOwner).
+   */
+  private async initSlackState(rc: RunCtx): Promise<void> {
+    const found = await this.app.slack.runContext(rc.run);
+    if (!found) throw new RunFailure("Slack-tråden som uppdraget skulle svara i finns inte längre.");
+    rc.state.history = [];
+    rc.state.turns.push(...found.turns);
+    if (rc.state.turns.at(-1)?.role !== "user") rc.state.turns.push({ role: "user", content: "[Svara i Slack-tråden.]" });
+    rc.state.injectedMessageIds.push(...found.injectedIds);
+    rc.state.tainted = found.tainted;
+    rc.state.memoryBlocked = found.memoryBlocked;
+    rc.state.humanSourceMessageId = found.humanSourceMessageId;
+    rc.state.slack = found.context;
+    await this.saveState(rc);
+  }
+
   private async initFromTrigger(rc: RunCtx, turn: string, opts: { tainted?: boolean } = {}): Promise<void> {
     const { db, config } = this.app;
     // The row may have waited in the queue: the history runs up to the run's start, without it.
-    rc.state.history = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, rc.run.triggerMessageId);
+    rc.state.history = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, {
+      excludeId: rc.run.triggerMessageId,
+      botId: rc.bot.id,
+      traceRuns: config.contextToolTraceRuns,
+    });
     rc.state.turns.push({ role: "user", content: turn });
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
     rc.state.tainted = opts.tainted ?? true;
@@ -971,10 +1000,19 @@ export class RunEngine implements AgentEngine {
     await this.saveState(rc);
     await this.updateRun(rc, { statusLine: "Granskar svaret …" });
     const reviewer = rc.model!;
+    // M6 step C: the check gets what the bot had – the notes in its prompt, the skill, the tools it called.
+    const calls = await this.app.db.select().from(toolCalls).where(eq(toolCalls.runId, rc.run.id)).orderBy(asc(toolCalls.createdAt));
+    const cardIds = calls.map((c) => c.approvalId).filter((id): id is string => !!id);
+    const cards = cardIds.length ? await this.app.db.select().from(approvals).where(inArray(approvals.id, cardIds)) : [];
     const chat = reviewMessages(
       rc.state.turns.slice(0, -1),
       draft,
       rc.state.skill ? { name: rc.state.skill.name, requirements: rc.state.skill.requirements } : null,
+      {
+        notes: (await this.promptNotes(rc)).map((n) => n.text),
+        skillText: rc.state.skill ? skillText(rc.state.skill) : null,
+        toolsUsed: calls.map((c) => `${c.tool}: ${traceOutcome(c.outcome, cards.find((a) => a.id === c.approvalId))}`),
+      },
     );
     let verdict: ReviewVerdict = null;
     let cost = 0;
@@ -1204,6 +1242,11 @@ export class RunEngine implements AgentEngine {
         problems.push("en vald granskningsmodell är avstängd eller borttagen");
         continue;
       }
+      // M6 step C: the demo reviewer never reviews a real model's answer (default or own choice).
+      if (isDemoReviewModel(m) && !isDemoModel(writer)) {
+        problems.push("Demogranskaren granskar bara demomodellens svar");
+        continue;
+      }
       const vendor = vendorOf(m.model);
       if (vendor && writerVendor) {
         if (sameVendor(vendor, writerVendor)) {
@@ -1319,21 +1362,33 @@ export class RunEngine implements AgentEngine {
     return fb;
   }
 
+  /** The memory notes the run's system prompt carries. */
+  private async promptNotes(rc: RunCtx) {
+    const exchange = rc.state.exchange ?? null;
+    let notes = await activeNotesForBot(this.app.db, rc.owner.id, rc.bot.id);
+    // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
+    // (A hand-over is worked on in the owner's own thread, so they may be there.)
+    if (exchange?.crossOwner && exchange.kind !== "handoff") notes = notes.filter((n) => n.scope === "bot");
+    // M6 step B: in Slack the owner's personal notes are used only in a DM between the owner and the bot.
+    const slack = rc.state.slack ?? null;
+    if (slack && !slack.ownerDm) notes = notes.filter((n) => n.scope === "bot");
+    return notes;
+  }
+
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
   private async callModel(rc: RunCtx): Promise<ModelTurn> {
     let { model, provider } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
-    let notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
-    // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
-    // (A hand-over is worked on in the owner's own thread, so they may be there.)
-    if (exchange?.crossOwner && exchange.kind !== "handoff") notes = notes.filter((n) => n.scope === "bot");
+    const notes = await this.promptNotes(rc);
+    const slack = rc.state.slack ?? null;
     const directory = await this.app.exchanges.directoryText(rc.bot);
     const system = buildSystemPrompt({
       bot: rc.bot,
       owner: rc.owner,
       notes,
-      now: new Date(),
+      // M6 step C: with prompt caching the clock line is the run's start, so the prefix stays the same between its calls.
+      now: model.promptCaching ? (rc.run.startedAt ?? new Date()) : new Date(),
       directory,
       exchange,
       boardPost: rc.run.trigger === "board_post",
@@ -1346,15 +1401,16 @@ export class RunEngine implements AgentEngine {
       skills:
         rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
+      slack,
     });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
-      exchange: exchange !== null,
+      exchange: exchange !== null || slack?.crossOwner === true,
       memoryBlocked: rc.state.memoryBlocked === true,
       handoff: exchange?.kind === "handoff",
       scan: rc.run.trigger === "scan",
       reflection: rc.run.trigger === "reflection",
       noTools: rc.run.trigger === "brief",
-      crossOwner: exchange?.crossOwner === true,
+      crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -1400,7 +1456,7 @@ export class RunEngine implements AgentEngine {
     for (;;) {
       try {
         const messages = model.supportsImages ? await this.withImages(chat, rc.owner.id) : chat;
-        turn = await provider.streamTurn({ model: model.name, messages, tools, signal: rc.signal, onDelta });
+        turn = await provider.streamTurn({ model: model.name, messages, tools, signal: rc.signal, onDelta, promptCache: model.promptCaching });
         break;
       } catch (err) {
         // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
@@ -1491,6 +1547,7 @@ export class RunEngine implements AgentEngine {
         reflection: rc.run.trigger === "reflection",
         seenUrls: rc.state.seenUrls ?? [],
         skill: rc.state.skill ?? null,
+        slack: rc.state.slack ?? null,
       });
       if (out.kind === "exchange_pending") {
         await this.parkOnExchange(rc, calls, i, out);
@@ -1619,6 +1676,7 @@ export class RunEngine implements AgentEngine {
       reflection: rc.run.trigger === "reflection",
       seenUrls: rc.state.seenUrls ?? [],
       skill: rc.state.skill ?? null,
+      slack: rc.state.slack ?? null,
     };
   }
 
@@ -1866,7 +1924,7 @@ export class RunEngine implements AgentEngine {
     await this.logFinished(row, bot, end.status, end.reason);
     // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
     await this.app.exchanges.runEnded(row, { status: end.status });
-    await this.automationEnded(row, { status: end.status });
+    await this.automationEnded(row, { status: end.status, note: end.systemMessage });
     // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
     await this.drain(row.threadId);
     if (row.groupId) await this.app.groups.publishById(row.groupId);
@@ -1881,6 +1939,7 @@ export class RunEngine implements AgentEngine {
       if (row.briefId) await this.app.briefs.runEnded(row, end);
       if (row.trigger === "scan") await this.app.scans.ended(row);
       if (row.trigger === "reflection") await this.app.reflections.ended(row);
+      if (row.trigger === "slack") await this.app.slack.runEnded(row, end);
     } catch (err) {
       console.error("automation run end failed", err);
     }
@@ -1912,24 +1971,29 @@ export class RunEngine implements AgentEngine {
     if (run.skillId) await this.app.skills.publishById(run.skillId).catch((err) => console.error("skill publish failed", err));
   }
 
-  /** Group chat steering: open cards in the thread close as declined and their turn continues. */
+  /** Group chat steering: open cards in the thread close without a decision and their turn continues. */
   async interruptApprovals(threadId: string, botId: string): Promise<void> {
     const [bot] = await this.app.db.select().from(bots).where(eq(bots.id, botId));
     if (!bot) return;
-    for (const runId of await this.closeOpenApprovals(threadId, bot)) this.resume(runId, botId);
+    for (const runId of await this.closeOpenApprovals(threadId, bot, "group")) this.resume(runId, botId);
   }
 
   /**
-   * A new message in a thread closes its open approval cards as declined. Returns the ids of
-   * parked runs that should resume (they receive "declined" plus the new message).
+   * A new message in a thread closes its open approval cards without a decision (M6 step C: status
+   * "cancelled" with `closedByMessage`, not a refusal). Returns the ids of parked runs that should
+   * resume: they are told the action was not done (CLOSED_BY_MESSAGE_RESULT) and get the new message.
    */
-  private async closeOpenApprovals(threadId: string, bot: BotRow): Promise<Set<string>> {
+  private async closeOpenApprovals(threadId: string, bot: BotRow, where: "dm" | "group" = "dm"): Promise<Set<string>> {
     const { db, realtime } = this.app;
     const closed = await db
       .update(approvals)
       .set({
-        status: "denied",
-        resolutionNote: "Stängdes som nekad eftersom ett nytt meddelande skickades i tråden.",
+        status: "cancelled",
+        closedByMessage: true,
+        resolutionNote:
+          where === "dm"
+            ? "Stängdes utan beslut eftersom du skrev ett nytt meddelande."
+            : "Stängdes utan beslut eftersom ett nytt meddelande skrevs i gruppen.",
         decidedAt: new Date(),
       })
       .where(and(eq(approvals.threadId, threadId), eq(approvals.status, "pending")))

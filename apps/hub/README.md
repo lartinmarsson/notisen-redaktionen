@@ -1292,11 +1292,19 @@ when the skill is attached. `Run.important` shows it. The hub never decides impo
 
 - **Who reviews.** The person's own review model (`GET/PUT /review/settings {reviewModelId}`,
   `null` = the default), else the admin's default (`PATCH /admin/settings {defaultReviewModelId}`;
-  both must be an enabled model). The first of the two that is usable **and from another provider
-  than the model that wrote the answer** reviews. Another provider = another configured provider
-  entry with another base URL (two entries for the same address count as one provider). With none:
-  the run is delivered, `review.status = "not_available"` with the Swedish reason in `review.note`,
-  and a system row in the thread says so. Never reviewed by the same provider.
+  both must be an enabled model). The first of the two that is usable **and independent of the model
+  that wrote the answer** reviews. Independent (corrected in M6 step B): **another maker** of the model
+  (`Model.vendor`, see below) when both makers are known; when either is unknown, today's rule —
+  another configured provider entry with another base URL (two entries for the same address count as one
+  provider). `Run.review.independence` says which rule decided (`"vendor"` / `"provider"`), with
+  `answerVendor` and `reviewerVendor`. With none: the run is delivered, `review.status = "not_available"`
+  with the Swedish reason in `review.note`, and a system row in the thread says so.
+- **The maker (`Model.vendor`, M6 step B).** An admin sets it per model (`POST /admin/models {vendor}`,
+  `PATCH /admin/models/:id {vendor: "OpenAI" | null | "auto"}`; null = unknown, "auto" = back to the
+  guess). A model added without one gets the hub's guess from the model id (`claude-…` and
+  `anthropic/…` → Anthropic, `gpt-…`/`o3…` → OpenAI, `grok` → xAI, `gemini` → Google, Bedrock ids such
+  as `us.anthropic.…`, OpenRouter prefixes …); when it cannot tell it stays empty. `vendorGuessed` says
+  whether the value is the guess. Compared case-insensitively.
 - **When.** Only important runs (never scans, briefs, reflections or group routing). Order: the
   self-check first (L-01), then the independent review of what would be delivered (the corrected
   answer if the self-check corrected it). At most once per run.
@@ -1441,9 +1449,11 @@ A share is `null` when there is nothing to divide by. How a run was stopped is t
 
 ### What cannot be guaranteed (step A)
 
-- "Another provider" is decided from the configured entries: two entries with different addresses
-  that end up at the same upstream vendor (a proxy such as CLIProxy or OpenRouter in front of the
-  same company's models) count as different providers.
+- Independence is decided by the model's maker (M6 step B). The maker is what the admin entered or what
+  the hub guessed from the model id — the hub cannot verify it: a proxy may serve another model under a
+  name, and a wrong entry gives a wrong verdict. When either maker is unknown, the old rule applies:
+  two provider entries with different addresses that end up at the same upstream company count as
+  different providers.
 - The reviewer only sees sources the answer cites by address. An answer built on connector data or
   files without an address is reviewed against the task alone.
 - The review and the reflection are model judgements: a reviewer can approve a wrong answer or make a
@@ -1453,6 +1463,198 @@ A share is `null` when there is nothing to divide by. How a run was stopped is t
   warning, but the model still reads it.
 - An approval rule set by the owner on `propose_improvement` (ask/block) applies like on any tool:
   with "ask", the reflection waits for the owner's answer.
+
+## Milestone 6 step B: the Slack bridge (X-01–X-09)
+
+Each bot can have **its own Slack app** (X-02). It connects over **Socket Mode** (the hub opens a
+WebSocket to Slack, so nothing has to reach the hub from the internet), behind a transport interface
+(`src/slack/transport.ts`) so the HTTP Events API can be added later. Every Slack call goes to
+`SLACK_API_BASE` (default `https://slack.com/api`). Everything a bot does in Slack goes through the same
+engine and gateway as in the app.
+
+### The connection (owner only)
+
+- `PUT /bots/:id/slack {appToken: "xapp-…", botToken: "xoxb-…"}` — the hub checks the bot token with
+  Slack (`auth.test`; 400 `slack_auth_failed` with Slack's reason), stores both tokens **encrypted**
+  and connects. They are never returned (G-10). A Slack app already connected to another bot: 409
+  `slack_app_in_use`.
+- `GET /bots/:id/slack` → `{connection}`: `status` `off | connecting | connected | error`, `statusReason`
+  (Swedish), team, the bot user, `canReadEmail`, `connectedAt`, `lastEventAt`. Realtime
+  `slack_connection.updated`.
+- `PATCH /bots/:id/slack {enabled}` turns it off/on (tokens kept); `DELETE /bots/:id/slack` disconnects and
+  deletes the tokens (204; the Slack threads stay in the hub).
+- A dropped connection reconnects with backoff (1 s doubling, at most `SLACK_RECONNECT_MAX_MS`, default
+  60 s); Slack's "disconnect/refresh" reconnects at once. A rejected token stops with `status: "error"`
+  until new tokens are entered. Web API calls answered with 429 wait for `Retry-After` and retry (at most
+  3 times).
+
+### Who is who
+
+- A person: by the Slack member id stored on the person (`GET/PUT /me/slack {slackMemberId}`, admins
+  `PUT /admin/users/:id/slack`; one person per id, 409 otherwise), else **by e-mail** when the app has
+  `users:read.email` (`canReadEmail`).
+- A bot: a Slack bot user belonging to another bot's connection is that bot (own bot or a colleague's).
+- Everyone else (and every unknown bot) is a **stranger**.
+
+### When a bot answers and what it sees (X-03, X-04)
+
+- When it is **@mentioned** in a channel it is in (by a person or a connected bot), and on every **DM**.
+  Messages in a thread it already takes part in are stored as context but not answered without a mention.
+- It gets the **whole Slack thread** as context (no DM history from the app): its own posts as its
+  turns, **the owner's messages as the owner's words**, everything else (other people, other bots,
+  strangers, a note that a file was attached) wrapped as `<slack-meddelande från="…">`, marked as data,
+  and the run is **tainted** (memory writes ask the owner, the leak guard applies).
+- The answer goes in the thread (a DM: in the DM), Markdown converted to Slack's format; `@Namn` of a
+  connected bot or a person with a member id becomes a real Slack mention.
+- A thread the bot is mentioned in midway is read from Slack (`conversations.replies`) first.
+
+### Authority (X-05, S-05, S-12)
+
+The bot always works with **its owner's tools and permissions**.
+
+| Who asks | What happens |
+| --- | --- |
+| The owner | As in the app's own thread (rules, cards, memory from the owner's words) — apart from privacy below. |
+| Another of the owner's bots | Answers; tainted, no memory changes. |
+| A colleague, or a colleague's bot | Exactly the colleague-bot rules: the bot's ask-access (`askPolicy`, entries for the person or the bot/its owner) decides — `none`/not listed: one line, no answer; `allow`: answers; otherwise the owner is asked first (`slack_request`, below). Every write and every approval category asks the owner (`asked_by_other`, the card says it came from Slack), no memory tools, no browser, no personal notes. |
+| A stranger | Does not act: one fixed line, `SLACK_STRANGER_LINE` ("Jag svarar bara personer i Redaktionen."), no model call. |
+
+**Asking the owner first:** the thread gets "Jag frågar <ägaren> först om jag får svara.", the owner gets a
+DM card from the bot with "Låt boten svara" / "Neka", and `{kind: "slack_request"}` in Väntar på dig
+(`POST /slack/requests/:id/decision {decision: "allow" | "deny"}`; realtime `slack_request.updated`;
+expires after `SLACK_REQUEST_TTL_HOURS`, default 24, with a line in the thread).
+
+### Privacy in a shared place
+
+In Slack the bot never uses the owner's personal memory notes (scope "user", "Om dig") — even when the
+owner asks — **except in a DM between the owner and the bot**. Bot-scoped notes are used. The content of
+the bot's private thread in the app is never in a Slack run's context (only the Slack thread is). The
+system prompt tells the model the thread may be read by others.
+
+### Approvals in Slack (X-06)
+
+- The Slack thread only says "Jag väntar på godkännande från <ägaren> innan jag fortsätter." The **card
+  itself** (as in the app: tool, connector, summary) goes to the owner as a **DM from the bot**, with
+  **Tillåt en gång** and **Neka**. "Tillåt alltid" is only in the app. It is in Väntar på dig as usual.
+- Only the owner can press: the hub checks the presser against the owner (member id or e-mail). Anyone
+  else gets a private (ephemeral) note "Bara <ägaren> kan bestämma det här." and nothing changes.
+- A pressed card is updated with the outcome; a card decided in the app (or expired, or closed because
+  the run ended) is updated in Slack too, and so is the "väntar" line.
+- Without the owner's member id (and no e-mail scope) there is no DM card; the thread line says to decide
+  in Redaktionen.
+
+### Loop guard (X-07)
+
+At most **six bot messages in a row** in a Slack thread without a person writing
+(`SLACK_MAX_BOT_TURNS`, the same as group chat). The bot that would take the seventh turn posts once
+"Jag stannar här: 6 bot-svar i rad …" and does not answer; a person writing resets it. No bot ever answers
+its own posts.
+
+### Delivery to Slack (X-08)
+
+- Routines: `delivery: "slack"` with `slackChannelId` ("C…"/"G…", required; the bot must have a Slack
+  connection, else 400 `slack_not_connected`). `Routine.slackChannelId`. A failed post (the bot was removed
+  from the channel: "Boten är inte medlem i Slack-kanalen …", archived channel, rejected token, rate limit
+  given up) **counts as a failed run** for the routine (history `failed`, `error` and `deliveryError` with
+  the reason, `consecutiveFailures` + 1, paused after three as usual).
+- Webhooks ("event starts") and board triggers ("board posts"): `slackChannelId` on create/PATCH (null =
+  thread only). Each completed run's answer is also posted in the channel; a failure is recorded on the
+  event (`WebhookEvent.deliveryError`, `BoardTriggerEvent.deliveryError`) — the run itself stays completed.
+- `propose_routine` (the bot) cannot choose Slack; the owner picks the channel in the app.
+
+### History (X-09)
+
+Every Slack conversation is a hub thread of its own (type `slack`; one per bot and Slack thread, one per
+DM) with all messages (`Message.slack {ts, slackUserId, name, from}`), runs (`trigger: "slack"`,
+`Run.slackThreadId`), tool calls and approvals. Owner only:
+
+- `GET /bots/:id/slack/threads?limit=&before=` → `{threads, nextBefore}`, newest activity first.
+- `GET /slack/threads/:id` → `{thread, messages, runs, toolCalls, approvals}` (a colleague gets 404).
+- Realtime: `slack_thread.updated`, `slack_message.created`; the thread's `message.*` events are not sent
+  (they are not the DM); `run.updated`, `tool_call.*` and `approval.*` are sent as usual.
+- The activity log has `slack.*` events (ids and metadata only).
+- Slack may deliver an event twice: each message (channel + ts) and each button press is handled once.
+
+### Not in this step (ignored)
+
+- **Files from Slack**: not downloaded or read; the message's text is handled, with a note that a file
+  was attached (which taints the run).
+- **Slash commands**: acknowledged and ignored (Slack shows nothing).
+- **Reactions as commands**: not subscribed; ignored.
+- **Edited or deleted messages**: ignored — the hub keeps what was first written, and the bot's own
+  posts are never edited afterwards (except approval/request cards and the "väntar" line).
+
+### Fejk-Slack (development and end-to-end tests)
+
+`src/slack/fake/server.ts`: a fake Slack with the Web API methods the bridge uses, Socket Mode and
+control endpoints. Start it with `pnpm --filter hub fake-slack` (`FAKE_SLACK_PORT`, default 4010) and run
+the hub with `SLACK_API_BASE=http://127.0.0.1:4010/api`. In code: `startFakeSlack({port})`. Control (JSON):
+
+| Endpoint | Does |
+| --- | --- |
+| `POST /_fake/reset` | Empties everything. |
+| `POST /_fake/apps {name, scopes?}` | A Slack app → `{appId, appToken, botToken, botUserId, botId}` (enter the tokens on a bot). |
+| `POST /_fake/apps/revoke {appId}` | Its tokens stop working. |
+| `POST /_fake/users {name, email?}` | A Slack person → `{id}` (set it as a member id, or match by e-mail). |
+| `POST /_fake/channels {name, members[], private?}` | A channel (add the app's `botUserId` to let the bot in) → `{id}`. |
+| `POST /_fake/channels/:id/members {userId}`, `DELETE /_fake/channels/:id/members/:userId` | Invite / remove (e.g. a bot). |
+| `POST /_fake/dm {userId, appId}` | The DM channel between a person and a bot → `{channel}`. |
+| `POST /_fake/messages {user, channel, text, threadTs?, deliverTwice?}` | A person (or bot user) writes; mention with `<@BOTUSERID>`. → `{ts}` |
+| `GET /_fake/messages?channel=&threadTs=&user=` | What everyone (the bots) posted, with `blocks` and `edited`. |
+| `GET /_fake/ephemerals?user=` | Private notes. |
+| `POST /_fake/press {user, channel, ts, actionId, value}` | Press a button on a bot's message (`actionId`/`value` from its `blocks`). |
+| `POST /_fake/rate-limit {method, count, retryAfter}` | The next `count` calls answer 429. |
+| `POST /_fake/disconnect {appId, refresh?}` | Drop the app's Socket Mode connections. |
+| `GET /_fake/state` | Apps (with open connections), users, channels, every Web API call. |
+
+The hub's tests point `SLACK_API_BASE` at a closed local port unless a test starts the fake, so no test can
+reach the real Slack.
+
+### How to connect a real Slack app
+
+**Only tested against the fake Slack.** Everything below follows Slack's documentation, but this hub
+has not been run against a real Slack workspace yet.
+
+1. Go to <https://api.slack.com/apps> → **Create New App** → **From scratch**. Name it after the bot
+   (one app per bot) and pick your workspace.
+2. **Socket Mode** (left menu) → turn on **Enable Socket Mode**. Slack asks you to create an
+   **app-level token**: give it the scope `connections:write`. Copy the token — it starts with
+   `xapp-`. This is the **app token**. (Later: **Basic Information** → **App-Level Tokens**.)
+3. **OAuth & Permissions** → **Bot Token Scopes**, add:
+   `app_mentions:read`, `chat:write`, `channels:history`, `groups:history`, `im:history`, `im:read`,
+   `im:write`, `channels:read`, `groups:read`, `users:read`, and — to match people by e-mail —
+   `users:read.email`.
+4. **Event Subscriptions** → turn on → **Subscribe to bot events**: `app_mention`, `message.channels`,
+   `message.groups`, `message.im`. (No request URL is needed with Socket Mode.)
+5. **Interactivity & Shortcuts** → turn on (needed for the approval buttons; no URL with Socket Mode).
+6. **App Home** → under "Show Tabs", allow users to send messages to the app (Messages Tab), so people
+   can DM the bot.
+7. **Install App** → **Install to Workspace** → allow. Copy the **Bot User OAuth Token** — it starts with
+   `xoxb-`. This is the **bot token**. (After changing scopes you must reinstall.)
+8. In Redaktionen: the bot's settings → Slack → paste both tokens (`PUT /bots/:id/slack`). The status
+   should become "connected".
+9. In Slack, invite the bot to the channels where it may answer (`/invite @botnamn`).
+10. Each person sets their Slack member id in Redaktionen (Slack: your profile → ⋮ → **Copy member ID**;
+    it looks like `U0123ABCD`), unless the app has `users:read.email` and their Slack e-mail is the same as
+    in Redaktionen. The owner needs one of the two to get approval cards as DMs and to press the buttons.
+
+### What cannot be guaranteed (step B)
+
+- **Only tested against the fake Slack**: the Web API answers, the Socket Mode envelopes, the button
+  payloads and the rate-limit behaviour follow Slack's documentation as implemented in the fake; real
+  Slack may differ in details (event shapes for some message subtypes, `Retry-After` on Socket Mode,
+  how quickly a removed bot loses access).
+- Matching by e-mail trusts that the Slack workspace verified the address; anyone who can set a Slack
+  e-mail equal to a colleague's Redaktionen address in that workspace is treated as that colleague.
+- An answer posted to Slack can be read by everyone in the channel; the bot is told the thread is shared
+  and personal notes are kept out, but what a model writes from the owner's tools (a file, a connector's
+  data) is the model's choice — the gateway's rules for colleagues still ask the owner before any write.
+- A message that arrives while the hub is down is not seen (Socket Mode does not replay). A run that was
+  answering when the hub stopped is handled like any interrupted run in the app; whether a line reaches
+  the Slack thread then has not been tested.
+- The loop guard counts the messages the hub has seen in the thread; bots that are not connected to the
+  hub do not see it.
+- The hub cannot verify the model's maker (see step A).
 
 ## Model providers
 

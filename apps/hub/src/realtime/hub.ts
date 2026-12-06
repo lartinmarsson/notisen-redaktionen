@@ -254,7 +254,11 @@ export class RealtimeHub {
     switch (event.type) {
       case "message.created":
       case "message.completed":
-        return this.hiddenThreads.has(event.message.threadId) || this.scanThreads.has(event.message.threadId) || this.slackThreads.has(event.message.threadId);
+        return (
+          this.hiddenThreads.has(event.message.threadId) ||
+          this.scanThreads.has(event.message.threadId) ||
+          this.slackThreads.has(event.message.threadId)
+        );
       case "message.delta":
         return this.hiddenThreads.has(event.threadId) || this.scanThreads.has(event.threadId) || this.slackThreads.has(event.threadId);
       case "run.updated":

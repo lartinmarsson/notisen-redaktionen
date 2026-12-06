@@ -25,6 +25,7 @@ import type { VaultService } from "./browser/vault.js";
 import type { SkillService } from "./skills/service.js";
 import type { ImprovementService } from "./improvement/proposals.js";
 import type { ReflectionService } from "./improvement/reflection.js";
+import type { SlackService } from "./slack/service.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -58,6 +59,8 @@ export interface AppContext {
   /** Milestone 6 step A: the weekly reflection (L-04) and improvement proposals (L-05, L-06, L-08). */
   reflections: ReflectionService;
   improvements: ImprovementService;
+  /** Milestone 6 step B: the Slack bridge (X-01–X-09). */
+  slack: SlackService;
   /** Scheduler and webhook time (tests control it). */
   clock: Clock;
 }

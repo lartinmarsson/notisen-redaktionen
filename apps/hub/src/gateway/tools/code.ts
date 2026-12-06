@@ -33,12 +33,10 @@ async function writtenFiles(root: string, written: readonly string[]): Promise<M
 export const runCodeTool = defineTool({
   name: "run_code",
   description:
-    "Kör JavaScript i en sandlåda, för beräkningar och för att bearbeta filer i arbetsytan. Koden har bara: console.log; " +
-    "files.list(mapp?) (lista: name, path, isDir, size), files.read(sökväg) (text), files.write(sökväg, text) (returnerar sökvägen); " +
-    "csv.parse(text, {header?: boolean, separator?: string}) och csv.stringify(rader, {separator?, columns?}). " +
-    "Ingen nätverksåtkomst, inga moduler (require/import), inget process, inga binära buffertar. Värdet av sista uttrycket returneras. " +
-    "Tids- och minnesgräns gäller.",
-  schema: z.object({ code: z.string().min(1).max(200_000).describe("JavaScript-koden som ska köras.") }),
+    "Kör JavaScript i en sandlåda (beräkningar, filer i arbetsytan). Finns bara: console.log, files.list(mapp?) → {name, path, isDir, size}[], " +
+    "files.read(sökväg), files.write(sökväg, text), csv.parse(text, {header?, separator?}), csv.stringify(rader, {separator?, columns?}). " +
+    "Inget nätverk, inga moduler. Sista uttryckets värde returneras.",
+  schema: z.object({ code: z.string().min(1).max(200_000) }),
   toolClass: "write",
   categories: [],
   statusLine: () => "Kör kod …",

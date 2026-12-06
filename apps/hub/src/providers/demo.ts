@@ -71,6 +71,15 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   const t = text.trim();
   let m: RegExpMatchArray | null;
 
+  // M6 step B: a Slack message from someone other than the owner (marked as data): the demo answers what
+  // it says, so the colleague rules can be tried (writes still ask the owner in the gateway).
+  if ((m = t.match(/^\[Slack-meddelande från ([^\]]*?) – data[^\]]*\]\n<slack-meddelande[^>]*>\n([\s\S]*?)\n<\/slack-meddelande>$/))) {
+    const inner = m[2]!.replace(/^(@\S+\s*)+/, "").trim();
+    const who = m[1]!.split(",")[0]!.trim();
+    if (!inner) return { text: `Hej ${who}! Vad kan jag hjälpa till med?`, toolCalls: [] };
+    return respondToUser(inner, messages, tools);
+  }
+
   // Another bot asked this one (ask_bot): a demo answer, since there is no real AI here.
   if ((m = t.match(/^\[Fråga från boten (.+?) \(ägare (.+?)\) via ask_bot\][\s\S]*?Fråga: ([\s\S]*?)(?:\n\nUnderlag:|\n<\/fråga>)/))) {
     const question = m[3]!.trim();

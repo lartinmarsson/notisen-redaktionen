@@ -55,6 +55,8 @@ import { registerImprovementRoutes } from "./routes/improvement.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerBrowserRoutes } from "./routes/browser.js";
+import { SlackService } from "./slack/service.js";
+import { registerSlackRoutes } from "./routes/slack.js";
 export interface BuildOptions {
   config: Config;
   /** Substitute model providers (tests use a scripted model). */
@@ -103,6 +105,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.skills = new SkillService(ctx);
   ctx.reflections = new ReflectionService(ctx);
   ctx.improvements = new ImprovementService(ctx);
+  ctx.slack = new SlackService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -182,6 +185,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerWorkspaceRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
   registerImprovementRoutes(app, ctx);
+  registerSlackRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();
@@ -191,11 +195,13 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     await ctx.routines.tick();
     if (config.schedulerIntervalMs > 0) await ctx.proactive.tick();
     ctx.routines.startTimer();
+    await ctx.slack.init();
   });
   // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
   // this process (bounded), close MCP sessions (bounded), then the database.
   app.addHook("preClose", async () => {
     await ctx.routines.shutdown();
+    await ctx.slack.shutdown();
     await ctx.proactive.shutdown();
     await ctx.engine.shutdown();
     await ctx.browser.shutdown();

@@ -147,7 +147,12 @@ export class FakeSlackState {
   }
 
   createChannel(input: { name: string; members?: string[]; private?: boolean }): FakeChannel {
-    const ch: FakeChannel = { id: id(input.private ? "G" : "C"), name: input.name.replace(/^#/, ""), isIm: false, members: new Set(input.members ?? []) };
+    const ch: FakeChannel = {
+      id: id(input.private ? "G" : "C"),
+      name: input.name.replace(/^#/, ""),
+      isIm: false,
+      members: new Set(input.members ?? []),
+    };
     this.channels.set(ch.id, ch);
     return ch;
   }
@@ -176,7 +181,14 @@ export class FakeSlackState {
   }
 
   /** Stores a message and sends the events Slack would send to the apps in the channel. */
-  post(input: { channel: string; user: string; text: string; threadTs?: string | null; blocks?: unknown[] | null; deliverTwice?: boolean }): FakeMessage {
+  post(input: {
+    channel: string;
+    user: string;
+    text: string;
+    threadTs?: string | null;
+    blocks?: unknown[] | null;
+    deliverTwice?: boolean;
+  }): FakeMessage {
     const ch = this.channels.get(input.channel);
     if (!ch) throw new Error("channel_not_found");
     const poster = this.users.get(input.user);
@@ -367,7 +379,15 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     switch (method) {
       case "auth.test":
         reply.header("x-oauth-scopes", app.scopes.join(","));
-        return { ok: true, url: "https://fejk.slack.invalid/", team: TEAM.name, team_id: TEAM.id, user: app.name, user_id: app.botUserId, bot_id: app.botId };
+        return {
+          ok: true,
+          url: "https://fejk.slack.invalid/",
+          team: TEAM.name,
+          team_id: TEAM.id,
+          user: app.name,
+          user_id: app.botUserId,
+          bot_id: app.botId,
+        };
       case "chat.postMessage": {
         let channel = args.channel ?? "";
         if (/^[UW]/.test(channel)) channel = state.dm(channel, app.botUserId).id;
@@ -375,7 +395,13 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         if (!ch) return { ok: false, error: "channel_not_found" };
         if (!ch.members.has(app.botUserId)) return { ok: false, error: "not_in_channel" };
         if (!args.text && !args.blocks) return { ok: false, error: "no_text" };
-        const msg = state.post({ channel, user: app.botUserId, text: args.text ?? "", threadTs: args.thread_ts || null, blocks: parseBlocks(args.blocks) });
+        const msg = state.post({
+          channel,
+          user: app.botUserId,
+          text: args.text ?? "",
+          threadTs: args.thread_ts || null,
+          blocks: parseBlocks(args.blocks),
+        });
         return { ok: true, channel, ts: msg.ts, message: view(msg) };
       }
       case "chat.update": {
@@ -391,7 +417,13 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         const ch = state.channels.get(args.channel ?? "");
         if (!ch) return { ok: false, error: "channel_not_found" };
         if (!ch.members.has(app.botUserId)) return { ok: false, error: "not_in_channel" };
-        state.ephemerals.push({ channel: ch.id, user: args.user ?? "", text: args.text ?? "", threadTs: args.thread_ts || null, fromUser: app.botUserId });
+        state.ephemerals.push({
+          channel: ch.id,
+          user: args.user ?? "",
+          text: args.text ?? "",
+          threadTs: args.thread_ts || null,
+          fromUser: app.botUserId,
+        });
         return { ok: true, message_ts: state.nextTs() };
       }
       case "conversations.replies": {
@@ -411,7 +443,16 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
       case "conversations.info": {
         const ch = state.channels.get(args.channel ?? "");
         if (!ch) return { ok: false, error: "channel_not_found" };
-        return { ok: true, channel: { id: ch.id, name: ch.name ?? undefined, is_im: ch.isIm, is_member: ch.members.has(app.botUserId), is_private: ch.id.startsWith("G") } };
+        return {
+          ok: true,
+          channel: {
+            id: ch.id,
+            name: ch.name ?? undefined,
+            is_im: ch.isIm,
+            is_member: ch.members.has(app.botUserId),
+            is_private: ch.id.startsWith("G"),
+          },
+        };
       }
       case "users.info": {
         const u = state.users.get(args.user ?? "");
@@ -419,7 +460,13 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         const email = app.scopes.includes("users:read.email") ? u.email : null;
         return {
           ok: true,
-          user: { id: u.id, name: u.name.toLowerCase().replace(/\s+/g, "."), real_name: u.name, is_bot: u.isBot, profile: { display_name: u.name, email: email ?? undefined, bot_id: u.botId ?? undefined } },
+          user: {
+            id: u.id,
+            name: u.name.toLowerCase().replace(/\s+/g, "."),
+            real_name: u.name,
+            is_bot: u.isBot,
+            profile: { display_name: u.name, email: email ?? undefined, bot_id: u.botId ?? undefined },
+          },
         };
       }
       case "users.lookupByEmail": {
@@ -471,32 +518,43 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     if (!app || !state.users.has(req.body.userId)) return bad(reply, "not_found");
     return { ok: true, channel: state.dm(req.body.userId, app.botUserId).id };
   });
-  server.post<{ Body: { user: string; channel: string; text: string; threadTs?: string | null; deliverTwice?: boolean } }>("/_fake/messages", async (req, reply) => {
-    const ch = state.channels.get(req.body.channel);
-    if (!ch) return bad(reply, "channel_not_found");
-    if (!state.users.has(req.body.user)) return bad(reply, "user_not_found");
-    const msg = state.post(req.body);
-    return { ok: true, ts: msg.ts, channel: msg.channel };
-  });
+  server.post<{ Body: { user: string; channel: string; text: string; threadTs?: string | null; deliverTwice?: boolean } }>(
+    "/_fake/messages",
+    async (req, reply) => {
+      const ch = state.channels.get(req.body.channel);
+      if (!ch) return bad(reply, "channel_not_found");
+      if (!state.users.has(req.body.user)) return bad(reply, "user_not_found");
+      const msg = state.post(req.body);
+      return { ok: true, ts: msg.ts, channel: msg.channel };
+    },
+  );
   server.get<{ Querystring: { channel?: string; threadTs?: string; user?: string } }>("/_fake/messages", async (req) => {
     const q = req.query;
     const list = state.messages.filter(
-      (m) => (!q.channel || m.channel === q.channel) && (!q.threadTs || m.ts === q.threadTs || m.threadTs === q.threadTs) && (!q.user || m.user === q.user),
+      (m) =>
+        (!q.channel || m.channel === q.channel) &&
+        (!q.threadTs || m.ts === q.threadTs || m.threadTs === q.threadTs) &&
+        (!q.user || m.user === q.user),
     );
     return { ok: true, messages: list.map(view) };
   });
   server.get<{ Querystring: { user?: string; channel?: string } }>("/_fake/ephemerals", async (req) => ({
     ok: true,
-    ephemerals: state.ephemerals.filter((e) => (!req.query.user || e.user === req.query.user) && (!req.query.channel || e.channel === req.query.channel)),
+    ephemerals: state.ephemerals.filter(
+      (e) => (!req.query.user || e.user === req.query.user) && (!req.query.channel || e.channel === req.query.channel),
+    ),
   }));
-  server.post<{ Body: { user: string; channel: string; ts: string; actionId: string; value: string; twice?: boolean } }>("/_fake/press", async (req, reply) => {
-    try {
-      state.press(req.body);
-    } catch (err) {
-      return bad(reply, (err as Error).message);
-    }
-    return { ok: true };
-  });
+  server.post<{ Body: { user: string; channel: string; ts: string; actionId: string; value: string; twice?: boolean } }>(
+    "/_fake/press",
+    async (req, reply) => {
+      try {
+        state.press(req.body);
+      } catch (err) {
+        return bad(reply, (err as Error).message);
+      }
+      return { ok: true };
+    },
+  );
   server.post<{ Body: { method: string; count?: number; retryAfter?: number } }>("/_fake/rate-limit", async (req) => {
     state.rateLimits.set(req.body.method, { count: req.body.count ?? 1, retryAfter: req.body.retryAfter ?? 1 });
     return { ok: true };

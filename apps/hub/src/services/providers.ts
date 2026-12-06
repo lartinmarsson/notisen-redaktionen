@@ -43,6 +43,8 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
       enabled: input.enabled ?? true,
       supportsImages: input.supportsImages ?? false,
       ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
+      promptCaching: input.promptCaching ?? false,
+      cachedInputPricePerMTok: input.cachedInputPricePerMTok ?? null,
     })
     .onConflictDoUpdate({
       target: [models.providerId, models.name],
@@ -53,6 +55,8 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         ...(input.supportsImages !== undefined ? { supportsImages: input.supportsImages } : {}),
         ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
+        ...(input.promptCaching !== undefined ? { promptCaching: input.promptCaching } : {}),
+        ...(input.cachedInputPricePerMTok !== undefined ? { cachedInputPricePerMTok: input.cachedInputPricePerMTok } : {}),
       },
     })
     .returning();
