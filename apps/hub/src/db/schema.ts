@@ -906,7 +906,9 @@ export const runQueue = pgTable(
       .references(() => threads.id, { onDelete: "cascade" }),
     /** The run trigger the started run gets: handoff, board_post, message (a person's group message) or group_turn. */
     trigger: text("trigger")
-      .$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook" | "suggestion" | "brief" | "board_trigger" | "connector_trigger">()
+      .$type<
+        "handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook" | "suggestion" | "brief" | "board_trigger" | "connector_trigger"
+      >()
       .notNull(),
     /** The row already shown in the thread (kind handoff / board_post). */
     messageId: uuid("message_id")
@@ -1364,6 +1366,8 @@ export const connectorTriggers = pgTable(
     pausedAt: ts("paused_at"),
     /** R-05: failed polls and failed runs in a row (a good poll or a completed run resets it). */
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    /** What failed last (a good poll only resets failures of polls; a completed run resets both). */
+    lastFailureKind: text("last_failure_kind").$type<"poll" | "run">(),
     lastPollAt: ts("last_poll_at"),
     lastPollOutcome: text("last_poll_outcome").$type<ConnectorTriggerPollOutcome>(),
     lastError: text("last_error"),

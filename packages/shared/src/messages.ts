@@ -31,7 +31,17 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * board_trigger: the row "Tavla: namn – rubrik" a board trigger's run starts from (`boardTriggerId`, `boardPostId`).
  * connector_trigger (M7 step C): the row "Nytt mejl: namn – 3 nya" a connector trigger's run starts from (`connectorTriggerId`).
  */
-export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook", "suggestion", "brief", "board_trigger", "connector_trigger"]);
+export const MessageKindSchema = z.enum([
+  "chat",
+  "handoff",
+  "board_post",
+  "routine",
+  "webhook",
+  "suggestion",
+  "brief",
+  "board_trigger",
+  "connector_trigger",
+]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**

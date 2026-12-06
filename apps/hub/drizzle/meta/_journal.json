@@ -183,6 +183,13 @@
       "when": 1796577605015,
       "tag": "0025_m7b_tool_call_search",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796578258906,
+      "tag": "0026_m7c_connector_triggers",
+      "breakpoints": true
     }
   ]
 }

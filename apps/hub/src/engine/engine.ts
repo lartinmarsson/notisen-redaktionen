@@ -441,10 +441,10 @@ export class RunEngine implements AgentEngine {
               : item.connectorTriggerEventId
                 ? await this.app.connectorTriggers.runValues(tx, item.connectorTriggerEventId)
                 : item.suggestionId
-                ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
-                : item.briefId
-                  ? await this.app.briefs.runValues(tx, item.briefId)
-                  : {};
+                  ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
+                  : item.briefId
+                    ? await this.app.briefs.runValues(tx, item.briefId)
+                    : {};
         if (!extra) {
           // The routine or trigger was deleted meanwhile.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
@@ -694,6 +694,11 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "board_trigger") {
       const turn = await this.app.boardTriggers.runTurn(rc.run, rc.owner.name);
       if (!turn) throw new RunFailure("Tavelbevakningen finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
+    if (rc.run.trigger === "connector_trigger") {
+      const turn = await this.app.connectorTriggers.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Bevakningen finns inte längre.");
       return this.initFromTrigger(rc, turn);
     }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
@@ -1489,7 +1494,8 @@ export class RunEngine implements AgentEngine {
       scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
       brief: rc.run.trigger === "brief",
       reflection: rc.run.trigger === "reflection",
-      trigger: rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" ? rc.run.trigger : null,
+      trigger:
+        rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" || rc.run.trigger === "connector_trigger" ? rc.run.trigger : null,
       skills:
         rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
@@ -2046,6 +2052,7 @@ export class RunEngine implements AgentEngine {
       if (row.routineRunId) await this.app.routines.runEnded(row, end);
       if (row.webhookEventId) await this.app.webhooks.runEnded(row, end);
       if (row.boardTriggerEventId) await this.app.boardTriggers.runEnded(row, end);
+      if (row.connectorTriggerEventId) await this.app.connectorTriggers.runEnded(row, end);
       if (row.briefId) await this.app.briefs.runEnded(row, end);
       if (row.trigger === "scan") await this.app.scans.ended(row);
       if (row.trigger === "reflection") await this.app.reflections.ended(row);

@@ -41,6 +41,7 @@ import { RoutineService } from "./automation/routines.js";
 import { WebhookService } from "./automation/webhooks.js";
 import { type Clock, systemClock } from "./lib/clock.js";
 import { BoardTriggerService } from "./proactive/board-triggers.js";
+import { ConnectorTriggerService } from "./automation/connector-triggers.js";
 import { BriefService } from "./proactive/brief.js";
 import { NotificationService } from "./proactive/notifications.js";
 import { ProactiveScheduler } from "./proactive/scheduler.js";
@@ -60,6 +61,7 @@ import { registerSkillRoutes } from "./routes/skills.js";
 import { registerBrowserRoutes } from "./routes/browser.js";
 import { SlackService } from "./slack/service.js";
 import { registerSlackRoutes } from "./routes/slack.js";
+import { registerConnectorTriggerRoutes } from "./routes/connector-triggers.js";
 export interface BuildOptions {
   config: Config;
   /** Substitute model providers (tests use a scripted model). */
@@ -104,6 +106,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.notifications = new NotificationService(ctx);
   ctx.briefs = new BriefService(ctx);
   ctx.boardTriggers = new BoardTriggerService(ctx);
+  ctx.connectorTriggers = new ConnectorTriggerService(ctx);
   ctx.proactive = new ProactiveScheduler(ctx);
   ctx.browserLogins = new BrowserLoginService(ctx);
   ctx.vault = new VaultService(ctx);
@@ -197,6 +200,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerSkillRoutes(app, ctx);
   registerImprovementRoutes(app, ctx);
   registerSlackRoutes(app, ctx);
+  registerConnectorTriggerRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();
@@ -212,6 +216,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   // this process (bounded), close MCP sessions (bounded), then the database.
   app.addHook("preClose", async () => {
     await ctx.routines.shutdown();
+    await ctx.connectorTriggers.shutdown();
     await ctx.slack.shutdown();
     await ctx.proactive.shutdown();
     await ctx.engine.shutdown();

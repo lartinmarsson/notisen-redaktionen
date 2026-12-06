@@ -32,6 +32,7 @@ const TRIGGER_TEXT: Record<string, string> = {
   suggestion: "förslag",
   brief: "morgonbrief",
   board_trigger: "tavelbevakning",
+  connector_trigger: "mejl- eller filbevakning",
 };
 
 export function isEmptyBrief(d: BriefData): boolean {

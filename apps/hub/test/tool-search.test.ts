@@ -400,7 +400,10 @@ describe("search finds exactly what all would offer (review state changes nothin
     expect(miss!.search).toEqual({ hits: [] });
 
     // Realtime carries the same field; other tools carry null.
-    const finished = ws.ofType("tool_call.finished").map((e) => e.toolCall).filter((c) => c.runId === runId);
+    const finished = ws
+      .ofType("tool_call.finished")
+      .map((e) => e.toolCall)
+      .filter((c) => c.runId === runId);
     expect(finished.find((c) => c.id === hit!.id)!.search).toEqual(hit!.search);
     ws.close();
 
