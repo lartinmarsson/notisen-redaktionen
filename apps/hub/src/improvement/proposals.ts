@@ -14,7 +14,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, improvementProposals, routines, runs, skills, toolWishes, users } from "../db/schema.js";
+import { bots, improvementProposals, reflections, routines, runs, skills, toolWishes, users } from "../db/schema.js";
 import { normalizeSchedule } from "../automation/schedule.js";
 import { ToolError } from "../gateway/types.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
@@ -123,6 +123,23 @@ export class ImprovementService {
     return proposal;
   }
 
+  /**
+   * Step E: something an accepted proposal changed may have been changed elsewhere (the instruction, a
+   * routine or a skill), so its canUndo / undoProblem may differ: every accepted proposal of the bot is sent
+   * again as improvement.updated (there are few). Never throws.
+   */
+  async refreshUndo(botId: string, exceptId?: string): Promise<void> {
+    try {
+      const rows = await this.app.db
+        .select()
+        .from(improvementProposals)
+        .where(and(eq(improvementProposals.botId, botId), eq(improvementProposals.status, "accepted")));
+      for (const r of rows) if (r.id !== exceptId) await this.publish(r);
+    } catch (err) {
+      console.error("refresh improvement undo failed", err);
+    }
+  }
+
   /** The owner's proposal, or 404 (colleagues and admins never see it). */
   async load(id: string, user: UserRow): Promise<ProposalRow> {
     const [row] = await this.app.db.select().from(improvementProposals).where(eq(improvementProposals.id, id));
@@ -221,6 +238,9 @@ export class ImprovementService {
     }
     const key = dedupeKey(input.title);
     const since = new Date(this.now().getTime() - PROPOSAL_REPEAT_BLOCK_DAYS * 24 * 3600_000);
+    const [reflection] = run.reflectionId
+      ? await db.select({ materialTainted: reflections.materialTainted }).from(reflections).where(eq(reflections.id, run.reflectionId))
+      : [];
     const row = await db.transaction(async (tx) => {
       // One at a time per reflection, so the cap holds.
       await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
@@ -272,7 +292,8 @@ export class ImprovementService {
           runIds: input.runIds.filter((id) => ownRuns.includes(id)),
           proposed: change,
           before,
-          tainted: true,
+          // Step E: marked only when the week's material had outside content (a run in it was tainted).
+          tainted: reflection?.materialTainted ?? true,
           dedupeKey: key,
         })
         .returning();
@@ -339,7 +360,10 @@ export class ImprovementService {
       edited: !sameJson(change, row.proposed),
       applied,
     });
-    return this.publish(updated!);
+    const view = await this.publish(updated!);
+    // Accepting may change what an earlier accepted proposal changed (e.g. the instruction again).
+    await this.refreshUndo(row.botId, row.id);
+    return view;
   }
 
   private async apply(bot: BotRow, user: UserRow, row: ProposalRow, change: ImprovementChange, applied: ImprovementApplied): Promise<void> {
@@ -588,7 +612,9 @@ export class ImprovementService {
       throw err;
     }
     await this.log(claimed, { type: "user", id: user.id }, "improvement.undone", { kind: row.kind });
-    return this.publish(claimed);
+    const view = await this.publish(claimed);
+    await this.refreshUndo(row.botId, row.id);
+    return view;
   }
 
   // ------------------------------------------------------------------ the bot's instruction: restore (L-06)
@@ -602,6 +628,7 @@ export class ImprovementService {
     });
     await this.logInstructions(out.bot, user, "instructions.restored", { version: out.version, restoredFrom: version });
     await this.publishBot(bot.id);
+    await this.refreshUndo(bot.id);
     return out.bot;
   }
 

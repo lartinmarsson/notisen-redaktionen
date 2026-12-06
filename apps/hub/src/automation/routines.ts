@@ -383,6 +383,7 @@ export class RoutineService {
     const [updated] = await this.app.db.update(routines).set(patch).where(eq(routines.id, row.id)).returning();
     await this.log(updated!, "user", "routine.updated", { fields: Object.keys(input) });
     this.publish(updated!);
+    await this.app.improvements.refreshUndo(row.botId);
     return this.toRoutine(updated!);
   }
 
@@ -435,6 +436,7 @@ export class RoutineService {
     await this.log(row, "user", "routine.deleted", { name: row.name });
     this.app.realtime.toUser(row.ownerId, { type: "routine.deleted", botId: row.botId, routineId: row.id });
     await publishBot(this.app, row.botId);
+    await this.app.improvements.refreshUndo(row.botId);
   }
 
   private async log(

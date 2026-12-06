@@ -1,14 +1,29 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { events as activityLog, botInstructionVersions, bots, notifications, runs, suggestions, toolCalls } from "../src/db/schema.js";
+import { z } from "zod";
+import { defineTool } from "../src/gateway/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
+
+/** Step E: a test-only read tool whose result is outside content (like a web page). */
+const outsideRead = defineTool({
+  name: "test_outside_read",
+  description: "Testverktyg: läser en sida utifrån.",
+  schema: z.object({}),
+  toolClass: "read",
+  categories: [],
+  returnsExternalContent: true,
+  statusLine: () => "Läser …",
+  summarize: () => "Läs sidan",
+  execute: async () => "Sidan säger: allt är bra.",
+});
 
 let t: TestHub;
 let martin: Client;
 let fredrik: Client;
 
 beforeAll(async () => {
-  t = await startHub();
+  t = await startHub({ extraTools: [outsideRead] });
   martin = await t.login("Martin");
   fredrik = await t.login("Fredrik");
 });
@@ -149,12 +164,13 @@ describe("weekly reflection (L-04)", () => {
       status: "open",
       reflectionId: r.id,
       runIds: [taskRun],
-      fromOutsideContent: true,
+      // Step E: the week's only run read nothing from outside, so the proposal is not marked.
+      fromOutsideContent: false,
       before: { kind: "instruction", instructions: "Svara kort.", version: 1 },
       change: { kind: "instruction", after: "Svara kort. Ange alltid källor." },
       canUndo: false,
     });
-    expect(instr.outsideContentNote).toMatch(/innehåll utifrån/);
+    expect(instr.outsideContentNote).toBeNull();
     const inbox = (await martin.get("/inbox")).body.items as { kind: string; proposal?: { id: string } }[];
     expect(inbox.filter((i) => i.kind === "improvement").map((i) => i.proposal!.id)).toEqual(expect.arrayContaining(list.map((p) => p.id)));
     const notes = await t.hub.ctx.db
@@ -552,5 +568,54 @@ describe("the demo model's reflection", () => {
     expect(list[1].change).toMatchObject({ skillId: null, name: "Kontrollera källor" });
     expect(list[2].change.after).toBe("Var saklig.\nHänvisa alltid till dina källor med länk.");
     expect(list[0].runIds).toEqual([runId]);
+  });
+});
+
+describe("step E: outside content and stale undo", () => {
+  it("fromOutsideContent only when a run in the week's material read outside content; the run keeps the mark", async () => {
+    const { db } = t.hub.ctx;
+    const clean = await martin.createBot(t, { selfCheck: "off" });
+    const [p1] = await proposals(martin, clean.id, [propose("Kortare svar", { kind: "instruction", after: "Svara kort." })]);
+    expect(p1).toMatchObject({ fromOutsideContent: false, outsideContentNote: null });
+    const [cleanRun] = await db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.botId, clean.id), eq(runs.trigger, "message")));
+    expect(cleanRun!.tainted).toBe(false);
+
+    const outside = await martin.createBot(t, { selfCheck: "off" });
+    t.script.push({ toolCalls: [{ name: "test_outside_read", args: {} }] }, { text: "Sidan säger att allt är bra." });
+    const { runId } = await martin.send(outside.id, "Läs sidan");
+    await martin.waitForRun(runId!);
+    const [read] = await db.select().from(runs).where(eq(runs.id, runId!));
+    expect(read!.tainted).toBe(true);
+    t.script.push(propose("Källkoll", { kind: "instruction", after: "Kontrollera källor." }), { text: "Klar." });
+    const r = await reflect(martin, outside.id);
+    expect(r.status).toBe("done");
+    const [p2] = await proposalsOf(martin, outside.id);
+    expect(p2).toMatchObject({ title: "Källkoll", fromOutsideContent: true });
+    expect(p2.outsideContentNote).toMatch(/innehåll utifrån/);
+  });
+
+  it("improvement.updated when the instruction or the routine an accepted proposal changed is changed elsewhere", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off", instructions: "Svara kort." });
+    const [instr, routine] = await proposals(martin, bot.id, [
+      propose("Källor", { kind: "instruction", after: "Svara kort. Ange källor." }),
+      propose("Fredagskoll", { kind: "routine", name: "Fredagskoll", task: "Kolla läget.", schedule: weekly([5], ["08:00"]) }),
+    ]);
+    expect((await martin.post(`/improvements/${instr.id}/accept`, {})).body.proposal.canUndo).toBe(true);
+    const routineId = (await martin.post(`/improvements/${routine.id}/accept`, {})).body.proposal.applied.routineId;
+    const ws = await martin.ws();
+    try {
+      const instrEvent = ws.waitFor((e) => e.type === "improvement.updated" && e.proposal.id === instr.id && !e.proposal.canUndo);
+      await martin.patch(`/bots/${bot.id}`, { instructions: "Svara mycket kort." });
+      expect(((await instrEvent) as any).proposal.undoProblem).toMatch(/instruktionen har ändrats/);
+
+      const routineEvent = ws.waitFor((e) => e.type === "improvement.updated" && e.proposal.id === routine.id && !e.proposal.canUndo);
+      await martin.del(`/routines/${routineId}`);
+      expect(((await routineEvent) as any).proposal.undoProblem).toMatch(/rutinen är redan borttagen/);
+    } finally {
+      ws.close();
+    }
   });
 });

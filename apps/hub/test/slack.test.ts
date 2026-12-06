@@ -291,6 +291,7 @@ describe("answering (X-03, X-04)", () => {
 describe("colleagues (X-05, X-06)", () => {
   it("a colleague's question waits for the owner (ask-access); only the owner's button counts", async () => {
     const { db } = t.hub.ctx;
+    const ws = await martin.ws();
     const ts = await say(fredrikS, `<@${appA.botUserId}> kan du kolla budgeten?`);
     expect(t.script.requests.length).toBe(0);
     const inThread = (await posts({ channel, threadTs: ts })).filter((m) => m.user === appA.botUserId);
@@ -298,6 +299,9 @@ describe("colleagues (X-05, X-06)", () => {
     const inbox = await martin.get("/inbox");
     const item = inbox.body.items.find((i: any) => i.kind === "slack_request");
     expect(item.request).toMatchObject({ askerKind: "person", askerName: fredrik.user.name, status: "pending", botId: botA.id });
+    // Step E: the count is the list's length, and the pushed count is the same number.
+    expect(inbox.body.count).toBe(inbox.body.items.length);
+    await ws.waitFor((e) => e.type === "inbox.updated" && e.count === inbox.body.count);
     // The owner's card is a DM from the bot, with buttons.
     const dm = (await ctl<{ channel: string }>("POST", "/_fake/dm", { userId: martinS, appId: appA.appId })).channel;
     const card = (await posts({ channel: dm })).filter((m) => m.user === appA.botUserId).at(-1)!;
@@ -323,6 +327,11 @@ describe("colleagues (X-05, X-06)", () => {
     const updated = (await posts({ channel: dm })).find((m) => m.ts === card.ts)!;
     expect(updated.edited).toBe(true);
     expect(JSON.stringify(updated.blocks)).not.toContain("redaktionen_request_allow");
+    const after = (await martin.get("/inbox")).body;
+    expect(after.items.some((i: any) => i.kind === "slack_request")).toBe(false);
+    expect(after.count).toBe(after.items.length);
+    await ws.waitFor((e) => e.type === "inbox.updated" && e.count === after.count);
+    ws.close();
     const [r] = await db
       .select()
       .from(runs)

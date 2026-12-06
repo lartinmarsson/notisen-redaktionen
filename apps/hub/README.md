@@ -1376,8 +1376,9 @@ and the exact change (`ImprovementChange`, strict per kind):
   {until?}` (default the next working morning; back as `open` then), `/undo`. Lists:
   `GET /bots/:id/improvements?status=&limit=`, `GET /improvements/:id`. Owner only (404 otherwise).
   Accepting a proposal whose instruction or skill version changed since: 409 `proposal_outdated`.
-- **Outside content.** Every proposal from a reflection has `fromOutsideContent: true` and the
-  Swedish `outsideContentNote`: the week's material may echo outside content. Shown before accepting.
+- **Outside content.** A proposal has `fromOutsideContent: true` and the Swedish `outsideContentNote`
+  when the week's material had outside content (since M6 step E only then; see "Milestone 6 step E").
+  Shown before accepting.
 - **Undo** (`canUndo`, `undoProblem`): a routine is deleted; a created skill is deleted; a changed
   skill gets its previous version back (as a new version); the instruction gets its previous version
   back (as a new version, `change: "undo"`); a wish is withdrawn. Refused with 409 `undo_conflict` and
@@ -1805,6 +1806,46 @@ matches no one by e-mail.
   member id. Tested only against the fake Slack.
 - Whether a model keeps to "exact quote" and "fact/form" is up to the model; a misclassified problem only
   decides the correction's tier.
+
+## Milestone 6 step E: small items for the app
+
+### `Message.important` (new, additive)
+
+True on a person's message sent with `important: true` (`POST /bots/:id/messages`), also when it steers an
+active run or is blocked; and on the message that started a run an important skill made important (sent
+again as `message.completed`). False on everything else, including bot and system rows. In a group chat
+`POST /groups/:id/messages {important: true}` works the same way: the message is marked, and the turns it
+starts for the bots it addresses (or the turn it steers) are important and get the independent review;
+turns other bots start after them are not. Slack has no way to mark a message important, so it is false there.
+
+### `Message.systemKind` (new, additive): `"review" | "self_check" | null`
+
+Set on the hub's system rows about the independent review (`review`: remarks, not available, failed) and
+on the self-check's row "Självgranskningen hittade problem …" (`self_check`); null on every other row. The
+draft that was replaced is the bot message with `superseded: true` (unchanged); the `systemKind` of the row
+after it says whether the self-check or the review replaced it.
+
+### `fromOutsideContent` on proposals
+
+Before step E the real path marked every proposal. Now each run keeps whether it read outside content
+(`runs.tainted`, written when the run ends; null for runs that ended before step E, counted as outside
+content), and a reflection's material is marked when any run in it – the week's runs, answers given a
+thumbs down, failed routine runs – read outside content (`reflections.material_tainted`; true for
+reflections before step E). Every proposal of that reflection gets the reflection's mark, so all
+proposals of one reflection share it; the demo follows the same rule (a week without outside content
+gives unmarked proposals).
+
+### `improvement.updated` when Ångra goes stale
+
+Every accepted proposal of the bot is sent again as `improvement.updated` when the bot's instruction is
+changed (`PATCH /bots/:id`, a restore, another proposal accepted or undone), a routine is changed or
+deleted, or a skill gets a new version or is deleted; `canUndo` / `undoProblem` are current in it.
+
+### The inbox count
+
+`count` in `GET /inbox` and in `inbox.updated` is the length of the same list (`slack_request` included),
+so the two cannot disagree; a test checks it for a colleague's Slack question before and after the
+owner's answer.
 
 ## Model providers
 
