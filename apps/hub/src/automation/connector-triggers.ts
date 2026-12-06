@@ -10,6 +10,7 @@ import {
   type ConnectorTriggerPoll,
   type ConnectorTriggerPollOutcome,
   type CreateConnectorTriggerRequest,
+  type InboxItem,
   type PutTriggerSourceRequest,
   type TestTriggerSourceRequest,
   type TestTriggerSourceResponse,
@@ -24,6 +25,7 @@ import { isSharedAuth } from "../connectors/service.js";
 import type { DbOrTx } from "../db/client.js";
 import {
   botConnectors,
+  bots,
   connectors,
   connectorTools,
   connectorTriggerEvents,
@@ -302,6 +304,34 @@ export class ConnectorTriggerService {
       .where(and(eq(connectors.enabled, true), ne(botConnectors.access, "off")))
       .orderBy(asc(connectors.name), asc(connectorTriggerSources.kind));
     return { sources: rows };
+  }
+
+  /** Väntar på dig: triggers that paused by themselves (failures, not pollable), never an owner's own pause. */
+  async inboxItems(user: UserRow): Promise<InboxItem[]> {
+    const rows = await this.app.db
+      .select({ trigger: connectorTriggers, botName: bots.name, connectorName: connectors.name })
+      .from(connectorTriggers)
+      .innerJoin(bots, eq(bots.id, connectorTriggers.botId))
+      .innerJoin(connectors, eq(connectors.id, connectorTriggers.connectorId))
+      .where(
+        and(
+          eq(connectorTriggers.ownerId, user.id),
+          eq(connectorTriggers.paused, true),
+          inArray(connectorTriggers.pausedReason, ["failures", "not_pollable"]),
+          eq(bots.archived, false),
+        ),
+      )
+      .orderBy(asc(connectorTriggers.pausedAt), asc(connectorTriggers.id));
+    return rows.map(({ trigger: r, botName, connectorName }) => ({
+      kind: "trigger_paused" as const,
+      trigger: this.toTrigger(r, connectorName),
+      botName,
+      reason:
+        r.pausedReason === "failures"
+          ? `Bevakningen har misslyckats ${MAX_CONSECUTIVE_FAILURES} gånger i rad. Senaste felet: ${r.pauseNote ?? "okänt"}`
+          : (r.pauseNote ?? "Verktyget kan inte längre bevakas."),
+      resume: { method: "POST" as const, path: `/connector-triggers/${r.id}/resume` },
+    }));
   }
 
   // ------------------------------------------------------------------ the owner's actions

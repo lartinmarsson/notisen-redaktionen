@@ -399,7 +399,9 @@ describe("search finds exactly what all would offer (review state changes nothin
     expect(hit!.search!.hits.find((h) => h.name === voucher)).toMatchObject({ connectorName: `Ekonomi egen ${suffix}`, reviewed: false });
     expect(miss!.search).toEqual({ hits: [] });
 
-    // Realtime carries the same field; other tools carry null.
+    // Realtime carries the same field; other tools carry null. The events can arrive after the HTTP reads above.
+    await ws.waitFor((e) => e.type === "tool_call.finished" && e.toolCall.id === hit!.id);
+    await ws.waitFor((e) => e.type === "tool_call.finished" && e.toolCall.id === miss!.id);
     const finished = ws
       .ofType("tool_call.finished")
       .map((e) => e.toolCall)

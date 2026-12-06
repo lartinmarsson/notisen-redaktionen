@@ -696,7 +696,8 @@ describe("M7 step A2: Slack for the app", () => {
       await new Promise((r) => setTimeout(r, 250));
       await t.hub.ctx.slack.idle();
       const stored = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
-      expect(lastEvent()).toEqual(stored);
+      // The last event can reach the socket after the read above; it must match once it has.
+      await expect.poll(lastEvent, { timeout: 8000 }).toEqual(stored);
     };
 
     // On while already connected: nothing restarts and the status stays "connected" (not reset to "connecting").

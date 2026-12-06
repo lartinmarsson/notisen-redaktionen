@@ -28,10 +28,12 @@ export const AutomationPausedReasonSchema = z.enum(["owner", "failures", "budget
 export type AutomationPausedReason = z.infer<typeof AutomationPausedReasonSchema>;
 
 /**
- * Why it needs a look: paused_after_failures (a routine paused after three failed runs in a row) comes before
- * last_run_failed (the latest run, skipped ones not counted, failed). null = nothing to look at.
+ * Why it needs a look: paused_after_failures (a routine paused after three failed runs in a row; a connector
+ * trigger after three failed polls or runs) and paused_not_pollable (M7 step C: a connector trigger whose tool
+ * can no longer be polled) come before last_run_failed (the latest run, skipped ones not counted, failed).
+ * null = nothing to look at.
  */
-export const AutomationAttentionSchema = z.enum(["paused_after_failures", "last_run_failed"]);
+export const AutomationAttentionSchema = z.enum(["paused_after_failures", "last_run_failed", "paused_not_pollable"]);
 export type AutomationAttention = z.infer<typeof AutomationAttentionSchema>;
 
 /** Most run times listed per item in the window; `runTimesCapped` says there were more. */

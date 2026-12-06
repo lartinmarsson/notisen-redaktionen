@@ -249,7 +249,12 @@ export async function automationsFor(ctx: AppContext, user: UserRow, days: numbe
         description: `${c.kind === "mail" ? "När ett nytt mejl" : "När en ny fil"} i ${connectorName} matchar (kollar var ${c.intervalMinutes}:e minut)`,
         state: c.paused ? "paused" : "active",
         pausedReason: c.paused ? (c.pausedReason ?? "owner") : null,
-        attention: c.paused && c.pausedReason === "failures" ? "paused_after_failures" : attentionOf(lastRun),
+        attention:
+          c.paused && c.pausedReason === "failures"
+            ? "paused_after_failures"
+            : c.paused && c.pausedReason === "not_pollable"
+              ? "paused_not_pollable"
+              : attentionOf(lastRun),
         lastRun,
         nextRunAt: null,
         runTimes: [],

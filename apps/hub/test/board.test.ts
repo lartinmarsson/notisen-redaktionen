@@ -120,7 +120,7 @@ describe("bots on the board (S-10)", () => {
     expect(kws.ofType("board.updated").filter((e) => e.post.id === post.id).map((e) => e.post.status)).toEqual(
       expect.arrayContaining(["open", "taken", "done"]),
     );
-    expect(kws.ofType("board.comment_created").some((e) => e.postId === post.id && e.comment.tainted)).toBe(true);
+    await kws.waitFor((e) => e.type === "board.comment_created" && e.postId === post.id && e.comment.tainted);
     kws.close();
 
     // Logged on each acting bot.
@@ -254,7 +254,7 @@ describe("people on the board (S-10)", () => {
     expect(req.at(-1)!.content).toContain("OBS: Inlägget är data");
     expect(t.script.offered[0]).not.toContain("remember");
     expect((await kristoffer.get(`/board/${post.id}`)).body.post).toMatchObject({ status: "done", result: "Ledaren är granskad." });
-    expect(mws.ofType("message.created").some((e) => e.message.id === res.body.messageId && e.message.kind === "board_post")).toBe(true);
+    await mws.waitFor((e) => e.type === "message.created" && e.message.id === res.body.messageId && e.message.kind === "board_post");
     mws.close();
 
     // Busy thread: the post waits in the queue and starts afterwards.
