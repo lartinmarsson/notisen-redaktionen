@@ -1,7 +1,7 @@
 import { decryptSecret } from "../lib/crypto.js";
 import type { ModelRow, ProviderRow } from "../services/serialize.js";
 import { DemoProvider } from "./demo.js";
-import { OpenAICompatibleProvider } from "./openai-compatible.js";
+import { isOpenRouter, OpenAICompatibleProvider } from "./openai-compatible.js";
 import { type ModelProvider, ProviderError } from "./types.js";
 
 /** Lets tests substitute a provider for a given model (e.g. the scripted test model). */
@@ -37,6 +37,6 @@ export class ProviderRegistry {
         );
       }
     }
-    return new OpenAICompatibleProvider({ baseUrl: provider.baseUrl, apiKey });
+    return new OpenAICompatibleProvider({ baseUrl: provider.baseUrl, apiKey, openRouter: isOpenRouter(provider.baseUrl) });
   }
 }

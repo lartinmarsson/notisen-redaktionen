@@ -1,0 +1,178 @@
+import { z } from "zod";
+import { IdSchema, TimestampSchema } from "./common.js";
+import { ApprovalSchema } from "./approvals.js";
+import { MessageSchema } from "./messages.js";
+import { RunSchema, ToolCallSchema } from "./runs.js";
+import { GROUP_MAX_BOT_TURNS } from "./groups.js";
+
+/**
+ * M6 step B: the Slack bridge (X-01–X-09). One Slack app per bot (X-02), connected over Socket Mode.
+ * Everything a bot does in Slack goes through the same engine and gateway as in the app.
+ */
+
+// ------------------------------------------------------------------ the connection (X-02)
+
+/**
+ * off: not connected (no tokens, or turned off); connecting: opening or reopening the socket (also after a
+ * drop, with backoff); connected; error: the hub could not connect (`statusReason` says why: a rejected token,
+ * a missing scope, Slack unreachable). The hub keeps retrying after network errors, not after a rejected token.
+ */
+export const SlackConnectionStatusSchema = z.enum(["off", "connecting", "connected", "error"]);
+export type SlackConnectionStatus = z.infer<typeof SlackConnectionStatusSchema>;
+
+/** A bot's Slack app. The tokens are stored encrypted and never returned (G-10). Owner only. */
+export const SlackConnectionSchema = z.object({
+  botId: IdSchema,
+  status: SlackConnectionStatusSchema,
+  /** Swedish: why the status is "error" (or what the last reconnect is waiting for); null otherwise. */
+  statusReason: z.string().nullable(),
+  /** Turned on by the owner (PATCH { enabled }). Off: the hub does not connect, the tokens are kept. */
+  enabled: z.boolean(),
+  hasTokens: z.boolean(),
+  /** From Slack's auth.test once connected. */
+  teamId: z.string().nullable(),
+  teamName: z.string().nullable(),
+  /** The app's bot user (what people @mention), e.g. "U07ABC". */
+  botUserId: z.string().nullable(),
+  /** The bot user's name in Slack. */
+  botUserName: z.string().nullable(),
+  /** True when the app may read people's e-mail addresses (users:read.email), used to match people. */
+  canReadEmail: z.boolean(),
+  connectedAt: TimestampSchema.nullable(),
+  lastEventAt: TimestampSchema.nullable(),
+  updatedAt: TimestampSchema,
+});
+export type SlackConnection = z.infer<typeof SlackConnectionSchema>;
+
+/** GET /bots/:id/slack — null when the bot has never been connected. */
+export const SlackConnectionResponseSchema = z.object({ connection: SlackConnectionSchema.nullable() });
+export type SlackConnectionResponse = z.infer<typeof SlackConnectionResponseSchema>;
+
+/**
+ * PUT /bots/:id/slack — the app's two tokens (owner only). The app-level token (xapp-…, scope
+ * connections:write) opens the Socket Mode connection; the bot token (xoxb-…) calls the Web API. The hub checks
+ * the bot token with Slack (auth.test) before saving: 400 slack_auth_failed with Slack's reason otherwise. A
+ * Slack app (bot user) already connected to another bot: 409. Saving turns the connection on.
+ */
+export const ConnectSlackRequestSchema = z.object({
+  appToken: z
+    .string()
+    .trim()
+    .regex(/^xapp-[A-Za-z0-9-]+$/, "App-token ska börja med xapp-"),
+  botToken: z
+    .string()
+    .trim()
+    .regex(/^xoxb-[A-Za-z0-9-]+$/, "Bot-token ska börja med xoxb-"),
+});
+export type ConnectSlackRequest = z.infer<typeof ConnectSlackRequestSchema>;
+
+/** PATCH /bots/:id/slack — turn the connection off or on again (the tokens are kept). */
+export const UpdateSlackConnectionRequestSchema = z.object({ enabled: z.boolean() });
+export type UpdateSlackConnectionRequest = z.infer<typeof UpdateSlackConnectionRequestSchema>;
+/** DELETE /bots/:id/slack — disconnects and deletes the tokens (204). The bot's Slack threads stay in the hub. */
+
+// ------------------------------------------------------------------ who is who
+
+/**
+ * A person's Slack member id (e.g. "U0123ABCD"): how the hub knows who writes in Slack. Set by the person
+ * (PUT /me/slack) or an admin (PUT /admin/users/:id/slack). Without it the hub matches by e-mail when the app's
+ * scopes allow it (users:read.email). One person per member id (409 otherwise).
+ */
+export const SlackMemberIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[UW][A-Z0-9]{2,30}$/, "Ett Slack-medlems-id ser ut som U0123ABCD");
+export const SlackIdentitySchema = z.object({ userId: IdSchema, slackMemberId: z.string().nullable() });
+export type SlackIdentity = z.infer<typeof SlackIdentitySchema>;
+/** GET /me/slack, PUT /me/slack, PUT /admin/users/:id/slack */
+export const UpdateSlackIdentityRequestSchema = z.object({ slackMemberId: SlackMemberIdSchema.nullable() });
+export type UpdateSlackIdentityRequest = z.infer<typeof UpdateSlackIdentityRequestSchema>;
+export const SlackIdentityResponseSchema = z.object({ identity: SlackIdentitySchema });
+export type SlackIdentityResponse = z.infer<typeof SlackIdentityResponseSchema>;
+
+// ------------------------------------------------------------------ the hub's copy of Slack conversations (X-09)
+
+/**
+ * Every Slack conversation a bot takes part in is a thread of its own in the hub (one per bot and Slack
+ * thread; a direct message with the bot is one conversation). Owner only: a colleague's bot's Slack threads
+ * are not yours to read.
+ */
+export const SlackThreadSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  /** The hub thread holding the messages, runs, tool calls and approvals. */
+  threadId: IdSchema,
+  channelId: z.string(),
+  /** "#namn" for a channel when known; null for a direct message or when Slack did not say. */
+  channelName: z.string().nullable(),
+  /** A direct message between a person and the bot. */
+  isDm: z.boolean(),
+  /** The Slack thread's root ts (a direct message outside a thread: ""). */
+  threadTs: z.string(),
+  /** The first message, shortened. */
+  title: z.string(),
+  messageCount: z.number().int(),
+  lastMessageAt: TimestampSchema.nullable(),
+  createdAt: TimestampSchema,
+});
+export type SlackThread = z.infer<typeof SlackThreadSchema>;
+
+/** GET /bots/:id/slack/threads?limit=&before= — newest activity first (owner only). */
+export const SlackThreadsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  /** lastMessageAt of the last thread of the previous page. */
+  before: TimestampSchema.optional(),
+});
+export type SlackThreadsQuery = z.infer<typeof SlackThreadsQuerySchema>;
+export const SlackThreadsResponseSchema = z.object({ threads: z.array(SlackThreadSchema), nextBefore: TimestampSchema.nullable() });
+export type SlackThreadsResponse = z.infer<typeof SlackThreadsResponseSchema>;
+
+/** GET /slack/threads/:id — the whole conversation as the hub stored it, with what the bot did (owner only). */
+export const SlackThreadDetailResponseSchema = z.object({
+  thread: SlackThreadSchema,
+  messages: z.array(MessageSchema),
+  runs: z.array(RunSchema),
+  toolCalls: z.array(ToolCallSchema),
+  approvals: z.array(ApprovalSchema),
+});
+export type SlackThreadDetailResponse = z.infer<typeof SlackThreadDetailResponseSchema>;
+
+// ------------------------------------------------------------------ asking the owner first (X-05)
+
+/**
+ * A colleague (or a colleague's bot) asked the bot in Slack and the bot's ask-access says to ask its owner
+ * first (policy "ask" without an "allow" entry, or an "ask_each" entry). The owner decides in the app
+ * (POST /slack/requests/:id/decision, Väntar på dig) or with the buttons in the bot's direct message.
+ */
+export const SlackRequestStatusSchema = z.enum(["pending", "allowed", "denied", "expired"]);
+export type SlackRequestStatus = z.infer<typeof SlackRequestStatusSchema>;
+export const SlackRequestSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  botName: z.string(),
+  slackThreadId: IdSchema,
+  /** person: a colleague in Redaktionen; bot: a colleague's bot. */
+  askerKind: z.enum(["person", "bot"]),
+  askerName: z.string(),
+  /** For a bot: its owner's name. */
+  askerOwnerName: z.string().nullable(),
+  channelName: z.string().nullable(),
+  /** What they wrote (as data). */
+  text: z.string(),
+  status: SlackRequestStatusSchema,
+  /** The run that answered once allowed. */
+  runId: IdSchema.nullable(),
+  decidedAt: TimestampSchema.nullable(),
+  expiresAt: TimestampSchema,
+  createdAt: TimestampSchema,
+});
+export type SlackRequest = z.infer<typeof SlackRequestSchema>;
+export const DecideSlackRequestSchema = z.object({ decision: z.enum(["allow", "deny"]) });
+export type DecideSlackRequest = z.infer<typeof DecideSlackRequestSchema>;
+export const SlackRequestResponseSchema = z.object({ request: SlackRequestSchema });
+export type SlackRequestResponse = z.infer<typeof SlackRequestResponseSchema>;
+
+/** The one line a bot answers a Slack user the hub does not know (no model call). */
+export const SLACK_STRANGER_LINE = "Jag svarar bara personer i Redaktionen.";
+/** At most this many bot messages in a row in a Slack thread without a person writing (X-07; as in group chat). */
+export const SLACK_MAX_BOT_TURNS = GROUP_MAX_BOT_TURNS;

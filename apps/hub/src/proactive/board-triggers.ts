@@ -67,6 +67,7 @@ export class BoardTriggerService {
       lastEventAt: isoOrNull(r.lastEventAt),
       skillId: r.skillId,
       group: r.group,
+      slackChannelId: r.slackChannelId,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -95,6 +96,7 @@ export class BoardTriggerService {
         costUsd: r.endedAt || !run ? r.costUsd : run.costUsd,
         result: r.result,
         error: r.error,
+        deliveryError: r.deliveryError,
         checkStatus: run?.checkStatus ?? null,
         createdAt: iso(r.createdAt),
         startedAt: isoOrNull(r.startedAt),
@@ -141,6 +143,7 @@ export class BoardTriggerService {
 
   async create(bot: BotRow, input: CreateBoardTriggerRequest): Promise<BoardTrigger> {
     await this.app.skills.assertOwn(bot.id, input.skillId);
+    if (input.slackChannelId) await this.app.slack.assertDeliverable(bot.id);
     const [row] = await this.app.db
       .insert(boardTriggers)
       .values({
@@ -151,6 +154,7 @@ export class BoardTriggerService {
         filter: normalizeFilter(input.filter),
         skillId: input.skillId ?? null,
         group: groupOf(input.group) ?? null,
+        slackChannelId: input.slackChannelId ?? null,
       })
       .returning();
     await this.log(row!, "board_trigger.created");
@@ -160,6 +164,7 @@ export class BoardTriggerService {
 
   async update(row: BoardTriggerRow, input: UpdateBoardTriggerRequest): Promise<BoardTrigger> {
     await this.app.skills.assertOwn(row.botId, input.skillId);
+    if (input.slackChannelId) await this.app.slack.assertDeliverable(row.botId);
     const [updated] = await this.app.db
       .update(boardTriggers)
       .set({
@@ -168,6 +173,7 @@ export class BoardTriggerService {
         ...(input.filter !== undefined ? { filter: normalizeFilter({ ...row.filter, ...input.filter }) } : {}),
         ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
         ...(input.group !== undefined ? { group: groupOf(input.group) ?? null } : {}),
+        ...(input.slackChannelId !== undefined ? { slackChannelId: input.slackChannelId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(boardTriggers.id, row.id))
@@ -367,9 +373,30 @@ export class BoardTriggerService {
 
   async runEnded(run: RunRow, end: AutomationRunEnd): Promise<void> {
     if (!run.boardTriggerEventId) return;
+    // X-08: the answer also goes to the trigger's Slack channel.
+    let deliveryError: string | null = null;
+    if (end.status === "completed" && run.boardTriggerId) {
+      const [trigger] = await this.app.db.select().from(boardTriggers).where(eq(boardTriggers.id, run.boardTriggerId));
+      if (trigger?.slackChannelId) {
+        const body = end.answer?.trim() || "(Boten lämnade inget svar.)";
+        deliveryError = await this.app.slack.deliver(
+          trigger.botId,
+          trigger.slackChannelId,
+          `*Tavelbevakning: ${trigger.name}*\n\n${body}`,
+          "board_trigger",
+        );
+      }
+    }
     await this.app.db
       .update(boardTriggerEvents)
-      .set({ status: end.status, costUsd: run.costUsd, result: excerpt(end.answer?.trim() || null), error: run.error, endedAt: new Date() })
+      .set({
+        status: end.status,
+        costUsd: run.costUsd,
+        result: excerpt(end.answer?.trim() || null),
+        error: run.error,
+        deliveryError,
+        endedAt: new Date(),
+      })
       .where(and(eq(boardTriggerEvents.id, run.boardTriggerEventId), sql`${boardTriggerEvents.endedAt} is null`));
     await this.publishEvent(run.boardTriggerEventId);
   }

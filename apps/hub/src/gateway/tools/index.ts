@@ -8,6 +8,7 @@ import { forgetTool, rememberTool } from "./memory.js";
 import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
 import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
+import { proposeImprovementTool } from "./improvement.js";
 import { webFetchTool } from "./web-fetch.js";
 import { proposeSkillTool, useSkillTool } from "./skills.js";
 import { runCodeTool } from "./code.js";
@@ -38,6 +39,7 @@ export function builtinTools(): RegisteredTool[] {
     boardDoneTool,
     proposeRoutineTool,
     createSuggestionTool,
+    proposeImprovementTool,
     teamOverviewTool,
     useSkillTool,
     proposeSkillTool,

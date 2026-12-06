@@ -12,6 +12,8 @@ export interface UserMessageInput {
   files?: MessageFile[];
   /** R-10: start the run with this skill attached (POST /bots/:id/skills/:id/run); never steers. */
   skillId?: string;
+  /** L-02: the person marked the task important: the answer gets an independent review. Steering makes the active run important. */
+  important?: boolean;
 }
 
 export interface HandleMessageResult {

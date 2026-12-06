@@ -20,6 +20,9 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "routine.deleted",
   "suggestion.updated",
   "browser_login.updated",
+  "improvement.updated",
+  "tool_wish.updated",
+  "slack_request.updated",
 ]);
 
 /**
@@ -48,6 +51,10 @@ export class RealtimeHub {
   /** Scan threads and runs (P-01): their DM-shaped events are never sent. */
   private readonly scanThreads = new Set<string>();
   private readonly scanRuns = new Set<string>();
+  /** M6 step B: Slack threads (X-09): their message events are sent as slack_message.created by the Slack service. */
+  private readonly slackThreads = new Set<string>();
+  /** Listeners that see every event sent to a user (the Slack bridge follows approvals with it). */
+  private readonly observers: ((userId: string, event: RealtimeEvent) => void)[] = [];
   private inboxCounter: ((userId: string) => Promise<number>) | null = null;
   private readonly inboxTimers = new Map<string, NodeJS.Timeout>();
 
@@ -79,6 +86,20 @@ export class RealtimeHub {
     if (runId) this.scanRuns.add(runId);
   }
 
+  /** Marks a Slack conversation's hub thread: its message events are not sent as DM-shaped events. */
+  hideSlack(threadId: string): void {
+    this.slackThreads.add(threadId);
+  }
+
+  isSlackThread(threadId: string): boolean {
+    return this.slackThreads.has(threadId);
+  }
+
+  /** Calls `fn` with every event given to toUser (before any hiding). Errors in `fn` are not the sender's. */
+  observe(fn: (userId: string, event: RealtimeEvent) => void): void {
+    this.observers.push(fn);
+  }
+
   /** Marks a thread as a group's: its DM-shaped events are sent as group.* events. */
   registerGroup(threadId: string, groupId: string): void {
     this.groupThreads.set(threadId, groupId);
@@ -95,6 +116,13 @@ export class RealtimeHub {
   }
 
   toUser(userId: string, event: RealtimeEvent): void {
+    for (const fn of this.observers) {
+      try {
+        fn(userId, event);
+      } catch (err) {
+        console.error("realtime observer failed", err);
+      }
+    }
     if (INBOX_EVENTS.has(event.type)) this.scheduleInbox(userId);
     if (this.hidden(event)) {
       const exchangeId = this.exchangeOf(event);
@@ -226,9 +254,13 @@ export class RealtimeHub {
     switch (event.type) {
       case "message.created":
       case "message.completed":
-        return this.hiddenThreads.has(event.message.threadId) || this.scanThreads.has(event.message.threadId);
+        return (
+          this.hiddenThreads.has(event.message.threadId) ||
+          this.scanThreads.has(event.message.threadId) ||
+          this.slackThreads.has(event.message.threadId)
+        );
       case "message.delta":
-        return this.hiddenThreads.has(event.threadId) || this.scanThreads.has(event.threadId);
+        return this.hiddenThreads.has(event.threadId) || this.scanThreads.has(event.threadId) || this.slackThreads.has(event.threadId);
       case "run.updated":
         // A scan's run is sent (M5 step C), marked by run.trigger "scan"; its thread's events stay hidden.
         return event.run.trigger === "exchange" || this.hiddenRuns.has(event.run.id);

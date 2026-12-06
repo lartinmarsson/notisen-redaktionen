@@ -12,19 +12,16 @@ export const handOffTool: RegisteredTool = {
   ...defineTool({
     name: "hand_off",
     description:
-      "Lämna över en uppgift till en annan bot i teamet (se teamkatalogen) när den passar bättre där. Du väntar inte: " +
-      "mottagaren tar uppgiften i sin egen tråd med sin ägare och kvittensen visas i din tråd. recipient är botens namn, " +
-      "\"Namn (Ägare)\" eller id. Skriv en fristående sammanfattning och vad som återstår. files är sökvägar i din arbetsyta " +
-      `(högst ${HANDOFF_MAX_FILES}) som kopieras till mottagaren.`,
+      "Lämna över en uppgift till en annan bot; den tar den i sin egen tråd och du väntar inte. Sammanfattningen ska vara fristående.",
     schema: z.object({
       recipient: z.string().trim().min(1).max(200).describe("Botens namn, \"Namn (Ägare)\" eller id."),
-      summary: z.string().trim().min(1).max(4000).describe("Vad uppgiften är och vad som är gjort, fristående."),
-      remaining: z.string().trim().max(4000).optional().describe("Vad som återstår att göra."),
+      summary: z.string().trim().min(1).max(4000).describe("Uppgiften och vad som är gjort."),
+      remaining: z.string().trim().max(4000).optional(),
       files: z
         .array(z.string().trim().min(1).max(500))
         .max(HANDOFF_MAX_FILES)
         .optional()
-        .describe('Filer i din arbetsyta som ska följa med, t.ex. ["rapport.md"].'),
+        .describe(`Filer i arbetsytan som följer med (högst ${HANDOFF_MAX_FILES}).`),
     }),
     toolClass: "write",
     categories: [],

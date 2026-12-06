@@ -113,6 +113,34 @@
       "when": 1796543197185,
       "tag": "0015_automation_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796545861197,
+      "tag": "0016_self_improvement",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796546789618,
+      "tag": "0017_tool_call_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796550239835,
+      "tag": "0018_slack_bridge",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796552468332,
+      "tag": "0019_live_test_fixes",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,25 @@ export const AvatarSchema = z.discriminatedUnion("kind", [
 ]);
 export type Avatar = z.infer<typeof AvatarSchema>;
 
+/**
+ * An avatar when creating a bot: like Avatar, but the colour may be left out. Without a colour
+ * (or without an avatar) the hub picks the first palette colour none of the person's other active
+ * bots uses, else the least used one, so a person's bots tell apart.
+ */
+export const AvatarInputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("shape"),
+    shape: z.enum(["circle", "square", "triangle", "hexagon", "star", "diamond"]),
+    color: ColorSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal("initial"),
+    initial: z.string().min(1).max(2),
+    color: ColorSchema.optional(),
+  }),
+]);
+export type AvatarInput = z.infer<typeof AvatarInputSchema>;
+
 export const BotNameSchema = z.string().trim().min(2, "Namnet måste ha minst 2 tecken").max(30, "Namnet får ha högst 30 tecken");
 
 /** Full bot, only ever returned to its owner. */
@@ -121,7 +140,8 @@ export const CreateBotRequestSchema = z.object({
   label: z.string().trim().max(60).nullable().optional(),
   area: z.string().trim().max(300).nullable().optional(),
   instructions: z.string().max(20000).nullable().optional(),
-  avatar: AvatarSchema.optional(),
+  /** Without it, or without its colour, the hub picks a colour the person's other bots do not use (AvatarInputSchema). */
+  avatar: AvatarInputSchema.optional(),
   /** Defaults to the configured default model. */
   modelId: IdSchema.optional(),
   isPrimary: z.boolean().optional(),
@@ -144,6 +164,8 @@ export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 
 /** PATCH /bots/:id — all fields optional. Changing modelId never touches memory or history. */
 export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
+  /** A changed avatar is given whole, colour included. */
+  avatar: AvatarSchema.optional(),
   modelId: IdSchema.optional(),
   /** Only the owner (this route); see BotSchema.browserEnabled. */
   browserEnabled: z.boolean().optional(),

@@ -4,6 +4,7 @@ import {
   type ApprovalReason,
   type BrowserApproval,
   type BotTool,
+  type ToolCallCode,
   type ToolCallErrorCode,
   type ToolCallOutcome,
   type ToolRule,
@@ -13,12 +14,12 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, bots, browserLogins, messages, runs, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
-import type { ExchangeRunContext } from "../engine/state.js";
+import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
-import { jsonSchemaOf } from "./registry.js";
+import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
 import { defaultRule, isForbidden } from "./rules.js";
 import { type RegisteredTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import type { SkillSnapshot } from "../skills/service.js";
@@ -43,10 +44,14 @@ export interface Invocation {
   memoryBlocked?: boolean;
   /** A scan (P-02): read-only — only read tools (that need no approval) and create_suggestion. */
   scan?: boolean;
+  /** A weekly reflection (L-04): locked like a scan — read tools that need no approval, and propose_improvement. */
+  reflection?: boolean;
   /** Addresses the run has read (leak guard: web_fetch / browser_open in a tainted run). */
   seenUrls?: readonly string[];
   /** R-10: the skill the run uses; its askTools always ask. */
   skill?: SkillSnapshot | null;
+  /** M6 step B: a run answering in Slack; crossOwner (a colleague or their bot asked) gets the colleague-bot rules. */
+  slack?: SlackRunContext | null;
 }
 
 export type GatewayOutcome =
@@ -80,12 +85,31 @@ interface EffectiveRule {
 }
 
 export const DENIED_RESULT = "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
+
+/**
+ * M6 step C: the card closed without a decision because a new message was written. Not a refusal:
+ * the model is told the truth and what to do next.
+ */
+export const CLOSED_BY_MESSAGE_RESULT =
+  "Godkännandekortet stängdes utan beslut eftersom ägaren skrev ett nytt meddelande. Åtgärden har inte utförts och är inte nekad. " +
+  "Svara först på det nya meddelandet. Säg i en kort mening att åtgärden kan tas upp igen om ägaren vill. " +
+  "Skapa inte samma kort igen om ägaren inte ber om det.";
+const CLOSED_BY_MESSAGE_NOTE = "Kortet stängdes utan beslut (ett nytt meddelande skrevs).";
 /** Shown on the approval card for memory writes in a tainted run (M-04, G-07). */
 export const EXTERNAL_CONTENT_NOTE =
   "Uppdraget har läst innehåll utifrån (till exempel en webbsida eller en fil) innan boten ville ändra minnet. " +
   "Innehåll utifrån får aldrig bli minne utan ditt godkännande, så jag frågar först – oavsett regel.";
 
 /** Shown on the approval card when the run answers a colleague's bot (S-05, S-12). */
+/** The card's first line when a colleague (or a colleague's bot) asked the bot in Slack. */
+export function askedInSlackNote(ctx: SlackRunContext): string {
+  const who = ctx.asker === "bot" ? `${ctx.askerName} (${ctx.askerOwnerName ?? "en kollega"}s bot)` : ctx.askerName;
+  return (
+    `Boten svarar i Slack${ctx.channelName ? ` (${ctx.channelName})` : ""} på en fråga från ${who} och vill göra det här med dina verktyg och behörigheter. ` +
+    "När en kollega eller en kollegas bot frågar frågar jag alltid först – oavsett regel."
+  );
+}
+
 export function askedByOtherNote(ctx: ExchangeRunContext): string {
   if (ctx.kind === "handoff") {
     return (
@@ -109,6 +133,10 @@ export const HANDOFF_ONLY_RESULT = "Verktyget finns bara när du har fått en ö
 export const SCAN_READ_ONLY_RESULT =
   "En genomsökning har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå åtgärden med create_suggestion i stället.";
 export const SCAN_ONLY_RESULT = "Förslag kan bara göras under en genomsökning.";
+/** L-04: a reflection may only read, and propose improvements. */
+export const REFLECTION_READ_ONLY_RESULT =
+  "En veckoreflektion har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå förbättringen med propose_improvement i stället.";
+export const REFLECTION_ONLY_RESULT = "Förbättringsförslag kan bara göras under en veckoreflektion.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
 
@@ -168,6 +196,7 @@ export class ToolGateway {
       canReach = !!resolved && !resolved.refusal;
     }
     const forbidden = isForbidden(tool.categories);
+    const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -191,8 +220,10 @@ export class ToolGateway {
         !forbidden &&
         !tool.onlyInHandoff &&
         !tool.onlyInScan &&
+        !tool.onlyInReflection &&
         (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
-        (!tool.browser || (await this.browserEnabled(botId))),
+        !browserOff,
+      unavailableReason: browserOff ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar." : null,
     };
   }
 
@@ -205,7 +236,9 @@ export class ToolGateway {
   private async browserRefusal(inv: Invocation): Promise<string | null> {
     if (!(await this.browserEnabled(inv.botId))) return "Webbläsaren är avstängd för den här boten. Bara ägaren kan slå på den.";
     if (inv.scan) return "En genomsökning använder inte webbläsaren.";
+    if (inv.reflection) return "En veckoreflektion använder inte webbläsaren.";
     if (inv.exchange && inv.exchange.kind !== "handoff") return "Webbläsaren används inte när du svarar på en annan bots fråga.";
+    if (inv.slack?.crossOwner) return "Webbläsaren används inte när du svarar en kollega i Slack.";
     return null;
   }
 
@@ -231,7 +264,17 @@ export class ToolGateway {
   /** A scan's view of a tool (P-02): read tools that need no approval, and create_suggestion. */
   private scanAllows(tool: RegisteredTool, rule: ToolRule): boolean {
     if (tool.onlyInScan) return true;
-    if (tool.browser || tool.notInScan) return false;
+    return this.readOnlyAllows(tool, rule);
+  }
+
+  /** A reflection's view of a tool (L-04): the same read-only lock as a scan, with propose_improvement as its one write. */
+  private reflectionAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.onlyInReflection) return true;
+    return this.readOnlyAllows(tool, rule);
+  }
+
+  private readOnlyAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.browser || tool.notInScan || tool.onlyInScan || tool.onlyInReflection) return false;
     if (tool.toolClass !== "read" || tool.startsExchange || tool.startsHandoff || tool.writesMemory || tool.alwaysAsk) return false;
     return rule === "allow";
   }
@@ -277,12 +320,20 @@ export class ToolGateway {
   async specsForBot(
     botId: string,
     ownerId?: string,
-    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean; scan?: boolean; noTools?: boolean; crossOwner?: boolean } = {},
+    opts: {
+      exchange?: boolean;
+      memoryBlocked?: boolean;
+      handoff?: boolean;
+      scan?: boolean;
+      reflection?: boolean;
+      noTools?: boolean;
+      crossOwner?: boolean;
+    } = {},
   ): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
     if (opts.noTools) return specs;
     const primary = await this.isPrimary(botId);
-    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && (!opts.exchange || !!opts.handoff);
+    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
@@ -292,6 +343,8 @@ export class ToolGateway {
       if (tool.onlyInHandoff && !opts.handoff) continue;
       // create_suggestion only in a scan; team_overview only for the main bot.
       if (tool.onlyInScan && !opts.scan) continue;
+      // propose_improvement only in a weekly reflection.
+      if (tool.onlyInReflection && !opts.reflection) continue;
       if (tool.onlyPrimary && !primary) continue;
       // propose_skill: never while working for another owner's bot.
       if (tool.notForOtherOwners && opts.crossOwner) continue;
@@ -300,9 +353,10 @@ export class ToolGateway {
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
+      if (opts.reflection && !this.reflectionAllows(tool, eff.rule)) continue;
       // The model sees which connector a tool comes from; the API shows the server's text as is.
       const description = tool.connector ? `[${tool.connector.name}] ${tool.description}` : tool.description;
-      specs.push({ name: tool.name, description, parameters: jsonSchemaOf(tool) });
+      specs.push({ name: tool.name, description, parameters: modelSchemaOf(tool) });
     }
     return specs;
   }
@@ -374,7 +428,7 @@ export class ToolGateway {
 
     // M-04: a run answering another bot, or started by a hand-over or board post, has no
     // person's message to write memory from. Refused, no card.
-    if (tool.writesMemory && (inv.exchange || inv.memoryBlocked)) {
+    if (tool.writesMemory && (inv.exchange || inv.memoryBlocked || inv.slack?.crossOwner)) {
       const msg = inv.exchange && inv.exchange.kind !== "handoff" ? MEMORY_IN_EXCHANGE_RESULT : MEMORY_BLOCKED_RESULT;
       await this.recordImmediate(inv, tool, args, "refused", msg, "memory_in_exchange");
       return result(tool.name, `Fel: ${msg}`);
@@ -387,7 +441,11 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", SCAN_ONLY_RESULT, "scan_only");
       return result(tool.name, `Fel: ${SCAN_ONLY_RESULT}`);
     }
-    if (tool.notForOtherOwners && inv.exchange?.crossOwner) {
+    if (tool.onlyInReflection && !inv.reflection) {
+      await this.recordImmediate(inv, tool, args, "refused", REFLECTION_ONLY_RESULT, "reflection_only");
+      return result(tool.name, `Fel: ${REFLECTION_ONLY_RESULT}`);
+    }
+    if (tool.notForOtherOwners && (inv.exchange?.crossOwner || inv.slack?.crossOwner)) {
       await this.recordImmediate(inv, tool, args, "refused", OTHER_OWNER_RESULT, "refused");
       return result(tool.name, `Fel: ${OTHER_OWNER_RESULT}`);
     }
@@ -400,11 +458,19 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", SCAN_READ_ONLY_RESULT, "scan_read_only");
       return result(tool.name, `Fel: ${SCAN_READ_ONLY_RESULT}`);
     }
+    // L-04: the same lock for a reflection — enforced here, not in the prompt.
+    if (inv.reflection && !this.reflectionAllows(tool, eff.rule)) {
+      await this.recordImmediate(inv, tool, args, "refused", REFLECTION_READ_ONLY_RESULT, "reflection_read_only");
+      return result(tool.name, `Fel: ${REFLECTION_READ_ONLY_RESULT}`);
+    }
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
     // S-12: answering a colleague's bot, every write and every action in an approval category is
     // asked — whatever the rule — so a colleague's bot cannot make mine change anything unseen.
-    if (inv.exchange?.crossOwner && (tool.toolClass === "write" || tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c)))) {
+    if (
+      (inv.exchange?.crossOwner || inv.slack?.crossOwner) &&
+      (tool.toolClass === "write" || tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c)))
+    ) {
       return this.park(inv, tool, args, "asked_by_other");
     }
 
@@ -412,7 +478,7 @@ export class ToolGateway {
     if (tool.addressArg && inv.tainted) {
       const url = String(args[tool.addressArg] ?? "");
       if (!(await this.addressSeen(inv, url))) {
-        if (inv.scan) {
+        if (inv.scan || inv.reflection) {
           await this.recordImmediate(inv, tool, args, "refused", ADDRESS_IN_SCAN_RESULT, "address_unverified");
           return result(tool.name, `Fel: ${ADDRESS_IN_SCAN_RESULT}`);
         }
@@ -527,6 +593,10 @@ export class ToolGateway {
         ...(out.links.length ? { links: out.links } : {}),
         ...(out.skill ? { attachSkill: out.skill } : {}),
       };
+    }
+    if (approval.closedByMessage) {
+      await this.finish(row, "aborted", CLOSED_BY_MESSAGE_NOTE, null, inv);
+      return result(tool.name, CLOSED_BY_MESSAGE_RESULT);
     }
     // A-04: a vault use the owner said no to is logged too.
     if (approval.browser?.action === "fill_login" && approval.browser.login) {
@@ -771,9 +841,11 @@ export class ToolGateway {
           ? (prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv))))
           : reason === "asked_by_other" && inv.exchange
             ? `${askedByOtherNote(inv.exchange)}\n\n${prepared?.summary ?? tool.summarize(args)}`
-            : note
-              ? `${note}\n\n${prepared?.summary ?? tool.summarize(args)}`
-              : (prepared?.summary ?? tool.summarize(args));
+            : reason === "asked_by_other" && inv.slack
+              ? `${askedInSlackNote(inv.slack)}\n\n${prepared?.summary ?? tool.summarize(args)}`
+              : note
+                ? `${note}\n\n${prepared?.summary ?? tool.summarize(args)}`
+                : (prepared?.summary ?? tool.summarize(args));
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     const { row, approval } = await db.transaction(async (tx) => {
@@ -901,11 +973,13 @@ export class ToolGateway {
     const started = Date.now();
     // A-03: a password the vault filled never appears in any tool result, whatever the tool.
     const scrub = (text: string) => this.app.browser.scrub(inv.ownerId, text);
+    const scrubCode = (c: ToolCallCode | undefined): ToolCallCode | null =>
+      c ? { ...c, output: scrub(c.output), value: c.value === null ? null : scrub(c.value), error: c.error === null ? null : scrub(c.error) } : null;
     try {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
-      await this.finish(row!, "ok", null, Date.now() - started, inv);
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult));
       const text = scrub(out.text);
       return {
         content: wrapToolResult(tool.name, text),
@@ -927,7 +1001,15 @@ export class ToolGateway {
         return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false, ok: false, imageIds: [], links: [] };
       }
       const message = scrub(err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`);
-      await this.finish(row!, "error", message.slice(0, 2000), duration, inv, err instanceof ToolError ? err.code : "tool_failed");
+      await this.finish(
+        row!,
+        "error",
+        message.slice(0, 2000),
+        duration,
+        inv,
+        err instanceof ToolError ? err.code : "tool_failed",
+        err instanceof ToolError ? scrubCode(err.codeResult) : null,
+      );
       // An error text written by an outside server is outside content too.
       return {
         content: wrapToolResult(tool.name, `Fel: ${message}`),
@@ -946,10 +1028,11 @@ export class ToolGateway {
     durationMs: number | null,
     inv: { runId: string; botId: string; ownerId: string },
     errorCode: ToolCallErrorCode | null = null,
+    codeResult: ToolCallCode | null = null,
   ): Promise<void> {
     const [updated] = await this.app.db
       .update(toolCalls)
-      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date() })
+      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date(), ...(codeResult ? { codeResult } : {}) })
       .where(eq(toolCalls.id, row.id))
       .returning();
     await logActivity(this.app.db, {

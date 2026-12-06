@@ -13,6 +13,7 @@ export class ProactiveScheduler {
   /** On boot, before runs are recovered: scan threads stay hidden from the DM. */
   async init(): Promise<void> {
     await this.app.scans.registerHidden();
+    await this.app.reflections.registerHidden();
   }
 
   /** One pass; overlapping calls share the running one. */
@@ -33,6 +34,8 @@ export class ProactiveScheduler {
     const steps: Array<[string, () => Promise<unknown>]> = [
       ["scans", () => this.app.scans.tick()],
       ["briefs", () => this.app.briefs.tick()],
+      ["reflections", () => this.app.reflections.tick()],
+      ["improvements", () => this.app.improvements.wake()],
       ["suggestions", () => this.app.suggestions.wake()],
       ["notifications", () => this.app.notifications.release()],
     ];

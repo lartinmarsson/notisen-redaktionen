@@ -59,6 +59,19 @@ export const ErrorCodeSchema = z.enum([
    * together) (413). Swedish message with the use and the limit.
    */
   "workspace_full",
+  /**
+   * M6: POST /improvements/:id/accept: what the proposal changes has changed since it was made (the instruction,
+   * the skill's version, the skill was deleted) (409). Make a new proposal or change it yourself.
+   */
+  "proposal_outdated",
+  /** M6: POST /improvements/:id/undo: the thing was changed again since the proposal was applied (409). */
+  "undo_conflict",
+  /** M6 step B: Slack did not accept the bot token (PUT /bots/:id/slack). */
+  "slack_auth_failed",
+  /** M6 step B: the Slack app is already connected to another bot. */
+  "slack_app_in_use",
+  /** M6 step B: delivery to Slack chosen for a bot without a Slack connection. */
+  "slack_not_connected",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

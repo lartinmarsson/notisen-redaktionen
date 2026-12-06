@@ -159,7 +159,62 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "skill.used",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
-export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;
+/**
+ * Milestone 6 (self-improvement). Payloads hold ids and metadata only (never the proposal's or instruction's text).
+ */
+export const ImprovementActivityEventTypeSchema = z.enum([
+  /** L-02: the independent review of an important run (payload: runId, status, remarks count, reviewer). */
+  "run.reviewed",
+  "reflection.settings_updated",
+  "reflection.started",
+  "reflection.finished",
+  "reflection.empty",
+  "reflection.skipped",
+  "improvement.proposed",
+  "improvement.accepted",
+  "improvement.dismissed",
+  "improvement.snoozed",
+  "improvement.undone",
+  "instructions.updated",
+  "instructions.restored",
+  "tool_wish.recorded",
+  "tool_wish.closed",
+  "review.settings_updated",
+]);
+export type ImprovementActivityEventType = z.infer<typeof ImprovementActivityEventTypeSchema>;
+/**
+ * M6 step B: the Slack bridge (X-01–X-09). Payloads hold ids and metadata only (Slack ids, the hub's
+ * Slack thread id, who asked) — never message text or tokens.
+ */
+export const SlackActivityEventTypeSchema = z.enum([
+  "slack.connected",
+  "slack.disconnected",
+  "slack.connection_failed",
+  "slack.removed",
+  "slack.identity_updated",
+  /** A message the bot took in (payload: slackThreadId, from, answered). */
+  "slack.message_received",
+  /** The bot posted in Slack (payload: slackThreadId or channel, kind). */
+  "slack.message_posted",
+  /** A Slack user the hub does not know got the fixed line. */
+  "slack.stranger",
+  /** X-07: the chain of bot turns stopped. */
+  "slack.loop_stopped",
+  "slack.request_created",
+  "slack.request_decided",
+  /** X-06: a button pressed in Slack (payload: approvalId or requestId, decision, by owner or not). */
+  "slack.button_pressed",
+  /** X-08: delivery to a Slack channel failed (payload: channel, reason code). */
+  "slack.delivery_failed",
+]);
+export type SlackActivityEventType = z.infer<typeof SlackActivityEventTypeSchema>;
+export type AnyActivityEventType =
+  | ActivityEventType
+  | ConnectorActivityEventType
+  | CollaborationActivityEventType
+  | ProactivityActivityEventType
+  | ImprovementActivityEventType
+  | SlackActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -175,6 +230,8 @@ export const ActivityEventSchema = z.object({
     ConnectorActivityEventTypeSchema,
     CollaborationActivityEventTypeSchema,
     ProactivityActivityEventTypeSchema,
+    ImprovementActivityEventTypeSchema,
+    SlackActivityEventTypeSchema,
   ]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),

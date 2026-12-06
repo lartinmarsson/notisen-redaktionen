@@ -85,6 +85,7 @@ export class WebhookService {
       secretCreatedAt: iso(r.secretCreatedAt),
       skillId: r.skillId,
       group: r.group,
+      slackChannelId: r.slackChannelId,
       createdAt: iso(r.createdAt),
       updatedAt: iso(r.updatedAt),
     };
@@ -114,6 +115,7 @@ export class WebhookService {
         costUsd: r.endedAt || !run ? r.costUsd : run.costUsd,
         result: r.result,
         error: r.error,
+        deliveryError: r.deliveryError,
         checkStatus: run?.checkStatus ?? null,
         receivedAt: iso(r.receivedAt),
         startedAt: isoOrNull(r.startedAt),
@@ -165,6 +167,7 @@ export class WebhookService {
 
   async create(bot: BotRow, input: CreateWebhookRequest): Promise<{ webhook: Webhook; secret: string }> {
     await this.app.skills.assertOwn(bot.id, input.skillId);
+    if (input.slackChannelId) await this.app.slack.assertDeliverable(bot.id);
     const { secret, secretEnc } = this.newSecret();
     const [row] = await this.app.db
       .insert(webhooks)
@@ -178,6 +181,7 @@ export class WebhookService {
         maxPerHour: input.maxPerHour ?? 60,
         skillId: input.skillId ?? null,
         group: groupOf(input.group) ?? null,
+        slackChannelId: input.slackChannelId ?? null,
       })
       .returning();
     await this.log(row!, "webhook.created");
@@ -187,6 +191,7 @@ export class WebhookService {
 
   async update(row: WebhookRow, input: UpdateWebhookRequest): Promise<Webhook> {
     await this.app.skills.assertOwn(row.botId, input.skillId);
+    if (input.slackChannelId) await this.app.slack.assertDeliverable(row.botId);
     const [updated] = await this.app.db
       .update(webhooks)
       .set({
@@ -195,6 +200,7 @@ export class WebhookService {
         ...(input.maxPerHour !== undefined ? { maxPerHour: input.maxPerHour } : {}),
         ...(input.skillId !== undefined ? { skillId: input.skillId } : {}),
         ...(input.group !== undefined ? { group: groupOf(input.group) ?? null } : {}),
+        ...(input.slackChannelId !== undefined ? { slackChannelId: input.slackChannelId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(webhooks.id, row.id))
@@ -474,9 +480,25 @@ export class WebhookService {
 
   async runEnded(run: RunRow, end: AutomationRunEnd): Promise<void> {
     if (!run.webhookEventId) return;
+    // X-08: the answer also goes to the trigger's Slack channel.
+    let deliveryError: string | null = null;
+    if (end.status === "completed" && run.webhookId) {
+      const [hook] = await this.app.db.select().from(webhooks).where(eq(webhooks.id, run.webhookId));
+      if (hook?.slackChannelId) {
+        const body = end.answer?.trim() || "(Boten lämnade inget svar.)";
+        deliveryError = await this.app.slack.deliver(hook.botId, hook.slackChannelId, `*Webhook: ${hook.name}*\n\n${body}`, "webhook");
+      }
+    }
     await this.app.db
       .update(webhookEvents)
-      .set({ status: end.status, costUsd: run.costUsd, result: excerpt(end.answer?.trim() || null), error: run.error, endedAt: new Date() })
+      .set({
+        status: end.status,
+        costUsd: run.costUsd,
+        result: excerpt(end.answer?.trim() || null),
+        error: run.error,
+        deliveryError,
+        endedAt: new Date(),
+      })
       .where(and(eq(webhookEvents.id, run.webhookEventId), sql`${webhookEvents.endedAt} is null`));
     await this.publishEvent(run.webhookEventId);
   }

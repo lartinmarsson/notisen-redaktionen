@@ -49,6 +49,8 @@ export const SkillSchema = SkillFieldsSchema.extend({
   stats: SkillStatsSchema,
   /** The owner's own group (GroupNameSchema); null = none. Not versioned. */
   group: z.string().nullable(),
+  /** M6 (L-02): a run using the skill is important and gets the independent review. Not versioned. */
+  important: z.boolean(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -77,6 +79,8 @@ export const CreateSkillRequestSchema = SkillFieldsSchema.extend({
   enabled: z.boolean().optional(),
   /** The owner's own group; null or "" = none. */
   group: GroupNameSchema.optional(),
+  /** M6 (L-02): runs using the skill get the independent review. Default false. */
+  important: z.boolean().optional(),
 });
 export type CreateSkillRequest = z.infer<typeof CreateSkillRequestSchema>;
 
@@ -85,6 +89,8 @@ export const UpdateSkillRequestSchema = SkillFieldsSchema.partial().extend({
   enabled: z.boolean().optional(),
   /** Changing only the group adds no version. */
   group: GroupNameSchema.optional(),
+  /** Like the group: changing it adds no version. */
+  important: z.boolean().optional(),
 });
 export type UpdateSkillRequest = z.infer<typeof UpdateSkillRequestSchema>;
 

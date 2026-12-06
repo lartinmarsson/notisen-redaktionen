@@ -29,6 +29,37 @@ describe("chat", () => {
     expect(primary?.modelId).toBe(t.demoModelId);
   });
 
+  it("gives a person's bots distinct colours when none is chosen; a chosen colour is kept", async () => {
+    const PALETTE = ["#2563eb", "#16a34a", "#db2777", "#ea580c", "#7c3aed", "#0891b2", "#ca8a04", "#dc2626"];
+    const fredrik = await t.login("Fredrik");
+    const counts = new Map<string, number>(PALETTE.map((c) => [c, 0]));
+    for (const b of (await fredrik.get("/bots")).body.bots as { avatar: { color: string } }[]) {
+      counts.set(b.avatar.color, (counts.get(b.avatar.color) ?? 0) + 1);
+    }
+    // The expected pick: the first palette colour with the fewest of Fredrik's bots.
+    const expected = () => PALETTE.reduce((best, c) => (counts.get(c)! < counts.get(best)! ? c : best), PALETTE[0]!);
+    const take = (c: string) => counts.set(c, counts.get(c)! + 1);
+    const want = expected();
+    const shape = await fredrik.createBot(t, { name: "Formen", avatar: { kind: "shape", shape: "star" } });
+    expect(shape.avatar).toEqual({ kind: "shape", shape: "star", color: want });
+    take(want);
+    const chosen = await fredrik.createBot(t, { name: "Vald", avatar: { kind: "initial", initial: "V", color: PALETTE[0] } });
+    expect(chosen.avatar.color).toBe(PALETTE[0]);
+    take(PALETTE[0]!);
+    // Ten more: while a colour is free, every new bot gets a colour none of the others has; then the least used.
+    for (const name of ["Tre", "Fyra", "Fem", "Sex", "Sju", "Åtta", "Nio", "Tio", "Elva", "Tolv"]) {
+      const c = expected();
+      const free = counts.get(c) === 0;
+      const bot = await fredrik.createBot(t, { name });
+      expect(bot.avatar).toMatchObject({ kind: "initial", initial: name[0], color: c });
+      if (free) expect(counts.get(bot.avatar.color)).toBe(0);
+      take(c);
+    }
+    expect([...counts.values()].every((n) => n > 0)).toBe(true);
+    // A change of avatar is given whole.
+    expect((await fredrik.patch(`/bots/${shape.id}`, { avatar: { kind: "shape", shape: "circle" } })).status).toBe(400);
+  });
+
   it("streams a reply over WebSocket and completes the run with tokens and cost", async () => {
     const bot = await martin.createBot(t);
     const ws = await martin.ws();

@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: Settings = {
   botCapPerUser: 20,
   emergencyStop: false,
   defaultModelId: null,
+  defaultReviewModelId: null,
 };
 
 export async function getSettings(db: DbOrTx): Promise<Settings> {
@@ -20,10 +21,12 @@ export async function getSettings(db: DbOrTx): Promise<Settings> {
 export async function updateSettings(db: DbOrTx, patch: Partial<Settings>): Promise<Settings> {
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
+    // A null setting ("none chosen") is stored as JSON null (the column is NOT NULL).
+    const stored = value === null ? sql`'null'::jsonb` : value;
     await db
       .insert(settings)
-      .values({ key, value })
-      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: sql`now()` } });
+      .values({ key, value: stored })
+      .onConflictDoUpdate({ target: settings.key, set: { value: stored, updatedAt: sql`now()` } });
   }
   return getSettings(db);
 }

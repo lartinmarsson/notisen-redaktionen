@@ -86,6 +86,44 @@ describe("browser: the vault", () => {
     expect((await martin.del(`/vault/logins/${card.body.login.id}`)).status).toBe(204);
   });
 
+  it("sends created, changed, access and deleted events to the owner's sessions only, never the password", async () => {
+    const events = await martin.ws();
+    const fredrik = await t.login("Fredrik");
+    const theirs = await fredrik.ws();
+    const bot = await browserBot(t, martin);
+    const created = await martin.post("/vault/logins", {
+      title: "Händelser",
+      site: "handelser.example",
+      username: "m",
+      password: "Hemligt-Valv-91",
+      access: [{ botId: bot.id, requireApproval: false }],
+    });
+    const id = created.body.login.id;
+    const c = await events.waitFor((e: any) => e.type === "vault_login.updated" && e.login.id === id);
+    expect(c).toMatchObject({ change: "created", login: { title: "Händelser", access: [{ botId: bot.id, requireApproval: false }] } });
+    await martin.patch(`/vault/logins/${id}`, { password: "Nytt-Valv-92", title: "Händelser 2" });
+    await events.waitFor((e: any) => e.type === "vault_login.updated" && e.change === "updated" && e.login.title === "Händelser 2");
+    await martin.put(`/vault/logins/${id}/access`, { access: [] });
+    await events.waitFor(
+      (e: any) => e.type === "vault_login.updated" && e.change === "access_changed" && e.login.id === id && e.login.access.length === 0,
+    );
+    await martin.del(`/vault/logins/${id}`);
+    await events.waitFor((e: any) => e.type === "vault_login.deleted" && e.loginId === id);
+    // One event per change: creating with access is one "created".
+    expect(events.events.filter((e: any) => e.type === "vault_login.updated" && e.login.id === id).map((e: any) => e.change)).toEqual([
+      "created",
+      "updated",
+      "access_changed",
+    ]);
+    const all = JSON.stringify(events.events);
+    expect(all).not.toContain("Hemligt-Valv-91");
+    expect(all).not.toContain("Nytt-Valv-92");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(theirs.events.some((e: any) => String(e.type).startsWith("vault_login."))).toBe(false);
+    events.close();
+    theirs.close();
+  });
+
   it("only bots the owner allowed may fill; the attempt is refused", async () => {
     const bot = await browserBot(t, martin);
     fillScript();
@@ -141,6 +179,11 @@ describe("browser: the vault", () => {
     expect(use).toMatchObject({ loginId, botId: bot.id, domain: host(), outcome: "filled" });
     const usage = (await martin.get(`/vault/usage?loginId=${loginId}`)).body.usage;
     expect(usage[0]).toMatchObject({ loginTitle: "Testsajten", outcome: "filled", botId: bot.id });
+    // Realtime: the access change and the use reached the owner's sessions (the same row as /vault/usage).
+    const access: any = await events.waitFor((e: any) => e.type === "vault_login.updated" && e.change === "access_changed" && e.login.id === loginId);
+    expect(access.login.access).toEqual([{ botId: bot.id, requireApproval: true }]);
+    const used: any = await events.waitFor((e: any) => e.type === "vault_login.used" && e.usage.runId === runId);
+    expect(used.usage).toEqual(usage[0]);
 
     // The password string is in no tool result, event, log entry or stored tool call.
     await t.hub.ctx.engine.idle();

@@ -3,11 +3,9 @@ import { defineTool } from "../types.js";
 
 export const sendEmailTool = defineTool({
   name: "send_email",
-  description:
-    "Skicka ett mejl i ägarens namn. Kräver normalt ägarens godkännande innan det skickas; " +
-    "ägaren kan också ändra mottagare, ämne och text innan hen godkänner.",
+  description: "Skicka ett mejl i ägarens namn.",
   schema: z.object({
-    to: z.email({ error: "Ogiltig e-postadress" }).describe("Mottagarens e-postadress."),
+    to: z.email({ error: "Ogiltig e-postadress" }),
     subject: z.string().trim().min(1).max(200),
     body: z.string().min(1).max(20000),
   }),

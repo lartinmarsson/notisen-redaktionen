@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
-import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema } from "./browser.js";
+import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema, VaultLoginSchema, VaultUsageSchema } from "./browser.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
 import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
@@ -10,6 +10,8 @@ import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SkillSchema } from "./skills.js";
+import { SlackConnectionSchema, SlackRequestSchema, SlackThreadSchema } from "./slack.js";
+import { ImprovementProposalSchema, ReflectionSchema, ReflectionSettingsSchema, ReviewSettingsSchema, ToolWishSchema } from "./improvement.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import {
   BoardTriggerEventSchema,
@@ -150,8 +152,39 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
   /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */
   z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
+  /**
+   * The vault (A-01–A-05), to the owner's sessions only: a login was created, changed (title, site,
+   * username or password: never the password itself) or its bots' access changed. `change` says which.
+   */
+  z.object({ type: z.literal("vault_login.updated"), login: VaultLoginSchema, change: z.enum(["created", "updated", "access_changed"]) }),
+  /** A login was deleted from the vault (owner only). */
+  z.object({ type: z.literal("vault_login.deleted"), loginId: z.string() }),
+  /** A bot used a login, or a use was denied or refused (owner only): the same row as GET /vault/usage. */
+  z.object({ type: z.literal("vault_login.used"), usage: VaultUsageSchema }),
   /** A bot's skill was created, changed, restored or deleted (owner only), or its stats changed. */
   z.object({ type: z.literal("skill.updated"), botId: IdSchema, skill: SkillSchema, deleted: z.boolean() }),
+  /** M6 (L-04): a bot's reflection settings changed (owner only). */
+  z.object({ type: z.literal("reflection_settings.updated"), botId: IdSchema, settings: ReflectionSettingsSchema }),
+  /** M6 (L-04): a reflection started, ended, was empty or skipped (owner only). */
+  z.object({ type: z.literal("reflection.updated"), botId: IdSchema, reflection: ReflectionSchema }),
+  /** M6 (L-05): a proposal was made, answered, applied or undone (owner only). */
+  z.object({ type: z.literal("improvement.updated"), botId: IdSchema, proposal: ImprovementProposalSchema }),
+  /** M6: a missing-tool wish was recorded or closed (to admins, and to the person who has it). */
+  z.object({ type: z.literal("tool_wish.updated"), wish: ToolWishSchema }),
+  /** M6 step B: a bot's Slack connection changed status (owner only). */
+  z.object({ type: z.literal("slack_connection.updated"), botId: IdSchema, connection: SlackConnectionSchema.nullable() }),
+  /**
+   * M6 step B (X-09): a Slack thread got a message or changed (owner only). Its messages are not sent as
+   * message.* events (they are not in the bot's own thread); read them with GET /slack/threads/:id, or follow
+   * slack_message.created. Runs, tool calls and approvals in it are sent as usual (run.trigger "slack").
+   */
+  z.object({ type: z.literal("slack_thread.updated"), botId: IdSchema, thread: SlackThreadSchema }),
+  /** A message was stored in a Slack thread (complete: a bot's answer is sent once finished). Owner only. */
+  z.object({ type: z.literal("slack_message.created"), botId: IdSchema, slackThreadId: IdSchema, message: MessageSchema }),
+  /** A colleague's Slack request was created or decided (owner only). */
+  z.object({ type: z.literal("slack_request.updated"), botId: IdSchema, request: SlackRequestSchema }),
+  /** M6 (L-02): your review model changed (all your sessions). */
+  z.object({ type: z.literal("review_settings.updated"), settings: ReviewSettingsSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

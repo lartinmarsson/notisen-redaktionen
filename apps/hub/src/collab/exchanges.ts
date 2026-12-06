@@ -801,7 +801,7 @@ export class ExchangeService {
       detail: {
         run: run ? toRun(run) : null,
         messages: msgRows.map((m) => toMessage(m)),
-        toolCalls: callRows.map(toToolCall),
+        toolCalls: callRows.map((c) => toToolCall(c)),
         approvals: approvalRows.map(toApproval),
       },
     };
@@ -965,6 +965,8 @@ export class ExchangeService {
     items.push(...(await this.app.routines.inboxItems(user)));
     items.push(...(await this.app.suggestions.inboxItems(user)));
     items.push(...(await this.app.browserLogins.inboxItems(user)));
+    items.push(...(await this.app.improvements.inboxItems(user)));
+    items.push(...(await this.app.slack.inboxItems(user)));
     return items;
   }
 

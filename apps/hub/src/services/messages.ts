@@ -12,7 +12,7 @@ import type {
 import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, messageFeedback, messages, runs, toolCalls } from "../db/schema.js";
+import { approvals, bots, messageFeedback, messages, runs, toolCalls } from "../db/schema.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { publishBot } from "./bots.js";
 import { type BotRow, type MessageRow, toApproval, toMessage, toRun, toToolCall } from "./serialize.js";
@@ -157,7 +157,12 @@ async function requireInThread(db: DbOrTx, threadId: string, id: string, what: s
  * message on the page started (a message can start several turns, and a turn that only parks on
  * a card has no message of its own yet); the routing calls are not turns and are left out.
  */
-export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = false) {
+/**
+ * The runs, tool calls and approvals behind a page of messages. `viewerId` set (a group chat, where
+ * other owners' bots run too): run_code's structured result is left out of calls by bots the viewer
+ * does not own.
+ */
+export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = false, viewerId: string | null = null) {
   const runIds = [...new Set(rows.map((r) => r.runId).filter((id): id is string => id !== null))];
   if (byTrigger && rows.length) {
     const started = await db
@@ -180,7 +185,25 @@ export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = fa
     db.select().from(toolCalls).where(inArray(toolCalls.runId, runIds)).orderBy(asc(toolCalls.createdAt), asc(toolCalls.id)),
     db.select().from(approvals).where(inArray(approvals.runId, runIds)).orderBy(asc(approvals.createdAt), asc(approvals.id)),
   ]);
-  return { runs: runRows.map(toRun), toolCalls: callRows.map(toToolCall), approvals: approvalRows.map(toApproval) };
+  let own: Set<string> | null = null;
+  if (viewerId) {
+    const botIds = [...new Set(callRows.map((c) => c.botId))];
+    own = new Set(
+      botIds.length
+        ? (
+            await db
+              .select({ id: bots.id })
+              .from(bots)
+              .where(and(inArray(bots.id, botIds), eq(bots.ownerId, viewerId)))
+          ).map((b) => b.id)
+        : [],
+    );
+  }
+  return {
+    runs: runRows.map(toRun),
+    toolCalls: callRows.map((c) => toToolCall(c, own === null || own.has(c.botId))),
+    approvals: approvalRows.map(toApproval),
+  };
 }
 
 /** GET /bots/:id/messages — see MessagesQuerySchema. Pages are always oldest first. */
@@ -225,7 +248,7 @@ export async function listMessages(db: DbOrTx, threadId: string, userId: string,
     messages: await withFeedback(db, userId, page),
     nextBefore,
     nextAfter,
-    ...(await timelineFor(db, page, group)),
+    ...(await timelineFor(db, page, group, group ? userId : null)),
   };
 }
 

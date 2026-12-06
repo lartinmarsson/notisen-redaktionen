@@ -22,6 +22,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     MCP_CONNECT_TIMEOUT_MS: "5000",
     PROVIDER_RETRY_DELAY_MS: "20",
     SCHEDULER_INTERVAL_MS: "0",
+    // No test may reach the real Slack: an address nothing listens on unless a test points it at the fake.
+    SLACK_API_BASE: "http://127.0.0.1:9/api",
   });
   return { ...base, ...overrides };
 }

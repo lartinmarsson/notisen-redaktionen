@@ -42,6 +42,9 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
       outputPricePerMTok: input.outputPricePerMTok ?? 0,
       enabled: input.enabled ?? true,
       supportsImages: input.supportsImages ?? false,
+      ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
+      promptCaching: input.promptCaching ?? false,
+      cachedInputPricePerMTok: input.cachedInputPricePerMTok ?? null,
     })
     .onConflictDoUpdate({
       target: [models.providerId, models.name],
@@ -51,6 +54,9 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
         ...(input.outputPricePerMTok !== undefined ? { outputPricePerMTok: input.outputPricePerMTok } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         ...(input.supportsImages !== undefined ? { supportsImages: input.supportsImages } : {}),
+        ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
+        ...(input.promptCaching !== undefined ? { promptCaching: input.promptCaching } : {}),
+        ...(input.cachedInputPricePerMTok !== undefined ? { cachedInputPricePerMTok: input.cachedInputPricePerMTok } : {}),
       },
     })
     .returning();
@@ -58,7 +64,14 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
 }
 
 export async function updateModel(db: DbOrTx, id: string, patch: UpdateModelRequest): Promise<Model> {
-  const [row] = await db.update(models).set(patch).where(eq(models.id, id)).returning();
+  const { vendor, ...rest } = patch;
+  const set = {
+    ...rest,
+    ...(vendor === "auto" ? { vendor: null, vendorSet: false } : vendor !== undefined ? { vendor, vendorSet: true } : {}),
+  };
+  const [row] = Object.keys(set).length
+    ? await db.update(models).set(set).where(eq(models.id, id)).returning()
+    : await db.select().from(models).where(eq(models.id, id));
   if (!row) throw notFound("Modellen");
   const provider = await loadProvider(db, row.providerId);
   return toModel(row, provider.name);

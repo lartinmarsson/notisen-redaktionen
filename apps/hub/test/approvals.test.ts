@@ -144,18 +144,28 @@ describe("approvals for send_email", () => {
     expect((await martin.get(`/approvals?botId=${bot.id}`)).body.approvals).toHaveLength(1);
   });
 
-  it("a new message closes the open approval as declined and steers the same run", async () => {
+  it("a new message closes the open approval without a decision (not a refusal) and steers the same run", async () => {
     const bot = await martin.createBot(t);
     const { runId, approval } = await parkEmail(martin, bot);
     const steer = await martin.send(bot.id, "Strunta i mejlet");
     expect(steer).toMatchObject({ runId, steered: true });
     const run = await martin.waitForRun(runId);
     expect(run.status).toBe("completed");
-    const closed = (await martin.get(`/approvals/${approval.id}`)).body.approval;
-    expect(closed.status).toBe("denied");
-    expect(closed.resolutionNote).toMatch(/nytt meddelande/);
+    const closed = ApprovalSchema.parse((await martin.get(`/approvals/${approval.id}`)).body.approval);
+    // M6 step C: told apart from a real "Neka".
+    expect(closed.status).toBe("cancelled");
+    expect(closed.closedByMessage).toBe(true);
+    expect(closed.resolutionNote).toBe("Stängdes utan beslut eftersom du skrev ett nytt meddelande.");
     const last = t.script.requests.at(-1)!;
-    expect(lastToolResult(last)).toContain("Ägaren nekade");
+    const told = lastToolResult(last);
+    expect(told).not.toContain("Ägaren nekade");
+    expect(told).toContain("stängdes utan beslut eftersom ägaren skrev ett nytt meddelande");
+    expect(told).toContain("inte utförts");
+    expect(told).toMatch(/Svara först på det nya meddelandet/);
+    expect(told).toMatch(/kan tas upp igen/);
+    expect(told).toMatch(/Skapa inte samma kort igen/);
+    const call = (await martin.get(`/runs/${runId}`)).body.toolCalls.find((c: { tool: string }) => c.tool === "send_email");
+    expect(call.outcome).toBe("aborted");
     expect(last.at(-1)).toMatchObject({ role: "user" });
     expect((last.at(-1) as { content: string }).content).toContain("Strunta i mejlet");
     expect((await outbox(martin)).some((m) => m.runId === runId)).toBe(false);

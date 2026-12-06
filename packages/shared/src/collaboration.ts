@@ -3,9 +3,11 @@ import { ApprovalSchema } from "./approvals.js";
 import { BrowserLoginRequestSchema } from "./browser.js";
 import { RoutineSchema } from "./automation.js";
 import { SuggestionSchema } from "./proactive.js";
+import { ImprovementProposalSchema, ToolWishSchema } from "./improvement.js";
 import { IdSchema, TimestampSchema } from "./common.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { SlackRequestSchema } from "./slack.js";
 
 // ---------------------------------------------------------------------------------------------
 // Bot asks bot (ask_bot): exchanges
@@ -244,6 +246,15 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("suggestion"), suggestion: SuggestionSchema }),
   /** A bot waits for you to log in for it in the live view ("Logga in åt mig", W-04). */
   z.object({ kind: z.literal("browser_login"), login: BrowserLoginRequestSchema, botName: z.string() }),
+  /**
+   * M6 (L-05): an improvement proposal from one of your bots' reflections (open, not snoozed). Answer with
+   * /improvements/:id/accept | dismiss | snooze. Show proposal.outsideContentNote before accepting.
+   */
+  z.object({ kind: z.literal("improvement"), proposal: ImprovementProposalSchema }),
+  /** M6 (L-05): admins only: a person (not an admin) accepted a "missing tool" proposal. Close with POST /admin/tool-wishes/:id/done. */
+  z.object({ kind: z.literal("tool_wish"), wish: ToolWishSchema }),
+  /** M6 step B (X-05): a colleague asked one of your bots in Slack; allow or deny with POST /slack/requests/:id/decision. */
+  z.object({ kind: z.literal("slack_request"), request: SlackRequestSchema }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 

@@ -2,7 +2,7 @@ import type { ModelTier, TierReason } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { models, providers } from "../db/schema.js";
-import { DEMO_MODEL_NAME } from "../db/seed.js";
+import { DEMO_MODEL_NAME, DEMO_REVIEW_MODEL_NAME } from "../db/seed.js";
 import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelProvider } from "../providers/types.js";
 import type { BotRow, ModelRow, ProviderRow } from "../services/serialize.js";
 
@@ -61,6 +61,11 @@ export function isDemoModel(m: ResolvedModel): boolean {
   return m.providerRow.kind === "mock" && m.model.name === DEMO_MODEL_NAME;
 }
 
+/** M6 step C: the seeded demo reviewer; it only ever reviews the demo model's answers. */
+export function isDemoReviewModel(m: ResolvedModel): boolean {
+  return m.providerRow.kind === "mock" && m.model.name === DEMO_REVIEW_MODEL_NAME;
+}
+
 /** A model that exists and is enabled (with its provider), or null. */
 export async function loadUsableModel(app: AppContext, modelId: string | null): Promise<ResolvedModel | null> {
   if (!modelId) return null;
@@ -77,8 +82,15 @@ export async function loadUsableModel(app: AppContext, modelId: string | null): 
   }
 }
 
-export function costOf(model: ModelRow, usage: { inputTokens: number; outputTokens: number }): number {
-  return (usage.inputTokens * model.inputPricePerMTok + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
+/**
+ * The cost of a call in USD: what the provider reported (OpenRouter's usage.cost) when given, else the
+ * admin's prices – cached input tokens at the cached price when one is set (M6 step C).
+ */
+export function costOf(model: ModelRow, usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; costUsd?: number }): number {
+  if (usage.costUsd !== undefined) return usage.costUsd;
+  const cached = Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens);
+  const cachedPrice = model.cachedInputPricePerMTok ?? model.inputPricePerMTok;
+  return ((usage.inputTokens - cached) * model.inputPricePerMTok + cached * cachedPrice + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
 }
 
 /** Reads "lätt" / "standard" / "tung" (or the English names) from a classification answer. */

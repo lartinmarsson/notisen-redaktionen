@@ -51,6 +51,21 @@ export type MessageAddressing = z.infer<typeof MessageAddressingSchema>;
 export const FeedbackRatingSchema = z.enum(["up", "down"]);
 export type FeedbackRating = z.infer<typeof FeedbackRatingSchema>;
 
+/**
+ * M6 step B (X-09): where a message in a Slack thread came from. `from`: owner (the bot's owner: their words),
+ * person (another person in Redaktionen), bot (a colleague's bot), own_bot (another of the owner's bots),
+ * stranger (a Slack user or bot the hub does not know), self (this bot). Everything but owner and self is
+ * outside content to the bot.
+ */
+export const SlackMessageInfoSchema = z.object({
+  ts: z.string(),
+  /** The Slack user (or bot user) id; null when Slack gave none. */
+  slackUserId: z.string().nullable(),
+  name: z.string(),
+  from: z.enum(["owner", "person", "bot", "own_bot", "stranger", "self"]),
+});
+export type SlackMessageInfo = z.infer<typeof SlackMessageInfoSchema>;
+
 export const MessageSchema = z.object({
   id: IdSchema,
   threadId: IdSchema,
@@ -93,6 +108,8 @@ export const MessageSchema = z.object({
    * share_file. Paths in the bot owner's workspace; [] when none.
    */
   files: z.array(MessageFileSchema),
+  /** M6 step B: set for a message in a Slack thread (GET /slack/threads/:id); null elsewhere. */
+  slack: SlackMessageInfoSchema.nullable(),
   /** The requesting user's own feedback on this message, if any. */
   feedback: z.object({ rating: FeedbackRatingSchema, comment: z.string().nullable() }).nullable(),
   createdAt: TimestampSchema,
@@ -116,6 +133,11 @@ export const SendMessageRequestSchema = z.object({
    * content: the run becomes tainted when it does).
    */
   files: z.array(z.string().min(1).max(500)).max(10).optional(),
+  /**
+   * M6 (L-02): an important task: the answer gets an independent review by a model from another provider.
+   * When the message steers an active run, that run becomes important.
+   */
+  important: z.boolean().optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
