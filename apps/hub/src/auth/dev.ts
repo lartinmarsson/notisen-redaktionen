@@ -9,7 +9,7 @@ import { parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import { ensureDefaultBot } from "../services/bots.js";
 import { toUser } from "../services/serialize.js";
-import { endSession, requireUser, startSession } from "./sessions.js";
+import { endSession, requireUser, sessionKey, sessionToken, startSession } from "./sessions.js";
 
 /** AUTH_MODE=dev: pick any user in the database, no passwords. */
 export function registerDevAuthRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -51,7 +51,10 @@ export function registerSessionRoutes(app: FastifyInstance, ctx: AppContext): vo
 
   app.post("/auth/logout", async (req, reply): Promise<OkResponse> => {
     const user = req.user;
+    const token = sessionToken(ctx, req);
     await endSession(ctx, req, reply);
+    // M7 step B: this browser's sockets close at once (4401); the person's other sessions stay signed in.
+    if (user && token) ctx.realtime.closeSession(user.id, sessionKey(token));
     if (user) {
       await logActivity(ctx.db, {
         actorType: "user",

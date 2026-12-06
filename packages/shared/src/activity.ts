@@ -216,11 +216,13 @@ export const AccountActivityEventTypeSchema = z.enum([
   "user.created",
   /** Name, role or e-mail changed (payload: fields). */
   "user.updated",
-  /** Deactivated by an admin (payload: sessionsEnded, socketsClosed, bots). */
+  /** Deactivated by an admin (payload: sessionsEnded, socketsClosed, bots, permissionsClosed, approvalsClosed, slackRequestsClosed). */
   "user.deactivated",
   "user.reactivated",
 ]);
 export type AccountActivityEventType = z.infer<typeof AccountActivityEventTypeSchema>;
+/** M7 step B: GET /admin/events?group=account — sign-ins, sign-outs, refusals and people administration. */
+export const ACCOUNT_EVENT_GROUP = ["auth.login", "auth.logout", ...AccountActivityEventTypeSchema.options] as const;
 export type AnyActivityEventType =
   | ActivityEventType
   | AccountActivityEventType
@@ -229,6 +231,17 @@ export type AnyActivityEventType =
   | ProactivityActivityEventType
   | ImprovementActivityEventType
   | SlackActivityEventType;
+
+/** Every activity type (the union of the groups above). */
+export const AnyActivityEventTypeSchema = z.union([
+  ActivityEventTypeSchema,
+  AccountActivityEventTypeSchema,
+  ConnectorActivityEventTypeSchema,
+  CollaborationActivityEventTypeSchema,
+  ProactivityActivityEventTypeSchema,
+  ImprovementActivityEventTypeSchema,
+  SlackActivityEventTypeSchema,
+]);
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -239,15 +252,7 @@ export const ActivityEventSchema = z.object({
   createdAt: TimestampSchema,
   actorType: ActorTypeSchema,
   actorId: IdSchema.nullable(),
-  type: z.union([
-    ActivityEventTypeSchema,
-    AccountActivityEventTypeSchema,
-    ConnectorActivityEventTypeSchema,
-    CollaborationActivityEventTypeSchema,
-    ProactivityActivityEventTypeSchema,
-    ImprovementActivityEventTypeSchema,
-    SlackActivityEventTypeSchema,
-  ]),
+  type: AnyActivityEventTypeSchema,
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),
   botId: IdSchema.nullable(),
@@ -265,6 +270,33 @@ export type ActivityEvent = z.infer<typeof ActivityEventSchema>;
  */
 export const ActivityQuerySchema = z.object({
   botId: IdSchema.optional(),
+  /**
+   * M7 step B (/admin/events): only these types, comma-separated (e.g. "auth.login_refused,user.created").
+   * Unknown types: 400. Paging (cursor/before) is unchanged.
+   */
+  types: z
+    .string()
+    .max(4000)
+    .optional()
+    .transform((v, ctx) => {
+      if (v === undefined || v.trim() === "") return undefined;
+      const list = [
+        ...new Set(
+          v
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean),
+        ),
+      ];
+      const bad = list.filter((x) => !AnyActivityEventTypeSchema.safeParse(x).success);
+      if (bad.length) {
+        ctx.addIssue({ code: "custom", message: `Okänd händelsetyp: ${bad.join(", ")}` });
+        return z.NEVER;
+      }
+      return list as AnyActivityEventType[];
+    }),
+  /** M7 step B (/admin/events): a named group of types; "account" = sign-ins and people administration. */
+  group: z.enum(["account"]).optional(),
   before: TimestampSchema.optional(),
   cursor: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

@@ -224,7 +224,11 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/bots/:id/tools", async (req): Promise<BotToolsResponse> => {
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
-    return { tools: await ctx.gateway.listForBot(bot.id), connectors: await ctx.connectors.botConnectors(bot) };
+    return {
+      tools: await ctx.gateway.listForBot(bot.id),
+      connectors: await ctx.connectors.botConnectors(bot),
+      toolLoading: await ctx.gateway.toolLoadingFor(bot.id, bot.ownerId),
+    };
   });
 
   app.put("/bots/:id/tools/:tool", async (req): Promise<BotToolResponse> => {
@@ -232,7 +236,8 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const name = (req.params as { tool: string }).tool;
     const tool = await ctx.gateway.lookupTool(name);
-    if (!tool) throw notFound("Verktyget");
+    // search_tools follows the bot's toolLoading setting (PATCH /bots/:id), not a rule of its own.
+    if (!tool || tool.onlyInToolSearch) throw notFound("Verktyget");
     const patch = parse(UpdateToolRuleRequestSchema, req.body);
     if (patch.rule && !ruleAllowed(tool, patch.rule)) {
       throw badRequest(

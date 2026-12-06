@@ -72,6 +72,14 @@ export const ErrorCodeSchema = z.enum([
   "slack_app_in_use",
   /** M6 step B: delivery to Slack chosen for a bot without a Slack connection. */
   "slack_not_connected",
+  /** M7 step B: POST/PATCH /admin/users: another person has that e-mail (any case) (409). */
+  "user_email_taken",
+  /** M7 step B: PATCH /admin/users/:id: an admin cannot deactivate themselves (409). */
+  "user_self_deactivate",
+  /** M7 step B: PATCH /admin/users/:id: an admin cannot remove their own admin role (409). */
+  "user_self_demote",
+  /** M7 step B: PATCH /admin/users/:id: the change would leave no active admin (409). */
+  "user_last_admin",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

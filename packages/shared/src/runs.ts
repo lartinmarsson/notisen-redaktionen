@@ -286,6 +286,13 @@ export const ToolCallErrorCodeSchema = z.enum([
   "reflection_only",
   /** propose_improvement: refused (more than five, a repeat of a recently dismissed proposal, or an invalid change). */
   "improvement_refused",
+  /**
+   * M7 step B, tool search: the bot loads connector tools on demand and this one has not been found with
+   * search_tools in this run (or it is not reviewed, or changed since review, and so cannot be found).
+   */
+  "tool_not_loaded",
+  /** search_tools in a run where the bot's connector tools are all loaded (no tool search). */
+  "tool_search_off",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -407,6 +414,12 @@ export const RunSchema = z.object({
    * failed. A system row in the thread says the same.
    */
   fallbackFromModelName: z.string().nullable(),
+  /**
+   * M7 step B: how the run's latest model call got the bot's connector tools — "all" (every schema) or
+   * "search" (search_tools, then the tools found). null before the first model call and for runs from before.
+   * Optional: missing from older hubs.
+   */
+  toolLoading: z.enum(["all", "search"]).nullable().optional(),
   /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
   selfCheck: RunSelfCheckSchema.nullable(),
   /**

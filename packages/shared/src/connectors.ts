@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, BotToolSchema, ToolClassSchema } from "./tools.js";
+import { ToolLoadingSchema } from "./bots.js";
 
 /**
  * Connectors ("Koppla appar"): MCP servers an admin adds once and each person connects
@@ -343,12 +344,32 @@ export const BotConnectorSchema = z.object({
 export type BotConnector = z.infer<typeof BotConnectorSchema>;
 
 /**
+ * M7 step B: how the bot's connector tools reach the model right now. `setting` is the bot's
+ * toolLoading; `effective` is what runs use: "search" for setting "search", and for "auto" once
+ * `connectorToolCount` exceeds `autoThresholdTools` (or their schemas exceed `autoThresholdTokens`).
+ * With no offered connector tools it is always "all". UI text for "search": "Verktyg laddas vid behov (sökning)".
+ */
+export const BotToolLoadingSchema = z.object({
+  setting: ToolLoadingSchema,
+  effective: z.enum(["all", "search"]),
+  /** Connector tools the model may use in an ordinary run (the ones that are offered). */
+  connectorToolCount: z.number().int().min(0),
+  /** Estimated tokens of those tools' schemas (what "all" puts in every model call). */
+  connectorToolTokens: z.number().int().min(0),
+  autoThresholdTools: z.number().int(),
+  autoThresholdTokens: z.number().int(),
+});
+export type BotToolLoading = z.infer<typeof BotToolLoadingSchema>;
+
+/**
  * GET /bots/:id/tools — `tools` holds the built-in tools (as before); `connectors` holds every
  * enabled connector with this bot's access and its tools, grouped for the app.
  */
 export const BotToolsResponseSchema = z.object({
   tools: z.array(BotToolSchema),
   connectors: z.array(BotConnectorSchema),
+  /** M7 step B. Always sent by this hub; optional so older responses and local copies still type-check. */
+  toolLoading: BotToolLoadingSchema.optional(),
 });
 export type BotToolsResponse = z.infer<typeof BotToolsResponseSchema>;
 

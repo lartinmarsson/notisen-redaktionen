@@ -159,6 +159,16 @@ export type SlackThreadsResponse = z.infer<typeof SlackThreadsResponseSchema>;
 export const SlackThreadResponseSchema = z.object({ thread: SlackThreadSchema });
 export type SlackThreadResponse = z.infer<typeof SlackThreadResponseSchema>;
 
+/**
+ * M7 step B: GET /me/slack/unread — per bot of yours that has Slack conversations: unread messages in them (as
+ * SlackThread.unreadCount, summed) and how many conversations have any. Bots with none are left out.
+ * Realtime: slack_unread.updated.
+ */
+export const SlackUnreadSchema = z.object({ botId: IdSchema, unreadCount: z.number().int(), unreadThreads: z.number().int() });
+export type SlackUnread = z.infer<typeof SlackUnreadSchema>;
+export const SlackUnreadResponseSchema = z.object({ bots: z.array(SlackUnreadSchema) });
+export type SlackUnreadResponse = z.infer<typeof SlackUnreadResponseSchema>;
+
 /** GET /slack/threads/:id — the whole conversation as the hub stored it, with what the bot did (owner only). */
 export const SlackThreadDetailResponseSchema = z.object({
   thread: SlackThreadSchema,

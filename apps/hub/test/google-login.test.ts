@@ -359,6 +359,14 @@ describe("Google sign-in (M7, U-01)", () => {
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("x-frame-options")).toBe("DENY");
     expect(r.headers.get("cache-control")).toBe("no-store");
+    // M7 step B: the wordmark, a dark mode, and still no script; the closed CSP allows the inline <style> only.
+    const html = await r.text();
+    expect(html).toContain('<div class="wordmark" aria-label="Redaktionen">Redaktionen</div>');
+    expect(html).toContain("@media (prefers-color-scheme:dark)");
+    expect(html).not.toMatch(/<script|\son\w+=|javascript:|<link|url\(|@import/i);
+    const csp = r.headers.get("content-security-policy")!;
+    expect(csp).toContain("style-src 'unsafe-inline'");
+    expect(csp).not.toContain("script-src");
   });
 });
 

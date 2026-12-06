@@ -1192,6 +1192,7 @@ export class ConnectorService {
       writesMemory: false,
       connector: { id: connector.id, name: connector.name },
       reviewed: row.reviewed,
+      changedSinceReview: !row.reviewed && row.reviewedHash !== null && row.reviewedHash !== row.contentHash,
       // The usual default from class and categories: unreviewed tools carry send_external and
       // so ask; a reviewed write tool without categories (e.g. "skapa utkast") is allowed.
       statusLine: () => `Använder ${connector.name} …`,
