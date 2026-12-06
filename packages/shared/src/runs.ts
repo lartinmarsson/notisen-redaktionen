@@ -105,6 +105,8 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_expired",
   /** ask_bot: the recipient's task failed or was stopped before it answered. */
   "ask_failed",
+  /** remember/forget in a run answering another bot: memory is only written from what a person wrote (M-04). */
+  "memory_in_exchange",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 

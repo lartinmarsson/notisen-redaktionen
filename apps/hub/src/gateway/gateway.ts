@@ -72,6 +72,9 @@ export function askedByOtherNote(ctx: ExchangeRunContext): string {
   );
 }
 
+export const MEMORY_IN_EXCHANGE_RESULT =
+  "Minnet kan inte ändras när du svarar på en annan bots fråga: minne skrivs bara från det en person har skrivit. Inget ändrades.";
+
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
 
@@ -156,11 +159,13 @@ export class ToolGateway {
    * Tool specs offered to the model: enabled, not blocked, never the forbidden categories.
    * With the owner's id, the connector tools the bot may use are included.
    */
-  async specsForBot(botId: string, ownerId?: string): Promise<ToolSpec[]> {
+  async specsForBot(botId: string, ownerId?: string, opts: { exchange?: boolean } = {}): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
+      // Answering another bot there is no person's message to write memory from (M-04).
+      if (opts.exchange && tool.writesMemory) continue;
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
       // The model sees which connector a tool comes from; the API shows the server's text as is.
@@ -228,10 +233,16 @@ export class ToolGateway {
     }
     const args = parsed.data;
 
+    // M-04: a run answering another bot has no person's message to write memory from. Refused, no card.
+    if (tool.writesMemory && inv.exchange) {
+      await this.recordImmediate(inv, tool, args, "refused", MEMORY_IN_EXCHANGE_RESULT, "memory_in_exchange");
+      return result(tool.name, `Fel: ${MEMORY_IN_EXCHANGE_RESULT}`);
+    }
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
-    // S-12: answering a colleague's bot, actions in an approval category are always asked.
-    if (inv.exchange?.crossOwner && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) {
+    // S-12: answering a colleague's bot, every write and every action in an approval category is
+    // asked — whatever the rule — so a colleague's bot cannot make mine change anything unseen.
+    if (inv.exchange?.crossOwner && (tool.toolClass === "write" || tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c)))) {
       return this.park(inv, tool, args, "asked_by_other");
     }
 

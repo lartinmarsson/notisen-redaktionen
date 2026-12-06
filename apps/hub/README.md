@@ -307,6 +307,16 @@ gave the bot access. Every call goes through the gateway.
   `user_secret` (each person enters their own key, same header rules; the key is tried
   against the server when entered and refused if the server answers 401); `oauth` (each person
   signs in, below).
+- `auth.prefix` (shared_secret / user_secret): omitted or `null` = the default — `Bearer` when
+  the header is `Authorization`, no prefix for any other header; `""` (empty string) = no
+  prefix, the value is sent as is; any other text is sent before the value (`<prefix> <value>`).
+  On update, an omitted prefix keeps the stored one unless the mode or header changes (then the
+  default applies). Responses show the prefix actually sent: `""` for none, `null` only for
+  modes without a secret header.
+- `none` and `shared_secret` are connected for everyone without a click: no per-person row,
+  status `connected` whenever the connector is enabled, and they cannot be disconnected
+  (`DELETE /connectors/:id/connection` → 400; `POST /connectors/:id/connect` is accepted and
+  stores nothing). Which bots may use them is still set per bot (default off).
 - Secrets — headers, shared secret, client secret, registered client secret, env values,
   personal keys, access and refresh tokens, PKCE verifiers — are stored with AES-256-GCM
   (`SECRETS_KEY`) and never returned by the API or written to events.

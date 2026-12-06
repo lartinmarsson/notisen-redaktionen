@@ -474,7 +474,10 @@ export class RunEngine implements AgentEngine {
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
   private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
     const { db } = this.app;
-    const notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
+    const exchange = rc.state.exchange ?? null;
+    let notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
+    // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
+    if (exchange?.crossOwner) notes = notes.filter((n) => n.scope === "bot");
     const directory = await this.app.exchanges.directoryText(rc.bot);
     const system = buildSystemPrompt({
       bot: rc.bot,
@@ -482,9 +485,9 @@ export class RunEngine implements AgentEngine {
       notes,
       now: new Date(),
       directory,
-      exchange: rc.state.exchange ?? null,
+      exchange,
     });
-    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id);
+    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, { exchange: exchange !== null });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
     let text = "";

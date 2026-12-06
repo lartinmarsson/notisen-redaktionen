@@ -43,6 +43,7 @@ import {
 import { getSettings } from "../services/settings.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { askEntryFor } from "./access.js";
+import { safeName } from "../engine/prompt.js";
 
 /** S-09: at most this many questions in one chain (A asks B asks C … ). */
 export const MAX_ASK_DEPTH = 6;
@@ -600,6 +601,7 @@ export class ExchangeService {
             eq(connectorConnections.userId, user.id),
             eq(connectorConnections.status, "needs_auth"),
             eq(connectors.enabled, true),
+            inArray(connectors.authMode, ["user_secret", "oauth"]),
             ne(botConnectors.access, "off"),
           ),
         )
@@ -642,7 +644,7 @@ export class ExchangeService {
     const own = others.filter((r) => r.ownerId === bot.ownerId);
     const colleagues = others.filter((r) => r.ownerId !== bot.ownerId);
     const line = (r: (typeof rows)[number]) =>
-      `- ${r.name}${r.label ? ` (${clip(r.label, 60)})` : ""} – ägare ${r.ownerName}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
+      `- ${safeName(r.name)}${r.label ? ` (${clip(safeName(r.label), 60)})` : ""} – ägare ${safeName(r.ownerName)}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
     const MAX_LINES = 40;
     const MAX_CHARS = 5000;
     const out: string[] = [];

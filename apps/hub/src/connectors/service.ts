@@ -8,6 +8,7 @@ import type {
   ConnectionStatus,
   Connector,
   ConnectorAccess,
+  ConnectorAuthMode,
   ConnectorTool,
   ConnectorUsageResponse,
   CreateConnectorRequest,
@@ -15,7 +16,7 @@ import type {
   ToolCallErrorCode,
   UpdateConnectorRequest,
 } from "@redaktionen/shared";
-import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import {
@@ -157,7 +158,8 @@ export class ConnectorService {
       auth: {
         mode: row.authMode,
         headerName: row.authMode === "shared_secret" || row.authMode === "user_secret" ? (row.authHeaderName ?? "Authorization") : null,
-        prefix: row.authPrefix,
+        // The prefix actually sent: "" = none; null only for modes without a secret header.
+        prefix: row.authMode === "shared_secret" || row.authMode === "user_secret" ? (row.authPrefix ?? "") : null,
         secretLabel: row.secretLabel,
         hasSharedSecret: !!secrets.sharedSecret,
         oauth:
@@ -209,6 +211,9 @@ export class ConnectorService {
   async statusFor(row: ConnectorRow, userId: string): Promise<{ status: ConnectionStatus; message: string | null; conn?: ConnectionRow }> {
     const conn = await this.connection(row.id, userId);
     if (!row.enabled) return { status: "disabled", message: "Kopplingen är avstängd av en admin.", conn };
+    // none / shared_secret: one set of credentials for everyone, connected without a click.
+    // A row left from before is ignored.
+    if (isSharedAuth(row.authMode)) return { status: "connected", message: null };
     if (conn?.status === "connected") return { status: "connected", message: null, conn };
     if (conn?.status === "needs_auth") return { status: "needs_auth", message: conn.statusMessage ?? NEEDS_AUTH_MESSAGE, conn };
     if (row.authMode === "oauth" && (await this.pendingSignIn(row.id, userId))) {
@@ -293,7 +298,7 @@ export class ConnectorService {
         headerNames: Object.keys(headers),
         authMode: input.auth.mode,
         authHeaderName: input.auth.headerName ?? null,
-        authPrefix: input.auth.prefix === undefined ? defaultPrefix(input.auth.mode, input.auth.headerName ?? null) : input.auth.prefix,
+        authPrefix: resolvePrefix(input.auth.prefix, input.auth.mode, input.auth.headerName ?? null),
         secretLabel: input.auth.secretLabel ?? null,
         oauth:
           input.auth.mode === "oauth"
@@ -370,7 +375,18 @@ export class ConnectorService {
         ...(input.headers !== undefined ? { headerNames: Object.keys(secrets.headers ?? {}) } : {}),
         authMode,
         ...(input.auth?.headerName !== undefined ? { authHeaderName: input.auth.headerName } : {}),
-        ...(input.auth?.prefix !== undefined ? { authPrefix: input.auth.prefix } : {}),
+        // Omitted keeps the stored prefix (unless the mode or header changes); null = default; "" = none.
+        ...(input.auth?.prefix !== undefined ||
+        authModeChanged ||
+        (input.auth?.headerName !== undefined && input.auth.headerName !== row.authHeaderName)
+          ? {
+              authPrefix: resolvePrefix(
+                input.auth?.prefix,
+                authMode,
+                input.auth?.headerName !== undefined ? input.auth.headerName : row.authHeaderName,
+              ),
+            }
+          : {}),
         ...(input.auth?.secretLabel !== undefined ? { secretLabel: input.auth.secretLabel } : {}),
         oauth:
           authMode === "oauth"
@@ -486,6 +502,11 @@ export class ConnectorService {
     if (!row.enabled) throw badRequest(`Kopplingen ${row.name} är avstängd.`);
 
     if (row.authMode === "oauth") return this.startOAuth(user, row, sessionToken);
+    // Shared credentials: everyone is already connected. Nothing to store; answer as connected.
+    if (isSharedAuth(row.authMode)) {
+      if (!row.lastSyncAt) void this.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
+      return null;
+    }
 
     if (row.authMode === "user_secret") {
       if (!secret) throw badRequest(`Ange din ${(row.secretLabel ?? "API-nyckel").toLowerCase()} för ${row.name}.`);
@@ -531,6 +552,9 @@ export class ConnectorService {
 
   async disconnect(user: UserRow, connectorId: string): Promise<void> {
     const row = await this.load(connectorId);
+    if (isSharedAuth(row.authMode)) {
+      throw badRequest(`${row.name} använder en gemensam inloggning för alla och kan inte kopplas från. Stäng av botarnas åtkomst i stället.`);
+    }
     const conn = await this.connection(row.id, user.id);
     await this.pool.close({ connectorId: row.id, userId: user.id });
     if (conn && row.authMode === "oauth" && (conn.refreshTokenEnc || conn.accessTokenEnc)) {
@@ -758,6 +782,9 @@ export class ConnectorService {
     if (row.authMode === "shared_secret") {
       throw new ConnectorUnavailableError(`${row.name} godtog inte den delade nyckeln. Be en admin kontrollera kopplingen.`);
     }
+    if (row.authMode === "none") {
+      throw new ConnectorUnavailableError(`${row.name} kräver inloggning, men kopplingen är inställd utan. Be en admin kontrollera kopplingen.`);
+    }
     if (row.authMode === "oauth" && !alreadyRetried) {
       await this.refresh(row, userId); // throws NeedsAuthError when it cannot
       return;
@@ -936,10 +963,13 @@ export class ConnectorService {
   /** Who would be affected by deleting or changing a connector: public facts only (U-04). */
   async usage(connectorId: string): Promise<ConnectorUsageResponse> {
     const row = await this.load(connectorId);
-    const [count] = await this.app.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(connectorConnections)
-      .where(eq(connectorConnections.connectorId, row.id));
+    // Shared credentials: everyone counts as connected.
+    const [count] = isSharedAuth(row.authMode)
+      ? await this.app.db.select({ n: sql<number>`count(*)::int` }).from(users)
+      : await this.app.db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(connectorConnections)
+          .where(eq(connectorConnections.connectorId, row.id));
     const botRows = await this.app.db
       .select({ botId: bots.id, name: bots.name, ownerId: users.id, ownerName: users.name, access: botConnectors.access })
       .from(botConnectors)
@@ -1019,7 +1049,7 @@ export class ConnectorService {
       .select({ tool: connectorTools, connector: connectors, access: botConnectors.access })
       .from(botConnectors)
       .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
-      .innerJoin(
+      .leftJoin(
         connectorConnections,
         and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, ownerId)),
       )
@@ -1030,6 +1060,8 @@ export class ConnectorService {
           ne(botConnectors.access, "off"),
           eq(connectors.enabled, true),
           eq(connectorTools.available, true),
+          // Shared credentials need no connection row; personal ones do.
+          or(inArray(connectors.authMode, SHARED_AUTH_MODES), isNotNull(connectorConnections.userId)),
         ),
       )
       .orderBy(connectors.name, connectorTools.name);
@@ -1071,6 +1103,7 @@ export class ConnectorService {
     if (!accessAllows(access, tool.toolClass)) {
       return refuse(`Boten får bara läsa från ${name}, inte ändra något där.`, "connector_read_only");
     }
+    if (isSharedAuth(r.connector.authMode)) return { ...base, refusal: null, refusalCode: "connector_needs_auth" };
     const conn = await this.connection(r.connector.id, ownerId);
     if (!conn) return refuse(`Ägaren har inte kopplat sitt konto hos ${name}.`, "connector_not_connected");
     if (conn.status === "needs_auth") return { ...base, refusal: null, refusalCode: "connector_needs_auth", needsAuth: true };
@@ -1165,7 +1198,8 @@ export class ConnectorService {
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       const needsAuth =
-        err instanceof NeedsAuthError || (await this.connection(connector.id, ctx.ownerId))?.status === "needs_auth";
+        err instanceof NeedsAuthError ||
+        (!isSharedAuth(connector.authMode) && (await this.connection(connector.id, ctx.ownerId))?.status === "needs_auth");
       if (needsAuth) {
         await this.tellOwnerNeedsAuth(ctx, connector.name);
         throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Koppla appar.`, {
@@ -1234,6 +1268,22 @@ export class ConnectorService {
       payload: { connector: row.slug, ...payload },
     });
   }
+}
+
+/** Auth modes where one set of credentials (or none) is used for everyone: no per-person connection. */
+export const SHARED_AUTH_MODES: ConnectorAuthMode[] = ["none", "shared_secret"];
+export function isSharedAuth(mode: ConnectorAuthMode): boolean {
+  return SHARED_AUTH_MODES.includes(mode);
+}
+
+/**
+ * auth.prefix in requests: omitted or null = the default ("Bearer" for the Authorization header,
+ * none for other headers); "" = no prefix; any other text is used as is.
+ */
+function resolvePrefix(input: string | null | undefined, mode: ConnectorAuthMode, headerName: string | null): string | null {
+  if (mode !== "shared_secret" && mode !== "user_secret") return null;
+  if (input === undefined || input === null) return defaultPrefix(mode, headerName);
+  return input;
 }
 
 function defaultPrefix(mode: string, headerName: string | null): string | null {

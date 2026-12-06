@@ -89,7 +89,10 @@ export const AdminConnectorSchema = z.object({
     mode: ConnectorAuthModeSchema,
     /** shared_secret / user_secret: header carrying the secret (default Authorization). */
     headerName: z.string().nullable(),
-    /** e.g. "Bearer"; null sends the value as is. */
+    /**
+     * shared_secret / user_secret: the prefix sent before the secret, e.g. "Bearer"; "" = none
+     * (the value is sent as is). null for modes without a secret header.
+     */
     prefix: z.string().nullable(),
     /** user_secret: what people are asked for. */
     secretLabel: z.string().nullable(),
@@ -128,6 +131,10 @@ export type AdminConnector = z.infer<typeof AdminConnectorSchema>;
 const AuthInputSchema = z.object({
   mode: ConnectorAuthModeSchema,
   headerName: HeaderNameSchema.nullable().optional(),
+  /**
+   * Omitted or null = default ("Bearer" for the Authorization header, none for other headers);
+   * "" = no prefix. On update, omitted keeps the stored prefix unless mode or header changes.
+   */
   prefix: z.string().trim().max(20).nullable().optional(),
   secretLabel: z.string().trim().max(60).nullable().optional(),
   /** shared_secret: the value. Omit on update to keep the stored one. */
