@@ -628,7 +628,7 @@ export class ToolGateway {
       } catch (err) {
         return this.failEarly(inv, tool, args, err);
       }
-      if (policy.mode === "ask") return this.park(inv, tool, args, "confirm");
+      if (policy.mode === "ask") return this.park(inv, tool, args, policy.reason ?? "confirm", policy.note);
       if (policy.mode === "allow") siteRuleDomain = policy.domain ?? null;
     }
 

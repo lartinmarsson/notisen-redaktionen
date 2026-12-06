@@ -83,6 +83,12 @@ async function verifyBeforeAction(ctx: ToolContext, s: BrowserSession, facts: El
     }
     return;
   }
+  // G-08: a strong login happened after the call was let through without a card: it asks now instead.
+  if (ctx.app.browser.strongLogin(ctx.ownerId)) {
+    throw new ToolError("Webbläsaren är inloggad av en person sedan anropet gjordes, så varje handling frågar nu. Inget gjordes. Försök igen.", {
+      code: "browser_page_changed",
+    });
+  }
   if (ctx.siteRuleDomain !== null) {
     if (s.domain() !== ctx.siteRuleDomain || !(await hasSiteRule(ctx, ctx.siteRuleDomain))) {
       throw new ToolError("Sidan har bytt sajt. Inget gjordes. Läs sidan igen.", { code: "browser_page_changed" });
@@ -94,7 +100,19 @@ function pageLine(p: { url: string; title: string }): string {
   return `Sida: ${p.title || "(utan titel)"} – ${p.url}`;
 }
 
+/**
+ * G-08 (milestone 8 step B): after a login hand-over (BankID or another strong login) the session acts as a
+ * person, so every write action asks — whatever the site rule or the login's own setting — until the browser
+ * session ends. A block rule still blocks (checked before this). G-06 is unchanged: those are never done.
+ */
+function strongLoginPolicy(ctx: ToolContext): ApprovalPolicy | null {
+  const mark = ctx.app.browser.strongLogin(ctx.ownerId);
+  return mark ? { mode: "ask", reason: "strong_login", note: mark.note } : null;
+}
+
 async function sitePolicy(ctx: ToolContext, s: BrowserSession): Promise<ApprovalPolicy> {
+  const strong = strongLoginPolicy(ctx);
+  if (strong) return strong;
   const domain = s.domain();
   return (await hasSiteRule(ctx, domain)) ? { mode: "allow", domain } : { mode: "rule" };
 }
@@ -109,7 +127,8 @@ async function card(
   const shot = await s.screenshot("card", ctx.signal, highlightRef).catch(() => null);
   const screenshotId = shot ? await storeScreenshot(ctx, "approval", shot) : null;
   const url = s.url();
-  return { summary: `${summary}\nSida: ${url}`, browser: { ...details, url, domain: domainOf(url), screenshotId } };
+  const strongLogin = ctx.app.browser.strongLogin(ctx.ownerId);
+  return { summary: `${summary}\nSida: ${url}`, browser: { ...details, url, domain: domainOf(url), screenshotId, strongLogin } };
 }
 
 const refSchema = z.string().trim().min(1).max(20).describe("Elementets ref från browser_read, t.ex. e12");
@@ -405,7 +424,7 @@ export const browserFillLoginTool = defineTool({
   summarize: (a) => `Fyll i inloggning från valvet${a.login ? ` (${a.login})` : ""}`,
   async approvalPolicy(args, ctx) {
     const login = await chooseLogin(ctx, await session(ctx), args.login);
-    return login.requireApproval ? { mode: "ask" } : { mode: "rule" };
+    return strongLoginPolicy(ctx) ?? (login.requireApproval ? { mode: "ask" } : { mode: "rule" });
   },
   async prepareApproval(args, ctx) {
     const s = await session(ctx);
@@ -427,6 +446,11 @@ export const browserFillLoginTool = defineTool({
       }
     } else if (login.requireApproval) {
       throw new ToolRefusal("Den här inloggningen kräver ägarens godkännande varje gång.", "vault_not_allowed");
+    }
+    if (!ctx.approval?.browser && ctx.app.browser.strongLogin(ctx.ownerId)) {
+      throw new ToolError("Webbläsaren är inloggad av en person, så varje handling frågar nu. Inget fylldes i. Försök igen.", {
+        code: "browser_page_changed",
+      });
     }
     const secret = await ctx.app.vault.provider.reveal(ctx.ownerId, login.id);
     if (!secret) throw new ToolRefusal("Inloggningen finns inte längre i valvet.", "vault_not_allowed");

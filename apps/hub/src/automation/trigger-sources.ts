@@ -1,4 +1,4 @@
-import type { ConnectorTriggerFilter, ConnectorTriggerKind, TriggerSourcePaths } from "@redaktionen/shared";
+import { type ConnectorTriggerFilter, type ConnectorTriggerKind, FILE_TYPE_GROUPS, type TriggerSourcePaths } from "@redaktionen/shared";
 import type { ConnectorRow } from "../connectors/types.js";
 import type { ConnectorTriggerStoredItem } from "../db/schema.js";
 
@@ -195,6 +195,27 @@ export function timeOf(v: unknown): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** Attachments: a boolean, a count, a list (non-empty = yes), or "true"/"false"; null when it says nothing. */
+export function attachmentsOf(v: unknown): boolean | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v > 0;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    if (s === "true" || s === "yes" || s === "ja") return true;
+    if (s === "false" || s === "no" || s === "nej") return false;
+    if (/^\d+$/.test(s)) return Number(s) > 0;
+  }
+  return null;
+}
+
+/** A mime type, lower case, without parameters ("application/pdf"); null when it is not one. */
+function mimeOf(v: unknown): string | null {
+  const s = textOf(v, 200)?.toLowerCase().split(";")[0]!.trim();
+  return s && /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(s) ? s : null;
+}
+
 /** Only http(s) links are kept. */
 function linkOf(v: unknown): string | null {
   const s = textOf(v, 2000);
@@ -216,6 +237,9 @@ export function extractItems(json: unknown, paths: TriggerSourcePaths): Extracte
       link: paths.link ? linkOf(getPath(raw, paths.link)) : null,
       snippet: paths.snippet ? textOf(getPath(raw, paths.snippet), SNIPPET_MAX) : null,
       folder: paths.folder ? textOf(getPath(raw, paths.folder)) : null,
+      // Only when the source maps them, so items of other sources look as before.
+      ...(paths.attachments ? { hasAttachment: attachmentsOf(getPath(raw, paths.attachments)) } : {}),
+      ...(paths.mime ? { mime: mimeOf(getPath(raw, paths.mime)) } : {}),
     };
   });
 }
@@ -236,6 +260,30 @@ export function globMatches(pattern: string, name: string): boolean {
 
 const has = (hay: string | null, needle: string) => (hay ?? "").toLowerCase().includes(needle.toLowerCase());
 
+/** "image/*" matches "image/png"; anything else must be equal. */
+function mimeMatches(pattern: string, mime: string): boolean {
+  return pattern.endsWith("/*") ? mime.startsWith(pattern.slice(0, -1)) : pattern === mime;
+}
+
+/** The extension of a file name, lower case with the dot (".pdf"); null without one. */
+function extensionOf(name: string | null): string | null {
+  const m = name ? /\.([a-z0-9]{1,10})$/i.exec(name.trim()) : null;
+  return m ? `.${m[1]!.toLowerCase()}` : null;
+}
+
+/** M8 step B: any entry (group, mime type or extension) matches the item's mime type or its name's extension. */
+export function fileTypeMatches(entries: readonly string[], item: Pick<ExtractedItem, "title" | "mime">): boolean {
+  const mime = item.mime ?? null;
+  const ext = extensionOf(item.title);
+  return entries.some((raw) => {
+    const e = raw.trim().toLowerCase();
+    const group = (FILE_TYPE_GROUPS as Record<string, { mimes: readonly string[]; extensions: readonly string[] }>)[e];
+    if (group) return (!!mime && group.mimes.some((p) => mimeMatches(p, mime))) || (!!ext && group.extensions.includes(ext));
+    if (e.startsWith(".")) return ext === e;
+    return !!mime && mimeMatches(e, mime);
+  });
+}
+
 /** All set parts must match (R-08). `serverFiltersFolder`: an item without a folder passes the folder filter. */
 export function filterMatches(filter: ConnectorTriggerFilter, item: ExtractedItem, serverFiltersFolder: boolean): boolean {
   if (filter.from && !has(item.from, filter.from)) return false;
@@ -245,6 +293,10 @@ export function filterMatches(filter: ConnectorTriggerFilter, item: ExtractedIte
     if (item.folder === null ? !serverFiltersFolder : !has(item.folder, filter.folder)) return false;
   }
   if (filter.namePattern && !(item.title && globMatches(filter.namePattern, item.title))) return false;
+  // M8 step B: unknown (the source does not say) never matches a set attachment filter.
+  if (filter.hasAttachment === true && item.hasAttachment !== true) return false;
+  if (filter.hasAttachment === false && item.hasAttachment !== false) return false;
+  if (filter.fileTypes?.length && !fileTypeMatches(filter.fileTypes, item)) return false;
   return true;
 }
 
@@ -255,5 +307,7 @@ export function normalizeFilter(f: Partial<ConnectorTriggerFilter> | undefined):
     words: [...new Set((f?.words ?? []).map((w) => w.trim()).filter(Boolean))],
     folder: f?.folder?.trim() || null,
     namePattern: f?.namePattern?.trim() || null,
+    hasAttachment: typeof f?.hasAttachment === "boolean" ? f.hasAttachment : null,
+    fileTypes: [...new Set((f?.fileTypes ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))],
   };
 }

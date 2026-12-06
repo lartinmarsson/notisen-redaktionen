@@ -5,6 +5,7 @@ import {
   type BotTriggerSourcesResponse,
   type ConnectorTrigger,
   type ConnectorTriggerEvent,
+  type ConnectorTriggerInactiveReason,
   type ConnectorTriggerKind,
   type ConnectorTriggerPausedReason,
   type ConnectorTriggerPoll,
@@ -44,7 +45,7 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { groupOf } from "../lib/group.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
-import { botBlockReason, type BlockReason, findBot, privateThreadId } from "../services/bots.js";
+import { botBlockReason, type BlockReason, findBot, ownerInactive, privateThreadId } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { type AutomationRunEnd, excerpt, liveStatus, MAX_CONSECUTIVE_FAILURES } from "./routines.js";
@@ -152,7 +153,43 @@ export class ConnectorTriggerService {
     return new Map(rows.map((r) => [r.id, r.name]));
   }
 
-  toTrigger(r: ConnectorTriggerRow, connectorName: string): ConnectorTrigger {
+  /**
+   * M8 step B: why each bot's triggers poll nothing now (owner deactivated, bot archived, paused or otherwise
+   * blocked), computed once per bot. The trigger's own pause comes last (see toTrigger).
+   */
+  async botInactive(botIds: string[]): Promise<Map<string, ConnectorTriggerInactiveReason | null>> {
+    const out = new Map<string, ConnectorTriggerInactiveReason | null>();
+    for (const id of new Set(botIds)) {
+      const bot = await findBot(this.app.db, id);
+      if (!bot) {
+        out.set(id, "bot_archived");
+        continue;
+      }
+      // In the contract's order: the owner, the bot's own state, then anything else that blocks it.
+      const reason = (await ownerInactive(this.app.db, bot.ownerId))
+        ? "owner_deactivated"
+        : bot.archived
+          ? "bot_archived"
+          : bot.paused
+            ? "bot_paused"
+            : (await botBlockReason(this.app.db, bot))
+              ? "bot_blocked"
+              : null;
+      out.set(id, reason);
+    }
+    return out;
+  }
+
+  /** Views of rows, with their inactive reasons. */
+  async views(rows: ConnectorTriggerRow[], connectorName?: string): Promise<ConnectorTrigger[]> {
+    const names = connectorName === undefined ? await this.connectorNames([...new Set(rows.map((r) => r.connectorId))]) : null;
+    const inactive = await this.botInactive(rows.map((r) => r.botId));
+    return rows.map((r) => this.toTrigger(r, connectorName ?? names?.get(r.connectorId) ?? "", inactive.get(r.botId) ?? null));
+  }
+
+  /** `botInactive`: the bot's reason (botInactive); the trigger's own pause applies when the bot has none. */
+  toTrigger(r: ConnectorTriggerRow, connectorName: string, botInactive: ConnectorTriggerInactiveReason | null): ConnectorTrigger {
+    const inactiveReason = botInactive ?? (r.paused ? "trigger_paused" : null);
     return {
       id: r.id,
       botId: r.botId,
@@ -161,13 +198,14 @@ export class ConnectorTriggerService {
       kind: r.kind,
       name: r.name,
       task: r.task,
-      filter: r.filter,
+      filter: normalizeFilter(r.filter),
       mode: r.mode,
       intervalMinutes: r.intervalMinutes,
       paused: r.paused,
       pausedReason: r.paused ? (r.pausedReason ?? "owner") : null,
       pauseNote: r.paused ? r.pauseNote : null,
       consecutiveFailures: r.consecutiveFailures,
+      inactiveReason,
       lastPollAt: isoOrNull(r.lastPollAt),
       lastPollOutcome: r.lastPollOutcome,
       lastError: r.lastError,
@@ -183,8 +221,8 @@ export class ConnectorTriggerService {
   }
 
   async view(r: ConnectorTriggerRow): Promise<ConnectorTrigger> {
-    const names = await this.connectorNames([r.connectorId]);
-    return this.toTrigger(r, names.get(r.connectorId) ?? "");
+    const [view] = await this.views([r]);
+    return view!;
   }
 
   toPoll(p: PollRow): ConnectorTriggerPoll {
@@ -270,8 +308,7 @@ export class ConnectorTriggerService {
       .from(connectorTriggers)
       .where(eq(connectorTriggers.botId, botId))
       .orderBy(desc(connectorTriggers.createdAt));
-    const names = await this.connectorNames([...new Set(rows.map((r) => r.connectorId))]);
-    return rows.map((r) => this.toTrigger(r, names.get(r.connectorId) ?? ""));
+    return this.views(rows);
   }
 
   async events(triggerId: string, limit: number): Promise<ConnectorTriggerEvent[]> {
@@ -322,9 +359,10 @@ export class ConnectorTriggerService {
         ),
       )
       .orderBy(asc(connectorTriggers.pausedAt), asc(connectorTriggers.id));
+    const inactive = await this.botInactive(rows.map((r) => r.trigger.botId));
     return rows.map(({ trigger: r, botName, connectorName }) => ({
       kind: "trigger_paused" as const,
-      trigger: this.toTrigger(r, connectorName),
+      trigger: this.toTrigger(r, connectorName, inactive.get(r.botId) ?? null),
       botName,
       reason:
         r.pausedReason === "failures"
@@ -371,7 +409,8 @@ export class ConnectorTriggerService {
       .returning();
     await this.log(row!, "connector_trigger.created", { connectorId: connector.id, kind: input.kind, mode: row!.mode });
     await this.publish(row!);
-    return this.toTrigger(row!, connector.name);
+    const [view] = await this.views([row!], connector.name);
+    return view!;
   }
 
   async update(row: ConnectorTriggerRow, input: UpdateConnectorTriggerRequest): Promise<ConnectorTrigger> {
@@ -999,6 +1038,7 @@ export class ConnectorTriggerService {
           text: `${k.row}: ${t.name} – ${what}`.slice(0, 500),
           kind: "connector_trigger",
           connectorTriggerId: t.id,
+          connectorTriggerEventId: e!.id,
         });
         await tx
           .insert(runQueue)
@@ -1232,6 +1272,8 @@ export class ConnectorTriggerService {
       ...field("Från", i.from),
       ...field("Tid", i.time ? formatStockholm(new Date(i.time)) : null),
       ...field("Mapp", i.folder),
+      ...field("Bilagor", i.hasAttachment === true ? "ja" : i.hasAttachment === false ? "nej" : null),
+      ...field("Filtyp", i.mime ?? null),
       ...field("Länk", i.link),
       ...field("Utdrag", i.snippet),
     ]);

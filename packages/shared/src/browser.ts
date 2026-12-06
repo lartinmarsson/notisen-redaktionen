@@ -12,6 +12,22 @@ import { IdSchema, TimestampSchema } from "./common.js";
 export const BrowserQueueEntrySchema = z.object({ botId: IdSchema, botName: z.string(), runId: IdSchema, since: TimestampSchema });
 export type BrowserQueueEntry = z.infer<typeof BrowserQueueEntrySchema>;
 
+/**
+ * M8 step B (G-08): a person finished a login hand-over in this browser (BankID or another strong login).
+ * Until the browser session ends (the browser closes when idle, or the hub restarts), every click, typing,
+ * key press and vault fill by a bot asks, even on an allowed site. `bankId`: the request or the site was BankID.
+ */
+export const BrowserStrongLoginSchema = z.object({
+  byUserId: IdSchema,
+  byName: z.string(),
+  domain: z.string(),
+  bankId: z.boolean(),
+  since: TimestampSchema,
+  /** The card's line, e.g. "Inloggad med BankID av Martin – varje handling frågar." */
+  note: z.string(),
+});
+export type BrowserStrongLogin = z.infer<typeof BrowserStrongLoginSchema>;
+
 export const BrowserProfileStatusSchema = z.object({
   available: z.boolean(),
   unavailableReason: z.string().nullable(),
@@ -26,6 +42,8 @@ export const BrowserProfileStatusSchema = z.object({
   takeover: z.boolean(),
   /** Live views open right now. */
   viewers: z.number().int(),
+  /** M8 step B (G-08): set while the session is logged in through a hand-over; every bot action asks. */
+  strongLogin: BrowserStrongLoginSchema.nullable().optional(),
 });
 export type BrowserProfileStatus = z.infer<typeof BrowserProfileStatusSchema>;
 export const BrowserStatusResponseSchema = z.object({ browser: BrowserProfileStatusSchema });
@@ -51,6 +69,12 @@ export const BrowserApprovalSchema = z.object({
   /** fill_login: the vault login's title and username (never the password). */
   login: z.object({ id: z.string(), title: z.string(), username: z.string() }).nullable(),
   screenshotId: IdSchema.nullable(),
+  /**
+   * M8 step B (G-08): the browser session is logged in through a hand-over (BankID or another strong login),
+   * so this action asks even on an allowed site. `note` is the card's line, e.g.
+   * "Inloggad med BankID av Martin – varje handling frågar." Absent or null otherwise.
+   */
+  strongLogin: BrowserStrongLoginSchema.nullable().optional(),
 });
 export type BrowserApproval = z.infer<typeof BrowserApprovalSchema>;
 

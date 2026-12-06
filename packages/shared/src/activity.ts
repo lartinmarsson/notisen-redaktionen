@@ -237,7 +237,16 @@ export type AccountActivityEventType = z.infer<typeof AccountActivityEventTypeSc
  * M8 step A: team management. bot.transferred (payload: fromUserId, toUserId, renamed, filesCopied, filesSkipped,
  * closed counts); substitute.* (payload: substituteId, botId, from, to; ended: reason).
  */
-export const TeamActivityEventTypeSchema = z.enum(["bot.transferred", "substitute.set", "substitute.removed", "substitute.ended"]);
+export const TeamActivityEventTypeSchema = z.enum([
+  "bot.transferred",
+  "substitute.set",
+  "substitute.removed",
+  "substitute.ended",
+  /** M8 step B (B-14): payload sourceBotId and the counts copied. */
+  "bot.duplicated",
+  /** M8 step B (G-12): payload kind (bot | owner), level (warning | reached), spentUsd, limitUsd. */
+  "budget.notified",
+]);
 export type TeamActivityEventType = z.infer<typeof TeamActivityEventTypeSchema>;
 /** M7 step B: GET /admin/events?group=account — sign-ins, sign-outs, refusals and people administration. */
 export const ACCOUNT_EVENT_GROUP = ["auth.login", "auth.logout", ...AccountActivityEventTypeSchema.options] as const;

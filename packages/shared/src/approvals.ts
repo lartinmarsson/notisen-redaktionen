@@ -32,7 +32,12 @@ export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
  * skill (milestone 5): the run uses a skill whose askTools lists this tool – it asks every call,
  * whatever the rule; "allow always" covers this call only.
  */
-export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm", "skill"]);
+/**
+ * Why the card was made. M8 step B (G-08) adds strong_login: someone logged in through a hand-over in the
+ * owner's browser (BankID or another strong login), so every browser action asks until that browser session
+ * ends, even on an allowed site; "allow always" then counts once.
+ */
+export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm", "skill", "strong_login"]);
 export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
 
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);

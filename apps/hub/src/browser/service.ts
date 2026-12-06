@@ -1,6 +1,12 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import type { BrowserLiveClientMessage, BrowserLiveServerMessage, BrowserProfileStatus, BrowserQueueEntry } from "@redaktionen/shared";
+import type {
+  BrowserLiveClientMessage,
+  BrowserLiveServerMessage,
+  BrowserProfileStatus,
+  BrowserQueueEntry,
+  BrowserStrongLogin,
+} from "@redaktionen/shared";
 import { inArray } from "drizzle-orm";
 import { type BrowserContext, type CDPSession, chromium, type Frame, type Locator, type Page } from "playwright-core";
 import type { AppContext } from "../context.js";
@@ -69,6 +75,13 @@ export interface BrowserService {
   rememberSecret(ownerId: string, secret: string): void;
   openLive(ownerId: string, userId: string, viewer: LiveViewer): Promise<LiveHandle>;
   refreshBlockedDomains(): Promise<void>;
+  /**
+   * M8 step B (G-08): a person finished a login hand-over in the owner's browser. Until this browser session
+   * ends (the context closes: idle, shutdown) every bot action in it asks. Ignored when no session is open.
+   */
+  markStrongLogin(ownerId: string, mark: BrowserStrongLogin): void;
+  /** The open session's strong-login mark, or null. */
+  strongLogin(ownerId: string): BrowserStrongLogin | null;
   shutdown(): Promise<void>;
 }
 
@@ -95,6 +108,8 @@ class Profile {
   focus: { editable: boolean; password: boolean } | null = null;
   focusCheckedAt = 0;
   focusChecking = false;
+  /** G-08: set when a login hand-over finished in this session; cleared when the context closes. */
+  strongLogin: BrowserStrongLogin | null = null;
   constructor(readonly ownerId: string) {}
 }
 
@@ -170,6 +185,7 @@ export class PlaywrightBrowserService implements BrowserService {
       url: p?.page && !p.page.isClosed() ? p.page.url() : null,
       takeover: !!p?.takeoverBy,
       viewers: p?.viewers.size ?? 0,
+      strongLogin: p?.context ? p.strongLogin : null,
     };
   }
 
@@ -358,9 +374,11 @@ export class PlaywrightBrowserService implements BrowserService {
         this.publish(p);
       });
       context.on("close", () => {
+        if (p.context !== context) return;
         p.context = null;
         p.page = null;
         p.cdp = null;
+        p.strongLogin = null;
       });
       p.page = context.pages()[0] ?? (await context.newPage());
       for (const page of context.pages()) if (page !== p.page) await page.close().catch(() => undefined);
@@ -400,8 +418,22 @@ export class PlaywrightBrowserService implements BrowserService {
     p.page = null;
     p.cdp = null;
     p.refs.clear();
+    // G-08: the session ends, so does the strong login's "every action asks".
+    p.strongLogin = null;
     await ctx.close().catch(() => undefined);
     this.publish(p);
+  }
+
+  markStrongLogin(ownerId: string, mark: BrowserStrongLogin): void {
+    const p = this.profiles.get(ownerId);
+    if (!p?.context) return;
+    p.strongLogin = mark;
+    this.publish(p);
+  }
+
+  strongLogin(ownerId: string): BrowserStrongLogin | null {
+    const p = this.profiles.get(ownerId);
+    return p?.context ? p.strongLogin : null;
   }
 
   async shutdown(): Promise<void> {
@@ -417,6 +449,7 @@ export class PlaywrightBrowserService implements BrowserService {
         const ctx = p.context;
         p.context = null;
         p.page = null;
+        p.strongLogin = null;
         if (ctx)
           await within(
             ctx.close().catch(() => undefined),

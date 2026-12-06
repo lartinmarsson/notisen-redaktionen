@@ -7,6 +7,10 @@ import {
   type ColleagueBotsResponse,
   CreateBotRequestSchema,
   DeleteBotRequestSchema,
+  DuplicateBotRequestSchema,
+  type DuplicateBotResponse,
+  InstructionTemplateQuerySchema,
+  type InstructionTemplateResponse,
   type OkResponse,
   UpdateBotRequestSchema,
   UpdateToolRuleRequestSchema,
@@ -37,6 +41,8 @@ import {
 import { getSettings } from "../services/settings.js";
 import { setInstructions } from "../improvement/instructions.js";
 import { type BotRow, toBotPublic, type UserRow } from "../services/serialize.js";
+import { duplicateBot } from "../services/duplicate.js";
+import { instructionTemplate } from "../services/instruction-template.js";
 
 export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -77,6 +83,21 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const bot = await createBot(ctx, user, input);
     reply.code(201);
     return { bot: await toBotView(db, bot) };
+  });
+
+  /** B-02 (M8 step B): a suggested instruction from area and label; a fixed template, no model call. */
+  app.get("/bots/instruction-template", async (req): Promise<InstructionTemplateResponse> => {
+    requireUser(req);
+    return { instructions: instructionTemplate(parse(InstructionTemplateQuerySchema, req.query ?? {})) };
+  });
+
+  /** B-14 (M8 step B): the owner copies a bot (see services/duplicate.ts for what is copied). */
+  app.post("/bots/:id/duplicate", async (req, reply): Promise<DuplicateBotResponse> => {
+    const user = requireUser(req);
+    const input = parse(DuplicateBotRequestSchema, req.body ?? {});
+    const res = await duplicateBot(ctx, user, paramId(req.params, "Boten"), input);
+    reply.code(201);
+    return res;
   });
 
   app.get("/bots/:id", async (req): Promise<BotResponse | BotPublicResponse> => {

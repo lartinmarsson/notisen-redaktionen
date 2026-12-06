@@ -112,6 +112,11 @@ export const MessageSchema = z.object({
   boardTriggerId: IdSchema.nullable(),
   /** kind "connector_trigger" (M7 step C): the connector trigger (GET /connector-triggers/:id); null or absent elsewhere. */
   connectorTriggerId: IdSchema.nullable().optional(),
+  /**
+   * kind "connector_trigger" (M8 step B): the exact event this row started (GET /connector-triggers/:id/events
+   * lists it by id); null or absent elsewhere, and on rows from before M8.
+   */
+  connectorTriggerEventId: IdSchema.nullable().optional(),
   /** Group chats only: whom this message addressed and why; null elsewhere (and while routing). */
   addressing: MessageAddressingSchema.nullable(),
   /**

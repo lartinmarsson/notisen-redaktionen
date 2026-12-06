@@ -105,7 +105,9 @@ export async function decideApproval(
                         ? "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid."
                         : approval.reason === "skill"
                           ? "Gällde bara den här gången: färdigheten som används frågar alltid för det här verktyget."
-                          : "Gällde bara den här gången.",
+                          : approval.reason === "strong_login"
+                            ? "Gällde bara den här gången: efter en inloggning i webbläsaren frågar varje handling tills webbläsarsessionen är slut."
+                            : "Gällde bara den här gången.",
             }
           : {}),
       })

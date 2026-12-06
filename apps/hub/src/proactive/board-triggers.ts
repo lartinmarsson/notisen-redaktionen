@@ -17,6 +17,7 @@ import { notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { botBlockReason, findBot, privateThreadId } from "../services/bots.js";
+import { notifyBudgetReached } from "../services/budget-notify.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 
@@ -309,6 +310,10 @@ export class BoardTriggerService {
       ownerId: trigger.ownerId,
       payload: { boardTriggerEventId: event.id, boardPostId: post.id, status: event.status, skipReason: event.skipReason },
     });
+    if (event.skipReason === "budget") {
+      const bot = await findBot(this.app.db, trigger.botId);
+      if (bot) await notifyBudgetReached(this.app, bot, "board_trigger");
+    }
     const s = started as { threadId: string; bot: BotRow; message: MessageRow } | null;
     if (s) {
       publishMessageCreated(this.app, s.bot, s.message);

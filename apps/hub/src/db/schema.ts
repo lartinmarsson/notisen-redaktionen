@@ -238,6 +238,10 @@ export const bots = pgTable(
     proactiveBudgetUsd: money("proactive_budget_usd").default(1),
     /** The proactive budget ran out: no scans until then. */
     proactivePausedUntil: ts("proactive_paused_until"),
+    /** M8 step B (G-12): the Stockholm day ("2026-12-06") the owner was last told the daily budget stopped work. */
+    budgetNotifiedOn: text("budget_notified_on"),
+    /** M8 step B (G-12): the Stockholm day the owner was last warned that the daily budget is nearly used. */
+    budgetWarnedOn: text("budget_warned_on"),
     /** The owner's free-text rule for urgent suggestions (P-10). */
     urgentRule: text("urgent_rule"),
     /** Per-bot notification overrides (N-02). */
@@ -442,6 +446,8 @@ export const messages = pgTable(
     briefId: uuid("brief_id"),
     boardTriggerId: uuid("board_trigger_id"),
     connectorTriggerId: uuid("connector_trigger_id"),
+    /** M8 step B: the event a connector trigger's row started (null elsewhere). */
+    connectorTriggerEventId: uuid("connector_trigger_event_id"),
     /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
     addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
     addressedReason: text("addressed_reason").$type<AddressReason>(),
@@ -1342,6 +1348,10 @@ export interface ConnectorTriggerStoredItem {
   link: string | null;
   snippet: string | null;
   folder: string | null;
+  /** M8 step B: mail with attachments (null/absent: the source does not say). */
+  hasAttachment?: boolean | null;
+  /** M8 step B: the file's mime type (null/absent: the source does not say). */
+  mime?: string | null;
 }
 
 /** A connector trigger: the hub polls a read tool with the owner's connection and fires the task for new items. */

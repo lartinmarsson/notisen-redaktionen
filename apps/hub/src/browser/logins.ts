@@ -1,10 +1,11 @@
-import type { BrowserLoginRequest, BrowserLoginStatus, BrowserSiteRule, InboxItem } from "@redaktionen/shared";
+import type { BrowserLoginRequest, BrowserLoginStatus, BrowserSiteRule, BrowserStrongLogin, InboxItem } from "@redaktionen/shared";
 import { and, asc, desc, eq, lt, type SQL } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { bots, browserLogins, browserSiteRules } from "../db/schema.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "../services/activity.js";
 import type { UserRow } from "../services/serialize.js";
+import { BANKID } from "./page.js";
 
 export type BrowserLoginRow = typeof browserLogins.$inferSelect;
 
@@ -120,6 +121,7 @@ export class BrowserLoginService {
     await this.loadOwn(user, id);
     const row = await this.close(id, outcome);
     if (!row) throw conflict("Inloggningen är redan avslutad.");
+    const strong = outcome === "done" ? this.markStrongLogin(user, row) : null;
     await logActivity(this.app.db, {
       actorType: "user",
       actorId: user.id,
@@ -128,10 +130,29 @@ export class BrowserLoginService {
       objectId: row.id,
       botId: row.botId,
       ownerId: row.ownerId,
-      payload: { runId: row.runId, domain: row.domain },
+      payload: { runId: row.runId, domain: row.domain, ...(strong ? { strongLogin: true, bankId: strong.bankId } : {}) },
     });
     this.app.engine.resume(row.runId, row.botId);
     return row;
+  }
+
+  /**
+   * G-08 (milestone 8 step B): a person logged in by hand in the owner's browser, so the session now acts as
+   * them (BankID or another strong login). Until the browser session ends, every bot action in it asks — even
+   * on a site the bot may otherwise act on (see the browser tools' sitePolicy).
+   */
+  private markStrongLogin(user: UserRow, row: BrowserLoginRow): BrowserStrongLogin | null {
+    const bankId = BANKID.test(row.reason) || BANKID.test(row.domain);
+    const mark: BrowserStrongLogin = {
+      byUserId: user.id,
+      byName: user.name,
+      domain: row.domain,
+      bankId,
+      since: new Date().toISOString(),
+      note: bankId ? `Inloggad med BankID av ${user.name} – varje handling frågar.` : `Inloggad av ${user.name} – varje handling frågar.`,
+    };
+    this.app.browser.markStrongLogin(row.ownerId, mark);
+    return this.app.browser.strongLogin(row.ownerId);
   }
 
   private async close(id: string, status: BrowserLoginStatus): Promise<BrowserLoginRow | null> {

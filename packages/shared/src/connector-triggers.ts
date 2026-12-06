@@ -30,14 +30,79 @@ export const CONNECTOR_TRIGGER_MAX_PER_BOT = 20;
  * after the items are extracted (and, in step 2's presets, also in the connector's own query).
  * - from: the sender (mail); subject: in the title; words: any of them in the title, sender or snippet;
  * - folder: in the item's folder (files; mail label/folder where the source gives one);
- * - namePattern: the title (file name) matches this pattern, `*` any characters, `?` one ("*.pdf", "faktura*").
+ * - namePattern: the title (file name) matches this pattern, `*` any characters, `?` one ("*.pdf", "faktura*");
+ * - hasAttachment (M8 step B, mail): true only mail with attachments, false only mail without, null either. An item
+ *   whose source does not say (no `attachments` path in the mapping) never matches true or false;
+ * - fileTypes (M8 step B, files): any of them matches — a group (FILE_TYPE_GROUPS: "pdf", "document" …), a mime
+ *   type ("application/pdf", "image/*") or an extension (".docx"). Matched against the item's mime type (the
+ *   mapping's `mime` path) and the extension of its name.
+ * The two M8 fields are optional in requests and stored filters from before; responses always have them.
  */
+export const FILE_TYPE_GROUPS = {
+  pdf: { label: "PDF", mimes: ["application/pdf"], extensions: [".pdf"] },
+  document: {
+    label: "Dokument",
+    mimes: [
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.oasis.opendocument.text",
+      "application/rtf",
+      "application/vnd.google-apps.document",
+    ],
+    extensions: [".doc", ".docx", ".odt", ".rtf", ".pages"],
+  },
+  spreadsheet: {
+    label: "Kalkylark",
+    mimes: [
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.oasis.opendocument.spreadsheet",
+      "text/csv",
+      "application/vnd.google-apps.spreadsheet",
+    ],
+    extensions: [".xls", ".xlsx", ".ods", ".csv", ".numbers"],
+  },
+  presentation: {
+    label: "Presentation",
+    mimes: [
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/vnd.oasis.opendocument.presentation",
+      "application/vnd.google-apps.presentation",
+    ],
+    extensions: [".ppt", ".pptx", ".odp", ".key"],
+  },
+  image: { label: "Bild", mimes: ["image/*"], extensions: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", ".bmp", ".svg"] },
+  text: { label: "Text", mimes: ["text/plain", "text/markdown"], extensions: [".txt", ".md"] },
+  archive: {
+    label: "Arkiv",
+    mimes: ["application/zip", "application/x-7z-compressed", "application/x-tar", "application/gzip"],
+    extensions: [".zip", ".7z", ".tar", ".gz", ".rar"],
+  },
+  audio: { label: "Ljud", mimes: ["audio/*"], extensions: [".mp3", ".m4a", ".wav", ".ogg", ".flac"] },
+  video: { label: "Video", mimes: ["video/*"], extensions: [".mp4", ".mov", ".avi", ".mkv", ".webm"] },
+} as const satisfies Record<string, { label: string; mimes: readonly string[]; extensions: readonly string[] }>;
+export type FileTypeGroup = keyof typeof FILE_TYPE_GROUPS;
+export const FileTypeGroupSchema = z.enum(Object.keys(FILE_TYPE_GROUPS) as [FileTypeGroup, ...FileTypeGroup[]]);
+
+/** One entry of `fileTypes`: a group id, a mime type (`type/sub`, `type/*`) or an extension (`.pdf`). */
+export const FileTypeFilterSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(
+    (v) => v in FILE_TYPE_GROUPS || /^[a-z0-9][a-z0-9.+-]*\/(\*|[a-z0-9][a-z0-9.+-]*)$/.test(v) || /^\.[a-z0-9]{1,10}$/.test(v),
+    "Ange en filtypsgrupp (till exempel pdf eller document), en mime-typ (application/pdf, image/*) eller en filändelse (.docx).",
+  );
+
 export const ConnectorTriggerFilterSchema = z.object({
   from: z.string().trim().max(200).nullable(),
   subject: z.string().trim().max(200).nullable(),
   words: z.array(z.string().trim().min(1).max(100)).max(20),
   folder: z.string().trim().max(300).nullable(),
   namePattern: z.string().trim().max(200).nullable(),
+  hasAttachment: z.boolean().nullable().optional(),
+  fileTypes: z.array(FileTypeFilterSchema).max(10).optional(),
 });
 export type ConnectorTriggerFilter = z.infer<typeof ConnectorTriggerFilterSchema>;
 
@@ -58,6 +123,16 @@ export type ConnectorTriggerPausedReason = z.infer<typeof ConnectorTriggerPaused
 export const ConnectorTriggerPollOutcomeSchema = z.enum(["ok", "baseline", "needs_auth", "refused", "failed"]);
 export type ConnectorTriggerPollOutcome = z.infer<typeof ConnectorTriggerPollOutcomeSchema>;
 
+/**
+ * M8 step B: why a trigger polls nothing right now, computed when it is read (null: it polls on schedule).
+ * Checked in this order: owner_deactivated (the owner is deactivated), bot_archived, bot_paused, bot_blocked (the
+ * emergency stop, no model, or the daily budget: GET /bots/:id says which), trigger_paused (the trigger itself is
+ * paused: `pausedReason` says by whom or why). Not pushed when only the bot or the owner changes: the app
+ * refetches the triggers on `bot.updated` / `user.changed` when it shows them.
+ */
+export const ConnectorTriggerInactiveReasonSchema = z.enum(["owner_deactivated", "bot_archived", "bot_paused", "bot_blocked", "trigger_paused"]);
+export type ConnectorTriggerInactiveReason = z.infer<typeof ConnectorTriggerInactiveReasonSchema>;
+
 export const ConnectorTriggerSchema = z.object({
   id: IdSchema,
   botId: IdSchema,
@@ -75,6 +150,8 @@ export const ConnectorTriggerSchema = z.object({
   /** Swedish: why it paused (failures: the last error; not_pollable: what is wrong). */
   pauseNote: z.string().nullable(),
   consecutiveFailures: z.number().int(),
+  /** M8 step B: why nothing is polled now (see ConnectorTriggerInactiveReasonSchema); null when it polls. */
+  inactiveReason: ConnectorTriggerInactiveReasonSchema.nullable(),
   lastPollAt: TimestampSchema.nullable(),
   lastPollOutcome: ConnectorTriggerPollOutcomeSchema.nullable(),
   /** Swedish, the last failed poll's message; null after a good poll. */
@@ -197,6 +274,13 @@ export const TriggerSourcePathsSchema = z.object({
   link: z.string().trim().max(200).nullable().optional(),
   snippet: z.string().trim().max(200).nullable().optional(),
   folder: z.string().trim().max(200).nullable().optional(),
+  /**
+   * M8 step B (mail): whether the item has attachments — a boolean, a count, or a list (non-empty = yes). Needed
+   * for the `hasAttachment` filter.
+   */
+  attachments: z.string().trim().max(200).nullable().optional(),
+  /** M8 step B (files): the item's mime type; `fileTypes` also matches the name's extension without it. */
+  mime: z.string().trim().max(200).nullable().optional(),
 });
 export type TriggerSourcePaths = z.infer<typeof TriggerSourcePathsSchema>;
 
@@ -239,7 +323,15 @@ export const TestTriggerSourceRequestSchema = PutTriggerSourceRequestSchema.part
 export type TestTriggerSourceRequest = z.infer<typeof TestTriggerSourceRequestSchema>;
 export const TestTriggerSourceResponseSchema = z.object({
   /** The first five extracted items. */
-  items: z.array(ConnectorTriggerItemSchema.extend({ snippet: z.string().nullable(), folder: z.string().nullable() })),
+  items: z.array(
+    ConnectorTriggerItemSchema.extend({
+      snippet: z.string().nullable(),
+      folder: z.string().nullable(),
+      /** M8 step B: null when the mapping has no `attachments` / `mime` path. */
+      hasAttachment: z.boolean().nullable().optional(),
+      mime: z.string().nullable().optional(),
+    }),
+  ),
   /** Items found in the result (with and without id). */
   total: z.number().int(),
   /** Items without an id (they would never fire). */

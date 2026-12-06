@@ -288,4 +288,72 @@ describe("browser: tools, approvals and site rules", () => {
     await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
     expect((await martin.waitForRun(runId, undefined, 20000)).status).toBe("completed");
   });
+  it("G-08: after a login hand-over every action asks, even on an allowed site, until the browser session ends", async () => {
+    const bot = await browserBot(t, martin);
+    const host = new URL(site.origin).host;
+    await t.hub.ctx.db.insert(browserSiteRules).values({ botId: bot.id, domain: host, createdBy: martin.user.id });
+    const clickHej = (m: Parameters<typeof refOf>[0]) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Säg hej") } }] });
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_request_login", args: { reason: "Sidan vill ha BankID" } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      clickHej,
+      { text: "Nekad." },
+    );
+    const { runId } = await martin.send(bot.id, "Logga in och klicka");
+    await martin.waitForRun(runId!, ["waiting_approval"], 20000);
+    const login = (await martin.get("/browser/logins?status=pending")).body.logins.find((l: { runId: string }) => l.runId === runId);
+    expect(t.hub.ctx.browser.strongLogin(martin.user.id)).toBeNull();
+    expect((await martin.post(`/browser/logins/${login.id}/done`)).status).toBe(200);
+    expect(t.hub.ctx.browser.strongLogin(martin.user.id)).toMatchObject({ byUserId: martin.user.id, byName: "Martin", domain: host, bankId: true });
+    expect((await martin.get("/browser")).body.browser.strongLogin).toMatchObject({ note: "Inloggad med BankID av Martin – varje handling frågar." });
+
+    // The site rule would let the click through; now it asks, and the card says why.
+    // The run was already waiting (for the login): wait for the click's own card.
+    const card = await waitUntil(
+      async () => {
+        const res = await martin.get(`/approvals?status=pending`);
+        return res.body.approvals.find((a: { runId: string; tool: string }) => a.runId === runId && a.tool === "browser_click");
+      },
+      20000,
+      "the click's card",
+    );
+    expect(card).toMatchObject({ tool: "browser_click", reason: "strong_login" });
+    expect(card.summary).toMatch(/^Inloggad med BankID av Martin – varje handling frågar\.\n/);
+    expect(card.browser.strongLogin).toMatchObject({ byName: "Martin", bankId: true });
+    // "Allow always" counts once and stores nothing new.
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "allow_always" });
+    expect((await martin.waitForRun(runId!, undefined, 20000)).status).toBe("completed");
+    expect(lastTool(t.script.requests.at(-1)!)).toContain("Klickade på button");
+    expect((await martin.get(`/approvals/${card.id}`)).body.approval.resolutionNote).toMatch(
+      /efter en inloggning i webbläsaren frågar varje handling/,
+    );
+    expect(await t.hub.ctx.db.select().from(browserSiteRules).where(eq(browserSiteRules.botId, bot.id))).toHaveLength(1);
+
+    // Another bot of the same owner, and the key tool: they ask too (it is the owner's browser session).
+    const other = await browserBot(t, martin);
+    await t.hub.ctx.db.insert(browserSiteRules).values({ botId: other.id, domain: host, createdBy: martin.user.id });
+    t.script.push({ toolCalls: [{ name: "browser_key", args: { key: "Tab" } }] }, { text: "Nej." });
+    const second = await martin.send(other.id, "Tryck Tab");
+    const keyCard = await pending(second.runId!);
+    expect(keyCard).toMatchObject({ tool: "browser_key", reason: "strong_login" });
+    await martin.post(`/approvals/${keyCard.id}/decision`, { decision: "deny" });
+    await martin.waitForRun(second.runId!, undefined, 20000);
+
+    // The session ends (the browser closes when idle): the site rule applies again.
+    await t.hub.ctx.engine.idle();
+    const svc = t.hub.ctx.browser as unknown as { profiles: Map<string, unknown>; closeIfIdle(p: unknown): Promise<void> };
+    await svc.closeIfIdle(svc.profiles.get(martin.user.id));
+    expect(t.hub.ctx.browser.strongLogin(martin.user.id)).toBeNull();
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      clickHej,
+      { text: "Klickat." },
+    );
+    const third = await martin.waitForRun((await martin.send(bot.id, "Klicka igen")).runId!, undefined, 20000);
+    expect(third.status).toBe("completed");
+    expect(lastTool(t.script.requests.at(-1)!)).toContain("Klickade på button");
+    await t.hub.ctx.engine.idle();
+  });
 });
