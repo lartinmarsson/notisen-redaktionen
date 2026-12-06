@@ -56,6 +56,15 @@ import type {
   UpdateProviderRequest,
   UpdateSettingsRequest,
   UpdateToolRuleRequest,
+  AskAccessResponse,
+  AskEntryRule,
+  AskPolicy,
+  CreateAskEntryRequest,
+  DecideExchangePermissionRequest,
+  ExchangeResponse,
+  ExchangesResponse,
+  InboxResponse,
+  UsersResponse,
 } from "@redaktionen/shared";
 
 /**
@@ -137,6 +146,7 @@ export const api = {
   devUsers: () => get<DevUsersResponse>("/auth/dev-users"),
   devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
   me: () => get<MeResponse>("/auth/me"),
+  users: () => get<UsersResponse>("/users"),
   logout: () => post<OkResponse>("/auth/logout"),
   settings: () => get<SettingsResponse>("/settings"),
   models: () => get<ModelsResponse>("/models"),
@@ -180,6 +190,22 @@ export const api = {
   approvals: (params: { status?: ApprovalStatus; botId?: string }) =>
     get<ApprovalsResponse>(`/approvals${qs(params)}`),
   decide: (id: string, body: DecideApprovalRequest) => post<ApprovalResponse>(`/approvals/${id}/decision`, body),
+
+  // bot asks bot: exchanges, who may ask, and everything waiting for you
+  exchange: (id: string) => get<ExchangeResponse>(`/exchanges/${id}`),
+  decideExchange: (id: string, body: DecideExchangePermissionRequest) =>
+    post<ExchangeResponse>(`/exchanges/${id}/permission`, body),
+  botExchanges: (botId: string, params: { direction?: "incoming" | "outgoing"; before?: string }) =>
+    get<ExchangesResponse>(`/bots/${botId}/exchanges${qs({ ...params, limit: 30 })}`),
+  askAccess: (botId: string) => get<AskAccessResponse>(`/bots/${botId}/ask-access`),
+  setAskPolicy: (botId: string, policy: AskPolicy) => put<AskAccessResponse>(`/bots/${botId}/ask-access`, { policy }),
+  addAskEntry: (botId: string, body: CreateAskEntryRequest) =>
+    post<AskAccessResponse>(`/bots/${botId}/ask-access/entries`, body),
+  updateAskEntry: (botId: string, entryId: string, rule: AskEntryRule) =>
+    patch<AskAccessResponse>(`/bots/${botId}/ask-access/entries/${entryId}`, { rule }),
+  deleteAskEntry: (botId: string, entryId: string) =>
+    del<AskAccessResponse>(`/bots/${botId}/ask-access/entries/${entryId}`),
+  inbox: () => get<InboxResponse>("/inbox"),
 
   // connectors ("Koppla appar"): every connector with your own status
   connectors: () => get<ConnectorsResponse>("/connectors"),

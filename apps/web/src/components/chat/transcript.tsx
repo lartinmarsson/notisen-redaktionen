@@ -8,6 +8,7 @@ import { ApprovalCard } from "./approval-card";
 import { EmptyThreadHint } from "./empty-thread-hint";
 import { MessageItem } from "./message-item";
 import { ToolRow } from "./tool-row";
+import { ExchangeRow } from "../exchanges/exchange-row";
 import type { TimelineItem } from "./use-timeline";
 
 export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrollToBottom: () => void };
@@ -220,6 +221,8 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                 />
               ) : item.kind === "tool" ? (
                 <ToolRow toolCall={item.toolCall} />
+              ) : item.kind === "exchange" ? (
+                <ExchangeRow toolCall={item.toolCall} />
               ) : (
                 <div className="sm:pl-9">
                   <ApprovalCard approval={item.approval} toolCall={item.toolCall} />

@@ -9,6 +9,7 @@ import { useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Sheet } from "../ui/dialog";
+import { CollaborationTab } from "./collaboration-tab";
 import { DetailsTab } from "./details-tab";
 import { LogTab } from "./log-tab";
 import { MemoryTab } from "./memory-tab";
@@ -18,6 +19,7 @@ const TABS = [
   { value: "details", label: "Detaljer" },
   { value: "tools", label: "Verktyg" },
   { value: "memory", label: "Minne" },
+  { value: "collaboration", label: "Samarbete" },
   { value: "log", label: "Logg" },
 ] as const;
 
@@ -32,12 +34,12 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <X className="size-4" aria-hidden />
         </IconButton>
       </div>
-      <Tabs.List className="flex shrink-0 gap-1 border-b border-line px-3" aria-label="Botens detaljer">
+      <Tabs.List className="scroll-thin flex shrink-0 gap-0.5 overflow-x-auto border-b border-line px-2" aria-label="Botens detaljer">
         {TABS.map((t) => (
           <Tabs.Trigger
             key={t.value}
             value={t.value}
-            className="relative h-10 px-2.5 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
+            className="relative h-10 shrink-0 px-2 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
           >
             {t.label}
           </Tabs.Trigger>
@@ -52,6 +54,9 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         </Tabs.Content>
         <Tabs.Content value="memory" className="p-4 focus-visible:outline-none">
           <MemoryTab bot={bot} />
+        </Tabs.Content>
+        <Tabs.Content value="collaboration" className="p-4 focus-visible:outline-none">
+          <CollaborationTab bot={bot} />
         </Tabs.Content>
         <Tabs.Content value="log" className="p-4 focus-visible:outline-none">
           <LogTab bot={bot} />

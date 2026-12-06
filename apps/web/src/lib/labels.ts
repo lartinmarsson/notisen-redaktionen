@@ -5,6 +5,11 @@ import type {
   ConnectionStatus,
   ConnectorAccess,
   ConnectorActivityEventType,
+  CollaborationActivityEventType,
+  AskEntryRule,
+  AskPolicy,
+  Exchange,
+  ExchangeStatus,
   ConnectorAuthMode,
   ConnectorTransport,
   BotStatus,
@@ -24,6 +29,7 @@ const TOOL_NAMES: Record<string, string> = {
   write_file: "Skriv fil",
   delete_file: "Radera fil",
   send_email: "Skicka e-post",
+  ask_bot: "Fråga en annan bot",
 };
 
 /** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
@@ -37,6 +43,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   write_file: "Skapar eller skriver över en fil i din arbetsyta.",
   delete_file: "Raderar en fil i din arbetsyta.",
   send_email: "Skickar e-post i ditt namn.",
+  ask_bot:
+    "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
+    "bara om kollegan tillåter det.",
 };
 
 export function toolDescription(tool: string, fallback: string): string {
@@ -110,6 +119,9 @@ const ARG_LABELS: Record<string, string> = {
   scope: "Gäller",
   noteId: "Anteckning",
   replaces: "Ersätter",
+  recipient: "Till boten",
+  question: "Fråga",
+  context: "Underlag",
 };
 
 export function argLabel(key: string): string {
@@ -219,13 +231,118 @@ const CONNECTOR_EVENT_LABELS: Record<ConnectorActivityEventType, string> = {
   "bot.connector_access": "Åtkomst till koppling ändrades",
 };
 
+const COLLABORATION_EVENT_LABELS: Record<CollaborationActivityEventType, string> = {
+  "exchange.created": "En bot frågade en annan bot",
+  "exchange.permission_decided": "Fråga från en kollegas bot besvarades",
+  "exchange.finished": "Fråga mellan bots avslutades",
+  "bot.ask_access_changed": "Vem som får fråga boten ändrades",
+};
+
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
   return (
     (EVENT_LABELS as Record<string, string>)[type] ??
     (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
+    (COLLABORATION_EVENT_LABELS as Record<string, string>)[type] ??
     "Händelse"
   );
 }
 
 export const ACTOR_LABELS = { user: "Person", bot: "Bot", system: "Systemet" } as const;
+
+// ---- bot asks bot -------------------------------------------------------------------------
+
+/** Short status for an exchange, as the asker's side reads it. */
+export const EXCHANGE_STATUS_LABELS: Record<ExchangeStatus, string> = {
+  awaiting_permission: "Väntar på tillstånd",
+  running: "Arbetar",
+  answered: "Svarade",
+  declined: "Avböjde",
+  refused: "Nekades",
+  failed: "Inget svar",
+  stopped: "Stoppad",
+  expired: "Inget svar",
+  cancelled: "Stoppad",
+};
+
+export type ExchangeTone = "work" | "attention" | "ok" | "danger" | "muted";
+
+export function exchangeTone(status: ExchangeStatus): ExchangeTone {
+  switch (status) {
+    case "awaiting_permission":
+      return "attention";
+    case "running":
+      return "work";
+    case "answered":
+      return "ok";
+    case "declined":
+    case "refused":
+    case "failed":
+      return "danger";
+    default:
+      return "muted";
+  }
+}
+
+/** "Sälj (Fredriks bot)" for a colleague's bot, the bot's name for one of your own. */
+export function partyName(party: Exchange["asker"], meId: string | undefined): string {
+  return party.ownerId === meId ? party.botName : `${party.botName} (${party.ownerName}s bot)`;
+}
+
+/**
+ * Why a question to another bot ended without an answer, in plain Swedish, from the hub's
+ * error code (the same codes as on the ask_bot tool call). `target` and `owner` name the bot asked.
+ */
+export function askReason(code: string | null, target: string, owner: string, declineReason?: string | null): string | null {
+  switch (code) {
+    case "ask_unknown_bot":
+      return `Det finns ingen bot som heter ${target} i teamet.`;
+    case "ask_ambiguous_bot":
+      return `Flera bots heter ${target}. Boten behöver ange ägaren också.`;
+    case "ask_self":
+      return "En bot kan inte fråga sig själv.";
+    case "ask_loop":
+      return `${target} fanns redan i frågekedjan, så frågan hade gått runt.`;
+    case "ask_too_deep":
+      return "Frågekedjan blev för lång (högst sex frågor i rad).";
+    case "ask_bot_paused":
+      return `${target} är pausad.`;
+    case "ask_bot_archived":
+      return `${target} är arkiverad.`;
+    case "ask_bot_no_model":
+      return `${target} har ingen modell vald.`;
+    case "ask_emergency_stop":
+      return "Nödstoppet är på.";
+    case "ask_budget_exceeded":
+      return `${target} har nått sin dagsbudget.`;
+    case "ask_not_accepted":
+      return `${target} tar inte emot frågor från kollegors bots.`;
+    case "ask_not_listed":
+      return `${target} tar bara emot frågor från bots som ${owner} har lagt till.`;
+    case "ask_declined":
+      return declineReason ? `${owner} sa nej: ”${declineReason}”` : `${owner} sa nej.`;
+    case "ask_expired":
+      return "Inget svar kom i tid, så frågan gick ut.";
+    case "ask_failed":
+      return `${target} kunde inte svara.`;
+    default:
+      return null;
+  }
+}
+
+export const ASK_POLICY_LABELS: Record<AskPolicy, string> = {
+  ask: "Fråga mig varje gång",
+  listed: "Bara de i listan",
+  none: "Tar inte emot frågor",
+};
+
+export const ASK_POLICY_HINTS: Record<AskPolicy, string> = {
+  ask: "Du får ett kort i Väntar på dig när en kollegas bot frågar, utom för dem du har tillåtit i listan.",
+  listed: "Bara bots och personer i listan kan fråga. Andra får nej direkt.",
+  none: "Kollegors bots får nej direkt. Dina egna bots kan alltid fråga.",
+};
+
+export const ASK_RULE_LABELS: Record<AskEntryRule, string> = {
+  allow: "Tillåt",
+  ask_each: "Fråga varje gång",
+};

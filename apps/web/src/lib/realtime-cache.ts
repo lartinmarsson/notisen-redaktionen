@@ -1,11 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ConnectorsResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import type { ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   type MessagesData,
   qk,
   upsertApproval,
   upsertBot,
   upsertColleagueBot,
+  upsertExchange,
   upsertRun,
   upsertToolCall,
 } from "./queries";
@@ -82,6 +83,8 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "approval.created":
     case "approval.resolved":
       upsertApproval(qc, event.approval);
+      // A card in an exchange: refetch the exchange's steps (they are not sent over realtime).
+      if (event.approval.exchangeId) void qc.invalidateQueries({ queryKey: qk.exchange(event.approval.exchangeId) });
       if (event.type === "approval.resolved" && event.approval.status === "allowed_always") {
         void qc.invalidateQueries({ queryKey: qk.tools(event.botId) });
       }
@@ -97,7 +100,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         old ? { ...old, bots: old.bots.filter((b) => b.id !== event.botId) } : old,
       );
       void qc.invalidateQueries({ queryKey: qk.colleagues });
-      void qc.invalidateQueries({ queryKey: qk.pendingApprovals });
+      void qc.invalidateQueries({ queryKey: qk.inbox });
       return;
     case "memory.changed":
       void qc.invalidateQueries({ queryKey: ["memory"] });
@@ -129,6 +132,21 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       );
       void qc.invalidateQueries({ queryKey: qk.connectors });
       void qc.invalidateQueries({ queryKey: ["tools"] });
+      return;
+    case "exchange.updated":
+      // Sent to both owners, each with their own view. The recipient's steps are only in
+      // GET /exchanges/:id, so a loaded exchange is refetched.
+      upsertExchange(qc, event.exchange);
+      void qc.invalidateQueries({ queryKey: qk.exchange(event.exchange.id) });
+      for (const botId of new Set([event.botId, event.exchange.asker.botId, event.exchange.target.botId])) {
+        void qc.invalidateQueries({ queryKey: ["exchanges", botId] });
+        void qc.invalidateQueries({ queryKey: qk.events(botId) });
+      }
+      return;
+    case "inbox.updated":
+      // The count is the truth for the sidebar at once; the items follow with a refetch.
+      qc.setQueryData<InboxResponse>(qk.inbox, (old) => (old ? { ...old, count: event.count } : old));
+      void qc.invalidateQueries({ queryKey: qk.inbox });
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

@@ -35,7 +35,8 @@ function parseEvent(data: unknown): RealtimeEvent | null {
 
 /**
  * One socket for the whole app. Reconnects with exponential backoff (1 s → 30 s, jittered);
- * after a reconnect every query is invalidated, since events may have been missed.
+ * whenever the hub says hello (the first time too) every query is invalidated, since events may
+ * have been missed: a page can load data and the hub change it before the socket is signed in.
  */
 export function useRealtime(enabled: boolean, onUnauthorized: () => void): ConnectionState {
   const qc = useQueryClient();
@@ -47,7 +48,6 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
-    let everOpened = false;
 
     const connect = () => {
       if (stopped) return;
@@ -55,12 +55,13 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
       socket.onopen = () => {
         attempt = 0;
         setState("open");
-        if (everOpened) void qc.invalidateQueries();
-        everOpened = true;
       };
       socket.onmessage = (e) => {
         const event = parseEvent(e.data);
-        if (event) applyRealtimeEvent(qc, event);
+        // The hub delivers events from "hello" on (it signs the socket in after the upgrade):
+        // anything loaded before then may have missed some, so refetch it all.
+        if (event?.type === "hello") void qc.invalidateQueries();
+        else if (event) applyRealtimeEvent(qc, event);
       };
       socket.onclose = (e) => {
         socket = null;

@@ -19,6 +19,11 @@ import {
   type Connector,
   type ConnectorsResponse,
   type ColleagueBotsResponse,
+  type AskAccessResponse,
+  type Exchange,
+  type ExchangeResponse,
+  type InboxItem,
+  type InboxResponse,
   type MessagesResponse,
   type Run,
   type RunDetailResponse,
@@ -35,6 +40,7 @@ import { api, type MessagesPageParam } from "./api";
 export const qk = {
   me: ["me"] as const,
   devUsers: ["devUsers"] as const,
+  users: ["users"] as const,
   settings: ["settings"] as const,
   models: ["models"] as const,
   bots: ["bots"] as const,
@@ -43,7 +49,12 @@ export const qk = {
   messages: (botId: string) => ["messages", botId] as const,
   runs: (botId: string) => ["runs", botId] as const,
   run: (runId: string) => ["run", runId] as const,
-  pendingApprovals: ["approvals", "pending"] as const,
+  /** GET /inbox: everything waiting for you (Väntar på dig). */
+  inbox: ["inbox"] as const,
+  exchange: (id: string) => ["exchange", id] as const,
+  /** Under ["exchanges", botId], so one invalidation refreshes both directions. */
+  botExchanges: (botId: string, direction: "incoming" | "outgoing") => ["exchanges", botId, direction] as const,
+  askAccess: (botId: string) => ["askAccess", botId] as const,
   tools: (botId: string) => ["tools", botId] as const,
   memory: (botId: string | null) => ["memory", botId ?? "user"] as const,
   events: (botId: string) => ["events", botId] as const,
@@ -79,6 +90,16 @@ export function useMe() {
 
 export function useDevUsers() {
   return useQuery({ queryKey: qk.devUsers, queryFn: api.devUsers, retry: false, staleTime: Infinity });
+}
+
+/** Everyone in the company (GET /users). */
+export function useUsers() {
+  return useQuery({ queryKey: qk.users, queryFn: api.users, select: (d) => d.users, staleTime: 5 * 60_000 });
+}
+
+/** Your own user id, once signed in. */
+export function useMeId(): string | undefined {
+  return useMe().data?.user.id;
 }
 
 export function useSettings() {
@@ -165,10 +186,13 @@ export function useRuns(botId: string) {
   });
 }
 
-/** The run that is queued, running or waiting for approval right now, if any. */
+/**
+ * The DM's run that is queued, running or waiting for approval right now, if any. A run that
+ * answers another bot's question (trigger "exchange") lives in the exchange view, not the DM.
+ */
 export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
-  return data?.find(isActiveRun);
+  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange");
 }
 
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
@@ -185,12 +209,43 @@ export function useRunDetail(runId: string | null) {
   });
 }
 
-export function usePendingApprovals() {
+/** Everything waiting for you: approvals, colleagues' questions, connectors needing sign-in. */
+export function useInbox() {
+  return useQuery({ queryKey: qk.inbox, queryFn: api.inbox });
+}
+
+/**
+ * One exchange (bot asks bot). The recipient's owner also gets `detail` (the steps); the
+ * asker's owner only the summary. Kept live by exchange.updated and approval.* events.
+ */
+export function useExchange(id: string | null) {
   return useQuery({
-    queryKey: qk.pendingApprovals,
-    queryFn: () => api.approvals({ status: "pending" }),
-    select: (d) => d.approvals,
+    queryKey: qk.exchange(id ?? "none"),
+    queryFn: () => api.exchange(id!),
+    enabled: id !== null,
+    retry: false,
+    // The recipient's messages and tool calls are not pushed (only exchange.updated and the
+    // approval events are): while it works, the steps are refreshed every few seconds.
+    refetchInterval: (q) => (q.state.data?.detail && q.state.data.exchange.status === "running" ? 3000 : false),
   });
+}
+
+export function useBotExchanges(botId: string, direction: "incoming" | "outgoing") {
+  return useInfiniteQuery({
+    queryKey: qk.botExchanges(botId, direction),
+    queryFn: ({ pageParam }) => api.botExchanges(botId, { direction, before: pageParam ?? undefined }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+/** Who may ask this bot (Frågor från kollegors bots). */
+export function useAskAccess(botId: string) {
+  return useQuery({ queryKey: qk.askAccess(botId), queryFn: () => api.askAccess(botId), select: (d) => d.access });
+}
+
+export function setAskAccess(qc: QueryClient, botId: string, res: AskAccessResponse): void {
+  qc.setQueryData<AskAccessResponse>(qk.askAccess(botId), res);
 }
 
 /** Built-in tools (`tools`) and one group per enabled connector (`connectors`). */
@@ -350,16 +405,56 @@ export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCal
 }
 
 export function upsertApproval(qc: QueryClient, approval: Approval): void {
-  updateRunPages(qc, approval.botId, approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
-  qc.setQueryData<{ approvals: Approval[] }>(qk.pendingApprovals, (old) => {
+  if (approval.exchangeId) {
+    // A card in an exchange: it belongs to the exchange view, never to the bot's DM.
+    qc.setQueryData<ExchangeResponse>(qk.exchange(approval.exchangeId), (old) =>
+      old?.detail ? { ...old, detail: { ...old.detail, approvals: replaceById(old.detail.approvals, approval) } } : old,
+    );
+  } else {
+    updateRunPages(qc, approval.botId, approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
+  }
+  updateInbox(qc, (items) => {
+    const rest = items.filter((i) => !(i.kind === "approval" && i.approval.id === approval.id));
+    if (approval.status !== "pending") return rest;
+    const held = items.some((i) => i.kind === "approval" && i.approval.id === approval.id);
+    return held
+      ? items.map((i) => (i.kind === "approval" && i.approval.id === approval.id ? { kind: "approval", approval } : i))
+      : [{ kind: "approval", approval }, ...rest];
+  });
+}
+
+/** Changes the cached inbox's items; the count follows the items. */
+function updateInbox(qc: QueryClient, change: (items: InboxItem[]) => InboxItem[]): void {
+  qc.setQueryData<InboxResponse>(qk.inbox, (old) => {
     if (!old) return old;
-    const rest = old.approvals.filter((a) => a.id !== approval.id);
-    return { approvals: approval.status === "pending" ? [approval, ...rest] : rest };
+    const items = change(old.items);
+    return items === old.items ? old : { items, count: items.length };
+  });
+}
+
+/**
+ * An exchange changed (exchange.updated, or a decision you made): the summary everywhere it is
+ * held, and the inbox card for a colleague's question while it waits for you.
+ */
+export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
+  qc.setQueryData<ExchangeResponse>(qk.exchange(exchange.id), (old) =>
+    // Only where it is loaded: a summary alone must not stand in for the recipient's full view.
+    !old || old.exchange.updatedAt > exchange.updatedAt ? old : { ...old, exchange },
+  );
+  updateInbox(qc, (items) => {
+    const i = items.findIndex((x) => x.kind === "ask_permission" && x.exchange.id === exchange.id);
+    if (i === -1) return items;
+    if (exchange.status !== "awaiting_permission") return items.filter((_, j) => j !== i);
+    return items.map((x, j) => (j === i ? { kind: "ask_permission", exchange } : x));
   });
 }
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
+  // The list is still loading: its answer may predate this event, so fetch it again.
+  if (qc.getQueryData(qk.runs(run.botId)) === undefined && qc.getQueryState(qk.runs(run.botId))?.fetchStatus === "fetching") {
+    void qc.invalidateQueries({ queryKey: qk.runs(run.botId) });
+  }
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
     const i = old.runs.findIndex((r) => r.id === run.id);

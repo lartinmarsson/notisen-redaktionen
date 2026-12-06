@@ -43,7 +43,7 @@ export function lastBotMessage(page: Page) {
   return page.getByTestId("bot-message").last();
 }
 
-export async function openDetails(page: Page, tab?: "Detaljer" | "Verktyg" | "Minne" | "Logg") {
+export async function openDetails(page: Page, tab?: "Detaljer" | "Verktyg" | "Minne" | "Samarbete" | "Logg") {
   const panel = page.getByTestId("details-panel");
   if (!(await panel.isVisible())) await page.getByTestId("chat-header").click();
   await expect(panel).toBeVisible();

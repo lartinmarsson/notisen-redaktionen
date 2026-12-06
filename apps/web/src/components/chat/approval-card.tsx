@@ -2,7 +2,7 @@
 
 import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCheck, Pencil, ShieldAlert, X } from "lucide-react";
+import { Check, CheckCheck, MessagesSquare, Pencil, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
@@ -137,7 +137,11 @@ export function ApprovalCard({
 
   const pending = approval.status === "pending";
   const executedArgs = approval.editedArguments ?? approval.arguments;
-  const [headline, ...rest] = approval.summary.split("\n");
+  // Answering a colleague's bot (S-12): the hub puts the explanation first, then the action.
+  const askedByOther = approval.reason === "asked_by_other";
+  const split = askedByOther ? approval.summary.indexOf("\n\n") : -1;
+  const note = split === -1 ? null : approval.summary.slice(0, split);
+  const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
   const outcome = outcomeText(toolCall);
 
   const startEdit = () => {
@@ -175,7 +179,10 @@ export function ApprovalCard({
         setFieldErrors(fieldErrorsOf(err.fields, Object.keys(drafts)));
       }
       setError(message);
-      if (!(err instanceof ApiError && err.status === 400)) void qc.invalidateQueries({ queryKey: qk.messages(approval.botId) });
+      if (!(err instanceof ApiError && err.status === 400)) {
+        void qc.invalidateQueries({ queryKey: approval.exchangeId ? qk.exchange(approval.exchangeId) : qk.messages(approval.botId) });
+        void qc.invalidateQueries({ queryKey: qk.inbox });
+      }
     } finally {
       setBusy(null);
     }
@@ -207,6 +214,17 @@ export function ApprovalCard({
       </header>
 
       <div className="flex flex-col gap-3 px-4 py-3.5">
+        {askedByOther && (
+          <div
+            className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2"
+            data-testid="asked-by-other-note"
+          >
+            <MessagesSquare className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
+            <span>
+              {note ?? "Boten svarar på en fråga från en kollegas bot och vill göra det här med dina verktyg och behörigheter."}
+            </span>
+          </div>
+        )}
         <div>
           <p className="text-[15px] leading-snug font-semibold" data-testid="approval-summary">
             {headline}
@@ -310,10 +328,13 @@ export function ApprovalCard({
               <X className="size-4" aria-hidden />
               Neka
             </Button>
-            <Button className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("allow_always", false)}>
-              <CheckCheck className="size-4" aria-hidden />
-              Tillåt alltid
-            </Button>
+            {/* No rule is saved when a colleague's bot asked: every such action is asked. */}
+            {!askedByOther && (
+              <Button className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("allow_always", false)}>
+                <CheckCheck className="size-4" aria-hidden />
+                Tillåt alltid
+              </Button>
+            )}
             <Button className="h-12 sm:h-9" variant="ghost" disabled={busy !== null} onClick={startEdit}>
               <Pencil className="size-4" aria-hidden />
               Ändra
@@ -322,7 +343,9 @@ export function ApprovalCard({
         )}
         {pending && !editing && (
           <p className="text-xs text-text-3">
-            ”Tillåt alltid” sparar en regel så att den här boten gör detta utan att fråga nästa gång.
+            {askedByOther
+              ? "När boten svarar en kollegas bot frågar den alltid först, så här finns ingen ”Tillåt alltid”."
+              : "”Tillåt alltid” sparar en regel så att den här boten gör detta utan att fråga nästa gång."}
           </p>
         )}
         {pending && editing && (

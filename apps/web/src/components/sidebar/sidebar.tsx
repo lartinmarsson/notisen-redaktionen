@@ -5,7 +5,7 @@ import { ChevronRight, Inbox, Plug, Plus } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
-import { useBots, useColleagueBots, useConnectors, usePendingApprovals } from "@/lib/queries";
+import { useBots, useColleagueBots, useConnectors, useInbox } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -65,7 +65,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const bots = useBots();
   const colleagues = useColleagueBots();
-  const pending = usePendingApprovals();
+  const inbox = useInbox();
   const connectors = useConnectors();
   const needsSignIn = (connectors.data ?? []).filter((c) => c.status === "needs_auth").length;
   const activeId = params.id ?? null;
@@ -74,7 +74,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const visible = all.filter((b) => !b.hidden && !b.archived);
   const hidden = all.filter((b) => b.hidden && !b.archived);
   const archived = all.filter((b) => b.archived);
-  const pendingCount = pending.data?.length ?? 0;
+  // Follows inbox.updated: approvals, colleagues' questions and apps needing a new sign-in.
+  const pendingCount = inbox.data?.count ?? 0;
 
   return (
     <div className="flex h-full w-full flex-col">

@@ -42,7 +42,8 @@ reconnect after the hub restarts.
 ## Structure
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
-  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar).
+  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar),
+  `/fraga/[id]` (one question from a bot to another bot).
   `?installningar=<allmant|om-dig|admin|kopplingar|utkorg>` on any page opens that settings
   section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
@@ -77,6 +78,22 @@ arguments that the hub rejects are marked at the field from `error.fields` (JSON
 `connector.changed` / `connection.updated` events patch or invalidate the connector and tool
 queries. Secrets, headers and environment values are write-only in every form.
 
+**Bot asks bot (milestone 3, step A).** An `ask_bot` call in the asker's thread is an
+`exchanges/exchange-row.tsx` row ("Ekonomi frågade Sälj (Fredriks bot)") with the exchange's status,
+expanding to question, context (underlag) and answer; refusals are explained from the `ask_*` error
+code (`labels.ts` `askReason`). A run parked on another bot (`Run.waitingForExchangeId`) shows its
+status line as work, never as "needs you". `/fraga/[id]` (`exchange-page.tsx`) shows the recipient's
+owner the bot's steps with the chat's own message, tool-row and approval-card components (no
+composer); the asker's owner gets question, context, status, answer and cost only (`detail: null`).
+Approval cards with `exchangeId` live there and in Väntar på dig, never in the bot's DM (the DM shows a
+notice linking to the exchange); `reason: "asked_by_other"` explains why and has no Tillåt alltid.
+Väntar på dig is `GET /inbox` (approvals, colleagues' questions with Tillåt en gång / Tillåt alltid /
+Neka with an optional reason, connectors needing sign-in); the sidebar count follows `inbox.updated`.
+`exchange.updated` patches and refetches the exchange; `approval.*` with an `exchangeId` refetches it,
+and a running exchange's steps are also refetched every 3 s (they are not pushed). The details panel
+has a Samarbete tab (`details/collaboration-tab.tsx`: who may ask, and the list of colleagues/bots
+with Tillåt or Fråga varje gång); the Logg tab lists questions asked and received.
+
 ## Tests
 
 ```bash
@@ -95,4 +112,7 @@ auth, keys, or OAuth 2.1 with a consent page; `e2e/fake-mcp-stdio.mjs` for the c
 which is why the e2e hub runs with `CONNECTOR_COMMANDS_ENABLED=true`) and drive tool calls through
 the fake provider's `fejk-verktyg` model ("anropa <verktyg> {json}"; a full `<slug>__<tool>` name is
 called even when not offered, to test the hub's refusals); test 24 uses the hub's demo model.
+The bot-asks-bot tests (31–34) use the demo model's "fråga <bot>: <fråga>" and, for context and a
+writing tool inside an exchange, `fejk-verktyg` ("anropa ask_bot {…}", "anropa send_email {…}"),
+with Martin and Fredrik in two browser contexts.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

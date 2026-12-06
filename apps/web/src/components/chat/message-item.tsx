@@ -133,6 +133,8 @@ type Props = {
   continued: boolean;
   onReply: (m: Message) => void;
   onJump: (id: string) => void;
+  /** Outside the DM (an exchange view): no feedback or reply controls. */
+  readOnly?: boolean;
 };
 
 export const MessageItem = memo(function MessageItem({
@@ -144,6 +146,7 @@ export const MessageItem = memo(function MessageItem({
   continued,
   onReply,
   onJump,
+  readOnly = false,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
@@ -202,7 +205,7 @@ export const MessageItem = memo(function MessageItem({
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
         <StatusMarker status={message.status} />
-        {!streaming && (
+        {!streaming && !readOnly && (
           <div className="mt-0.5 -ml-1.5 flex flex-wrap items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100">
             <FeedbackControls message={message} botId={bot.id} />
             <IconButton size="sm" label="Svara på meddelandet" onClick={() => onReply(message)}>

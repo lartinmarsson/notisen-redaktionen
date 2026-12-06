@@ -7,6 +7,8 @@ import { useMessages } from "@/lib/queries";
 export type TimelineItem =
   | { kind: "message"; id: string; at: string; message: Message; steered: boolean }
   | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
+  /** ask_bot: the question to another bot, shown as an exchange row. */
+  | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
   | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined };
 
 /**
@@ -39,6 +41,10 @@ export function useTimeline(botId: string) {
     const out: TimelineItem[] = [];
     for (const t of toolCalls.values()) {
       if (t.approvalId) byApproval.set(t.approvalId, t);
+      // An ask_bot call that needed approval first gets its row once the exchange exists.
+      if (t.tool === "ask_bot" && (t.exchangeId || !t.approvalId)) {
+        if (inRange(t.createdAt)) out.push({ kind: "exchange", id: `x-${t.id}`, at: t.createdAt, toolCall: t });
+      } else if (t.approvalId) continue;
       else if (inRange(t.createdAt)) out.push({ kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t });
     }
     for (const m of messages) {

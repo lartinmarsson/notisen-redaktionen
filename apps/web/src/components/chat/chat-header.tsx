@@ -1,9 +1,9 @@
 "use client";
 
 import type { Bot, Run } from "@redaktionen/shared";
-import { CircleAlert, PanelRight, Search } from "lucide-react";
+import { CircleAlert, MessagesSquare, PanelRight, Search } from "lucide-react";
 import Link from "next/link";
-import { useConnectors } from "@/lib/queries";
+import { useConnectors, useInbox } from "@/lib/queries";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -16,6 +16,8 @@ function statusLine(bot: Bot, run: Run | undefined): { text: string; tone: "work
   // bot.status is the most recent truth for "needs you" (it also arrives on every reconnect).
   if (bot.status === "waiting") return { text: "Väntar på ditt godkännande", tone: "attention" };
   if (run) {
+    // Parked on another bot's answer (ask_bot): working, not waiting for you.
+    if (run.waitingForExchangeId) return { text: run.statusLine ?? "Väntar på svar från en annan bot", tone: "work" };
     if (run.status === "waiting_approval") return { text: run.statusLine ?? "Väntar på ditt godkännande", tone: "attention" };
     return { text: run.statusLine ?? RUN_STATUS_LABELS[run.status], tone: "work" };
   }
@@ -100,6 +102,7 @@ export function ChatHeader({
       <BotDropdown bot={bot} triggerClassName="size-9" />
     </header>
     <SignInNeeded bot={bot} />
+    <ExchangeApprovalWaiting bot={bot} />
     </>
   );
 }
@@ -123,6 +126,31 @@ function SignInNeeded({ bot }: { bot: Bot }) {
       </span>
       <Link href="/kopplingar" className="shrink-0 font-semibold underline-offset-2 hover:underline">
         Koppla om
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * The bot waits for your approval in an exchange (it answers another bot's question): the card
+ * is in the exchange view and in Väntar på dig, never in this DM, so point there.
+ */
+function ExchangeApprovalWaiting({ bot }: { bot: Bot }) {
+  const inbox = useInbox();
+  const waiting = (inbox.data?.items ?? []).find(
+    (i) => i.kind === "approval" && i.approval.botId === bot.id && i.approval.exchangeId !== null,
+  );
+  if (!waiting || waiting.kind !== "approval") return null;
+  return (
+    <div
+      role="status"
+      data-testid="chat-exchange-waiting"
+      className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
+    >
+      <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{bot.name} svarar på en fråga från en annan bot och väntar på ditt godkännande.</span>
+      <Link href={`/fraga/${waiting.approval.exchangeId}`} className="shrink-0 font-semibold underline-offset-2 hover:underline">
+        Öppna frågan
       </Link>
     </div>
   );
