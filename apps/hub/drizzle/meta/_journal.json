@@ -190,6 +190,13 @@
       "when": 1796578258906,
       "tag": "0026_m7c_connector_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796582928744,
+      "tag": "0027_m8a_team",
+      "breakpoints": true
     }
   ]
 }

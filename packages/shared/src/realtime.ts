@@ -12,6 +12,7 @@ import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SkillSchema } from "./skills.js";
 import { SlackConnectionSchema, SlackRequestSchema, SlackThreadSchema } from "./slack.js";
 import { AdminUserSchema } from "./users.js";
+import { AdminBotSchema, SubstituteApprovalSchema, SubstituteSchema } from "./team.js";
 import { ImprovementProposalSchema, ReflectionSchema, ReflectionSettingsSchema, ReviewSettingsSchema, ToolWishSchema } from "./improvement.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import { ConnectorTriggerEventSchema, ConnectorTriggerPollSchema, ConnectorTriggerSchema } from "./connector-triggers.js";
@@ -202,6 +203,23 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("colleagues.changed") }),
   /** M7 step B: the owner's unread Slack messages for one bot changed (as GET /me/slack/unread). */
   z.object({ type: z.literal("slack_unread.updated"), botId: IdSchema, unreadCount: z.number().int(), unreadThreads: z.number().int() }),
+  /**
+   * M8 step A (U-08): to everyone: an admin moved a bot from one person to another. The old owner drops it from
+   * their list (they keep no access); the new owner gets `bot.updated` with the full bot; others update the owner
+   * on the public profile (`bot.public_updated` follows).
+   */
+  z.object({ type: z.literal("bot.transferred"), botId: IdSchema, fromUserId: IdSchema, toUserId: IdSchema }),
+  /** M8 step A (U-07): to admins: a bot's row in GET /admin/bots changed (moved, archived, unarchived by an admin). */
+  z.object({ type: z.literal("admin_bot.updated"), bot: AdminBotSchema }),
+  /** M8 step A (G-04): to the owner and the substitute: a substitute was set or changed (also when it stopped applying). */
+  z.object({ type: z.literal("substitute.updated"), substitute: SubstituteSchema }),
+  /** M8 step A (G-04): to the owner and the substitute: removed (by the owner, or because the substitute was deactivated). */
+  z.object({ type: z.literal("substitute.deleted"), substituteId: IdSchema, ownerId: IdSchema }),
+  /**
+   * M8 step A (G-04): to a substitute: a card they may decide was created, or it was decided or closed (by anyone).
+   * The owner gets the usual approval.created / approval.resolved; substitutes only ever get this event.
+   */
+  z.object({ type: z.literal("substitute_approval.updated"), item: SubstituteApprovalSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

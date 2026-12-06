@@ -488,7 +488,8 @@ describe("group chat: context and memory", () => {
     const sent = await say(g, `@${a.name} kom ihåg att bokslutet är klart 15 mars`);
     await settle(g);
     expect(requestsOf(a)[0]!.tools).toContain("remember");
-    const notes = (await martin.get(`/memory?botId=${a.id}`)).body.notes;
+    // Only this bot's own notes: other test files may leave Martin's personal (scope user) notes behind.
+    const notes = (await martin.get(`/memory?botId=${a.id}&scope=bot`)).body.notes;
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({
       text: "Bokslutet är klart 15 mars",
@@ -502,7 +503,9 @@ describe("group chat: context and memory", () => {
     expect(bTurn.tools).not.toContain("remember");
     expect(bTurn.tools).not.toContain("forget");
     expect(systemOf(bTurn.r)).toContain("minnet kan inte ändras");
-    expect((await martin.get(`/memory?botId=${b.id}`)).body.notes).toHaveLength(0);
+    expect(
+      ((await martin.get(`/memory?botId=${b.id}`)).body.notes as { createdByBotId: string | null }[]).filter((n) => n.createdByBotId === b.id),
+    ).toHaveLength(0);
     // Even if the model calls it anyway, the gateway refuses (the turn is bot-started).
     planFor(a, { text: `@${b.name} ta det` });
     planFor(
@@ -529,7 +532,9 @@ describe("group chat: context and memory", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ tool: "remember" });
     expect(calls[0].outcome).not.toBe("ok");
-    expect((await martin.get(`/memory?botId=${b.id}`)).body.notes).toHaveLength(0);
+    expect(
+      ((await martin.get(`/memory?botId=${b.id}`)).body.notes as { createdByBotId: string | null }[]).filter((n) => n.createdByBotId === b.id),
+    ).toHaveLength(0);
   });
 });
 

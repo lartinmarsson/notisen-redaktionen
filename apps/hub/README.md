@@ -2217,6 +2217,159 @@ the bot is paused) → `{poll, trigger}`, `GET /connector-triggers/:id/events` a
   id. A server that gives a draft another id when it is sent is not caught by it (the daily cap still
   holds).
 
+## Milestone 8 step A: team management and substitute approvers (U-07, U-08, G-04)
+
+### Moving a person's bots (U-08)
+
+An admin moves bots from one person to another active person, or archives them, whenever needed: at
+deactivation or later, or between two active people (`team/transfer.ts`). The receiver must be active (409
+`transfer_target_inactive`). Names are unique per owner, case-insensitive. A clash gives 409 `bot_name_taken` with
+`error.nameConflicts` `[{botId, name, suggestedName}]`, and the admin resends with `renames: {botId: newName}`. The
+receiver's bot cap (B-18) counts their active bots plus the active bots being moved (archived ones do not count).
+Over the cap is 409 `bot_limit_reached` unless the request has `overrideCap: true`.
+
+The bot is the same bot after the move. It keeps:
+
+- its thread and history;
+- memory with scope `bot`;
+- skills, routines and webhooks (their secrets too, so senders keep working);
+- board and connector triggers (each restarts from a baseline);
+- reflections, improvement proposals and tool wishes;
+- suggestion rules, tool rules and connector access entries;
+- model, settings and its ask policy.
+
+From the move on it acts with the **new** owner's tools and connections (S-05), and its cards go to the new owner
+(S-12). A connector works only where the new owner has connected their own account. Shared-auth connectors work
+as before. It is never the receiver's primary bot.
+
+What does not move, and why:
+
+- **The old owner's memory with scope `user`** stays theirs, untouched. These notes are about the person, not the
+  bot. A bot reads its owner's user notes, so from now on it reads the new owner's and can no longer read the old
+  owner's. Nothing is deleted: if the person comes back, their notes are there, and their other bots still use
+  them.
+- **Per-person secrets.** The bot's vault access entries are deleted (detached). The logins stay the old owner's.
+  The browser profile, its logged-in sessions and screenshots are the old owner's and stay. Site rules ("Tillåt
+  alltid på den här sajten") stay on the bot like tool rules.
+- **Open and snoozed suggestions** are dismissed (logged with reason `bot_transferred`), because they were built
+  from the old owner's accounts.
+- **Group chats:** the bot leaves the old owner's groups. Its messages stay in the group's history. A group left
+  with fewer than two bots is archived.
+- **The bot's own substitute** (G-04), which the old owner chose, is removed.
+- **The activity log** (G-09): entries keep the owner they were written for.
+
+What closes, truthfully, before the move:
+
+- running and parked tasks (stop kind `transferred`, "Stoppad – boten flyttades");
+- queued work;
+- open questions and hand-overs in both directions, with the asker told `ask_bot_transferred`;
+- pending cards ("Stängdes utan beslut eftersom boten fick en ny ägare.");
+- colleagues' Slack questions waiting for the old owner ("Stängdes utan beslut: X har fått en ny ägare.");
+- permission grants tied to the old owner: the bot's ask list, and other bots' entries naming it. Removing these
+  only narrows access.
+
+Slack: the connection moves with the bot (token, threads, history) and restarts. Owner-only buttons, approval
+cards in Slack and the owner's DM now follow the new owner, and that DM starts when the new owner writes.
+
+Files: attachments in the bot's DM live in the old owner's workspace. They are copied into the new owner's
+workspace under `/workspace/flyttat/<bot>-<id>/`, and the messages point to the copies. A file that is gone or
+does not fit in the new owner's workspace is skipped and counted (`filesSkipped`).
+
+Afterwards, the hub:
+
+- writes the event `bot.transferred` (payload: from, to, counts of what closed, files);
+- notifies the new owner (`bot_transferred`, link to the bot);
+- posts the system line "Boten flyttades från X till Y av Z." in the bot's thread;
+- marks the history as read for the new owner;
+- sends realtime events: `bot.transferred` to everyone, `bot.updated` to the new owner, `admin_bot.updated` to
+  admins and `colleagues.changed`.
+
+### The admin's list of bots (U-07)
+
+`GET /admin/bots` lists every bot, archived included, ordered by name and then id. It gives the public profile plus
+owner, `ownerActive`, `paused`, `isPrimary`, `blockedReason`, model, `lastActivityAt` (the newest event),
+`costUsd30d` and `createdAt`. It never returns the DM, memory, instructions, tools or connections (U-04).
+
+- Filters: `ownerId`, `q` (part of the name), `status`, `archived`, `paused`, `ownerActive` (`true` or `false`).
+- Paging: `limit` (1–100, default 50) and an opaque `cursor`, taken from `nextCursor`.
+
+Admin actions:
+
+- `POST /admin/bots/:id/pause|resume|archive|unarchive`, which answer `{bot}`;
+- `GET /admin/users/:id/bots`;
+- `POST /admin/users/:id/bots/transfer|archive|unarchive` with `{botIds}` or `{all: true}`.
+
+Unarchiving respects the owner's cap unless `overrideCap`.
+
+### Substitute approvers (G-04)
+
+An owner names a substitute (an active person) for all their bots or for one bot. The substitute applies always,
+or between two days (`from`/`to`, inclusive, Europe/Stockholm: 00:00 on `from` to 24:00 on `to`). A bot's own
+substitute replaces the general one for that bot.
+
+While a substitute applies, a card goes to both people:
+
+- The owner gets it as always.
+- The substitute gets `substitute_approval.updated`, a notification titled "Som ersättare för X: Bot väntar på
+  godkännande", and an inbox item with `substituteFor: {ownerId, ownerName, botName}` (null on the owner's own
+  items). The item also appears in `GET /substitutes/approvals`.
+
+Deciding:
+
+- The first decision wins: it is one conditional update, and the other person gets 409.
+- The card records `decidedByName` and `decidedAsSubstitute`.
+- The tool runs with the owner's tools and connections (S-05).
+- A substitute can allow once (with edited arguments, like the owner) or deny. They can never choose "Tillåt
+  alltid" (403 `substitute_owner_only`), because rules stay the owner's.
+- G-06 actions never get a card, so a substitute can never approve them.
+
+Cards are self-contained: the summary says exactly what will happen, and the card has the tool, its arguments and
+the connector's name. The substitute cannot open the bot, its thread or its run, only the card itself
+(`GET /approvals/:id`, and afterwards the cards they decided).
+
+What never goes to a substitute:
+
+- browser and vault cards, which show the owner's logged-in pages and logins;
+- memory cards (`remember`/`forget`), which are about the owner's own memory;
+- permission requests between owners (ask-access, `POST /exchanges/:id/permission`): letting another person's bot
+  use the owner's bot is the owner's decision;
+- Slack's owner-only buttons.
+
+A deactivated substitute stops being one: the rows are removed, the event `substitute.ended` is written, and the
+owner gets `substitute.deleted`. Moving a bot removes that bot's own substitute.
+
+Routes: `GET /substitutes` → `{mine, forMe}`, `PUT /substitutes` `{botId|null, substituteId, from?, to?}`,
+`DELETE /substitutes/:id`, `GET /substitutes/approvals?status=pending|decided`.
+
+### Contract additions (all additive)
+
+- `team.ts`:
+  - `AdminBot` and the admin query, request and response schemas;
+  - `TransferBotsRequest|Response`, `TransferredBot`, `BotNameConflict`;
+  - `Substitute`, `SetSubstituteRequest`, `SubstituteFor`, `SubstituteApproval` and their responses.
+- `ErrorCode` + `bot_name_taken`, `transfer_target_inactive`, `substitute_owner_only`; `ErrorBody.error.nameConflicts`
+  (optional).
+- `Approval.decidedByName`, `Approval.decidedAsSubstitute`; the `InboxItem` kind `approval` gets `substituteFor`.
+- `ToolCallErrorCode` + `ask_bot_transferred`; `NotificationKind` + `bot_transferred` (not mandatory).
+- Activity types `bot.transferred`, `substitute.set|removed|ended`.
+- Realtime:
+  - `bot.transferred {botId, fromUserId, toUserId}` (everyone);
+  - `admin_bot.updated {bot}` (admins);
+  - `substitute.updated {substitute}` and `substitute.deleted {substituteId, ownerId}` (owner and substitute);
+  - `substitute_approval.updated {item}` (substitutes).
+- Migration `0027_m8a_team`: the table `approval_substitutes` and two columns on `approvals`.
+
+### Gaps (step A)
+
+- A substitute period that starts or ends by the clock alone pushes no `inbox.updated`. The count is right at the
+  next fetch or the next card event.
+- The activity log is not rewritten (G-09). After a move, the new owner's activity view shows the bot's events from
+  the move on, and the old owner's view keeps the earlier ones.
+- Approval cards decided before the move keep the old owner (history). Exchanges, by contrast, are reassigned to
+  the new owner, so the bot's question history is visible to them.
+- The bot's per-bot notification settings move with it (they are bot settings), so the new owner may want to check
+  them.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

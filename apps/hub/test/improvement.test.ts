@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { events as activityLog, botInstructionVersions, bots, notifications, runs, suggestions, toolCalls } from "../src/db/schema.js";
 import { z } from "zod";
@@ -229,7 +229,7 @@ describe("weekly reflection (L-04)", () => {
       "Femte förslaget om bilder",
     ]);
     const runId = (await martin.get(`/bots/${bot.id}/reflections`)).body.reflections[0].runId;
-    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId));
+    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.createdAt));
     expect(calls.map((c) => c.errorCode)).toEqual([
       "invalid_arguments",
       "invalid_arguments",

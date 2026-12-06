@@ -80,6 +80,18 @@ export const ErrorCodeSchema = z.enum([
   "user_self_demote",
   /** M7 step B: PATCH /admin/users/:id: the change would leave no active admin (409). */
   "user_last_admin",
+  /**
+   * M8 step A: POST /admin/users/:id/bots/transfer: the receiver already has a bot with the name of one being moved
+   * (409). `error.nameConflicts` lists them with a suggested name; send `renames` to resolve.
+   */
+  "bot_name_taken",
+  /** M8 step A: POST /admin/users/:id/bots/transfer: the receiver is deactivated (409). */
+  "transfer_target_inactive",
+  /**
+   * M8 step A (G-04): a substitute tried something only the owner may do: "Tillåt alltid" (rules stay the owner's),
+   * or a card that never goes to a substitute (browser, vault and memory cards) (403).
+   */
+  "substitute_owner_only",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -93,6 +105,8 @@ export const ErrorBodySchema = z.object({
      * a JSON pointer ("" for the whole object, "/to", "/items/0/name"); `message` is Swedish.
      */
     fields: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+    /** M8 step A, `bot_name_taken` only: the bots whose names the receiver already uses, each with a free name. */
+    nameConflicts: z.array(z.object({ botId: IdSchema, name: z.string(), suggestedName: z.string() })).optional(),
   }),
 });
 export type ErrorBody = z.infer<typeof ErrorBodySchema>;

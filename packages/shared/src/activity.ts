@@ -233,11 +233,18 @@ export const AccountActivityEventTypeSchema = z.enum([
   "user.reactivated",
 ]);
 export type AccountActivityEventType = z.infer<typeof AccountActivityEventTypeSchema>;
+/**
+ * M8 step A: team management. bot.transferred (payload: fromUserId, toUserId, renamed, filesCopied, filesSkipped,
+ * closed counts); substitute.* (payload: substituteId, botId, from, to; ended: reason).
+ */
+export const TeamActivityEventTypeSchema = z.enum(["bot.transferred", "substitute.set", "substitute.removed", "substitute.ended"]);
+export type TeamActivityEventType = z.infer<typeof TeamActivityEventTypeSchema>;
 /** M7 step B: GET /admin/events?group=account — sign-ins, sign-outs, refusals and people administration. */
 export const ACCOUNT_EVENT_GROUP = ["auth.login", "auth.logout", ...AccountActivityEventTypeSchema.options] as const;
 export type AnyActivityEventType =
   | ActivityEventType
   | AccountActivityEventType
+  | TeamActivityEventType
   | ConnectorActivityEventType
   | CollaborationActivityEventType
   | ProactivityActivityEventType
@@ -248,6 +255,7 @@ export type AnyActivityEventType =
 export const AnyActivityEventTypeSchema = z.union([
   ActivityEventTypeSchema,
   AccountActivityEventTypeSchema,
+  TeamActivityEventTypeSchema,
   ConnectorActivityEventTypeSchema,
   CollaborationActivityEventTypeSchema,
   ProactivityActivityEventTypeSchema,

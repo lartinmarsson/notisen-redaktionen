@@ -27,6 +27,8 @@ import type { SkillService } from "./skills/service.js";
 import type { ImprovementService } from "./improvement/proposals.js";
 import type { ReflectionService } from "./improvement/reflection.js";
 import type { SlackService } from "./slack/service.js";
+import type { SubstituteService } from "./team/substitutes.js";
+import type { TransferService } from "./team/transfer.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -64,6 +66,9 @@ export interface AppContext {
   improvements: ImprovementService;
   /** Milestone 6 step B: the Slack bridge (X-01–X-09). */
   slack: SlackService;
+  /** Milestone 8 step A: substitutes for approval cards (G-04) and moving bots between people (U-08). */
+  substitutes: SubstituteService;
+  transfers: TransferService;
   /** Scheduler and webhook time (tests control it). */
   clock: Clock;
 }

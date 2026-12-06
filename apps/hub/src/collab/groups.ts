@@ -304,6 +304,45 @@ export class GroupService {
     for (const botId of new Set(dropped.map((d) => d.botId))) await setBotStatus(this.app, botId, "working");
   }
 
+  /**
+   * M8 step A (U-08): the bot moved to another owner, so it leaves its old owner's groups (a group holds one owner's
+   * bots). Its messages stay in the group's history. A group left with fewer than two bots is archived (it can be
+   * read, and unarchived once the owner adds a bot).
+   */
+  async dropTransferredBot(botId: string, fromUserId: string): Promise<string[]> {
+    const { db } = this.app;
+    const rows = await db
+      .select({ group: groups })
+      .from(groups)
+      .innerJoin(threadParticipants, eq(threadParticipants.threadId, groups.threadId))
+      .where(and(eq(groups.ownerId, fromUserId), eq(threadParticipants.botId, botId)));
+    const touched: string[] = [];
+    for (const { group } of rows) {
+      await db.delete(threadParticipants).where(and(eq(threadParticipants.threadId, group.threadId), eq(threadParticipants.botId, botId)));
+      await db
+        .update(runQueue)
+        .set({ status: "cancelled" })
+        .where(and(eq(runQueue.threadId, group.threadId), eq(runQueue.botId, botId), eq(runQueue.status, "waiting")));
+      const left = await this.members(db, group.threadId);
+      const archive = left.length < GROUP_MIN_BOTS && !group.archived;
+      const set: Partial<typeof groups.$inferInsert> = { updatedAt: new Date(), ...(archive ? { archived: true } : {}) };
+      if (!group.nameIsCustom && left.length) set.name = suggestedGroupName(left.map((m) => m.bot.name));
+      const [updated] = (await db.update(groups).set(set).where(eq(groups.id, group.id)).returning()) as [GroupRow];
+      if (archive) await this.halt(updated);
+      await logActivity(db, {
+        actorType: "system",
+        type: "group.updated",
+        objectType: "group",
+        objectId: group.id,
+        ownerId: group.ownerId,
+        payload: { groupId: group.id, removed: botId, reason: "bot_transferred", ...(archive ? { archived: true } : {}) },
+      });
+      await this.publish(updated);
+      touched.push(group.id);
+    }
+    return touched;
+  }
+
   async markRead(user: UserRow, id: string): Promise<Group> {
     const row = await this.load(user, id);
     await markThreadRead(this.app.db, row.threadId, user.id);

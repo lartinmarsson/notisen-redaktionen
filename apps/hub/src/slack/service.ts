@@ -416,6 +416,37 @@ export class SlackService {
     }
   }
 
+  /**
+   * M8 step A (U-08): the bot moved to a new owner. The Slack app belongs to the bot, so the connection moves with it
+   * (tokens, threads and history). It restarts so everything that asks "who is the owner" (owner-only buttons, the
+   * owner's DM, approval cards in the owner's DM) asks about the new owner from now on: the old owner's DM with the
+   * bot is an ordinary colleague's DM, and the new owner's DM starts when they write. Colleagues' requests waiting
+   * for the old owner were closed before (closeRequestsForBot).
+   */
+  async transferBot(botId: string, toUserId: string): Promise<void> {
+    await this.exclusive(botId, async () => {
+      const { db } = this.app;
+      await this.stop(botId);
+      await db.update(slackThreads).set({ ownerId: toUserId }).where(eq(slackThreads.botId, botId));
+      await db.update(slackRequests).set({ ownerId: toUserId }).where(eq(slackRequests.botId, botId));
+      const [current] = await db.select().from(slackConnections).where(eq(slackConnections.botId, botId));
+      if (!current) return;
+      const [row] = await db
+        .update(slackConnections)
+        .set({
+          ownerId: toUserId,
+          // A connection stopped because the old owner was deactivated starts again for the (active) new owner.
+          ...(current.enabled ? { status: "connecting" as const, statusReason: null } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(slackConnections.botId, botId))
+        .returning();
+      if (!row) return;
+      const fresh = (await this.publishCurrent(botId, toUserId)) ?? row;
+      if (fresh.enabled) this.start(fresh);
+    });
+  }
+
   /** M7: the person was reactivated: the connections they had on start again. */
   async resumeOwner(userId: string): Promise<void> {
     const rows = await this.app.db.select().from(slackConnections).where(eq(slackConnections.ownerId, userId));
@@ -1541,7 +1572,11 @@ export class SlackService {
     return this.requestView(fresh!);
   }
 
-  private async afterRequest(r: SlackRequestRow, ownerName: string): Promise<void> {
+  private async afterRequest(
+    r: SlackRequestRow,
+    ownerName: string,
+    cancelledBecause: "owner_inactive" | "transferred" = "owner_inactive",
+  ): Promise<void> {
     const { db } = this.app;
     const live = this.live.get(r.botId) ?? (await this.offlineLive(r.botId));
     const bot = await findBot(db, r.botId);
@@ -1553,7 +1588,9 @@ export class SlackService {
           : r.status === "denied"
             ? `${ownerName} nekade.`
             : r.status === "cancelled"
-              ? `Stängdes utan beslut: ${ownerName} är avstängd i Redaktionen.`
+              ? cancelledBecause === "transferred"
+                ? `Stängdes utan beslut: ${bot.name} har fått en ny ägare.`
+                : `Stängdes utan beslut: ${ownerName} är avstängd i Redaktionen.`
               : "Frågan gick ut utan beslut.";
       const cards = await db
         .select()
@@ -1576,7 +1613,15 @@ export class SlackService {
       } else if (r.status === "denied") {
         await this.post(live, bot, st, `${ownerName} sa nej den här gången, så jag svarar inte på det.`, "request_denied");
       } else if (r.status === "cancelled") {
-        await this.post(live, bot, st, `${ownerName} är avstängd i Redaktionen och kan inte svara, så jag svarar inte på det.`, "request_cancelled");
+        await this.post(
+          live,
+          bot,
+          st,
+          cancelledBecause === "transferred"
+            ? `Jag har fått en ny ägare, så jag svarar inte på det här. Fråga gärna igen.`
+            : `${ownerName} är avstängd i Redaktionen och kan inte svara, så jag svarar inte på det.`,
+          "request_cancelled",
+        );
       } else {
         await this.post(live, bot, st, `Jag fick inget besked från ${ownerName} i tid, så jag svarar inte på det.`, "request_expired");
       }
@@ -1586,6 +1631,30 @@ export class SlackService {
   }
 
   /** M7: the owner was deactivated: colleagues' questions waiting for them close now (status "cancelled"). */
+  /** M8 step A: the bot moves to a new owner: colleagues' requests waiting for the old owner close now. */
+  async closeRequestsForBot(botId: string): Promise<number> {
+    const { db } = this.app;
+    const closed = await db
+      .update(slackRequests)
+      .set({ status: "cancelled", decidedAt: new Date() })
+      .where(and(eq(slackRequests.botId, botId), eq(slackRequests.status, "pending")))
+      .returning();
+    for (const r of closed) {
+      const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, r.ownerId));
+      await logActivity(db, {
+        actorType: "system",
+        type: "slack.request_decided",
+        objectType: "slack_request",
+        objectId: r.id,
+        botId: r.botId,
+        ownerId: r.ownerId,
+        payload: { decision: "cancelled", reason: "bot_transferred", slackThreadId: r.slackThreadId },
+      });
+      await this.afterRequest(r, owner?.name ?? "Ägaren", "transferred");
+    }
+    return closed.length;
+  }
+
   async closeRequestsForInactiveOwner(userId: string): Promise<number> {
     const { db } = this.app;
     const closed = await db

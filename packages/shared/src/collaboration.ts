@@ -9,6 +9,7 @@ import { IdSchema, TimestampSchema } from "./common.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SlackRequestSchema } from "./slack.js";
+import { SubstituteForSchema } from "./team.js";
 
 // ---------------------------------------------------------------------------------------------
 // Bot asks bot (ask_bot): exchanges
@@ -215,12 +216,16 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
    * group chats: approval.groupId). `asker`: for a card in an exchange (a question or a
    * hand-over), the bot that asked and its owner; null otherwise. `group`: for a card in a group
    * chat, the group's id and name; null otherwise.
+   * M8 step A (G-04): `substituteFor` is set when the card is a colleague's and you see it as their substitute
+   * ("som ersättare för …"): decide with the same POST /approvals/:id/decision (never "allow_always"). Null for
+   * your own cards. `group` is always null on a substitute's item (the group is the owner's).
    */
   z.object({
     kind: z.literal("approval"),
     approval: ApprovalSchema,
     asker: ExchangePartySchema.nullable(),
     group: z.object({ id: IdSchema, name: z.string() }).nullable(),
+    substituteFor: SubstituteForSchema.nullable(),
   }),
   /** A colleague's bot asked one of your bots; decide with POST /exchanges/:id/permission. */
   z.object({ kind: z.literal("ask_permission"), exchange: ExchangeSchema }),

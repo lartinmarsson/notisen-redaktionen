@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import { paramId, parse } from "../lib/validate.js";
-import { decideApproval, listOwnApprovals, loadOwnApproval } from "../services/approvals.js";
+import { decideApproval, listOwnApprovals, loadApprovalFor } from "../services/approvals.js";
 import { toApproval } from "../services/serialize.js";
 
 export function registerApprovalRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -20,7 +20,7 @@ export function registerApprovalRoutes(app: FastifyInstance, ctx: AppContext): v
 
   app.get("/approvals/:id", async (req): Promise<ApprovalResponse> => {
     const user = requireUser(req);
-    return { approval: toApproval(await loadOwnApproval(ctx, user, paramId(req.params, "Godkännandet"))) };
+    return { approval: toApproval((await loadApprovalFor(ctx, user, paramId(req.params, "Godkännandet"))).row) };
   });
 
   app.post("/approvals/:id/decision", async (req): Promise<ApprovalResponse> => {

@@ -99,6 +99,8 @@ describe("tool gateway", () => {
         closedByMessage: false,
         slack: null,
         decidedBy: martin.user.id,
+        decidedByName: "Martin",
+        decidedAsSubstitute: false,
         decidedAt: new Date(),
         expiresAt: new Date(),
         createdAt: new Date(),

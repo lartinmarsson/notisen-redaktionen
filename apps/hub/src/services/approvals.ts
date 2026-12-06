@@ -15,6 +15,18 @@ export async function loadOwnApproval(ctx: AppContext, user: UserRow, id: string
   return row;
 }
 
+/**
+ * M8 step A (G-04): the owner, or the owner's substitute while it applies (a pending card they may decide, or one
+ * they decided). Anyone else: 404, as before.
+ */
+export async function loadApprovalFor(ctx: AppContext, user: UserRow, id: string): Promise<{ row: ApprovalRow; asSubstitute: boolean }> {
+  const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, id));
+  if (!row) throw notFound("Godkännandet");
+  if (row.ownerId === user.id) return { row, asSubstitute: false };
+  if ((row.decidedAsSubstitute && row.decidedBy === user.id) || (await ctx.substitutes.canDecide(user, row))) return { row, asSubstitute: true };
+  throw notFound("Godkännandet");
+}
+
 export async function listOwnApprovals(
   ctx: AppContext,
   user: UserRow,
@@ -35,8 +47,12 @@ export async function decideApproval(
   id: string,
   req: DecideApprovalRequest,
 ): Promise<ApprovalRow> {
-  const approval = await loadOwnApproval(ctx, user, id);
+  const { row: approval, asSubstitute } = await loadApprovalFor(ctx, user, id);
   if (approval.status !== "pending") throw conflict("Godkännandet är redan avgjort.");
+  // G-04: a substitute decides this one card; rules (and site rules) stay the owner's.
+  if (asSubstitute && req.decision === "allow_always") {
+    throw new AppError(403, "substitute_owner_only", "Som ersättare kan du tillåta en gång eller neka. Tillåt alltid kan bara ägaren välja.");
+  }
 
   let edited: Record<string, unknown> | null = null;
   if (req.arguments !== undefined) {
@@ -73,6 +89,8 @@ export async function decideApproval(
         status,
         editedArguments: edited,
         decidedBy: user.id,
+        decidedByName: user.name,
+        decidedAsSubstitute: asSubstitute,
         decidedAt: new Date(),
         ...(req.decision === "allow_always" && !storesRule
           ? {
@@ -126,6 +144,7 @@ export async function decideApproval(
       reason: updated.reason,
       ruleStored: storesRule,
       ...(siteRule ? { siteRule } : {}),
+      ...(asSubstitute ? { asSubstitute: true } : {}),
     },
   });
   if (createdRule) {
@@ -141,7 +160,8 @@ export async function decideApproval(
     });
     ctx.realtime.toUser(user.id, { type: "browser_site_rule.updated", botId: createdRule.botId, rule: toSiteRule(createdRule), deleted: false });
   }
-  ctx.realtime.toUser(user.id, { type: "approval.resolved", botId: updated.botId, approval: toApproval(updated) });
+  // To the owner (also when a substitute decided); the substitutes follow through SubstituteService.
+  ctx.realtime.toUser(updated.ownerId, { type: "approval.resolved", botId: updated.botId, approval: toApproval(updated) });
   ctx.engine.resume(updated.runId, updated.botId);
   return updated;
 }

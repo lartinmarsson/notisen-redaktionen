@@ -23,7 +23,9 @@ import { toApproval, type UserRow } from "./serialize.js";
  * - questions, hand-overs, approval cards and colleagues' Slack questions waiting for their decision close
  *   now as cancelled, with the reason (step A2), instead of waiting for their deadline;
  * - their Slack connections stop and show "off" (reason given); `enabled` is kept;
- * - nothing is deleted: bots, threads, memory, routines and connections stay as they are.
+ * - nothing is deleted: bots, threads, memory, routines and connections stay as they are;
+ * - M8 step A: they stop being anyone's substitute (G-04). Their bots can be moved to someone else or archived by an
+ *   admin (POST /admin/users/:id/bots/transfer, …/archive; see team/transfer.ts).
  * Reactivating clears the flag and starts their enabled Slack connections again; routines continue at their
  * next due time (missed runs are not caught up, apart from the usual one-hour catch-up after a restart).
  */
@@ -210,6 +212,8 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
     const approvalsClosed = await closeApprovalsOf(ctx, userId);
     const slackRequestsClosed = await ctx.slack.closeRequestsForInactiveOwner(userId);
     await ctx.slack.suspendOwner(userId);
+    // M8 step A (G-04): a deactivated person is no longer anyone's substitute.
+    const substitutionsEnded = await ctx.substitutes.endForDeactivated(userId);
     // Work already queued for the bots is cancelled (owner_inactive) instead of waiting.
     if (owned.length) {
       const queued = await db
@@ -226,7 +230,15 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
         );
       for (const q of queued) await ctx.engine.drain(q.threadId);
     }
-    await audit("user.deactivated", { sessionsEnded, socketsClosed, bots: owned.length, permissionsClosed, approvalsClosed, slackRequestsClosed });
+    await audit("user.deactivated", {
+      sessionsEnded,
+      socketsClosed,
+      bots: owned.length,
+      permissionsClosed,
+      approvalsClosed,
+      slackRequestsClosed,
+      substitutionsEnded,
+    });
   }
   if (reactivate) {
     await ctx.slack.resumeOwner(userId);
