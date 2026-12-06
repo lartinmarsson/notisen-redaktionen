@@ -84,16 +84,26 @@ describe("skills: the owner's CRUD, versions and visibility (R-09, U-04)", () =>
     expect((await martin.post(`/bots/${bot.id}/skills`, { name: "Månadsrapport", description: "x", steps: ["a"] })).status).toBe(201);
   });
 
-  it("colleagues never see a bot's skills (U-04)", async () => {
+  it("colleagues never see a bot's skills (U-04): 403 like every private part of someone else's bot", async () => {
     const bot = await martin.createBot(t);
+    const [mws, fws] = [await martin.ws(), await fredrik.ws()];
     const s = await newSkill(martin, bot.id);
+    // Realtime: the owner gets skill.updated (with the skill, and deleted: false); the colleague nothing.
+    const ev = await mws.waitFor((e) => e.type === "skill.updated" && e.skill.id === s.id);
+    expect(ev).toMatchObject({ botId: bot.id, deleted: false, skill: { name: s.name } });
     for (const path of [`/bots/${bot.id}/skills`, `/bots/${bot.id}/skills/${s.id}`, `/bots/${bot.id}/skills/${s.id}/versions`]) {
-      expect((await fredrik.get(path)).status).toBe(404);
+      const res = await fredrik.get(path);
+      expect(res.status).toBe(403);
+      expect(JSON.stringify(res.body)).not.toContain(s.name);
     }
-    expect((await fredrik.post(`/bots/${bot.id}/skills`, { name: "x", description: "x", steps: ["a"] })).status).toBe(404);
-    expect((await fredrik.patch(`/bots/${bot.id}/skills/${s.id}`, { enabled: false })).status).toBe(404);
-    expect((await fredrik.post(`/bots/${bot.id}/skills/${s.id}/run`, {})).status).toBe(404);
-    expect((await fredrik.del(`/bots/${bot.id}/skills/${s.id}`)).status).toBe(404);
+    expect((await fredrik.post(`/bots/${bot.id}/skills`, { name: "x", description: "x", steps: ["a"] })).status).toBe(403);
+    expect((await fredrik.patch(`/bots/${bot.id}/skills/${s.id}`, { enabled: false })).status).toBe(403);
+    expect((await fredrik.post(`/bots/${bot.id}/skills/${s.id}/run`, {})).status).toBe(403);
+    expect((await fredrik.del(`/bots/${bot.id}/skills/${s.id}`)).status).toBe(403);
+    expect((await martin.get(`/bots/${bot.id}/skills/${s.id}`)).body.skill.enabled).toBe(true);
+    expect(fws.ofType("skill.updated")).toHaveLength(0);
+    mws.close();
+    fws.close();
   });
 });
 
@@ -291,7 +301,7 @@ describe("propose_skill: the bot proposes, the owner decides (R-09)", () => {
     const runId = (await martin.send(bot.id, "Läs underlaget")).runId!;
     await martin.waitForRun(runId, ["waiting_approval"]);
     const calls = (await martin.get(`/runs/${runId}`)).body.toolCalls as { tool: string; outcome: string; error: string | null }[];
-    expect(calls[0]).toMatchObject({ tool: "propose_skill", outcome: "refused" });
+    expect(calls[0]).toMatchObject({ tool: "propose_skill", outcome: "error" });
     expect(calls[0]!.error).toContain('redan en färdighet som heter "finns redan"');
     const card = await pendingCard(runId);
     expect(card).toMatchObject({ tool: "propose_skill", reason: "external_content" });
