@@ -1,4 +1,4 @@
-import type { ActionCategory, BrowserApproval, ToolCallCode, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
+import type { ActionCategory, BrowserApproval, ToolCallCode, ToolCallErrorCode, ToolCallSearch, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
@@ -50,6 +50,8 @@ export interface ToolOutput {
   codeResult?: ToolCallCode;
   /** M7 step B, search_tools: connector tools (model names) the run may call from now on. */
   foundTools?: string[];
+  /** M7 step B, search_tools: the hits as the model saw them, stored on the tool call. */
+  search?: ToolCallSearch;
 }
 
 /** approvalPolicy's answer: allow (a site rule covers it), ask (always a card), rule (the bot's rule decides). */

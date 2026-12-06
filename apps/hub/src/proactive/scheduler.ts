@@ -35,6 +35,8 @@ export class ProactiveScheduler {
       ["scans", () => this.app.scans.tick()],
       ["briefs", () => this.app.briefs.tick()],
       ["reflections", () => this.app.reflections.tick()],
+      // M7 step C: connector triggers due for a poll (R-08).
+      ["connector_triggers", () => this.app.connectorTriggers.tick()],
       ["improvements", () => this.app.improvements.wake()],
       ["suggestions", () => this.app.suggestions.wake()],
       ["notifications", () => this.app.notifications.release()],

@@ -7,6 +7,7 @@ import {
   type BotToolLoading,
   type ToolLoading,
   type ToolCallCode,
+  type ToolCallSearch,
   type ToolCallErrorCode,
   type ToolCallOutcome,
   type ToolRule,
@@ -27,6 +28,7 @@ import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type T
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
+import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
 
 export interface Invocation {
@@ -193,6 +195,11 @@ export const FORBIDDEN_RESULT =
  */
 export class ToolGateway {
   constructor(private readonly app: AppContext) {}
+
+  /** M7 step C (R-08): the hub polls a connector's read tool for a connector trigger, never a model (see poll.ts). */
+  pollTool(input: PollToolInput): Promise<PollToolResult> {
+    return pollTool(this.app, input);
+  }
 
   async effectiveRule(botId: string, tool: RegisteredTool): Promise<EffectiveRule> {
     const [row] = await this.app.db
@@ -1099,8 +1106,12 @@ export class ToolGateway {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
-      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult));
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null);
       const text = scrub(out.text);
+      // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
+      if (tool.connector && tool.toolClass === "write") {
+        await this.app.connectorTriggers.rememberWritten(inv.runId, out.text).catch((err) => console.error("loop guard failed", err));
+      }
       return {
         content: wrapToolResult(tool.name, text),
         external: tool.returnsExternalContent || out.external === true,
@@ -1150,10 +1161,19 @@ export class ToolGateway {
     inv: { runId: string; botId: string; ownerId: string },
     errorCode: ToolCallErrorCode | null = null,
     codeResult: ToolCallCode | null = null,
+    search: ToolCallSearch | null = null,
   ): Promise<void> {
     const [updated] = await this.app.db
       .update(toolCalls)
-      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date(), ...(codeResult ? { codeResult } : {}) })
+      .set({
+        outcome,
+        error,
+        errorCode,
+        durationMs,
+        finishedAt: new Date(),
+        ...(codeResult ? { codeResult } : {}),
+        ...(search ? { searchResult: search } : {}),
+      })
       .where(eq(toolCalls.id, row.id))
       .returning();
     await logActivity(this.app.db, {

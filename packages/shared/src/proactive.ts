@@ -233,6 +233,8 @@ export const NotificationKindSchema = z.enum([
   "browser_login",
   /** M6 (L-05): a reflection made improvement proposals (not mandatory). */
   "improvement",
+  /** M7 step C: a connector trigger paused (three failures in a row, or its tool can no longer be polled). */
+  "trigger_paused",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 
@@ -243,10 +245,11 @@ export const MANDATORY_NOTIFICATION_KINDS = [
   "routine_paused",
   "proactive_budget",
   "browser_login",
+  "trigger_paused",
 ] as const satisfies readonly NotificationKind[];
 
 export const NotificationLinkSchema = z.object({
-  type: z.enum(["approval", "suggestion", "run", "routine", "connector", "brief", "bot", "browser_login", "improvement"]),
+  type: z.enum(["approval", "suggestion", "run", "routine", "connector", "brief", "bot", "browser_login", "improvement", "connector_trigger"]),
   id: IdSchema,
 });
 export type NotificationLink = z.infer<typeof NotificationLinkSchema>;

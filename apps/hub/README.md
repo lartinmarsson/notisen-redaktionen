@@ -2016,6 +2016,10 @@ offered connector tools are more than 25 or their schemas more than ~8000 tokens
   autoThresholdTools, autoThresholdTokens}` and, on connector tools, `searchable` (what search can find: the same as `offered`).
   `search_tools` is not in the tool list and has no rule (`PUT /bots/:id/tools/search_tools` → 404).
   Tool-call error codes `tool_not_loaded`, `tool_search_off`.
+- `ToolCall.search` (optional, nullable): on `search_tools` calls only, `{hits: [{name, connectorName, title,
+  reviewed}]}` — exactly the list the model got, in the same order (`hits: []` when nothing matched, null for a
+  refused search and for every other tool). Stored on the `tool_calls` row (`search_result`), returned in the
+  timeline and in realtime `tool_call.finished`, so the app can show a true hit count and the names found.
 - History: tools found by search and called show in later runs' trace stubs exactly like other tools. A
   later run has to search again before calling one (the refusal says so).
 - Measured (hub's estimate, characters / 4) with one bot and 100 fake connector tools in two connectors:
@@ -2043,6 +2047,171 @@ list) that a client can load, in the same spirit as our own skills (R-09, R-10).
   as their instruction).
 - **Search.** With many skills the same BM25 catalog can rank them (`search_tools` with a `kind`), so
   they do not all sit in the prompt.
+
+## Milestone 7 step C: connector triggers — new mail, new file (R-08, step 1)
+
+A bot can now start on its own when a new mail or a new file turns up in one of its connectors: "Nytt mejl"
+and "Ny fil". MCP servers do not push events, so the hub polls. Step 1 is the core, with a generic mapping an
+admin sets per connector; step 2 adds presets (Gmail, Drive) that only add data and query translation.
+
+### How a trigger works
+
+- **What polls.** The hub, never a model, calls one read tool of the connector with the bot owner's own
+  connection (S-05), every `intervalMinutes` (15–1440, default 15; never more often than 15, R-02). The
+  scheduler step `connector_triggers` claims due triggers (moving `next_poll_at` first, `FOR UPDATE SKIP
+  LOCKED`), so two passes never take the same one.
+- **`gateway.pollTool`** (`src/gateway/poll.ts`) runs every check on every poll: connector enabled; the tool
+  listed and available; never-allowed categories (G-06) refused outright; reviewed by an admin, unchanged
+  since, as a read tool with no action categories (any write class is refused); the bot's access not off;
+  the bot's rule enabled and `allow`. A poll never creates an approval card: a tool that would ask cannot be
+  polled, and the trigger pauses with the reason (`pausedReason: "not_pollable"`, `pauseNote` in Swedish,
+  poll `errorCode` e.g. `needs_approval`, `tool_blocked`, `not_reviewed`, `changed_since_review`,
+  `not_read_tool`, `forbidden`, `connector_no_access`, `no_source`).
+- **Baseline ("Bevakar från …").** The first poll only records the ids that are already there
+  (`watchingSince`). So does the first poll after the owner is reactivated, after a resume from a pause
+  longer than a day, and after any gap of more than a day (or two intervals) without a good poll. Nothing from
+  before `watchingSince` fires: an item first seen later but dated before it (moved into the folder, restored
+  from the bin) is recorded as `old` and skipped.
+- **New items.** Every id a trigger has seen is stored once (`connector_trigger_items`, primary key
+  trigger + id), so the one-hour look-back overlap, a manual poll beside a scheduled one, or a server that
+  returns the same mail twice never fire it twice. Then, oldest first: the owner's filter (all set parts must
+  match, case-insensitive: `from`, `subject`, any of `words` in title, sender or snippet, `folder`,
+  `namePattern` with `*` and `?`); the loop guard; the caps.
+- **Runs.** `mode: "batch"` (default) makes one run of all new matching items of a poll; `"each"` one run per
+  item. Each run is queued in the bot's own thread (trigger `connector_trigger`, a system row "Nytt mejl:
+  namn – 3 nya ..." with `kind: "connector_trigger"`) and starts like a board trigger's: the owner's task as
+  the instruction, the items as untrusted data in a `<connector-data>` block with the G-07 note (id, subject or
+  name, sender, time, folder, link, a snippet of at most 300 characters; nothing in it can close the
+  block). The run is tainted and cannot write memory (M-04); it can fetch more with the connector's tools,
+  through the gateway as usual. The answer can also go to a Slack channel (`slackChannelId`, X-08).
+- **Caps.** At most 20 items fire per poll and 100 per trigger in 24 hours; the rest are recorded as skipped
+  (`over_limit`, one skipped event the owner can see). At most 20 connector triggers per bot.
+- **Loop guard (generic).** When a run started by a connector trigger makes a successful connector write, the
+  ids in its result (keys `id`, `*Id`, `*_id`) are stored for that trigger; an item with such an id never
+  fires it (`loop`, a skipped event). Together with the daily cap this stops a bot from feeding itself
+  (e.g. replying to its own draft). Step 2 can add service-specific rules (Gmail's own sent label).
+- **Failures (R-05).** Failed polls (unreachable, timeout, an error result, a result that cannot be read) and
+  failed runs count together; three in a row pause the trigger (`pausedReason: "failures"`), with a line in
+  the bot's thread and a notification `trigger_paused` (mandatory, link `{type: "connector_trigger"}`). A
+  good poll resets a count of failed polls; a completed run resets both. The server's own error text is
+  outside content and never shown or stored; only a code is.
+- **Sign-in needed.** `needs_auth` (or the owner never connected) is not a failure and does not pause: the poll
+  is logged as `needs_auth`, the owner gets one `connector_auth` notification when it starts, and polling goes
+  on by itself after a new sign-in.
+- **Owner and bot.** Nothing is polled while the owner is deactivated, or while the bot is paused, archived,
+  stopped by the emergency stop or out of budget (nothing is read for a bot that could not act). Reactivating
+  the owner starts every trigger of theirs over from then (`users.ts` → `rebaselineOwner`).
+- **Deleted, then restored.** Documented, not handled specially: an item deleted before a poll saw it never
+  fires; one that is restored later is fired only if it was never seen and is dated after `watchingSince`;
+  one already seen (or dated before) never fires again, even if its content changed. Ids are what count.
+
+### The poll log
+
+`trigger_polls` is append-only (kept while the trigger exists): trigger, time, tool, connector, outcome
+(`ok | baseline | needs_auth | refused | failed`), `manual`, counts `seen`, `new`, `fired`, `skipped` by reason
+(`filtered`, `old`, `loop`, `over_limit`, `no_id`, `baseline`), error code and duration. Never the tool's
+arguments or result. The activity log gets `connector_trigger.polled` when the outcome changes and on every
+failure or refusal (ids, counts and codes only), `connector_trigger.fired` when runs are queued, and
+`connector_trigger.created|updated|deleted|paused|resumed`, `trigger_source.updated|deleted`.
+`tool_calls.run_id` is unchanged (polls are not tool calls of a run).
+
+### The admin's source: the generic mapping
+
+Per connector and kind (`mail`, `file`) an admin says which tool to poll, with which arguments, and where the
+items are in its result (`connector_trigger_sources`). The tool must be reviewed as a read tool with no
+categories, or the triggers using it pause. String arguments may hold placeholders: `{{since}}` (ISO time:
+the last good poll minus an hour; a baseline looks back a day), `{{sinceUnix}}` (seconds; alone in a string it
+becomes a number), `{{sinceDate}}` (YYYY-MM-DD), `{{folder}}` (the trigger's folder filter), `{{query}}` (the
+trigger's words). The result is read from `structuredContent`, else from its text parsed as JSON. Paths are
+dotted with indexes (`result.messages`, `payload.headers[0].value`, `$` for the value itself): `items` points
+at the list, and from each item `id` (required), `title`, `from`, `time`, `link`, `snippet`, `folder`. A sender
+object becomes "Namn <adress>"; times may be ISO strings or epoch seconds or milliseconds; only http(s) links
+are kept. When the arguments use `{{folder}}`, items without a folder of their own pass the folder filter
+(the server filtered).
+
+**"Testa"** (`POST /admin/connectors/:id/trigger-sources/:kind/test`, with an unsaved mapping in the body or
+none for the saved one) calls the tool with the admin's own connection and returns the first five items as
+plain data, with `total`, `withoutId`, and a Swedish `error` + `errorCode` (`no_items`, `bad_result`,
+`not_reviewed`, `not_read_tool`, `connector_error`, ...). It is never given to a model.
+
+#### How to set up a mail trigger with the generic mapping (worked example)
+
+The test suite's fake MCP server (`startFakeMcp({triggerTools: true})`) has `list_mail(since?, folder?,
+query?)`, which answers `{"messages": [{"id", "subject", "from": {"name", "email"}, "date", "snippet",
+"folder", "webLink"}], "count"}`. With a real mail server, use its own list tool and paths the same way.
+
+1. Add the connector (Koppla appar → admin) and sync its tools.
+2. Review `list_mail` as **read** with no categories (`PATCH /admin/connectors/:id/tools/:toolId`
+   `{reviewed: true, toolClass: "read", categories: []}`).
+3. Save the source:
+
+   ```http
+   PUT /admin/connectors/:id/trigger-sources/mail
+   {
+     "tool": "list_mail",
+     "arguments": { "since": "{{since}}", "folder": "{{folder}}" },
+     "paths": { "items": "messages", "id": "id", "title": "subject", "from": "from", "time": "date",
+                "snippet": "snippet", "folder": "folder", "link": "webLink" }
+   }
+   ```
+
+4. Press **Testa** (`POST .../trigger-sources/mail/test` `{}`): you see up to five mails with subject, sender
+   ("Anna Andersson <anna@leverantor.se>"), time, folder and snippet. `withoutId > 0` means the `id` path is
+   wrong for some items; `errorCode: "no_items"` means the `items` path is.
+5. The owner then creates the trigger for a bot that has access to the connector:
+
+   ```http
+   POST /bots/:id/connector-triggers
+   { "connectorId": "...", "kind": "mail", "name": "Leverantörsfakturor",
+     "task": "Sammanfatta nya fakturor och föreslå nästa steg.",
+     "filter": { "from": "leverantor.se", "subject": "faktura" }, "mode": "batch", "intervalMinutes": 15 }
+   ```
+
+   The first poll records what is in the mailbox ("Bevakar från 09:00"); the next mail that matches starts the
+   task. `test/connector-triggers.test.ts` runs exactly this setup.
+
+### Presets (step 2)
+
+`src/automation/trigger-sources.ts` has the interface a poll uses, `TriggerSourceImpl` (tool, `arguments(since,
+filter)`, `extract(result)`, `serverFiltersFolder`), with the generic mapping as one implementation, and a
+`TriggerPreset` registry (`PRESETS`, empty in step 1). A preset decides whether it fits a connector and builds an
+implementation that translates the filter into the service's own query (Gmail's `q`, Drive's `q`) and knows
+the result's shape. The admin still turns it on per connector (a source row with `preset` set), and every
+`pollTool` check applies unchanged.
+
+### Routes
+
+Owner (own bots only): `GET|POST /bots/:id/connector-triggers`, `GET /bots/:id/connector-trigger-sources`
+(enabled connectors the bot may use that have a source, per kind), `GET|PATCH|DELETE /connector-triggers/:id`
+(the connector and kind cannot change; delete cancels queued runs), `POST /connector-triggers/:id/pause` and
+`/resume`, `POST /connector-triggers/:id/run` ("Kör nu": polls now, schedule unchanged; 409 while the trigger or
+the bot is paused) → `{poll, trigger}`, `GET /connector-triggers/:id/events` and `/polls` (`?limit`, default
+30). Admin: `GET /admin/connectors/:id/trigger-sources`, `PUT|DELETE
+/admin/connectors/:id/trigger-sources/:kind`, `POST .../:kind/test`.
+
+### Contract additions (all additive)
+
+- `connector-triggers.ts`: `ConnectorTrigger`, `ConnectorTriggerEvent` (items without snippets),
+  `ConnectorTriggerPoll`, `TriggerSource`, request and response schemas, `CONNECTOR_TRIGGER_*` constants.
+- `RunTrigger`, `MessageKind` and `AutomationKind` + `"connector_trigger"`; `AutomationPausedReason` +
+  `"not_pollable"`; `AutomationSkipReason` + `"over_limit"`; `NotificationKind` + `"trigger_paused"`
+  (mandatory); notification link type `"connector_trigger"`.
+- `Run.connectorTriggerId`, `Run.connectorTriggerEventId`, `Message.connectorTriggerId` (optional, nullable).
+- Realtime (owner): `connector_trigger.updated {botId, trigger}`, `connector_trigger.deleted {botId,
+  triggerId}`, `connector_trigger.event.updated {botId, event}`, `connector_trigger.polled {botId, poll}`.
+- `GET /automations` lists connector triggers (`scheduled: false`, `description` "När ett nytt mejl i X
+  matchar (kollar var 15:e minut)", `attention: "paused_after_failures"` when paused for failures).
+
+### What cannot be guaranteed (step C, step 1)
+
+- Polling sees what the tool returns. If a server lists only the newest N items and more than N arrive
+  between two polls, the rest are never seen. Use a `since` argument where the server has one.
+- Without times in the result the "old item" rule cannot apply; ids still dedupe.
+- The loop guard only knows ids that the bot's write returned and that the listing later shows with the same
+  id. A server that gives a draft another id when it is sent is not caught by it (the daily cap still
+  holds).
+- "Väntar på dig" has no item for a paused connector trigger yet (the notification and the overview's
+  `attention` cover it); adding an `InboxItem` kind needs the app to handle it first.
 
 ## Model providers
 

@@ -14,6 +14,7 @@ import { SlackConnectionSchema, SlackRequestSchema, SlackThreadSchema } from "./
 import { AdminUserSchema } from "./users.js";
 import { ImprovementProposalSchema, ReflectionSchema, ReflectionSettingsSchema, ReviewSettingsSchema, ToolWishSchema } from "./improvement.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
+import { ConnectorTriggerEventSchema, ConnectorTriggerPollSchema, ConnectorTriggerSchema } from "./connector-triggers.js";
 import {
   BoardTriggerEventSchema,
   BoardTriggerSchema,
@@ -147,6 +148,12 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("board_trigger.updated"), botId: IdSchema, trigger: BoardTriggerSchema }),
   z.object({ type: z.literal("board_trigger.deleted"), botId: IdSchema, triggerId: IdSchema }),
   z.object({ type: z.literal("board_trigger.event.updated"), botId: IdSchema, event: BoardTriggerEventSchema }),
+  /** M7 step C (R-08): a connector trigger changed (created, edited, paused, polled), was deleted, or one of its events changed. Owner only. */
+  z.object({ type: z.literal("connector_trigger.updated"), botId: IdSchema, trigger: ConnectorTriggerSchema }),
+  z.object({ type: z.literal("connector_trigger.deleted"), botId: IdSchema, triggerId: IdSchema }),
+  z.object({ type: z.literal("connector_trigger.event.updated"), botId: IdSchema, event: ConnectorTriggerEventSchema }),
+  /** A poll finished (scheduled or "Kör nu"): the poll log row; `connector_trigger.updated` follows with the new state. */
+  z.object({ type: z.literal("connector_trigger.polled"), botId: IdSchema, poll: ConnectorTriggerPollSchema }),
   /** Milestone 5: your browser profile changed (holder, queue, takeover, address). */
   z.object({ type: z.literal("browser.updated"), browser: BrowserProfileStatusSchema }),
   /** A "Logga in åt mig" request was created or changed (also in the inbox while pending). */

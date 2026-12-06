@@ -1,4 +1,4 @@
-import { BotSchema, BotToolsResponseSchema, type BotToolsResponse } from "@redaktionen/shared";
+import { BotSchema, BotToolsResponseSchema, MessagesResponseSchema, type BotToolsResponse } from "@redaktionen/shared";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connectorTools } from "../src/db/schema.js";
@@ -367,6 +367,53 @@ describe("search finds exactly what all would offer (review state changes nothin
     expect(search.cards).toEqual(all.cards);
     expect(search.found).toContain("reviewed: false; ändrad sedan granskning – kräver godkännande");
     expect(own.calls.some((c) => c.tool === "customer_get")).toBe(false);
+  });
+
+  it("ToolCall.search: the hits the model saw, in order, stored on the call and shown in the timeline and realtime", async () => {
+    await unreview(ownId, "voucher_list");
+    const bot = await martin.createBot(t, { toolLoading: "search" });
+    await enable(martin, bot.id, ownId, "read_write");
+    const ws = await martin.ws();
+    t.script.push(
+      { toolCalls: [{ name: "search_tools", args: { query: "lista verifikationer" } }] },
+      { toolCalls: [{ name: "search_tools", args: { query: "zzqx finns inte" } }] },
+      { text: "Klart." },
+    );
+    const { runId } = await martin.send(bot.id, "Vilka verktyg finns för verifikationer?");
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+
+    const seen = toolResults(t.script.requests[1]!).at(-1)!;
+    const lines = seen.split("\n").filter((l) => l.startsWith("- "));
+    const page = MessagesResponseSchema.parse((await martin.get(`/bots/${bot.id}/messages`)).body);
+    const calls = page.toolCalls.filter((c) => c.runId === runId && c.tool === "search_tools");
+    expect(calls).toHaveLength(2);
+    const [hit, miss] = calls;
+    // The same list, in the same order, as the text the model got; a true count.
+    expect(hit!.search!.hits.length).toBe(lines.length);
+    expect(hit!.search!.hits.length).toBeGreaterThan(0);
+    hit!.search!.hits.forEach((h, i) => {
+      expect(lines[i]!.startsWith(`- ${h.name} — ${h.connectorName}, `)).toBe(true);
+      expect(h.reviewed).toBe(!lines[i]!.includes("reviewed: false"));
+    });
+    const voucher = await modelName(martin, ownId, "voucher_list");
+    expect(hit!.search!.hits.find((h) => h.name === voucher)).toMatchObject({ connectorName: `Ekonomi egen ${suffix}`, reviewed: false });
+    expect(miss!.search).toEqual({ hits: [] });
+
+    // Realtime carries the same field; other tools carry null.
+    const finished = ws
+      .ofType("tool_call.finished")
+      .map((e) => e.toolCall)
+      .filter((c) => c.runId === runId);
+    expect(finished.find((c) => c.id === hit!.id)!.search).toEqual(hit!.search);
+    ws.close();
+
+    // A refused search (all mode) stores nothing.
+    const allBot = await martin.createBot(t, { toolLoading: "all" });
+    t.script.push({ toolCalls: [{ name: "search_tools", args: { query: "faktura" } }] }, { text: "OK." });
+    const refused = await martin.send(allBot.id, "Hej");
+    expect((await martin.waitForRun(refused.runId!)).status).toBe("completed");
+    const refusedPage = MessagesResponseSchema.parse((await martin.get(`/bots/${allBot.id}/messages`)).body);
+    expect(refusedPage.toolCalls.find((c) => c.tool === "search_tools")!.search ?? null).toBeNull();
   });
 
   it("property: the searchable set equals the set all mode offers (with unreviewed, blocked and changed tools)", async () => {

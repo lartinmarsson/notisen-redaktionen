@@ -14,6 +14,7 @@ import type { Clock } from "./lib/clock.js";
 import type { RoutineService } from "./automation/routines.js";
 import type { WebhookService } from "./automation/webhooks.js";
 import type { BoardTriggerService } from "./proactive/board-triggers.js";
+import type { ConnectorTriggerService } from "./automation/connector-triggers.js";
 import type { BriefService } from "./proactive/brief.js";
 import type { NotificationService } from "./proactive/notifications.js";
 import type { ProactiveScheduler } from "./proactive/scheduler.js";
@@ -49,6 +50,8 @@ export interface AppContext {
   notifications: NotificationService;
   briefs: BriefService;
   boardTriggers: BoardTriggerService;
+  /** M7 step C: connector triggers, new mail and new files (R-08). */
+  connectorTriggers: ConnectorTriggerService;
   proactive: ProactiveScheduler;
   /** Milestone 5 step A: the browser, "Logga in åt mig" and the vault. */
   browser: BrowserService;

@@ -33,6 +33,7 @@ export const searchToolsTool: RegisteredTool = {
           text: `Inga verktyg matchade "${args.query}"${args.connector ? ` i ${args.connector}` : ""}. Försök med andra ord (svenska eller engelska) eller utan koppling.`,
           imageIds: [],
           foundTools: [],
+          search: { hits: [] },
         };
       }
       const lines = hits.map(
@@ -47,6 +48,15 @@ export const searchToolsTool: RegisteredTool = {
         ].join("\n"),
         imageIds: [],
         foundTools: hits.map((h) => h.entry.name),
+        // The same list, in the same order, as the lines above: the app shows exactly what the model saw.
+        search: {
+          hits: hits.map((h) => ({
+            name: h.entry.name,
+            connectorName: h.entry.connector,
+            title: h.entry.title ?? null,
+            reviewed: (h.entry.review ?? "reviewed") === "reviewed",
+          })),
+        },
       };
     },
   }),

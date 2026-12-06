@@ -196,7 +196,14 @@ describe("notifications (N-01, N-02)", () => {
   it("each person chooses what notifies, also per bot; approvals and errors cannot be turned off", async () => {
     const settings = (await martin.get("/notifications/settings")).body.settings as NotificationSettings;
     expect(settings.workHours).toEqual({ days: [1, 2, 3, 4, 5], from: "07:00", to: "19:00" });
-    expect(settings.mandatoryKinds.sort()).toEqual(["approval", "browser_login", "proactive_budget", "routine_paused", "run_failed"]);
+    expect(settings.mandatoryKinds.sort()).toEqual([
+      "approval",
+      "browser_login",
+      "proactive_budget",
+      "routine_paused",
+      "run_failed",
+      "trigger_paused",
+    ]);
     expect(settings.kinds.suggestion).toBe(true);
     expect(settings.brief).toMatchObject({ time: "07:00" });
 
