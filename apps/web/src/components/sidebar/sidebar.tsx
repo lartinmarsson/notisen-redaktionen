@@ -1,7 +1,7 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { ChevronRight, Inbox, Plug, Plus, StickyNote } from "lucide-react";
+import { CalendarClock, ChevronRight, Inbox, Plug, Plus, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
@@ -120,6 +120,18 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </span>
         </Link>
 
+        <Link
+          href="/automationer"
+          onClick={onNavigate}
+          aria-current={pathname === "/automationer" ? "page" : undefined}
+          data-testid="automations-link"
+          className={`-mt-2 mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
+            pathname === "/automationer" ? "bg-surface-3" : "hover:bg-surface-2"
+          }`}
+        >
+          <CalendarClock className="size-4 shrink-0 text-text-2" aria-hidden />
+          Automationer
+        </Link>
         <Link
           href="/kopplingar"
           onClick={onNavigate}

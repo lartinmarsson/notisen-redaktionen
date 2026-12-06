@@ -5,26 +5,20 @@ import { useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { SELF_CHECK_MODE_HINTS, SELF_CHECK_MODE_LABELS, TIER_HINTS, TIER_LABELS, TIER_ORDER } from "@/lib/labels";
-import { useBotAction, useModels, useUpdateBot } from "@/lib/queries";
-import { useShell } from "../shell/shell-context";
+import { useModels, useUpdateBot } from "@/lib/queries";
 import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
 import { Spinner } from "../ui/spinner";
-import { useToast } from "../ui/toast";
 import { useSyncedDraft } from "./use-synced-draft";
-
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h3 className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">{children}</h3>;
-}
 
 function priceText(input: number, output: number): string {
   if (input === 0 && output === 0) return "gratis";
   return `${input.toLocaleString("sv-SE")} $ in / ${output.toLocaleString("sv-SE")} $ ut per miljon tokens`;
 }
 
-function ProfileForm({ bot }: { bot: Bot }) {
+export function ProfileForm({ bot, onDone }: { bot: Bot; onDone?: () => void }) {
   const update = useUpdateBot(bot.id);
   const [name, setName, nameDirty] = useSyncedDraft(bot.name);
   const [label, setLabel, labelDirty] = useSyncedDraft(bot.label ?? "");
@@ -43,7 +37,12 @@ function ProfileForm({ bot }: { bot: Bot }) {
     if (instrDirty) body.instructions = instructions.trim() ? instructions : null;
     if (avatarDirty) body.avatar = avatar;
     setSaved(false);
-    update.mutate(body, { onSuccess: () => setSaved(true) });
+    update.mutate(body, {
+      onSuccess: () => {
+        setSaved(true);
+        onDone?.();
+      },
+    });
   };
 
   return (
@@ -257,7 +256,7 @@ function SelfCheckPicker({ bot, update }: { bot: Bot; update: ReturnType<typeof 
   );
 }
 
-function ModelSettings({ bot }: { bot: Bot }) {
+export function ModelSettings({ bot }: { bot: Bot }) {
   const models = useModels();
   const update = useUpdateBot(bot.id);
   if (models.isPending) return <Spinner className="size-4 text-text-3" label="Laddar modeller" />;
@@ -269,9 +268,7 @@ function ModelSettings({ bot }: { bot: Bot }) {
     );
   return (
     <div className="flex flex-col gap-4" data-testid="model-settings">
-      <p className="text-[13px] text-text-2">
-        Tre nivåer med var sin modell. Reservmodellen tar över om nivåns modell inte svarar. Byter du modell behåller boten sitt minne och sin historik.
-      </p>
+      <p className="text-[12.5px] text-text-3">Reservmodellen tar över om nivåns modell inte svarar.</p>
       {TIER_ORDER.map((t) => (
         <TierRow key={t} bot={bot} tier={t} models={models.data} update={update} />
       ))}
@@ -282,7 +279,7 @@ function ModelSettings({ bot }: { bot: Bot }) {
   );
 }
 
-function BudgetForm({ bot }: { bot: Bot }) {
+export function BudgetForm({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
   const [budget, setBudget, dirty] = useSyncedDraft(bot.dailyBudgetUsd === null ? "" : String(bot.dailyBudgetUsd));
   const [localError, setLocalError] = useState<string | null>(null);
@@ -326,44 +323,5 @@ function BudgetForm({ bot }: { bot: Bot }) {
         </div>
       </Field>
     </form>
-  );
-}
-
-export function DetailsTab({ bot }: { bot: Bot }) {
-  const shell = useShell();
-  const action = useBotAction();
-  const toast = useToast();
-  const act = (a: "pause" | "resume" | "archive" | "unarchive") =>
-    action.mutate({ botId: bot.id, action: a }, { onError: (err) => toast.error(err) });
-
-  return (
-    <div className="flex flex-col gap-7">
-      <section className="flex flex-col gap-4">
-        <SectionTitle>Profil</SectionTitle>
-        <ProfileForm bot={bot} />
-      </section>
-      <section className="flex flex-col gap-4">
-        <SectionTitle>Modell och kostnad</SectionTitle>
-        <ModelSettings bot={bot} />
-        <BudgetForm bot={bot} />
-      </section>
-      <section className="flex flex-col gap-3">
-        <SectionTitle>Drift</SectionTitle>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => act(bot.paused ? "resume" : "pause")} disabled={action.isPending} data-testid="pause-toggle">
-            {bot.paused ? "Återuppta" : "Pausa"}
-          </Button>
-          <Button onClick={() => act(bot.archived ? "unarchive" : "archive")} disabled={action.isPending}>
-            {bot.archived ? "Ta fram ur arkivet" : "Arkivera"}
-          </Button>
-          <Button variant="ghost" className="text-danger hover:text-danger" onClick={() => shell.openDelete(bot)}>
-            Radera …
-          </Button>
-        </div>
-        <p className="text-xs text-text-3">
-          En pausad bot startar inga uppdrag; ett pågående stoppas. Arkiverade bots syns under ”Arkiverade”.
-        </p>
-      </section>
-    </div>
   );
 }

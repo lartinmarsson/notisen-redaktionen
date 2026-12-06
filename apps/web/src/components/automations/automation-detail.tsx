@@ -1,0 +1,243 @@
+"use client";
+
+import type { Bot } from "@redaktionen/shared";
+import { Dialog as RDialog } from "radix-ui";
+import { Pause, Play, X, Zap } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import type { Automation } from "@/lib/automations";
+import { formatAhead, formatFull, formatWhen } from "@/lib/format";
+import { DELIVERY_LABELS, TIER_LABELS } from "@/lib/labels";
+import { BotAvatar } from "../ui/avatar";
+import { Button, IconButton } from "../ui/button";
+import { RowMenu } from "../ui/row-menu";
+import { StatusDot, TYPE_LABELS, TypeIcon } from "../ui/status";
+import { CopyField } from "../proactive/parts";
+import { draftFromRoutine, RoutineEditor } from "../proactive/routine-editor";
+import { RoutineHistory } from "../proactive/routines-tab";
+import { Rules, ScanSettingsForm } from "../proactive/suggestions-tab";
+import { BoardTriggerHistory, SecretReveal, WebhookHistory } from "../proactive/triggers-tab";
+import { statusOf } from "./automation-row";
+import { useAutomationActions } from "./use-automation-actions";
+import { BriefDetail } from "./brief-detail";
+import { api } from "@/lib/api";
+import { upsertWebhook } from "@/lib/proactive-queries";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "../ui/toast";
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-text-3">{label}</dt>
+      <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
+    </>
+  );
+}
+
+function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undefined; editing: boolean; setEditing: (e: boolean) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const botName = bot?.name ?? "Boten";
+  const actions = useAutomationActions(a, botName);
+  // A new webhook secret lives only here, in memory, until closed.
+  const [secret, setSecret] = useState<string | null>(null);
+  const s = a.source;
+
+  if (editing && s.kind === "routine") {
+    return (
+      <RoutineEditor
+        botId={s.routine.botId}
+        routineId={s.routine.id}
+        initial={draftFromRoutine(s.routine)}
+        onCancel={() => setEditing(false)}
+        onDone={() => setEditing(false)}
+      />
+    );
+  }
+
+  const rotate =
+    s.kind === "webhook"
+      ? () =>
+          void api
+            .rotateWebhook(s.webhook.id)
+            .then((res) => {
+              upsertWebhook(qc, res.webhook);
+              setSecret(res.secret);
+            })
+            .catch((err: unknown) => toast.error(err))
+      : null;
+
+  const menu = actions.menu(() => undefined, s.kind === "routine" ? () => setEditing(true) : null).filter((i) => i.key !== "open");
+  if (rotate) {
+    menu.splice(menu.length - 1, 0, {
+      key: "rotate",
+      label: "Byt hemlighet …",
+      onSelect: rotate,
+      confirm: { title: "Byta hemlighet?", text: "Den gamla slutar fungera direkt, så avsändaren måste få den nya.", action: "Byt hemlighet" },
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      {a.attention && (
+        <p className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention" data-testid="automation-attention-reason">
+          {a.attention}
+        </p>
+      )}
+      {/* At most one primary button: Kör nu when there is one, else Återuppta. */}
+      {s.kind !== "brief" && s.kind !== "scan" && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="automation-detail-actions">
+          {actions.runNow && (
+            <Button variant="primary" disabled={actions.busy} onClick={actions.runNow} data-testid="detail-run-now">
+              <Zap className="size-4" aria-hidden />
+              {actions.runLabel}
+            </Button>
+          )}
+          <Button variant={actions.runNow ? "secondary" : "primary"} disabled={actions.busy} onClick={actions.toggle} data-testid="detail-toggle">
+            {a.status === "paused" ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
+            {actions.toggleLabel}
+          </Button>
+          {s.kind === "routine" && (
+            <Button variant="ghost" onClick={() => setEditing(true)} data-testid="detail-edit">
+              Ändra
+            </Button>
+          )}
+          <span className="ml-auto">
+            <RowMenu label={`Fler val för ${a.name}`} items={menu} alwaysVisible />
+          </span>
+        </div>
+      )}
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
+        <Fact label="När">{a.when}</Fact>
+        {s.kind === "routine" && s.routine.nextRuns.length > 0 && (
+          <Fact label="Nästa">
+            <ul data-testid="detail-next-runs">
+              {s.routine.nextRuns.map((r) => (
+                <li key={r} className="tabular">
+                  {formatAhead(r)}
+                </li>
+              ))}
+            </ul>
+          </Fact>
+        )}
+        {a.lastAt && <Fact label={a.event ? "Senaste" : "Senast körd"}>{formatWhen(a.lastAt)}</Fact>}
+        {bot && (
+          <Fact label="Bot">
+            <span className="inline-flex items-center gap-1.5">
+              <BotAvatar avatar={bot.avatar} size={16} />
+              {bot.name}
+            </span>
+          </Fact>
+        )}
+        {s.kind === "routine" && (
+          <>
+            <Fact label="Leverans">{DELIVERY_LABELS[s.routine.delivery]}</Fact>
+            <Fact label="Nivå">{s.routine.tier ? TIER_LABELS[s.routine.tier] : TIER_LABELS.standard}</Fact>
+          </>
+        )}
+        {s.kind === "webhook" && <Fact label="Gräns">{s.webhook.maxPerHour} event per timme</Fact>}
+      </dl>
+
+      {a.task && s.kind !== "scan" && s.kind !== "brief" && (
+        <div>
+          <h3 className="mb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Uppgift</h3>
+          <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-task">
+            {a.task}
+          </p>
+        </div>
+      )}
+
+      {s.kind === "webhook" &&
+        (secret ? (
+          <SecretReveal secret={secret} webhook={s.webhook} onClose={() => setSecret(null)} />
+        ) : (
+          <div className="flex flex-col gap-1">
+            <CopyField label="Adress" value={s.webhook.url} testId="webhook-row-url" />
+            <p className="text-xs text-text-3">Hemligheten skapades {formatWhen(s.webhook.secretCreatedAt)}.</p>
+          </div>
+        ))}
+
+      {bot && s.kind === "scan" && <ScanSettingsForm bot={bot} scan={s.scan} />}
+      {bot && s.kind === "scan" && <Rules bot={bot} />}
+      {s.kind === "brief" && <BriefDetail settings={s.settings} />}
+
+      {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board") && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Historik</h3>
+          <div className="rounded-lg border border-line px-3 py-1">
+            {s.kind === "routine" && <RoutineHistory routine={s.routine} />}
+            {s.kind === "webhook" && <WebhookHistory webhook={s.webhook} />}
+            {s.kind === "board" && <BoardTriggerHistory trigger={s.trigger} />}
+          </div>
+        </section>
+      )}
+      {s.kind === "routine" && (
+        <p className="text-xs text-text-3">
+          Skapad {formatFull(s.routine.createdAt)}
+          {s.routine.proposedByBot ? " · föreslagen av boten" : ""}
+        </p>
+      )}
+      {s.kind === "brief" && (
+        <Link href="/?installningar=notiser" className="text-[13px] font-medium text-accent-text hover:underline">
+          Arbetstid och notiser
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** One automation in full: what, when, history, edit and the rest. A side sheet; full screen on a phone. */
+export function AutomationDetail({
+  a,
+  bot,
+  editing,
+  setEditing,
+  onClose,
+}: {
+  a: Automation | null;
+  bot: Bot | undefined;
+  editing: boolean;
+  setEditing: (e: boolean) => void;
+  onClose: () => void;
+}) {
+  return (
+    <RDialog.Root open={a !== null} onOpenChange={(o) => !o && onClose()}>
+      <RDialog.Portal>
+        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/25 dark:bg-black/55" />
+        <RDialog.Content
+          className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-line bg-surface shadow-pop focus:outline-none sm:w-[min(100vw,560px)]"
+          data-testid="automation-detail"
+          data-key={a?.key}
+        >
+          {a && (
+            <>
+              <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line">
+                  <TypeIcon type={a.kind} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <RDialog.Title className="truncate text-[15px] font-semibold" data-testid="detail-title">
+                    {a.name}
+                  </RDialog.Title>
+                  <RDialog.Description className="flex items-center gap-2 text-[12px] text-text-3">
+                    {TYPE_LABELS[a.kind]}
+                    <StatusDot tone={statusOf(a).tone} label={statusOf(a).label} />
+                  </RDialog.Description>
+                </div>
+                <RDialog.Close asChild>
+                  <IconButton label="Stäng" data-testid="detail-close">
+                    <X className="size-4" aria-hidden />
+                  </IconButton>
+                </RDialog.Close>
+              </div>
+              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5">
+                <Body a={a} bot={bot} editing={editing} setEditing={setEditing} />
+              </div>
+            </>
+          )}
+        </RDialog.Content>
+      </RDialog.Portal>
+    </RDialog.Root>
+  );
+}

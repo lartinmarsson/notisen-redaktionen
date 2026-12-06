@@ -1,0 +1,167 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import type { Automation } from "@/lib/automations";
+import { PROACTIVE_SKIP_LABELS, SKIP_REASON_LABELS } from "@/lib/labels";
+import {
+  removeBoardTrigger,
+  removeRoutine,
+  removeWebhook,
+  setNotificationSettings,
+  setScan,
+  upsertBoardTrigger,
+  upsertBrief,
+  upsertRoutine,
+  upsertRoutineRun,
+  upsertWebhook,
+  upsertWebhookEvent,
+} from "@/lib/proactive-queries";
+import { qk, refresh } from "@/lib/queries";
+import type { RowMenuItem } from "../ui/row-menu";
+import { useToast } from "../ui/toast";
+
+export type AutomationActions = {
+  busy: boolean;
+  /** Kör nu (routines, scans, the brief; a webhook's test event). */
+  runNow: (() => void) | null;
+  runLabel: string;
+  /** Pausa / Återuppta. */
+  toggle: () => void;
+  toggleLabel: string;
+  /** The "…" menu besides the quick actions (open, edit, delete …). */
+  menu: (open: () => void, edit: (() => void) | null) => RowMenuItem[];
+};
+
+/** What can be done with an automation from its row or its detail view: one place for all kinds. */
+export function useAutomationActions(a: Automation, botName: string): AutomationActions {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const act = (fn: () => Promise<void>) => {
+    setBusy(true);
+    fn()
+      .catch((err: unknown) => toast.error(err))
+      .finally(() => setBusy(false));
+  };
+  const paused = a.status === "paused";
+  const s = a.source;
+
+  let runNow: (() => void) | null = null;
+  let runLabel = "Kör nu";
+  let toggle: () => void;
+  let del: (() => Promise<void>) | null = null;
+  let delText = "";
+
+  switch (s.kind) {
+    case "routine":
+      runNow = () =>
+        act(async () => {
+          const res = await api.runRoutine(s.routine.id);
+          upsertRoutineRun(qc, res.run);
+          if (res.run.status === "skipped" && res.run.skipReason) toast.info(`Körningen hoppades över: ${SKIP_REASON_LABELS[res.run.skipReason]}.`);
+          else toast.info(`”${s.routine.name}” körs nu.`);
+        });
+      toggle = () =>
+        act(async () => {
+          const res = paused ? await api.resumeRoutine(s.routine.id) : await api.pauseRoutine(s.routine.id);
+          upsertRoutine(qc, res.routine);
+        });
+      del = async () => {
+        await api.deleteRoutine(s.routine.id);
+        removeRoutine(qc, s.routine.botId, s.routine.id);
+      };
+      delText = `Rutinen ”${s.routine.name}” och dess historik försvinner.`;
+      break;
+    case "webhook":
+      runLabel = "Skicka testevent";
+      runNow = paused
+        ? null
+        : () =>
+            act(async () => {
+              const res = await api.testWebhook(s.webhook.id);
+              upsertWebhookEvent(qc, res.event);
+              toast.info("Ett testevent skickades.");
+            });
+      toggle = () =>
+        act(async () => {
+          const res = paused ? await api.resumeWebhook(s.webhook.id) : await api.pauseWebhook(s.webhook.id);
+          upsertWebhook(qc, res.webhook);
+        });
+      del = async () => {
+        await api.deleteWebhook(s.webhook.id);
+        removeWebhook(qc, s.webhook.botId, s.webhook.id);
+      };
+      delText = `Webhooken ”${s.webhook.name}” tas bort och adressen slutar fungera.`;
+      break;
+    case "board":
+      toggle = () =>
+        act(async () => {
+          const res = paused ? await api.resumeBoardTrigger(s.trigger.id) : await api.pauseBoardTrigger(s.trigger.id);
+          upsertBoardTrigger(qc, res.trigger);
+        });
+      del = async () => {
+        await api.deleteBoardTrigger(s.trigger.id);
+        removeBoardTrigger(qc, s.trigger.botId, s.trigger.id);
+      };
+      delText = `Tavelbevakningen ”${s.trigger.name}” tas bort.`;
+      break;
+    case "scan":
+      runNow = () =>
+        act(async () => {
+          const res = await api.runScan(s.scan.botId);
+          if (res.skipped) toast.info(`Genomsökningen startade inte. ${PROACTIVE_SKIP_LABELS[res.skipped]}`);
+          else toast.info(`${botName} söker igenom sitt område.`);
+          void refresh(qc, { queryKey: qk.scans(s.scan.botId) });
+        });
+      toggle = () =>
+        act(async () => {
+          const res = await api.updateScan(s.scan.botId, { enabled: paused });
+          setScan(qc, res.scan);
+        });
+      break;
+    case "brief":
+      runNow = () =>
+        act(async () => {
+          const res = await api.runBrief();
+          upsertBrief(qc, res.brief);
+          toast.info(res.brief.status === "writing" ? "Morgonbriefen skrivs nu." : "Morgonbriefen är klar.");
+        });
+      toggle = () =>
+        act(async () => {
+          const res = await api.updateNotificationSettings({ brief: { enabled: paused } });
+          setNotificationSettings(qc, res.settings);
+        });
+      break;
+  }
+
+  const onOff = s.kind === "scan" || s.kind === "brief";
+  const toggleLabel = onOff ? (paused ? "Slå på" : "Stäng av") : paused ? "Återuppta" : "Pausa";
+  const kindWord = s.kind === "routine" ? "rutinen" : s.kind === "webhook" ? "webhooken" : "bevakningen";
+  return {
+    busy,
+    runNow,
+    runLabel,
+    toggle: toggle!,
+    toggleLabel,
+    menu: (open, edit) => {
+      const items: RowMenuItem[] = [{ key: "open", label: "Visa detaljer", onSelect: open }];
+      // The quick actions too: on a touch screen the row shows only "…".
+      if (runNow) items.push({ key: "run", label: runLabel, onSelect: runNow });
+      items.push({ key: "toggle", label: toggleLabel, onSelect: toggle! });
+      if (edit) items.push({ key: "edit", label: "Ändra", onSelect: edit });
+      if (del) {
+        const run = del;
+        items.push({
+          key: "delete",
+          label: "Radera …",
+          separatorBefore: true,
+          onSelect: () => act(run),
+          confirm: { title: `Radera ${kindWord}?`, text: delText, action: "Radera" },
+        });
+      }
+      return items;
+    },
+  };
+}

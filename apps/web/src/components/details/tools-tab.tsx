@@ -43,7 +43,7 @@ function replaceTool(data: BotToolsResponse, tool: BotTool): BotToolsResponse {
   };
 }
 
-function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
+export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   const qc = useQueryClient();
   const toast = useToast();
   const save = async (body: UpdateToolRuleRequest) => {
@@ -254,9 +254,7 @@ export function ToolsTab({ bot }: { bot: Bot }) {
         <h3 id="builtin-tools" className="text-[14px] font-semibold">
           Inbyggda
         </h3>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-text-2">
-          Läsverktyg körs direkt. Det som skickar, betalar, signerar eller raderar frågar dig först, om du inte ändrar regeln.
-        </p>
+        <p className="mt-1 text-[12.5px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
         <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
           {tools.data.tools
             .filter((t) => !isBrowserTool(t.name))
@@ -265,11 +263,6 @@ export function ToolsTab({ bot }: { bot: Bot }) {
             ))}
         </ul>
       </section>
-      <BotBrowserSection
-        bot={bot}
-        tools={tools.data.tools.filter((t) => isBrowserTool(t.name))}
-        renderTool={(t) => <ToolItem key={t.name} bot={bot} tool={t} />}
-      />
       {tools.data.connectors.map((g) => (
         <ConnectorGroup key={g.connector.id} bot={bot} group={g} />
       ))}
@@ -279,5 +272,17 @@ export function ToolsTab({ bot }: { bot: Bot }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** Inställningar → Webbläsare: the switch, the allowed sites and the browser tools' rules. */
+export function BrowserSettings({ bot }: { bot: Bot }) {
+  const tools = useTools(bot.id);
+  return (
+    <BotBrowserSection
+      bot={bot}
+      tools={(tools.data?.tools ?? []).filter((t) => isBrowserTool(t.name))}
+      renderTool={(t) => <ToolItem key={t.name} bot={bot} tool={t} />}
+    />
   );
 }

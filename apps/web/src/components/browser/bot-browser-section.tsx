@@ -2,16 +2,17 @@
 
 import type { Bot, BotTool } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Globe, MonitorPlay, Trash2, TriangleAlert } from "lucide-react";
+import { MonitorPlay, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { upsertSiteRule, useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
 import { formatWhen } from "@/lib/format";
 import { qk, refresh, useUpdateBot } from "@/lib/queries";
-import { IconButton } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
+import { RowMenu } from "../ui/row-menu";
+import { TypeIcon } from "../ui/status";
 import { Switch } from "../ui/switch";
 
 /** "Tillåtna sajter" (W-07): where the bot clicks and types without asking. Remove to be asked again. */
@@ -37,35 +38,39 @@ function SiteRules({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-2" data-testid="site-rules">
       <h4 className="text-[13px] font-semibold">Tillåtna sajter</h4>
-      <p className="text-[12.5px] leading-relaxed text-text-2">
-        På en tillåten sajt klickar, skriver och trycker {bot.name} utan att fråga dig först. Ta bort sajten så frågar boten igen.
-      </p>
+      <p className="text-[12.5px] text-text-2">På en tillåten sajt klickar och skriver {bot.name} utan att fråga dig.</p>
       {rules.isPending ? (
         <Spinner className="size-4 text-text-3" label="Laddar sajter" />
       ) : rules.error ? (
         <ErrorText error={errorMessage(rules.error)} />
       ) : rules.data.length === 0 ? (
         <p className="text-[12.5px] text-text-3" data-testid="site-rules-empty">
-          Inga tillåtna sajter. Du tillåter en sajt med ”Tillåt alltid på …” på ett kort.
+          Inga än. ”Tillåt alltid på …” på ett kort lägger till sajten här.
         </p>
       ) : (
         <ul className="flex flex-col divide-y divide-line rounded-lg border border-line" aria-label="Tillåtna sajter">
           {rules.data.map((r) => (
-            <li key={r.id} className="flex items-center gap-2 px-3 py-2" data-testid="site-rule" data-domain={r.domain}>
-              <Globe className="size-3.5 shrink-0 text-text-3" aria-hidden />
+            <li key={r.id} className="group flex min-h-12 items-center gap-2 px-3 py-1.5" data-testid="site-rule" data-domain={r.domain}>
+              <TypeIcon type="browser" className="size-3.5 shrink-0 text-text-3" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium">{r.domain}</span>
                 <span className="block text-xs text-text-3">Tillåten {formatWhen(r.createdAt)}</span>
               </span>
-              <IconButton
-                size="sm"
-                label={`Ta bort ${r.domain}`}
-                disabled={busy !== null}
-                onClick={() => void remove(r.id)}
-                data-testid="site-rule-remove"
-              >
-                <Trash2 className="size-3.5" aria-hidden />
-              </IconButton>
+              {busy === r.id ? (
+                <Spinner className="size-4 text-text-3" label="Tar bort" />
+              ) : (
+                <RowMenu
+                  label={`Fler val för ${r.domain}`}
+                  items={[
+                    {
+                      key: "remove",
+                      label: "Ta bort …",
+                      onSelect: () => void remove(r.id),
+                      confirm: { title: `Ta bort ${r.domain}?`, text: `${bot.name} frågar dig igen innan den klickar eller skriver där.`, action: "Ta bort" },
+                    },
+                  ]}
+                />
+              )}
             </li>
           ))}
         </ul>
@@ -87,26 +92,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
     update.mutate({ browserEnabled: on }, { onSettled: () => void refresh(qc, { queryKey: qk.tools(bot.id) }) });
 
   return (
-    <section aria-labelledby="browser-tools" data-testid="bot-browser" className="flex flex-col gap-3 border-t border-line pt-4">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 id="browser-tools" className="text-[14px] font-semibold">
-            Webbläsare
-          </h3>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-text-2">
-            {bot.name} kan öppna och läsa webbsidor i din webbläsare, och frågar dig innan varje klick och allt den skriver – om du
-            inte har tillåtit sajten.
-          </p>
-        </div>
-        {status.data?.available !== false && (
-          <Switch
-            label={`Webbläsare för ${bot.name}`}
-            checked={bot.browserEnabled}
-            disabled={update.isPending || status.isPending}
-            onCheckedChange={toggle}
-          />
-        )}
-      </div>
+    <div data-testid="bot-browser" className="flex flex-col gap-4">
       {status.data?.available === false ? (
         <p
           role="status"
@@ -118,6 +104,17 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
         </p>
       ) : (
         <>
+          <div className="flex items-start gap-3">
+            <p className="min-w-0 flex-1 text-[12.5px] text-text-2">
+              {bot.name} kan läsa webbsidor och frågar dig innan den klickar eller skriver.
+            </p>
+            <Switch
+              label={`Webbläsare för ${bot.name}`}
+              checked={bot.browserEnabled}
+              disabled={update.isPending || status.isPending}
+              onCheckedChange={toggle}
+            />
+          </div>
           <ErrorText error={update.error ? errorMessage(update.error) : null} />
           {bot.browserEnabled && (
             <>
@@ -131,14 +128,17 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
               </Link>
               <SiteRules bot={bot} />
               {tools.length > 0 && (
-                <ul className="divide-y divide-line" aria-label="Webbläsarens verktyg">
-                  {tools.map(renderTool)}
-                </ul>
+                <div className="flex flex-col gap-1">
+                  <h4 className="text-[13px] font-semibold">Regler per åtgärd</h4>
+                  <ul className="divide-y divide-line" aria-label="Webbläsarens verktyg">
+                    {tools.map(renderTool)}
+                  </ul>
+                </div>
               )}
             </>
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

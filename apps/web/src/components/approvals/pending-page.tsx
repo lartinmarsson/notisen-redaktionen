@@ -2,12 +2,12 @@
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarX, Inbox, MessagesSquare, Play, RefreshCw, UsersRound } from "lucide-react";
+import { ArrowUpRight, CalendarX, ChevronRight, Inbox, MessagesSquare, Play, RefreshCw, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { upsertRoutine } from "@/lib/proactive-queries";
+import { upsertRoutine, useBotSuggestions } from "@/lib/proactive-queries";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { SuggestionCard } from "../proactive/suggestion-card";
 import { Button } from "../ui/button";
@@ -122,19 +122,19 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
   };
   return (
     <section
-      className="flex flex-col gap-2 rounded-xl border border-danger/40 bg-surface px-4 py-3.5"
+      className="flex flex-col gap-2 rounded-xl border border-attention-line bg-surface px-4 py-3.5"
       data-testid="inbox-routine-paused"
       data-routine-id={routine.id}
       aria-label={`Rutinen ${routine.name} pausades`}
     >
       <p className="flex items-center gap-2 text-[14px] font-semibold">
-        <CalendarX className="size-4 text-danger" aria-hidden />
+        <CalendarX className="size-4 text-attention" aria-hidden />
         Rutinen ”{routine.name}” pausades efter tre misslyckade körningar
       </p>
       <p className="text-[13px] text-text-2">
         {item.botName} · {routine.description}
       </p>
-      {item.lastError && <p className="text-[13px] text-danger">Senaste felet: {item.lastError}</p>}
+      {item.lastError && <p className="text-[13px] text-text-2">Senaste felet: {item.lastError}</p>}
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void resume()} data-testid="inbox-routine-resume">
@@ -142,7 +142,7 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
           Återuppta
         </Button>
         <Link
-          href={`/bot/${routine.botId}?flik=rutiner`}
+          href={`/bot/${routine.botId}?flik=automatik`}
           className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
         >
           Visa rutinen
@@ -157,11 +157,214 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
  * Everything waiting for you (GET /inbox): approval cards (those in an exchange link to the
  * exchange view), questions from colleagues' bots, and apps that need a new sign-in.
  */
+type Section = "decide" | "fix" | "suggest";
+
+const SECTIONS: { id: Section; title: string }[] = [
+  { id: "decide", title: "Behöver ditt beslut" },
+  { id: "fix", title: "Att åtgärda" },
+  { id: "suggest", title: "Förslag" },
+];
+
+function sectionOf(item: InboxItem): Section {
+  switch (item.kind) {
+    case "approval":
+    case "ask_permission":
+    case "browser_login":
+      return "decide";
+    case "routine_paused":
+    case "connector_auth":
+      return "fix";
+    case "suggestion":
+      return "suggest";
+  }
+}
+
+/** The bot an item belongs to (for grouping); null when it is not one bot's. */
+function botOf(item: InboxItem): string | null {
+  switch (item.kind) {
+    case "approval":
+      return item.approval.botId;
+    case "ask_permission":
+      return item.exchange.target.botId;
+    case "browser_login":
+      return item.login.botId;
+    case "routine_paused":
+      return item.routine.botId;
+    case "suggestion":
+      return item.suggestion.botId;
+    case "connector_auth":
+      return null;
+  }
+}
+
+const KIND_PLURAL: Record<InboxItem["kind"], string> = {
+  approval: "godkännanden",
+  ask_permission: "frågor från kollegors bots",
+  browser_login: "inloggningar",
+  routine_paused: "pausade rutiner",
+  suggestion: "förslag",
+  connector_auth: "appar",
+};
+
+/** From this many items of one kind from one bot, they collapse into one group that opens. */
+const COLLAPSE_AT = 3;
+
+type Entry = { type: "item"; item: InboxItem } | { type: "group"; key: string; kind: InboxItem["kind"]; botId: string; items: InboxItem[] };
+
+function entriesOf(items: InboxItem[]): Entry[] {
+  const counts = new Map<string, number>();
+  for (const it of items) {
+    const b = botOf(it);
+    if (b) counts.set(`${it.kind}:${b}`, (counts.get(`${it.kind}:${b}`) ?? 0) + 1);
+  }
+  const out: Entry[] = [];
+  const groups = new Map<string, Extract<Entry, { type: "group" }>>();
+  for (const it of items) {
+    const b = botOf(it);
+    const k = b ? `${it.kind}:${b}` : null;
+    if (k && b && (counts.get(k) ?? 0) >= COLLAPSE_AT) {
+      const g = groups.get(k);
+      if (g) g.items.push(it);
+      else {
+        const ng = { type: "group" as const, key: k, kind: it.kind, botId: b, items: [it] };
+        groups.set(k, ng);
+        out.push(ng);
+      }
+    } else out.push({ type: "item", item: it });
+  }
+  return out;
+}
+
+function ItemCard({ item, own }: { item: InboxItem; own: Bot[] }) {
+  const key = itemKey(item);
+  if (item.kind === "approval") {
+    return <ApprovalCard key={key} approval={item.approval} context={<ApprovalContext item={item} bot={own.find((b) => b.id === item.approval.botId)} />} />;
+  }
+  if (item.kind === "ask_permission") {
+    const bot = own.find((b) => b.id === item.exchange.target.botId);
+    return (
+      <AskPermissionCard
+        exchange={item.exchange}
+        context={
+          <Link
+            href={item.exchange.kind === "handoff" ? `/bot/${item.exchange.target.botId}` : `/fraga/${item.exchange.id}`}
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            data-testid="inbox-item-link"
+          >
+            {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+            <span className="font-medium">{item.exchange.target.botName}</span>
+            <span className="text-text-3">· {item.exchange.kind === "handoff" ? "överlämning från en kollegas bot" : "fråga från en kollegas bot"}</span>
+            <span className="ml-auto text-accent-text">{item.exchange.kind === "handoff" ? "Öppna tråden" : "Öppna frågan"}</span>
+          </Link>
+        }
+      />
+    );
+  }
+  if (item.kind === "routine_paused") return <RoutinePausedCard item={item} />;
+  if (item.kind === "browser_login") {
+    const bot = own.find((b) => b.id === item.login.botId);
+    return (
+      <LoginRequestCard
+        login={item.login}
+        botName={item.botName}
+        context={
+          <Link
+            href={`/bot/${item.login.botId}?inloggning=${item.login.id}`}
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            data-testid="inbox-item-link"
+          >
+            {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+            <span className="font-medium">{item.botName}</span>
+            <span className="text-text-3">· vill att du loggar in · {formatWhen(item.login.createdAt)}</span>
+            <span className="ml-auto text-accent-text">Öppna chatten</span>
+          </Link>
+        }
+      />
+    );
+  }
+  if (item.kind === "suggestion") {
+    const bot = own.find((b) => b.id === item.suggestion.botId);
+    return (
+      <SuggestionCard
+        suggestion={item.suggestion}
+        context={
+          <Link
+            href={`/bot/${item.suggestion.botId}`}
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            data-testid="inbox-item-link"
+          >
+            {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+            <span className="font-medium">{item.suggestion.botName}</span>
+            <span className="text-text-3">· förslag</span>
+            <span className="ml-auto text-accent-text">Öppna chatten</span>
+          </Link>
+        }
+      />
+    );
+  }
+  return <ConnectorAuthCard item={item} bots={own} />;
+}
+
+function Group({ entry, own }: { entry: Extract<Entry, { type: "group" }>; own: Bot[] }) {
+  const [open, setOpen] = useState(false);
+  const bot = own.find((b) => b.id === entry.botId);
+  return (
+    <div className="flex flex-col gap-3" data-testid="inbox-group" data-kind={entry.kind}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-14 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left hover:bg-surface-2"
+        data-testid="inbox-group-toggle"
+      >
+        {bot && <BotAvatar avatar={bot.avatar} size={24} />}
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-semibold">
+            {bot?.name ?? "Din bot"}: {entry.items.length} {KIND_PLURAL[entry.kind]}
+          </span>
+          <span className="block text-[12.5px] text-text-3">{open ? "Dölj" : "Visa alla"}</span>
+        </span>
+        <ChevronRight className={`size-4 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+      </button>
+      {open && (
+        <div className="ml-3 flex flex-col gap-3 border-l-2 border-line pl-3">
+          {entry.items.map((it) => (
+            <ItemCard key={itemKey(it)} item={it} own={own} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Today's top five come in the inbox; the rest of a bot's open suggestions are here, on request. */
+function MoreSuggestions({ bot, shown }: { bot: Bot; shown: Set<string> }) {
+  const query = useBotSuggestions(bot.id);
+  const rest = (query.data?.pages ?? []).flatMap((p) => p.suggestions).filter((s) => !shown.has(s.id) && (s.status === "open" || s.status === "snoozed"));
+  if (query.isPending) return <Spinner className="size-4 text-text-3" label="Laddar förslag" />;
+  if (rest.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-3" data-testid="suggestions-rest" data-bot-id={bot.id}>
+      {rest.map((s) => (
+        <SuggestionCard key={s.id} suggestion={s} />
+      ))}
+      {query.hasNextPage && (
+        <Button size="sm" className="self-start" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          Visa äldre förslag från {bot.name}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function PendingPage() {
   const inbox = useInbox();
   const bots = useBots();
+  const [more, setMore] = useState(false);
   const items = inbox.data?.items ?? [];
   const own = bots.data ?? [];
+  const scanning = own.filter((b) => !b.archived && b.scanEnabled);
+  const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
@@ -171,7 +374,7 @@ export function PendingPage() {
         <span className="tabular text-[13px] text-text-3">{items.length}</span>
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6" data-testid="pending-list">
+        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-3 py-5 sm:px-6" data-testid="pending-list">
           {inbox.isPending ? (
             <div className="flex justify-center py-8 text-text-3">
               <Spinner className="size-5" label="Laddar" />
@@ -180,97 +383,43 @@ export function PendingPage() {
             <p role="alert" className="text-sm text-danger">
               {errorMessage(inbox.error)}
             </p>
-          ) : items.length === 0 ? (
-            <div className="py-16 text-center">
-              <p className="text-[15px] font-medium">Inget väntar på dig.</p>
-              <p className="mt-1 text-[13px] text-text-3">
-                Godkännanden, frågor från kollegors bots, förslag från dina bots, pausade rutiner, appar som behöver ny
-                inloggning och bots som ber dig logga in hamnar här.
-              </p>
-            </div>
           ) : (
-            items.map((item) => {
-              const key = itemKey(item);
-              if (item.kind === "approval") {
+            <>
+              {items.length === 0 && (
+                <div className="py-12 text-center" data-testid="pending-empty">
+                  <p className="text-[15px] font-medium">Inget väntar på dig.</p>
+                  <p className="mt-1 text-[13px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
+                </div>
+              )}
+              {SECTIONS.map((sec) => {
+                const list = items.filter((i) => sectionOf(i) === sec.id);
+                const showMore = sec.id === "suggest" && scanning.length > 0;
+                if (list.length === 0 && !showMore) return null;
                 return (
-                  <ApprovalCard
-                    key={key}
-                    approval={item.approval}
-                    context={<ApprovalContext item={item} bot={own.find((b) => b.id === item.approval.botId)} />}
-                  />
+                  <section key={sec.id} className="flex flex-col gap-3" data-testid="pending-section" data-section={sec.id} aria-labelledby={`pending-${sec.id}`}>
+                    <h2 id={`pending-${sec.id}`} className="flex items-baseline gap-2 px-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">
+                      {sec.title}
+                      <span className="tabular font-medium" data-testid="pending-section-count">
+                        {list.length}
+                      </span>
+                    </h2>
+                    {entriesOf(list).map((e) =>
+                      e.type === "group" ? <Group key={e.key} entry={e} own={own} /> : <ItemCard key={itemKey(e.item)} item={e.item} own={own} />,
+                    )}
+                    {showMore && (
+                      <>
+                        <Button size="sm" variant="ghost" className="self-start" aria-expanded={more} onClick={() => setMore(!more)} data-testid="suggestions-more">
+                          <ChevronRight className={`size-3 transition-transform ${more ? "rotate-90" : ""}`} aria-hidden />
+                          {more ? "Dölj övriga förslag" : "Övriga förslag"}
+                        </Button>
+                        {more &&
+                          scanning.map((b) => <MoreSuggestions key={b.id} bot={b} shown={shownSuggestions} />)}
+                      </>
+                    )}
+                  </section>
                 );
-              }
-              if (item.kind === "ask_permission") {
-                const bot = own.find((b) => b.id === item.exchange.target.botId);
-                return (
-                  <AskPermissionCard
-                    key={key}
-                    exchange={item.exchange}
-                    context={
-                      <Link
-                        href={item.exchange.kind === "handoff" ? `/bot/${item.exchange.target.botId}` : `/fraga/${item.exchange.id}`}
-                        className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
-                        data-testid="inbox-item-link"
-                      >
-                        {bot && <BotAvatar avatar={bot.avatar} size={20} />}
-                        <span className="font-medium">{item.exchange.target.botName}</span>
-                        <span className="text-text-3">
-                          · {item.exchange.kind === "handoff" ? "överlämning från en kollegas bot" : "fråga från en kollegas bot"}
-                        </span>
-                        <span className="ml-auto text-accent-text">
-                          {item.exchange.kind === "handoff" ? "Öppna tråden" : "Öppna frågan"}
-                        </span>
-                      </Link>
-                    }
-                  />
-                );
-              }
-              if (item.kind === "routine_paused") return <RoutinePausedCard key={key} item={item} />;
-              if (item.kind === "browser_login") {
-                const bot = own.find((b) => b.id === item.login.botId);
-                return (
-                  <LoginRequestCard
-                    key={key}
-                    login={item.login}
-                    botName={item.botName}
-                    context={
-                      <Link
-                        href={`/bot/${item.login.botId}?inloggning=${item.login.id}`}
-                        className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
-                        data-testid="inbox-item-link"
-                      >
-                        {bot && <BotAvatar avatar={bot.avatar} size={20} />}
-                        <span className="font-medium">{item.botName}</span>
-                        <span className="text-text-3">· vill att du loggar in · {formatWhen(item.login.createdAt)}</span>
-                        <span className="ml-auto text-accent-text">Öppna chatten</span>
-                      </Link>
-                    }
-                  />
-                );
-              }
-              if (item.kind === "suggestion") {
-                const bot = own.find((b) => b.id === item.suggestion.botId);
-                return (
-                  <SuggestionCard
-                    key={key}
-                    suggestion={item.suggestion}
-                    context={
-                      <Link
-                        href={`/bot/${item.suggestion.botId}?flik=forslag`}
-                        className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
-                        data-testid="inbox-item-link"
-                      >
-                        {bot && <BotAvatar avatar={bot.avatar} size={20} />}
-                        <span className="font-medium">{item.suggestion.botName}</span>
-                        <span className="text-text-3">· förslag</span>
-                        <span className="ml-auto text-accent-text">Alla förslag</span>
-                      </Link>
-                    }
-                  />
-                );
-              }
-              return <ConnectorAuthCard key={key} item={item} bots={own} />;
-            })
+              })}
+            </>
           )}
         </div>
       </div>
