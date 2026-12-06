@@ -4,7 +4,7 @@ import { endAllSessions } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, bots, runQueue, users } from "../db/schema.js";
-import { AppError, conflict, notFound } from "../lib/errors.js";
+import { AppError, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "./activity.js";
 import { isUniqueViolation } from "./bots.js";
@@ -79,7 +79,7 @@ const EMAIL_TAKEN = "Det finns redan en person med den e-postadressen.";
 /** Adds a person (admin, or the user:add command for the first admin). E-mail is stored in lower case. */
 export async function createUser(db: DbOrTx, input: CreateUserRequest, actor: { id: string } | null): Promise<UserRow> {
   const email = input.email.trim().toLowerCase();
-  if (await emailTaken(db, email)) throw conflict(EMAIL_TAKEN);
+  if (await emailTaken(db, email)) throw new AppError(409, "user_email_taken", EMAIL_TAKEN);
   let row: UserRow;
   try {
     [row] = (await db
@@ -87,7 +87,7 @@ export async function createUser(db: DbOrTx, input: CreateUserRequest, actor: { 
       .values({ email, name: input.name.trim(), role: input.role ?? "member" })
       .returning()) as [UserRow];
   } catch (err) {
-    if (isUniqueViolation(err)) throw conflict(EMAIL_TAKEN);
+    if (isUniqueViolation(err)) throw new AppError(409, "user_email_taken", EMAIL_TAKEN);
     throw err;
   }
   await logActivity(db, {
@@ -136,6 +136,20 @@ async function closeApprovalsOf(ctx: AppContext, userId: string): Promise<number
   return closed.length;
 }
 
+/**
+ * M7 step B: who needs to know that a person changed. Admins get the person as in GET /admin/users; everyone gets
+ * a data-free `colleagues.changed` (pickers and colleague lists refetch).
+ */
+export async function publishUserChange(ctx: AppContext, row: UserRow): Promise<void> {
+  const user = await toAdminUser(ctx.db, row);
+  const admins = await ctx.db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, "admin"), isNull(users.deactivatedAt)));
+  for (const a of admins) ctx.realtime.toUser(a.id, { type: "user.changed", user });
+  ctx.realtime.toAll({ type: "colleagues.changed" });
+}
+
 export async function updateUser(ctx: AppContext, actor: UserRow, userId: string, patch: UpdateUserRequest): Promise<UserRow> {
   const { db } = ctx;
   const [current] = await db.select().from(users).where(eq(users.id, userId));
@@ -144,10 +158,12 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
   const reactivate = patch.active === true && current.deactivatedAt !== null;
   const demote = patch.role === "member" && current.role === "admin";
   if (userId === actor.id && (deactivate || demote)) {
-    throw new AppError(409, "conflict", deactivate ? "Du kan inte stänga av dig själv." : "Du kan inte ta bort din egen admin-behörighet.");
+    throw deactivate
+      ? new AppError(409, "user_self_deactivate", "Du kan inte stänga av dig själv.")
+      : new AppError(409, "user_self_demote", "Du kan inte ta bort din egen admin-behörighet.");
   }
   if ((deactivate || demote) && current.role === "admin" && (await activeAdmins(db, userId)) === 0) {
-    throw conflict("Det måste finnas minst en aktiv admin.");
+    throw new AppError(409, "user_last_admin", "Det måste finnas minst en aktiv admin.");
   }
   const set: Partial<typeof users.$inferInsert> = {};
   const fields: string[] = [];
@@ -162,7 +178,7 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
   if (patch.email !== undefined) {
     const email = patch.email.trim().toLowerCase();
     if (email !== current.email.toLowerCase()) {
-      if (await emailTaken(db, email, userId)) throw conflict(EMAIL_TAKEN);
+      if (await emailTaken(db, email, userId)) throw new AppError(409, "user_email_taken", EMAIL_TAKEN);
       set.email = email;
       // A new address is a new identity: the next Google sign-in links again by e-mail.
       set.googleSub = null;
@@ -177,7 +193,7 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
   try {
     [row] = (await db.update(users).set(set).where(eq(users.id, userId)).returning()) as [UserRow];
   } catch (err) {
-    if (isUniqueViolation(err)) throw conflict(EMAIL_TAKEN);
+    if (isUniqueViolation(err)) throw new AppError(409, "user_email_taken", EMAIL_TAKEN);
     throw err;
   }
   const audit = (type: "user.updated" | "user.deactivated" | "user.reactivated", payload: Record<string, unknown> = {}) =>
@@ -216,6 +232,7 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
     await ctx.slack.resumeOwner(userId);
     await audit("user.reactivated");
   }
+  await publishUserChange(ctx, row);
   // The person's own view of themselves (name, role) – and a signed-out person gets nothing.
   return row;
 }

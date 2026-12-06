@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { sessionToken, userFromToken } from "../auth/sessions.js";
+import { sessionKey, sessionToken, userFromToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { UserRow } from "../services/serialize.js";
 
@@ -29,7 +29,8 @@ export function registerRealtimeRoutes(app: FastifyInstance, ctx: AppContext): v
       socket.close(4401, "Inte inloggad");
       return;
     }
-    const remove = ctx.realtime.add(user.id, socket);
+    const token = sessionToken(ctx, req);
+    const remove = ctx.realtime.add(user.id, socket, token ? sessionKey(token) : undefined);
     socket.on("close", remove);
     socket.send(JSON.stringify({ type: "hello", userId: user.id }));
   });

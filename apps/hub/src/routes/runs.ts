@@ -64,6 +64,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
       cursor: q.cursor,
       limit: q.limit,
       adminOnlyTypes: "exclude",
+      types: q.types,
     });
     return { events: rows.map(toActivityEvent), nextCursor };
   });

@@ -1,5 +1,5 @@
-import { AccountActivityEventTypeSchema, type ActorType, type AnyActivityEventType } from "@redaktionen/shared";
-import { and, desc, eq, lt, notInArray, type SQL, sql } from "drizzle-orm";
+import { ACCOUNT_EVENT_GROUP, AccountActivityEventTypeSchema, type ActorType, type AnyActivityEventType } from "@redaktionen/shared";
+import { and, desc, eq, inArray, lt, notInArray, type SQL, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
 import { events } from "../db/schema.js";
 import { badRequest } from "../lib/errors.js";
@@ -53,10 +53,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export async function listActivity(
   db: DbOrTx,
-  opts: { botId?: string; before?: string; cursor?: string; limit: number; adminOnlyTypes?: "exclude" },
+  opts: {
+    botId?: string;
+    before?: string;
+    cursor?: string;
+    limit: number;
+    adminOnlyTypes?: "exclude";
+    /** M7 step B: only these types (and/or a named group; both given: the intersection). */
+    types?: readonly string[];
+    group?: "account";
+  },
 ): Promise<{ rows: EventRow[]; nextCursor: string | null }> {
   const conds: SQL[] = [];
   if (opts.botId) conds.push(eq(events.botId, opts.botId));
+  if (opts.types) conds.push(inArray(events.type, [...opts.types]));
+  if (opts.group === "account") conds.push(inArray(events.type, [...ACCOUNT_EVENT_GROUP]));
   // M7: sign-in refusals (with the verified e-mail) and people administration are for admins only (/admin/events).
   if (opts.adminOnlyTypes === "exclude") conds.push(notInArray(events.type, AccountActivityEventTypeSchema.options));
   if (opts.cursor) {

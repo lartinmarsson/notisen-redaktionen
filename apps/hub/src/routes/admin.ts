@@ -32,7 +32,7 @@ import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
 import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
 import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
 import { getSettings, settingsResponse, updateSettings } from "../services/settings.js";
-import { createUser, listAdminUsers, toAdminUser, updateUser } from "../services/users.js";
+import { createUser, listAdminUsers, publishUserChange, toAdminUser, updateUser } from "../services/users.js";
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -78,6 +78,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     const admin = requireAdmin(req);
     const input = parse(CreateUserRequestSchema, req.body);
     const row = await createUser(db, input, admin);
+    await publishUserChange(ctx, row);
     reply.code(201);
     return { user: await toAdminUser(db, row) };
   });

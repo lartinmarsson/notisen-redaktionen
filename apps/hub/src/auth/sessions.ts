@@ -38,6 +38,11 @@ export async function userFromToken(ctx: AppContext, token: string | undefined):
   return row?.user ?? null;
 }
 
+/** M7 step B: identifies a session in memory (the token's hash, as stored), e.g. to close its sockets at logout. */
+export function sessionKey(token: string): string {
+  return sha256(token);
+}
+
 export function sessionToken(ctx: AppContext, req: FastifyRequest): string | undefined {
   return req.cookies[sessionCookieName(ctx)];
 }

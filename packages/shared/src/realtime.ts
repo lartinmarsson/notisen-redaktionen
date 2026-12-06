@@ -11,6 +11,7 @@ import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SkillSchema } from "./skills.js";
 import { SlackConnectionSchema, SlackRequestSchema, SlackThreadSchema } from "./slack.js";
+import { AdminUserSchema } from "./users.js";
 import { ImprovementProposalSchema, ReflectionSchema, ReflectionSettingsSchema, ReviewSettingsSchema, ToolWishSchema } from "./improvement.js";
 import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 import {
@@ -185,6 +186,15 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("slack_request.updated"), botId: IdSchema, request: SlackRequestSchema }),
   /** M6 (L-02): your review model changed (all your sessions). */
   z.object({ type: z.literal("review_settings.updated"), settings: ReviewSettingsSchema }),
+  /** M7 step B: to admins: a person was added, changed, deactivated or reactivated (as in GET /admin/users). */
+  z.object({ type: z.literal("user.changed"), user: AdminUserSchema }),
+  /**
+   * M7 step B: to everyone: the people or their bots you can pick changed (someone added, renamed, deactivated or
+   * reactivated). No data: refetch GET /users and GET /bots/colleagues.
+   */
+  z.object({ type: z.literal("colleagues.changed") }),
+  /** M7 step B: the owner's unread Slack messages for one bot changed (as GET /me/slack/unread). */
+  z.object({ type: z.literal("slack_unread.updated"), botId: IdSchema, unreadCount: z.number().int(), unreadThreads: z.number().int() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

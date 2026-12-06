@@ -8,6 +8,7 @@ import {
   type SlackThreadResponse,
   SlackThreadsQuerySchema,
   type SlackThreadsResponse,
+  type SlackUnreadResponse,
   UpdateSlackConnectionRequestSchema,
   UpdateSlackIdentityRequestSchema,
 } from "@redaktionen/shared";
@@ -74,6 +75,12 @@ export function registerSlackRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get("/me/slack", async (req): Promise<SlackIdentityResponse> => {
     const user = requireUser(req);
     return { identity: await ctx.slack.identity(user.id) };
+  });
+
+  /** M7 step B: unread Slack messages per bot of yours (sidebar); realtime: slack_unread.updated. */
+  app.get("/me/slack/unread", async (req): Promise<SlackUnreadResponse> => {
+    const user = requireUser(req);
+    return { bots: await ctx.slack.unreadByBot(user.id) };
   });
 
   app.put("/me/slack", async (req): Promise<SlackIdentityResponse> => {

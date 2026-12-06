@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type Bot, SLACK_STRANGER_LINE, type ToolCall, type User } from "@redaktionen/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { botBlockReason } from "../src/services/bots.js";
 import {
@@ -38,6 +38,12 @@ async function loginAs(user: { id: string }): Promise<Client> {
   expect(res.status).toBe(200);
   const body = (await res.json()) as { user: User };
   return new Client(t.baseUrl, res.headers.get("set-cookie")!.split(";")[0]!, body.user);
+}
+
+/** A person inserted inside a transaction (never visible outside it). */
+async function newPersonIn(tx: { insert: typeof t.hub.ctx.db.insert }, role: "admin" | "member"): Promise<string> {
+  const [row] = await tx.insert(users).values({ email: `tx-${uniq()}@exempel.se`, name: `Tx ${uniq()}`, role }).returning();
+  return row!.id;
 }
 
 async function newPerson(role: "admin" | "member" = "member") {
@@ -85,6 +91,7 @@ describe("/admin/users (M7)", () => {
     expect(list.find((u) => u.id === p.id)).toMatchObject({ active: true, googleLinked: false, botCount: 0 });
     const dup = await martin.post("/admin/users", { email: p.email.toUpperCase(), name: "Dubblett" });
     expect(dup.status).toBe(409);
+    expect(dup.body.error).toMatchObject({ code: "user_email_taken", message: "Det finns redan en person med den e-postadressen." });
     expect((await martin.post("/admin/users", { email: "inte-en-adress", name: "X" })).status).toBe(400);
     const ev = await t.hub.ctx.db
       .select()
@@ -102,32 +109,50 @@ describe("/admin/users (M7)", () => {
     const res = await martin.patch(`/admin/users/${p.id}`, { name: "Nytt Namn", role: "admin", email: `ny-${uniq()}@exempel.se` });
     expect(res.status).toBe(200);
     expect(res.body.user).toMatchObject({ name: "Nytt Namn", role: "admin", googleLinked: false });
-    expect((await martin.patch(`/admin/users/${p.id}`, { email: martin.user.email })).status).toBe(409);
+    const taken = await martin.patch(`/admin/users/${p.id}`, { email: martin.user.email });
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.code).toBe("user_email_taken");
     expect((await martin.patch(`/admin/users/00000000-0000-0000-0000-000000000000`, { name: "X" })).status).toBe(404);
   });
 
-  it("an admin cannot deactivate or demote themselves, and the last active admin stays", async () => {
+  it("an admin cannot deactivate or demote themselves, and the last active admin stays (specific error codes)", async () => {
     const self = await martin.patch(`/admin/users/${martin.user.id}`, { active: false });
     expect(self.status).toBe(409);
-    expect(self.body.error.message).toBe("Du kan inte stänga av dig själv.");
-    expect((await martin.patch(`/admin/users/${martin.user.id}`, { role: "member" })).status).toBe(409);
-    // Another admin may not remove the last other active admin either.
+    expect(self.body.error).toMatchObject({ code: "user_self_deactivate", message: "Du kan inte stänga av dig själv." });
+    const demote = await martin.patch(`/admin/users/${martin.user.id}`, { role: "member" });
+    expect(demote.status).toBe(409);
+    expect(demote.body.error).toMatchObject({ code: "user_self_demote", message: "Du kan inte ta bort din egen admin-behörighet." });
+
+    // The last active admin: checked inside a transaction that is rolled back, so the people other test files
+    // use (and their sessions) are never touched. Every other admin is demoted in the transaction only.
     const other = await newPerson("admin");
-    const otherClient = await loginAs(other);
-    const admins = await t.hub.ctx.db.select().from(users).where(eq(users.role, "admin"));
-    // Make Martin the only other active admin, then try to deactivate him from the second admin.
-    const extra = admins.filter((a) => a.id !== martin.user.id && a.id !== other.id && !a.deactivatedAt);
-    for (const a of extra) await t.hub.ctx.db.update(users).set({ role: "member" }).where(eq(users.id, a.id));
-    try {
-      expect((await otherClient.patch(`/admin/users/${martin.user.id}`, { active: false })).status).toBe(200);
-      // Now `other` is the only active admin: Martin is gone, so nobody can deactivate or demote `other`.
-      expect((await otherClient.patch(`/admin/users/${other.id}`, { active: false })).status).toBe(409);
-    } finally {
-      await t.hub.ctx.db.update(users).set({ deactivatedAt: null }).where(eq(users.id, martin.user.id));
-      for (const a of extra) await t.hub.ctx.db.update(users).set({ role: "admin" }).where(eq(users.id, a.id));
-      await t.hub.ctx.db.update(users).set({ role: "member" }).where(eq(users.id, other.id));
-      martin = await t.login("Martin");
-    }
+    const [actor] = await t.hub.ctx.db.select().from(users).where(eq(users.id, other.id));
+    const { updateUser } = await import("../src/services/users.js");
+    const rollback = new Error("rollback");
+    let caught: unknown = null;
+    await t.hub.ctx.db
+      .transaction(async (tx) => {
+        await tx
+          .update(users)
+          .set({ role: "member" })
+          .where(and(eq(users.role, "admin"), ne(users.id, other.id)));
+        const target = await newPersonIn(tx, "admin");
+        // `other` is now the only other active admin besides `target`: demoting `target` is fine, but then
+        // nobody may deactivate or demote `other`.
+        await updateUser({ ...t.hub.ctx, db: tx } as never, actor!, target, { role: "member" });
+        try {
+          await updateUser({ ...t.hub.ctx, db: tx } as never, { ...actor!, id: target } as never, other.id, { active: false });
+        } catch (err) {
+          caught = err;
+        }
+        throw rollback;
+      })
+      .catch((err) => {
+        if (err !== rollback) throw err;
+      });
+    expect(caught).toMatchObject({ statusCode: 409, code: "user_last_admin", message: "Det måste finnas minst en aktiv admin." });
+    // Nothing of that is left.
+    expect((await t.hub.ctx.db.select().from(users).where(eq(users.id, martin.user.id)))[0]).toMatchObject({ role: "admin", deactivatedAt: null });
   });
 
   it("deactivation ends sessions and sockets at once, stops running and parked tasks, and the bots take no new work", async () => {
@@ -334,6 +359,80 @@ describe("/admin/users (M7)", () => {
     expect(((await fredrik.get("/users")).body.users as User[]).map((u) => u.id)).toContain(p.id);
     expect(((await fredrik.get("/bots/colleagues")).body.bots as { id: string }[]).map((b) => b.id)).toContain(theirs.id);
     expect(((await martin.get(`/bots/${mine.id}/ask-access`)).body.access.entries as unknown[]).length).toBe(2);
+  });
+
+  it("GET /admin/events filters by types or the account group, with cursor paging unchanged", async () => {
+    const p = await newPerson();
+    await martin.patch(`/admin/users/${p.id}`, { name: `Omdöpt ${uniq()}` });
+    expect((await fredrik.get("/admin/events?types=user.created")).status).toBe(403);
+    const bad = await martin.get("/admin/events?types=user.created,finns.inte");
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain("finns.inte");
+
+    const typed = await martin.get("/admin/events?types=user.created,user.updated&limit=200");
+    expect(typed.status).toBe(200);
+    const types = new Set((typed.body.events as { type: string }[]).map((e) => e.type));
+    expect([...types].every((x) => x === "user.created" || x === "user.updated")).toBe(true);
+    const mine = (typed.body.events as { type: string; objectId: string }[]).filter((e) => e.objectId === p.id).map((e) => e.type);
+    expect(mine).toEqual(["user.updated", "user.created"]);
+
+    const group = await martin.get("/admin/events?group=account&limit=200");
+    expect((group.body.events as { type: string }[]).every((e) => /^(auth|user)\./.test(e.type))).toBe(true);
+
+    // Paging one at a time keeps the filter and never repeats an event.
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const page: { body: { events: { id: string; type: string }[]; nextCursor: string | null } } = await martin.get(
+        `/admin/events?types=user.created&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      expect(page.body.events).toHaveLength(1);
+      expect(page.body.events[0]!.type).toBe("user.created");
+      expect(seen).not.toContain(page.body.events[0]!.id);
+      seen.push(page.body.events[0]!.id);
+      cursor = page.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen.length).toBeGreaterThan(1);
+  });
+
+  it("logout closes that session's sockets (4401); the person's other sessions stay signed in", async () => {
+    const p = await newPerson();
+    const a = await loginAs(p);
+    const b = await loginAs(p);
+    const wsA = await a.ws();
+    const wsB = await b.ws();
+    const closedA = new Promise<number>((resolve) => wsA.socket.once("close", (code) => resolve(code)));
+    let closedB = false;
+    wsB.socket.once("close", () => (closedB = true));
+    expect((await a.post("/auth/logout", {})).status).toBe(200);
+    expect(await closedA).toBe(4401);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(closedB).toBe(false);
+    expect((await a.get("/auth/me")).status).toBe(401);
+    expect((await b.get("/auth/me")).status).toBe(200);
+    // B still gets events.
+    await martin.patch(`/admin/users/${p.id}`, { name: `Ny ${uniq()}` });
+    await wsB.waitFor((e) => e.type === "colleagues.changed");
+    wsB.close();
+  });
+
+  it("admins get user.changed; everyone gets a data-free colleagues.changed", async () => {
+    const adminWs = await martin.ws();
+    const memberWs = await fredrik.ws();
+    const p = await newPerson();
+    const created = await adminWs.waitFor((e) => e.type === "user.changed" && e.user.id === p.id);
+    expect(created).toMatchObject({ user: { id: p.id, active: true } });
+    await memberWs.waitFor((e) => e.type === "colleagues.changed");
+    await martin.patch(`/admin/users/${p.id}`, { active: false });
+    await adminWs.waitFor((e) => e.type === "user.changed" && e.user.id === p.id && e.user.active === false);
+    await martin.patch(`/admin/users/${p.id}`, { active: true });
+    await adminWs.waitFor((e) => e.type === "user.changed" && e.user.id === p.id && e.user.active === true);
+    // A member never gets the admin view, and colleagues.changed carries nothing but its type.
+    expect(memberWs.ofType("user.changed")).toHaveLength(0);
+    for (const e of memberWs.ofType("colleagues.changed")) expect(Object.keys(e)).toEqual(["type"]);
+    adminWs.close();
+    memberWs.close();
   });
 
   it("a deactivated person's Slack connections stop and show off; reactivation starts them again", async () => {

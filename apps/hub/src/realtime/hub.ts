@@ -59,17 +59,40 @@ export class RealtimeHub {
   private inboxCounter: ((userId: string) => Promise<number>) | null = null;
   private readonly inboxTimers = new Map<string, NodeJS.Timeout>();
 
-  add(userId: string, socket: RealtimeSocket): () => void {
+  /** M7 step B: which session (hash of its token) opened each socket, so logout closes only that session's. */
+  private readonly socketSessions = new WeakMap<RealtimeSocket, string>();
+
+  add(userId: string, socket: RealtimeSocket, sessionKey?: string): () => void {
     let set = this.sockets.get(userId);
     if (!set) {
       set = new Set();
       this.sockets.set(userId, set);
     }
     set.add(socket);
+    if (sessionKey) this.socketSessions.set(socket, sessionKey);
     return () => {
       set.delete(socket);
-      if (set.size === 0) this.sockets.delete(userId);
+      if (set.size === 0 && this.sockets.get(userId) === set) this.sockets.delete(userId);
     };
+  }
+
+  /** M7 step B: the person logged out in one browser: that session's sockets close (4401); others stay. */
+  closeSession(userId: string, sessionKey: string): number {
+    const set = this.sockets.get(userId);
+    if (!set) return 0;
+    let n = 0;
+    for (const socket of [...set]) {
+      if (this.socketSessions.get(socket) !== sessionKey) continue;
+      set.delete(socket);
+      n++;
+      try {
+        socket.close?.(4401, "Utloggad");
+      } catch {
+        // already closing
+      }
+    }
+    if (set.size === 0) this.sockets.delete(userId);
+    return n;
   }
 
   /**
