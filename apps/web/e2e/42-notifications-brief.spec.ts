@@ -110,6 +110,14 @@ test("settings: working hours, kinds with approvals and errors locked on, per bo
 test("morning brief: on, a time, Kör brief nu: its own card in the main bot's thread and a notification", async ({ page }) => {
   await signIn(page, "Kristoffer");
   await workAllHours(page.request);
+  // A brief covers what happened since the last one: start from a clean slate, whatever earlier
+  // tests did with Kristoffer's bots.
+  expect((await page.request.post("/api/briefs/run")).status()).toBe(202);
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/briefs")).json()) as { briefs: { status: string }[] }).briefs[0]?.status, {
+      timeout: 20_000,
+    })
+    .toBe("done");
   await page.reload();
   await readAll(page);
 
@@ -142,7 +150,7 @@ test("morning brief: on, a time, Kör brief nu: its own card in the main bot's t
   await expect(card).toContainText("Skriven av huvudboten", { timeout: 20_000 });
   await expect(lastBotMessage(page)).toContainText("Här är din morgonbrief (demo)", { timeout: 20_000 });
   await idle(page);
-  await expect(page.getByTestId("brief-message")).toHaveCount(2);
+  await expect(page.getByTestId("brief-message")).toHaveCount(3);
   await expect(page.getByTestId("notification-count")).toHaveText("1");
   await page.getByTestId("notification-bell").click();
   const note = page.getByTestId("notification").first();
