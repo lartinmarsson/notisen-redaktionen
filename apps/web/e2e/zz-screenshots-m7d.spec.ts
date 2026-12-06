@@ -161,7 +161,8 @@ async function shoot(browser: Browser, scheme: "light" | "dark", device: "deskto
     await shot("186-bevakning-kontroller");
     await detail.getByTestId("detail-close").click();
 
-    // The mail in the thread, as outside data.
+    // The mail in the thread, as outside data (a fresh load: on a phone the details panel covers the thread).
+    await page.goto(`/bot/${ids.bot}`);
     const card = page.getByTestId("connector-trigger-message").last();
     await expect(card.getByTestId("connector-item")).toHaveCount(2);
     await card.scrollIntoViewIfNeeded();

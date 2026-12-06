@@ -181,7 +181,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
       <Field label="Argument (JSON)" htmlFor={`${id}-args`} error={argsError}>
         <TextArea
           id={`${id}-args`}
-          rows={3}
+          rows={Math.min(8, Math.max(3, draft.args.split("\n").length))}
           className="font-mono text-[12.5px]"
           spellCheck={false}
           value={draft.args}

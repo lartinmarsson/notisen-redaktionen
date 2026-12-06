@@ -186,3 +186,71 @@ test("mail trigger: admin source with Testa, owner creates it, baseline, a new m
     await openai.close();
   }
 });
+
+test("file trigger: Ny fil with a name pattern, baseline, a new PDF fires into the thread", async ({ page }) => {
+  const mcp = await startFakeMcp({ triggerTools: true });
+  const openai = await startFakeOpenAI();
+  const file = (fileId: string, name: string, modifiedTime: string) => ({
+    fileId,
+    name,
+    modifiedTime,
+    owner: "Anna Andersson",
+    folder: "Avtal",
+    url: `https://drive.example.com/${fileId}`,
+  });
+  mcp.files.push(file("f1", "Hyresavtal 2025.pdf", minutesAgo(120)), file("f2", "Anteckningar.txt", minutesAgo(60)));
+  try {
+    await signIn(page, "Martin");
+    const name = connectorName("Filerna");
+    const { id: connectorId } = await addConnector(page.request, { name, url: mcp.mcpUrl });
+    await connectNoAuth(page.request, connectorId);
+    await reviewTool(page.request, connectorId, "list_files", "read");
+    // The source over the API (the admin UI is covered above): {{sinceUnix}} alone becomes a number.
+    const put = await page.request.put(`/api/admin/connectors/${connectorId}/trigger-sources/file`, {
+      data: {
+        tool: "list_files",
+        arguments: { modifiedAfter: "{{sinceUnix}}" },
+        paths: { items: "files", id: "fileId", title: "name", from: "owner", time: "modifiedTime", folder: "folder", link: "url" },
+      },
+    });
+    expect(put.status(), await put.text()).toBe(200);
+    const bot = await apiBot(page.request, "Avtalsvakten", await addToolModel(page.request, openai.baseUrl));
+    await setAccess(page.request, bot.id, connectorId, "read");
+    await page.goto(`/bot/${bot.id}`);
+
+    const panel = await openDetails(page, "Automatik");
+    await panel.getByTestId("automation-list").getByTestId("new-event").click();
+    await page.getByTestId("new-file-trigger").click();
+    const dialog = page.getByRole("dialog", { name: "Ny fil" });
+    const triggerName = unique("Nya avtal");
+    await dialog.getByTestId("connector-trigger-name").fill(triggerName);
+    await dialog.getByTestId("connector-trigger-task").fill("Sammanfatta avtalet.");
+    await dialog.getByTestId("connector-trigger-pattern").fill("*.pdf");
+    await dialog.getByTestId("connector-trigger-folder").fill("Avtal");
+    await dialog.getByTestId("connector-trigger-save").click();
+    await expect(dialog).toBeHidden();
+    const listRow = automationRow(panel.getByTestId("automation-list"), triggerName);
+    await expect(listRow.getByTestId("automation-when")).toContainText(`Ny fil i ${name} i ”Avtal”, som heter ”*.pdf”`);
+
+    await listRow.getByTestId("automation-open").click();
+    const detail = page.getByTestId("automation-detail");
+    await expect(detail.getByTestId("connector-last-poll")).toHaveAttribute("data-outcome", "baseline", { timeout: 30_000 });
+
+    // A new PDF and a new text file: only the PDF fires.
+    mcp.files.push(file("f3", "Leasingavtal bil.pdf", new Date().toISOString()), file("f4", "Inköpslista.txt", new Date().toISOString()));
+    await detail.getByTestId("detail-run-now").click();
+    await expect(page.getByRole("status").filter({ hasText: "1 ny fil – boten börjar arbeta." })).toBeVisible();
+    const event = detail.getByTestId("connector-trigger-event-row").first();
+    await expect(event.getByTestId("connector-item")).toHaveCount(1);
+    await expect(event.getByTestId("connector-item")).toContainText("Leasingavtal bil.pdf");
+    await expect(event).toHaveAttribute("data-status", "completed", { timeout: 20_000 });
+    const message = page.getByTestId("connector-trigger-message").last();
+    await expect(message).toContainText(`Ny fil · ${triggerName}`);
+    await expect(message).toContainText("En ny fil matchade bevakningen.");
+    await expect(message.getByTestId("tainted")).toHaveText("Innehåll utifrån");
+    await expect(message.getByTestId("connector-item").locator("a")).toHaveAttribute("href", "https://drive.example.com/f3");
+  } finally {
+    await mcp.stop();
+    await openai.close();
+  }
+});
