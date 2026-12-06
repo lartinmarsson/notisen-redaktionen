@@ -3,6 +3,7 @@ import type {
   ImprovementStatus,
   ImprovementActivityEventType,
   SlackActivityEventType,
+  SlackRequestStatus,
   ActionCategory,
   ActivityEventType,
   ApprovalStatus,
@@ -459,6 +460,22 @@ const SLACK_EVENT_LABELS: Record<SlackActivityEventType, string> = {
   "slack.button_pressed": "En knapp trycktes i Slack",
   "slack.delivery_failed": "Leveransen till Slack misslyckades",
 };
+
+/** A colleague's Slack request once it is no longer waiting (cancelled: the owner was deactivated, M7). */
+export function slackRequestStatusLabel(request: { status: SlackRequestStatus }): string {
+  switch (request.status) {
+    case "pending":
+      return "Väntar på svar";
+    case "allowed":
+      return "Boten fick svara";
+    case "denied":
+      return "Nekad";
+    case "expired":
+      return "Gick ut utan svar";
+    case "cancelled":
+      return "Avbruten – ägaren är avstängd";
+  }
+}
 
 /** Milestone 7: sign-in and the people who may sign in. */
 export const ACCOUNT_EVENT_LABELS: Record<AccountActivityEventType, string> = {

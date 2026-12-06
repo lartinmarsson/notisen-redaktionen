@@ -2,7 +2,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   SlackConnection,
   SlackConnectionResponse,
@@ -12,7 +12,7 @@ import type {
   SlackThreadsResponse,
 } from "@redaktionen/shared";
 import { api } from "./api";
-import { noteSlackThread, qk, refresh, updateInbox } from "./queries";
+import { knownSlackThread, noteSlackThread, qk, refresh, updateInbox } from "./queries";
 
 /**
  * Slack (milestone 6 step B): a bot's Slack connection, its Slack conversations (the hub's copy,
@@ -64,11 +64,15 @@ export function slackUsable(c: SlackConnection | null | undefined): boolean {
 type ThreadsData = InfiniteData<SlackThreadsResponse, string | undefined>;
 
 export function useSlackThreads(botId: string, enabled = true) {
+  const qc = useQueryClient();
   return useInfiniteQuery({
     queryKey: qk.slackThreads(botId),
     queryFn: async ({ pageParam }) => {
       const page = await api.slackThreads(botId, pageParam);
-      for (const t of page.threads) noteSlackThread(t);
+      for (const t of page.threads) {
+        noteSlackThread(t);
+        qc.setQueryData(qk.slackThreadInfo(t.id), t);
+      }
       return page;
     },
     initialPageParam: undefined as string | undefined,
@@ -80,6 +84,7 @@ export function useSlackThreads(botId: string, enabled = true) {
 /** A conversation got a message or changed: newest activity first, as the hub lists them. */
 export function upsertSlackThread(qc: QueryClient, thread: SlackThread): void {
   noteSlackThread(thread);
+  qc.setQueryData(qk.slackThreadInfo(thread.id), thread);
   const key = qk.slackThreads(thread.botId);
   qc.setQueryData<ThreadsData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
@@ -88,6 +93,28 @@ export function upsertSlackThread(qc: QueryClient, thread: SlackThread): void {
     pages[0] = { ...first, threads: [thread, ...first.threads].sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt)) };
     return { ...old, pages };
   });
+}
+
+/** One conversation as last seen (never fetched on its own: the list, the opened conversation and events fill it). */
+export function useSlackThreadInfo(id: string): SlackThread | undefined {
+  return useQuery<SlackThread>({
+    queryKey: qk.slackThreadInfo(id),
+    queryFn: () => Promise.reject(new Error("not fetched")),
+    enabled: false,
+    initialData: () => knownSlackThread(id),
+  }).data;
+}
+
+/** Messages after the owner's read marker, over the loaded pages of a bot's conversations. */
+export function useSlackUnread(botId: string, enabled: boolean): number {
+  const threads = useSlackThreads(botId, enabled);
+  return (threads.data?.pages ?? []).reduce((n, p) => n + p.threads.reduce((m, t) => m + t.unreadCount, 0), 0);
+}
+
+/** Marks a conversation read (when it is open); the answer and slack_thread.updated set the count to 0. */
+export async function markSlackThreadRead(qc: QueryClient, id: string): Promise<void> {
+  const res = await api.readSlackThread(id);
+  upsertSlackThread(qc, res.thread);
 }
 
 // ---- requests from colleagues -------------------------------------------------------------------

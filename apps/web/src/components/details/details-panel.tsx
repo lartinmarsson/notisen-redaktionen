@@ -13,7 +13,7 @@ import { LogTab } from "./log-tab";
 import { MemoryTab } from "./memory-tab";
 import { OverviewTab } from "./overview-tab";
 import { SettingsTab } from "./settings-tab";
-import { useSlackConnection } from "@/lib/slack-queries";
+import { useSlackConnection, useSlackUnread } from "@/lib/slack-queries";
 import { SlackThreadList } from "../slack/slack-threads";
 import { Segmented } from "../ui/segmented";
 
@@ -35,6 +35,8 @@ function useHasSlack(bot: Bot, isOwner: boolean): boolean {
 function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const { detailsTab, setDetailsTab, me } = useShell();
   const hasSlack = useHasSlack(bot, bot.ownerId === me.id);
+  // The hub has no total per bot: the loaded conversations' counts (the first page is newest activity).
+  const slackUnread = useSlackUnread(bot.id, hasSlack && (detailsTab === "activity" || detailsTab === "slack"));
   if (detailsTab === "activity" || detailsTab === "slack") {
     const slack = detailsTab === "slack";
     // Aktivitet (runs, tool calls, the event log) is reached from the bot menu and from history links.
@@ -56,7 +58,23 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               value={slack ? "slack" : "activity"}
               options={[
                 { value: "activity", label: "Uppdrag" },
-                { value: "slack", label: "Slack-samtal" },
+                {
+                  value: "slack",
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      Slack-samtal
+                      {slackUnread > 0 && (
+                        <span
+                          className="tabular min-w-4 rounded-full bg-accent px-1 text-center text-[10.5px] leading-4 font-semibold text-on-accent"
+                          aria-label={`${slackUnread} olästa`}
+                          data-testid="slack-unread-total"
+                        >
+                          {slackUnread}
+                        </span>
+                      )}
+                    </span>
+                  ),
+                },
               ]}
               onChange={(v) => setDetailsTab(v)}
               label="Visa"

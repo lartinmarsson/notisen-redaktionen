@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { newSignedInPage, openBot, openSettings, send, signIn } from "./helpers";
+import { newSignedInPage, openBot, openBotSettings, openSettings, send, signIn } from "./helpers";
 
 /**
  * Milestone 7: Inställningar → Personer (admin). Adding, editing, the hub's refusals in Swedish, and
@@ -16,6 +16,8 @@ test("people: list, add, duplicate e-mail, edit, and no self-deactivation", asyn
   const dialog = await openSettings(page, "people");
   const section = dialog.getByTestId("people-section");
 
+  await expect(section.getByTestId("people-intro")).toContainText("I utvecklingsläget (bara lokalt) loggar man in genom att välja sig själv");
+  await expect(section.getByTestId("people-intro")).not.toContainText("loggar in med Google");
   const martin = person(section, "martin@redaktionen.local");
   await expect(martin).toContainText("Du");
   await expect(martin).toContainText("Admin");
@@ -86,6 +88,13 @@ test("deactivate: the person is signed out, a parked task stops, nothing is dele
   await expect(selmaPage.getByTestId("approval-card").last()).toHaveAttribute("data-status", "pending");
 
   await signIn(page, "Martin");
+  // While she is active, her bot and she herself are offered to Martin.
+  await page.reload();
+  const selmaBot = page.getByTestId("colleague-bot-row").filter({ hasText: "Selma Sund" });
+  await expect(selmaBot).toHaveCount(1);
+  await openBot(page, "Redaktören");
+  const access = await openBotSettings(page, "Samarbete");
+  await expect(access.getByTestId("ask-entry-subject").locator("option", { hasText: "Selma Sund – alla bots" })).toHaveCount(1);
   const dialog = await openSettings(page, "people");
   const section = dialog.getByTestId("people-section");
   const selma = person(section, "selma@redaktionen.local");
@@ -109,6 +118,17 @@ test("deactivate: the person is signed out, a parked task stops, nothing is dele
   await expect(selmaPage.getByTestId("session-ended")).toHaveText("Din session har avslutats. Logga in igen för att fortsätta.");
   await expect(selmaPage.getByTestId("dev-user-Martin")).toBeVisible();
   await expect(selmaPage.getByTestId("dev-user-Selma Sund")).toHaveCount(0);
+
+  // Hidden from Martin's lists while deactivated (GET /users, /bots/colleagues), not from Personer.
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.getByTestId("chat-title")).toHaveText("Redaktören");
+  await expect(selmaBot).toHaveCount(0);
+  const access2 = await openBotSettings(page, "Samarbete");
+  await expect(access2.getByTestId("ask-entry-subject").locator("option", { hasText: "Martin" })).toHaveCount(0);
+  await expect(access2.getByTestId("ask-entry-subject").locator("option", { hasText: "Fredrik – alla bots" })).toHaveCount(1);
+  await expect(access2.getByTestId("ask-entry-subject").locator("option", { hasText: "Selma Sund" })).toHaveCount(0);
+  await openSettings(page, "people");
 
   // Dimmed, last, under Avstängda.
   const inactive = section.getByTestId("people-inactive");

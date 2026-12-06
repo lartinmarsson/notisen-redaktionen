@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatFull, formatRelative, formatWhen } from "@/lib/format";
 import { qk, useAuthMode } from "@/lib/queries";
-import { AdminSlackIds } from "../slack/slack-identity";
+import { PersonSlackId } from "../slack/slack-identity";
 import { useShell } from "../shell/shell-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -63,10 +63,13 @@ export function PeopleSection() {
     <div className="flex flex-col gap-8" data-testid="people-section">
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-lg text-[13px] text-text-2">
-            {google
-              ? "De som får logga in i Redaktionen. Var och en loggar in med Google på sin e-postadress."
-              : "De som får logga in i Redaktionen. I utvecklingsläget väljer man sig själv i listan; e-postadressen används när Google-inloggningen är på."}
+          <p className="max-w-lg text-[13px] text-text-2" data-testid="people-intro">
+            De som får logga in i Redaktionen.{" "}
+            {authMode.data === "google"
+              ? "Var och en loggar in med Google på sin e-postadress."
+              : authMode.data === "dev"
+                ? "I utvecklingsläget (bara lokalt) loggar man in genom att välja sig själv i en lista. E-postadressen används när Google-inloggningen är på."
+                : null}
           </p>
           {!adding && (
             <Button
@@ -113,7 +116,6 @@ export function PeopleSection() {
         )}
       </section>
       <AccountEvents people={users.data.users} />
-      <AdminSlackIds />
     </div>
   );
 }
@@ -233,6 +235,12 @@ function PersonRow({ user, isMe, google }: { user: AdminUser; isMe: boolean; goo
             )}
             {" · "}
             <span data-testid="person-google">{user.googleLinked ? "Google kopplat" : "Google inte kopplat"}</span>
+            {user.slackMemberId && (
+              <>
+                {" · "}
+                <span data-testid="person-slack-linked">Slack kopplat</span>
+              </>
+            )}
             {" · "}
             {user.botCount === 1 ? "1 bot" : `${user.botCount} bots`}
           </span>
@@ -335,6 +343,11 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
                 : "Används när Google-inloggningen är på."}
           </p>
         </div>
+        <PersonSlackId
+          userId={user.id}
+          current={user.slackMemberId}
+          onSaved={(slackMemberId) => storeUser(qc, { ...user, slackMemberId }, me.id)}
+        />
         <ErrorText error={error} />
         {saved && !error && !dirty && (
           <p role="status" className="text-[13px] text-text-3" data-testid="person-saved">

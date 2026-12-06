@@ -1,15 +1,20 @@
 "use client";
 
-import type { Run, SlackThread } from "@redaktionen/shared";
+import type { Approval, Run, SlackThread } from "@redaktionen/shared";
 import Link from "next/link";
 import { knownSlackThread, slackThreadIdOf } from "@/lib/queries";
-import { useSlackConnection, useSlackThreads } from "@/lib/slack-queries";
+import { useSlackThreads } from "@/lib/slack-queries";
 
 /** "#nyheter", "direktmeddelande" or "en kanal": where a Slack conversation is. */
 export function slackPlace(thread: Pick<SlackThread, "isDm" | "channelName"> | undefined | null): string {
   if (!thread) return "Slack";
   if (thread.isDm) return "direktmeddelande";
   return thread.channelName ? (thread.channelName.startsWith("#") ? thread.channelName : `#${thread.channelName}`) : "en kanal";
+}
+
+/** Who wrote in a conversation, as the hub lists them (first message first): "dig" for the owner. */
+export function participantNames(thread: Pick<SlackThread, "participants"> | undefined | null): string[] {
+  return (thread?.participants ?? []).map((p) => (p.kind === "owner" ? "dig" : p.name));
 }
 
 /** The main area shows a Slack conversation (read only) for this link. */
@@ -29,16 +34,18 @@ export function useSlackThreadOf(botId: string, by: { slackThreadId?: string | n
 }
 
 /**
- * The Slack conversation an approval (or anything else in a hub thread) came from, if any. The
- * approval says no more than its thread and run, so this looks them up among the bot's Slack
- * conversations; only bots with a Slack app are asked.
+ * Where an approval card came from in Slack, if it did. The card says so itself (`approval.slack`, M7
+ * step A2). Cards made before that have null; for them only a conversation already in memory (opened or
+ * listed in this session) is used – nothing is fetched.
  */
-export function useSlackOrigin(botId: string, threadId: string, runId: string | null): SlackThread | undefined {
-  const id = slackThreadIdOf({ threadId, runId });
+export function slackOrigin(approval: Pick<Approval, "slack" | "threadId" | "runId">): { slackThreadId: string; place: string } | null {
+  if (approval.slack) {
+    const { slackThreadId, isDm, channelName } = approval.slack;
+    return { slackThreadId, place: slackPlace({ isDm, channelName }) };
+  }
+  const id = slackThreadIdOf({ threadId: approval.threadId, runId: approval.runId });
   const known = id ? knownSlackThread(id) : undefined;
-  const connection = useSlackConnection(botId, !known);
-  const listed = useSlackThreadOf(botId, id ? { slackThreadId: id } : { threadId }, !known && !!connection.data?.hasTokens);
-  return known ?? listed;
+  return known ? { slackThreadId: known.id, place: slackPlace(known) } : null;
 }
 
 /** "Slack · #nyheter" for a run started in Slack (Aktivitet, run info); a link to the conversation. */

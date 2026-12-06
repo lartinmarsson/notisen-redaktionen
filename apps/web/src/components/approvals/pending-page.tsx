@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
 import { SlackRequestCard } from "../slack/slack-request-card";
-import { slackConversationHref, slackPlace, useSlackOrigin } from "../slack/slack-parts";
+import { slackConversationHref, slackOrigin } from "../slack/slack-parts";
 import { LoginRequestCard } from "../browser/login-request-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
@@ -56,13 +56,13 @@ function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "appr
   const meId = useMeId();
   const inExchange = approval.exchangeId !== null;
   const inGroup = approval.groupId !== null;
-  const slack = useSlackOrigin(approval.botId, approval.threadId, approval.runId);
+  const slack = slackOrigin(approval);
   const askerName = asker ? (asker.ownerId === meId ? asker.botName : `${asker.botName} (${asker.ownerName}s bot)`) : null;
   return (
     <Link
       href={
         slack
-          ? slackConversationHref(approval.botId, slack.id)
+          ? slackConversationHref(approval.botId, slack.slackThreadId)
           : inExchange
             ? `/fraga/${approval.exchangeId}`
             : inGroup
@@ -89,7 +89,7 @@ function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "appr
       {slack && (
         <span className="inline-flex items-center gap-1 text-text-2" data-testid="inbox-slack">
           <Hash className="size-3.5" aria-hidden />
-          Från Slack · {slack.isDm ? "direktmeddelande" : slackPlace(slack)}
+          Från Slack · {slack.place}
         </span>
       )}
       <span className="text-text-3">· {formatWhen(approval.createdAt)}</span>

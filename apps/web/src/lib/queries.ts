@@ -150,6 +150,8 @@ export const qk = {
   slackThreads: (botId: string) => ["slackThreads", botId] as const,
   /** One Slack conversation, as a one-page thread (the same shape as a DM's pages). */
   slackThread: (id: string) => ["slackThread", id] as const,
+  /** The conversation itself (title, place, participants, unread), kept live by slack_thread.updated. */
+  slackThreadInfo: (id: string) => ["slackThreadInfo", id] as const,
   mySlack: ["mySlack"] as const,
   admin: {
     users: ["admin", "users"] as const,
@@ -270,9 +272,11 @@ function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => 
  * transcript show it. Its runs and the hub thread are remembered for the events that follow.
  */
 export function useSlackThreadMessages(slackThreadId: string) {
+  const qc = useQueryClient();
   return useThreadPages(qk.slackThread(slackThreadId), async () => {
     const d = await api.slackThread(slackThreadId);
     noteSlackThread(d.thread);
+    qc.setQueryData(qk.slackThreadInfo(d.thread.id), d.thread);
     for (const r of d.runs) noteSlackRun(r);
     return { messages: d.messages, nextBefore: null, nextAfter: null, runs: d.runs, toolCalls: d.toolCalls, approvals: d.approvals };
   });

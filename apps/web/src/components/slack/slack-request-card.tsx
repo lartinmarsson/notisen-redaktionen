@@ -9,6 +9,7 @@ import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { qk, refresh } from "@/lib/queries";
 import { upsertSlackRequest } from "@/lib/slack-queries";
+import { slackRequestStatusLabel } from "@/lib/labels";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ExchangeBlock } from "../exchanges/exchange-parts";
@@ -62,6 +63,11 @@ export function SlackRequestCard({ request }: { request: SlackRequest }) {
           </Link>
         </p>
         <ErrorText error={error} />
+        {request.status !== "pending" ? (
+          <p className="text-[13px] text-text-2" data-testid="slack-request-status" data-status={request.status}>
+            {slackRequestStatusLabel(request)}
+          </p>
+        ) : (
         <div className="grid grid-cols-2 gap-2 sm:flex" data-testid="slack-request-actions">
           <Button variant="primary" className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("allow")} data-testid="slack-request-allow">
             <Check className="size-4" aria-hidden />
@@ -78,6 +84,7 @@ export function SlackRequestCard({ request }: { request: SlackRequest }) {
             Neka
           </Button>
         </div>
+        )}
       </div>
     </section>
   );
