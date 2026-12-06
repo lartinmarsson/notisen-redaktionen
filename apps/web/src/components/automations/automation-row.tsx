@@ -17,7 +17,7 @@ export function statusOf(a: Automation): { tone: "active" | "attention" | "off";
   return { tone: "off", label: a.kind === "scan" || a.kind === "brief" ? "Av" : "Pausad" };
 }
 
-function NextRun({ a }: { a: Automation }) {
+function NextRun({ a, copy = false }: { a: Automation; copy?: boolean }) {
   if (a.event) {
     return a.lastAt ? (
       <span title={`Senast ${formatFull(a.lastAt)}`}>senast {formatRelative(a.lastAt)}</span>
@@ -27,7 +27,7 @@ function NextRun({ a }: { a: Automation }) {
   }
   if (!a.nextRunAt) return <span className="text-text-3">{a.status === "paused" ? (a.kind === "scan" || a.kind === "brief" ? "av" : "pausad") : "–"}</span>;
   return (
-    <span title={formatFull(a.nextRunAt)} data-testid="automation-next">
+    <span title={formatFull(a.nextRunAt)} data-testid={copy ? undefined : "automation-next"}>
       {formatRelative(a.nextRunAt)}
     </span>
   );
@@ -99,6 +99,9 @@ export function AutomationRow({
           <span className="truncate" data-testid="automation-when">
             {a.when}
           </span>
+          <span className="shrink-0 sm:hidden">
+            · <NextRun a={a} copy />
+          </span>
           {showBot && bot && (
             <span className="hidden shrink-0 items-center gap-1 sm:inline-flex" data-testid="automation-bot">
               · <BotAvatar avatar={bot.avatar} size={14} />
@@ -112,16 +115,17 @@ export function AutomationRow({
           <NextRun a={a} />
         </span>
         <LastMark a={a} />
-      </span>
-      <span className="relative flex shrink-0 items-center gap-0.5 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 max-sm:hidden">
-        {actions.runNow && (
-          <IconButton size="sm" label={`${actions.runLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.runNow} data-testid="automation-run-now">
-            <Zap className="size-3.5" aria-hidden />
+        {/* Quick actions lie over the next run while hovered or focused, so the time sits by the edge otherwise. */}
+        <span className="absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md bg-surface-2 pl-2 opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 pointer-coarse:hidden max-sm:hidden">
+          {actions.runNow && (
+            <IconButton size="sm" label={`${actions.runLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.runNow} data-testid="automation-run-now">
+              <Zap className="size-3.5" aria-hidden />
+            </IconButton>
+          )}
+          <IconButton size="sm" label={`${actions.toggleLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.toggle} data-testid="automation-toggle">
+            {a.status === "paused" ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
           </IconButton>
-        )}
-        <IconButton size="sm" label={`${actions.toggleLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.toggle} data-testid="automation-toggle">
-          {a.status === "paused" ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
-        </IconButton>
+        </span>
       </span>
       <span className="relative">
         <RowMenu label={`Fler val för ${a.name}`} items={actions.menu(onOpen, onEdit)} />

@@ -3,29 +3,37 @@
 import type { Avatar } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { upsertBot } from "@/lib/queries";
-import { BotAvatar } from "../ui/avatar";
+import { upsertBot, useBots } from "@/lib/queries";
+import { BotAvatar, nextBotColor } from "../ui/avatar";
 import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { ErrorText, Field, TextInput } from "../ui/field";
 
-const DEFAULT_AVATAR: Avatar = { kind: "initial", initial: "B", color: "#2F55D4" };
 
 /** Like Grok Bot: just a name and an avatar. Everything else is said in the chat or set later. */
 export function CreateBotDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const router = useRouter();
   const [name, setName] = useState("");
-  const [chosen, setChosen] = useState<Avatar>(DEFAULT_AVATAR);
+  const bots = useBots();
+  // A colour none of my bots has yet, so they can be told apart in lists and the week view.
+  const freshAvatar = (): Avatar => ({ kind: "initial", initial: "B", color: nextBotColor((bots.data ?? []).filter((b) => !b.archived).map((b) => b.avatar.color)) });
+  const [chosen, setChosen] = useState<Avatar>(freshAvatar);
+  const [colorTouched, setColorTouched] = useState(false);
+  useEffect(() => {
+    // The bot list may arrive after the dialog mounted; follow it until the person picks a colour.
+    if (open && !colorTouched) setChosen((c) => ({ ...c, color: freshAvatar().color }));
+  }, [open, bots.data]);
   // Until the person types their own initial, it follows the name.
   const [initialTouched, setInitialTouched] = useState(false);
   const autoInitial = name.trim().slice(0, 1).toUpperCase() || "B";
   const avatar: Avatar = chosen.kind === "initial" && !initialTouched ? { ...chosen, initial: autoInitial } : chosen;
   const setAvatar = (next: Avatar) => {
     if (next.kind === "initial" && avatar.kind === "initial" && next.initial !== avatar.initial) setInitialTouched(true);
+    if (next.color !== avatar.color) setColorTouched(true);
     setChosen(next);
   };
   const [error, setError] = useState<string | null>(null);
@@ -33,8 +41,9 @@ export function CreateBotDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
   const reset = () => {
     setName("");
-    setChosen(DEFAULT_AVATAR);
+    setChosen(freshAvatar());
     setInitialTouched(false);
+    setColorTouched(false);
     setError(null);
   };
 

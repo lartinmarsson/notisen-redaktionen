@@ -11,12 +11,13 @@ const ITEM =
   "flex h-8 cursor-default items-center rounded-md px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
 const SEP = "my-1 h-px bg-line";
 
-export function BotDropdown({ bot, triggerClassName = "" }: { bot: Bot; triggerClassName?: string }) {
+export function BotDropdown({ bot, triggerClassName = "", testId }: { bot: Bot; triggerClassName?: string; testId?: string }) {
   const actions = useBotActions(bot);
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         aria-label={`Fler val för ${bot.name}`}
+        data-testid={testId}
         className={`inline-flex size-7 items-center justify-center rounded-md text-text-2 hover:bg-surface-3 hover:text-text data-[state=open]:bg-surface-3 ${triggerClassName}`}
       >
         <MoreHorizontal className="size-4" aria-hidden />

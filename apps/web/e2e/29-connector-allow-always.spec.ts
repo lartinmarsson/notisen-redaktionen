@@ -3,7 +3,7 @@ import { addConnector, addToolModel, connectNoAuth, connectorGroup, connectorNam
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { explainFailure, recordTraffic } from "./diagnose";
-import { lastBotMessage, openDetails, send, signIn, unique } from "./helpers";
+import { lastBotMessage, openBotSettings, send, signIn, unique } from "./helpers";
 
 const CALL = (to: string) => `anropa send_message {"to":"${to}","message":{"subject":"Hej","body":"Text","tags":[]},"priority":1}`;
 
@@ -45,7 +45,7 @@ test("Tillåt alltid on a connector tool stores the rule; the next call runs wit
     await expect(lastBotMessage(page)).toContainText("Skickat till forsta@example.com", { timeout: 20_000 });
 
     // The rule shows on the tool in the Verktyg tab.
-    const panel = await openDetails(page, "Verktyg");
+    const panel = await openBotSettings(page, "Verktyg och appar");
     const tool = connectorGroup(panel, name).locator(`[data-testid="tool-item"][data-tool="${slug}__send_message"]`);
     await explainFailure(
       testInfo,

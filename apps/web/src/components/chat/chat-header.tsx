@@ -157,7 +157,7 @@ export function ChatHeader({
           <PanelRight className="size-4" aria-hidden />
         </IconButton>
       </span>
-      <BotDropdown bot={bot} triggerClassName="size-9" />
+      <BotDropdown bot={bot} triggerClassName="size-9" testId="chat-bot-menu" />
     </header>
     <SignInNeeded bot={bot} />
     {bot.browserEnabled && browser.data && <BrowserInUse bot={bot} browser={browser.data} />}

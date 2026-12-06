@@ -9,7 +9,7 @@ test("a remembered fact shows up under Minne with its source, and can be edited 
   await expect(lastBotMessage(page)).toContainText("lagt på minnet");
   await expect(page.getByTestId("tool-row").filter({ hasText: "Kom ihåg" }).last()).toHaveAttribute("data-outcome", "ok");
 
-  const panel = await openDetails(page, "Minne");
+  const panel = await openDetails(page, "Kunskap");
   const note = panel.getByTestId("memory-user").getByTestId("memory-note").filter({ hasText: "Jag föredrar korta svar" });
   await expect(note).toBeVisible();
   await expect(note.getByTestId("memory-source")).toContainText("kom ihåg att jag föredrar korta svar");

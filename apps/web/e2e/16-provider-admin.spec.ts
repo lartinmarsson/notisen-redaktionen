@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FAKE_KEY, startFakeOpenAI } from "./fake-openai";
-import { createBot, openDetails, openSettings, send, signIn, unique } from "./helpers";
+import { createBot, openBotSettings, openDetails, openSettings, send, signIn, unique } from "./helpers";
 
 test("admin adds a provider with a key, syncs and prices its models, and a bot answers through it", async ({ page }) => {
   const fake = await startFakeOpenAI();
@@ -45,7 +45,7 @@ test("admin adds a provider with a key, syncs and prices its models, and a bot a
 
     // A new bot on that model.
     await createBot(page, unique("Fejkboten"));
-    const panel = await openDetails(page, "Detaljer");
+    const panel = await openBotSettings(page, "Modell och nivåer");
     const option = `fejk-snabb – ${providerName}`;
     await panel.locator("#bot-model").selectOption({ label: option });
     await expect(panel.locator("#bot-model").locator("option:checked")).toHaveText(option);
@@ -60,7 +60,7 @@ test("admin adds a provider with a key, syncs and prices its models, and a bot a
     expect(chat).toMatchObject({ model: "fejk-snabb", stream: true, authorization: `Bearer ${FAKE_KEY}` });
 
     // The run shows that model and its cost: 42 tokens in at $1000/M + 7 out at $2000/M = $0.056.
-    const log = await openDetails(page, "Logg");
+    const log = await openDetails(page, "Aktivitet");
     const run = log.getByTestId("run-row").first();
     await expect(run).toHaveAttribute("data-status", "completed");
     await expect(run).toContainText("fejk-snabb");

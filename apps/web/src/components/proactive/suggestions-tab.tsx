@@ -1,18 +1,16 @@
 "use client";
 
-import { DEFAULT_PROACTIVE_BUDGET_USD, SUGGESTIONS_SHOWN_PER_DAY, type Bot, type RoutineSchedule, type ScanSettings, type SuggestionRule } from "@redaktionen/shared";
+import { DEFAULT_PROACTIVE_BUDGET_USD, type Bot, type RoutineSchedule, type ScanSettings, type SuggestionRule } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Pencil, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { formatAhead, formatUsd, formatWhen, stockholmDay } from "@/lib/format";
+import { formatAhead, formatUsd, formatWhen } from "@/lib/format";
 import { PROACTIVE_SKIP_LABELS, RUN_STATUS_LABELS } from "@/lib/labels";
 import {
   removeSuggestionRule,
   setScan,
   upsertSuggestionRule,
-  useBotSuggestions,
-  useScan,
   useScans,
   useSuggestionRules,
 } from "@/lib/proactive-queries";
@@ -26,7 +24,6 @@ import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
 import { SectionHeading } from "./parts";
 import { ScheduleEditor, scheduleError } from "./schedule-editor";
-import { SuggestionCard } from "./suggestion-card";
 
 function ScanHistory({ bot }: { bot: Bot }) {
   const scans = useScans(bot.id);

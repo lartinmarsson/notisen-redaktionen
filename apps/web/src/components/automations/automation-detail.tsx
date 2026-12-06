@@ -17,6 +17,7 @@ import { draftFromRoutine, RoutineEditor } from "../proactive/routine-editor";
 import { RoutineHistory } from "../proactive/routines-tab";
 import { Rules, ScanSettingsForm } from "../proactive/suggestions-tab";
 import { BoardTriggerHistory, SecretReveal, WebhookHistory } from "../proactive/triggers-tab";
+import { OpenRunDone } from "../details/use-open-run";
 import { statusOf } from "./automation-row";
 import { useAutomationActions } from "./use-automation-actions";
 import { BriefDetail } from "./brief-detail";
@@ -232,7 +233,9 @@ export function AutomationDetail({
                 </RDialog.Close>
               </div>
               <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5">
-                <Body a={a} bot={bot} editing={editing} setEditing={setEditing} />
+                <OpenRunDone.Provider value={onClose}>
+                  <Body a={a} bot={bot} editing={editing} setEditing={setEditing} />
+                </OpenRunDone.Provider>
               </div>
             </>
           )}

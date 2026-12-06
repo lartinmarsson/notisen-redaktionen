@@ -2,30 +2,24 @@
 
 import type { BoardPostKind, BoardTrigger, Bot, Webhook, WebhookSecretResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, KeyRound, Pause, Play, Plus, Send, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatUsd, formatWhen } from "@/lib/format";
 import { BOARD_KIND_LABELS, SELF_CHECK_STATUS_LABELS, SKIP_REASON_LABELS } from "@/lib/labels";
 import {
-  removeBoardTrigger,
-  removeWebhook,
   upsertBoardTrigger,
   upsertWebhook,
-  upsertWebhookEvent,
   useBoardTriggerEvents,
-  useBoardTriggers,
   useWebhookEvents,
-  useWebhooks,
 } from "@/lib/proactive-queries";
 import { useOpenRun } from "../details/use-open-run";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
-import { useToast } from "../ui/toast";
-import { CopyField, HistoryStatus, SectionHeading } from "./parts";
+import { CopyField, HistoryStatus } from "./parts";
 
 // ---- webhooks --------------------------------------------------------------------------------------
 
@@ -170,13 +164,6 @@ export function WebhookHistory({ webhook }: { webhook: Webhook }) {
 
 // ---- board triggers --------------------------------------------------------------------------------
 
-function filterText(t: BoardTrigger): string {
-  const parts: string[] = [];
-  if (t.filter.area) parts.push(`område ”${t.filter.area}”`);
-  if (t.filter.kind) parts.push(BOARD_KIND_LABELS[t.filter.kind].toLowerCase());
-  if (t.filter.words.length) parts.push(`orden ${t.filter.words.map((w) => `”${w}”`).join(", ")}`);
-  return parts.length ? `Nya inlägg med ${parts.join(", ")}` : "Alla nya inlägg";
-}
 
 export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; startOpen?: boolean; onDone?: () => void }) {
   const qc = useQueryClient();

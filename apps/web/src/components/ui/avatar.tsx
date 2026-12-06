@@ -11,6 +11,18 @@ export const AVATAR_COLORS = [
   "#C2410C",
 ] as const;
 
+/**
+ * The colour for a person's next bot: the first in the palette none of their bots has, in palette
+ * order (so bots get apart by order of creation, not by initial); when all are taken, the least used.
+ */
+export function nextBotColor(used: string[]): string {
+  const norm = used.map((c) => c.toLowerCase());
+  const free = AVATAR_COLORS.find((c) => !norm.includes(c.toLowerCase()));
+  if (free) return free;
+  const count = (c: string) => norm.filter((u) => u === c.toLowerCase()).length;
+  return [...AVATAR_COLORS].sort((a, b) => count(a) - count(b))[0]!;
+}
+
 export const AVATAR_SHAPES = ["circle", "square", "triangle", "hexagon", "star", "diamond"] as const;
 export type AvatarShape = (typeof AVATAR_SHAPES)[number];
 

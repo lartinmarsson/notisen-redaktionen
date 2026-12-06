@@ -12,7 +12,7 @@ import {
 } from "./connector-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, newSignedInPage, openDetails, send, signIn, unique } from "./helpers";
+import { lastBotMessage, newSignedInPage, openBotSettings, send, signIn, unique } from "./helpers";
 
 /** On the fake provider's consent page: sign in as `account` and approve. */
 async function consent(page: Page, mcpBase: string, account: string) {
@@ -88,7 +88,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
       const fBot = await createBotOnModel(fredrik.page.request, unique("Fredriks bot"), modelId);
       await setAccess(fredrik.page.request, fBot, connectorId, "read_write");
       await fredrik.page.goto(`/bot/${fBot}`);
-      const panel = await openDetails(fredrik.page, "Verktyg");
+      const panel = await openBotSettings(fredrik.page, "Verktyg och appar");
       const group = connectorGroup(panel, name);
       await expect(group.getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
       await expect(group.getByTestId("connect-shortcut")).toHaveAttribute("href", `/kopplingar#koppling-${connectorId}`);

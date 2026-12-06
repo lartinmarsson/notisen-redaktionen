@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDetails, sidebarBot, signIn, unique } from "./helpers";
+import { openProfile, sidebarBot, signIn, unique } from "./helpers";
 
 test("create a bot, rename it, and its profile persists after reload", async ({ page }) => {
   await signIn(page, "Martin");
@@ -29,7 +29,7 @@ test("create a bot, rename it, and its profile persists after reload", async ({ 
   await expect(page.getByTestId("chat-title")).toHaveText(renamed);
 
   // Label, area and instructions in the details panel.
-  const panel = await openDetails(page, "Detaljer");
+  const panel = await openProfile(page);
   await panel.getByLabel("Etikett").fill("Nyhetsbevakning");
   await panel.getByLabel("Område").fill("Lokala nyheter i Norrbotten");
   await panel.getByLabel("Instruktioner").fill("Svara alltid kort.\nLänka källor.");
@@ -38,7 +38,7 @@ test("create a bot, rename it, and its profile persists after reload", async ({ 
 
   await page.reload();
   await expect(page.getByTestId("chat-title")).toHaveText(renamed);
-  const again = await openDetails(page, "Detaljer");
+  const again = await openProfile(page);
   await expect(again.getByLabel("Etikett")).toHaveValue("Nyhetsbevakning");
   await expect(again.getByLabel("Område")).toHaveValue("Lokala nyheter i Norrbotten");
   await expect(again.getByLabel("Instruktioner")).toHaveValue("Svara alltid kort.\nLänka källor.");

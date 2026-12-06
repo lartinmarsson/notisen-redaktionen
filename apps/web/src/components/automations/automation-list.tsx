@@ -184,7 +184,7 @@ export function AutomationList({
           <TextInput
             type="search"
             className="pl-8"
-            placeholder="Sök namn, uppgift eller bot"
+            placeholder={scopeBot ? "Sök namn eller uppgift" : "Sök namn, uppgift eller bot"}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             data-testid="automation-search"
@@ -203,7 +203,7 @@ export function AutomationList({
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong px-4 py-10 text-center" data-testid="automation-empty">
           <p className="text-[14px] font-medium">Inget körs av sig självt än.</p>
-          <p className="mt-1 text-[13px] text-text-3">En rutin låter en bot göra något på ett schema, till exempel varje fredag kl. 15.</p>
+          <p className="mt-1 text-[13px] text-text-3">En rutin låter en bot göra något på ett schema, till exempel varje fredag kl. 15:00.</p>
         </div>
       ) : (
         <>

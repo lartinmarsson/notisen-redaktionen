@@ -33,7 +33,7 @@ export type Automation = {
   name: string;
   /** The task in the owner's words (empty for the brief). */
   task: string;
-  /** When, in words ("Varje fredag kl. 15.00", "Vid nytt inlägg …"). */
+  /** When, in words ("Varje fredag kl. 15:00", "Vid nytt inlägg …"). */
   when: string;
   status: "active" | "paused";
   /** Starts on an event (webhook, board watch), not on a clock. */
@@ -314,7 +314,7 @@ export function groupAutomations(items: Automation[], grouping: Grouping, bots: 
     push("event", "Vid händelse", items.filter((a) => a.event));
     push("none", "Ingen körning planerad", items.filter((a) => !a.event && at(a) === null));
   } else if (grouping === "rhythm") {
-    push("daily", "Varje dag", items.filter((a) => a.rhythm === "daily"), "Varje dag, vardagar eller flera gånger om dagen");
+    push("daily", "Varje dag", items.filter((a) => a.rhythm === "daily"));
     push("weekly", "Varje vecka", items.filter((a) => a.rhythm === "weekly"));
     push("monthly", "Varje månad", items.filter((a) => a.rhythm === "monthly"));
     push("event", "Vid händelse", items.filter((a) => a.rhythm === "event"));

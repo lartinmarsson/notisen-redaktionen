@@ -39,7 +39,7 @@ export function describeDraft(s: RoutineSchedule): string {
     }
     return s.minutes === 15 ? "Varje kvart" : `Var ${s.minutes}:e minut`;
   }
-  const times = listSv([...s.times].sort().map((t) => `kl. ${t.replace(":", ".")}`));
+  const times = listSv([...s.times].sort().map((t) => `kl. ${t}`));
   if (s.kind === "monthly") {
     const suffix = [1, 2, 21, 22, 31].includes(s.day) ? "a" : "e";
     return `Den ${s.day}:${suffix} varje månad ${times}${s.day > 28 ? " (sista dagen i kortare månader)" : ""}`;

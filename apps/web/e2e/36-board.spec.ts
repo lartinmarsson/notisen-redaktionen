@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { apiBot, idle } from "./collab-helpers";
 import { addToolModel, createBotOnModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, newSignedInPage, openDetails, send, signIn, unique } from "./helpers";
+import { lastBotMessage, newSignedInPage, openBotSettings, send, signIn, unique } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -43,7 +43,7 @@ test("a bot posts on the board and it appears live for a colleague", async ({ br
     await expect(row.getByTestId("board-kind")).toHaveText("Fynd");
 
     // The board tools have Swedish names in the tools tab.
-    const panel = await openDetails(martin.page, "Verktyg");
+    const panel = await openBotSettings(martin.page, "Verktyg och appar");
     await expect(panel.locator('[data-testid="tool-item"][data-tool="board_read"]')).toContainText("Läs anslagstavlan");
     await expect(panel.locator('[data-testid="tool-item"][data-tool="board_done"]')).toContainText("Markera ett inlägg som klart");
   } finally {

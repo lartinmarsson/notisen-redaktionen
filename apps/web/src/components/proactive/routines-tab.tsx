@@ -1,27 +1,22 @@
 "use client";
 
 import type { Bot, Routine } from "@redaktionen/shared";
-import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { excerpt, formatAhead, formatUsd, formatWhen } from "@/lib/format";
+import { excerpt, formatUsd, formatWhen } from "@/lib/format";
 import {
-  DELIVERY_LABELS,
   ROUTINE_RUN_TRIGGER_LABELS,
   SELF_CHECK_STATUS_LABELS,
   SKIP_REASON_LABELS,
-  TIER_LABELS,
 } from "@/lib/labels";
-import { removeRoutine, upsertRoutine, upsertRoutineRun, useRoutineRuns, useRoutines } from "@/lib/proactive-queries";
+import { useRoutineRuns } from "@/lib/proactive-queries";
 import { useOpenRun } from "../details/use-open-run";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, TextArea } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { useToast } from "../ui/toast";
-import { draftFromProposal, draftFromRoutine, type RoutineDraft, RoutineEditor } from "./routine-editor";
-import { HistoryStatus, SectionHeading } from "./parts";
+import { draftFromProposal, type RoutineDraft, RoutineEditor } from "./routine-editor";
+import { HistoryStatus } from "./parts";
 
 /** Plain text → the hub's proposal → adjust → confirm. */
 export function NewRoutine({ bot, onDone }: { bot: Bot; onDone?: () => void }) {
