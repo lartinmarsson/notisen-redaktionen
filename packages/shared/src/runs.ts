@@ -3,7 +3,11 @@ import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
 
 /** message: the owner wrote in the bot's thread. exchange: another bot asked (ask_bot). */
-export const RunTriggerSchema = z.enum(["message", "exchange"]);
+/**
+ * handoff: another bot handed its task over (S-07); runs in this bot's own thread.
+ * board_post: the owner gave the bot a post from the board (S-10); runs in its own thread.
+ */
+export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum([
@@ -107,6 +111,16 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_failed",
   /** remember/forget in a run answering another bot: memory is only written from what a person wrote (M-04). */
   "memory_in_exchange",
+  /** hand_off: a file path is outside the workspace, missing, not a file, or over the limits. */
+  "handoff_bad_file",
+  /** handoff_accept / handoff_decline outside a hand-over run, or the hand-over is no longer open. */
+  "handoff_not_open",
+  /** The recipient bot declined a hand-over (handoff_decline, with a reason). */
+  "handoff_declined",
+  /** board_*: the post does not exist (or was deleted). */
+  "board_not_found",
+  /** board_take / board_done: the post's status does not allow it (already taken, done …). */
+  "board_conflict",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -143,8 +157,13 @@ export const RunSchema = z.object({
   trigger: RunTriggerSchema,
   triggerMessageId: IdSchema.nullable(),
   status: RunStatusSchema,
-  /** trigger "exchange": the exchange this run answers (it runs in the exchange's own thread). */
+  /**
+   * trigger "exchange": the exchange this run answers (it runs in the exchange's own thread).
+   * trigger "handoff": the hand-over this run works on (in the bot's own thread).
+   */
   exchangeId: IdSchema.nullable(),
+  /** trigger "board_post": the board post the owner gave the bot. */
+  boardPostId: IdSchema.nullable(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").

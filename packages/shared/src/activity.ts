@@ -69,6 +69,16 @@ export const CollaborationActivityEventTypeSchema = z.enum([
   "exchange.finished",
   /** The owner changed who may ask the bot. */
   "bot.ask_access_changed",
+  /** A hand-over (exchange kind handoff) was accepted or declined by the recipient bot. */
+  "exchange.handoff_answered",
+  /** Board (S-10): a post was created, taken, commented, set to done, given to a bot, changed or deleted. */
+  "board.post_created",
+  "board.post_taken",
+  "board.post_commented",
+  "board.post_done",
+  "board.post_assigned",
+  "board.post_status_changed",
+  "board.post_deleted",
 ]);
 export type CollaborationActivityEventType = z.infer<typeof CollaborationActivityEventTypeSchema>;
 export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType;

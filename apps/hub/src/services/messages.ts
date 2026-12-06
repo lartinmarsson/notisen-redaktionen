@@ -1,4 +1,4 @@
-import type { FeedbackRating, Message, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
+import type { FeedbackRating, Message, MessageKind, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -20,6 +20,9 @@ export interface NewMessage {
   runId?: string | null;
   status?: MessageStatus;
   steered?: boolean;
+  kind?: MessageKind;
+  exchangeId?: string | null;
+  boardPostId?: string | null;
 }
 
 export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<MessageRow> {
@@ -35,6 +38,9 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       runId: m.runId ?? null,
       status: m.status ?? "complete",
       steered: m.steered ?? false,
+      kind: m.kind ?? "chat",
+      exchangeId: m.exchangeId ?? null,
+      boardPostId: m.boardPostId ?? null,
     })
     .returning();
   return row!;

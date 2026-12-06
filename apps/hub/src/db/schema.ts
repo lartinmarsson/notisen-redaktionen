@@ -39,6 +39,9 @@ import type {
   ExchangeKind,
   ExchangeStatus,
   RunTrigger,
+  MessageKind,
+  BoardPostKind,
+  BoardPostStatus,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -192,8 +195,10 @@ export const runs = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     trigger: text("trigger").$type<RunTrigger>().notNull(),
-    /** trigger "exchange": the exchange this run answers. */
+    /** trigger "exchange" / "handoff": the exchange this run answers or works on. */
     exchangeId: uuid("exchange_id"),
+    /** trigger "board_post": the post the owner gave the bot. */
+    boardPostId: uuid("board_post_id"),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -238,6 +243,10 @@ export const messages = pgTable(
     status: text("status").$type<MessageStatus>().notNull().default("complete"),
     /** A user message handed to a run that was already active. */
     steered: boolean("steered").notNull().default(false),
+    /** chat | handoff | board_post (see MessageKind). */
+    kind: text("kind").$type<MessageKind>().notNull().default("chat"),
+    exchangeId: uuid("exchange_id"),
+    boardPostId: uuid("board_post_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -580,9 +589,10 @@ export const botConnectors = pgTable(
 );
 
 /**
- * One bot asking another (ask_bot). The recipient answers in its own run, in a thread of its
- * own for the exchange (threads.type "bot_to_bot"), never in its owner's DM. Kind "ask" now;
- * an asynchronous hand-over can reuse the table with another kind.
+ * One bot asking another (kind "ask", ask_bot) or handing a task over (kind "handoff",
+ * hand_off). A question is answered in a run of its own, in a thread of its own for the
+ * exchange (threads.type "bot_to_bot"), never in the owner's DM. A hand-over is worked on in
+ * the recipient's own thread with its owner, and the sender does not wait.
  */
 export const exchanges = pgTable(
   "exchanges",
@@ -605,11 +615,16 @@ export const exchanges = pgTable(
     targetOwnerId: uuid("target_owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    /** The exchange's own thread (created when the recipient starts). */
+    /** ask: the exchange's own thread (created when the recipient starts). handoff: the recipient's DM thread, once delivered. */
     threadId: uuid("thread_id").references(() => threads.id, { onDelete: "set null" }),
     targetRunId: uuid("target_run_id").references(() => runs.id, { onDelete: "set null" }),
+    /** ask: the question. handoff: the summary. */
     question: text("question").notNull(),
     context: text("context"),
+    /** handoff: what remains. */
+    remaining: text("remaining"),
+    /** handoff: the files' paths in the recipient's workspace ("/workspace/överlämningar/…"). */
+    files: jsonb("files").$type<string[]>().notNull().default([]),
     /** Bot ids that asked before the asker, oldest first; the asker is the last link. */
     chain: jsonb("chain").$type<string[]>().notNull().default([]),
     depth: integer("depth").notNull(),
@@ -654,4 +669,81 @@ export const botAskEntries = pgTable(
     uniqueIndex("bot_ask_entries_bot_uq").on(t.botId, t.subjectBotId).where(sql`${t.subjectBotId} is not null`),
     uniqueIndex("bot_ask_entries_user_uq").on(t.botId, t.subjectUserId).where(sql`${t.subjectUserId} is not null`),
   ],
+);
+
+/**
+ * Work waiting for a bot's own thread to be free (a hand-over, a board post given by the
+ * owner). Survives restarts; started oldest first when the thread has no active run.
+ */
+export const runQueue = pgTable(
+  "run_queue",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    trigger: text("trigger").$type<"handoff" | "board_post">().notNull(),
+    /** The row already shown in the thread (kind handoff / board_post). */
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    exchangeId: uuid("exchange_id"),
+    boardPostId: uuid("board_post_id"),
+    status: text("status").$type<"waiting" | "started" | "cancelled">().notNull().default("waiting"),
+    runId: uuid("run_id"),
+    createdAt: createdAt(),
+    startedAt: ts("started_at"),
+  },
+  (t) => [index("run_queue_waiting_idx").on(t.threadId, t.createdAt).where(sql`${t.status} = 'waiting'`)],
+);
+
+/** The team's board (S-10). Everyone sees every post. */
+export const boardPosts = pgTable(
+  "board_posts",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    area: text("area"),
+    kind: text("kind").$type<BoardPostKind>().notNull(),
+    status: text("status").$type<BoardPostStatus>().notNull().default("open"),
+    /** The person, or the bot's owner. */
+    authorUserId: uuid("author_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    authorBotId: uuid("author_bot_id").references(() => bots.id, { onDelete: "set null" }),
+    authorBotName: text("author_bot_name"),
+    takenByUserId: uuid("taken_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    takenByBotId: uuid("taken_by_bot_id").references(() => bots.id, { onDelete: "set null" }),
+    takenByBotName: text("taken_by_bot_name"),
+    result: text("result"),
+    tainted: boolean("tainted").notNull().default(false),
+    takenAt: ts("taken_at"),
+    doneAt: ts("done_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("board_posts_created_idx").on(t.createdAt), index("board_posts_status_idx").on(t.status)],
+);
+
+export const boardComments = pgTable(
+  "board_comments",
+  {
+    id: id(),
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => boardPosts.id, { onDelete: "cascade" }),
+    authorUserId: uuid("author_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    authorBotId: uuid("author_bot_id").references(() => bots.id, { onDelete: "set null" }),
+    authorBotName: text("author_bot_name"),
+    text: text("text").notNull(),
+    tainted: boolean("tainted").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index("board_comments_post_idx").on(t.postId, t.createdAt)],
 );

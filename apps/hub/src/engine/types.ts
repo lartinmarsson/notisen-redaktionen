@@ -23,6 +23,8 @@ export interface AgentEngine {
   stop(runId: string, kind?: StopKind): Promise<void>;
   stopBotRuns(botId: string, kind: StopKind): Promise<void>;
   emergencyStopAll(): Promise<void>;
+  /** Starts the oldest queued hand-over or board post in the thread if it is free (see run_queue). */
+  drain(threadId: string): Promise<void>;
   /** Boot-time recovery of runs left behind by a previous process. */
   recover(): Promise<void>;
   expireApprovals(): Promise<void>;

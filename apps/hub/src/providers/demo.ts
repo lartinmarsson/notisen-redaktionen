@@ -74,6 +74,69 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     };
   }
 
+  // A hand-over from another bot: acknowledge it (or decline if the summary says "avböj", for tests).
+  if ((m = t.match(/^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/))) {
+    const summary = m[3]!.trim();
+    if (/avböj/i.test(summary)) {
+      return { text: "", toolCalls: [call("handoff_decline", { reason: "Demomodellen avböjer eftersom sammanfattningen bad om det." })] };
+    }
+    return { text: "", toolCalls: [call("handoff_accept", {})] };
+  }
+
+  // A board post the owner gave this bot.
+  if ((m = t.match(/^\[.+? gav dig ett inlägg från anslagstavlan[^\]]*\]\s*<inlägg id="([^"]+)"[\s\S]*?Rubrik: (.*)/))) {
+    return {
+      text:
+        `Jag har fått inlägget "${m[2]!.trim()}" från anslagstavlan. Jag är demomodellen och har ingen riktig AI, ` +
+        `men med en riktig modell hade jag tagit hand om det nu och markerat det klart med board_done.`,
+      toolCalls: [],
+    };
+  }
+
+  // "lämna över till <bot>: <sammanfattning> [återstår: …] [filer: a, b]": hand_off.
+  if ((m = t.match(/^lämna över till\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
+    let rest = m[2]!.trim();
+    let files: string[] | undefined;
+    const f = rest.match(/\s*filer:\s*(.+)$/i);
+    if (f) {
+      files = f[1]!.split(",").map((x) => x.trim()).filter(Boolean);
+      rest = rest.slice(0, f.index).trim();
+    }
+    let remaining: string | undefined;
+    const r = rest.match(/\s*återstår:\s*([\s\S]+)$/i);
+    if (r) {
+      remaining = r[1]!.trim();
+      rest = rest.slice(0, r.index).trim();
+    }
+    return {
+      text: "",
+      toolCalls: [
+        call("hand_off", {
+          recipient: m[1]!.trim(),
+          summary: rest,
+          ...(remaining ? { remaining } : {}),
+          ...(files ? { files } : {}),
+        }),
+      ],
+    };
+  }
+
+  // The board: "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>",
+  // "kommentera inlägg <id>: <text>", "klart inlägg <id>: <resultat>".
+  if ((m = t.match(/^anslå\s+([^:\n]+?)\s*:\s*([\s\S]*)$/i))) {
+    return { text: "", toolCalls: [call("board_post", { title: m[1]!.trim(), body: m[2]!.trim() })] };
+  }
+  if (/^läs (?:anslags)?tavlan/i.test(t)) return { text: "", toolCalls: [call("board_read", {})] };
+  if ((m = t.match(/^ta inlägg(?:et)?\s+([0-9a-f-]{36})/i))) {
+    return { text: "", toolCalls: [call("board_take", { id: m[1]! })] };
+  }
+  if ((m = t.match(/^kommentera inlägg(?:et)?\s+([0-9a-f-]{36})\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("board_comment", { id: m[1]!, text: m[2]!.trim() })] };
+  }
+  if ((m = t.match(/^klart inlägg(?:et)?\s+([0-9a-f-]{36})\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("board_done", { id: m[1]!, result: m[2]!.trim() })] };
+  }
+
   // "fråga <bot>: <fråga>": asks another bot in the team (ask_bot).
   if ((m = t.match(/^fråga\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
     return { text: "", toolCalls: [call("ask_bot", { recipient: m[1]!.trim(), question: m[2]!.trim() })] };
@@ -123,7 +186,8 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     text:
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
-      `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>" eller "använd <verktyg> {…}" ` +
+      `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
+      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>" eller "använd <verktyg> {…}" ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
@@ -203,6 +267,22 @@ function replyToToolResult(messages: ChatMessage[]): string {
         case "forget":
           return "Det har jag glömt nu.";
         case "ask_bot":
+        case "hand_off":
+          return inner;
+        case "handoff_accept": {
+          const turn = messages.find((x) => x.role === "user" && x.content?.startsWith("[Överlämning från boten"));
+          const sm = turn?.role === "user" ? turn.content.match(/^\[Överlämning från boten (.+?) \(ägare/) : null;
+          return (
+            `Jag har tagit över uppgiften${sm ? ` från ${sm[1]}` : ""}. Jag är demomodellen och har ingen riktig AI, ` +
+            "men med en riktig modell hade jag börjat arbeta med den nu."
+          );
+        }
+        case "board_read":
+          return `Det här står på anslagstavlan:\n\n${inner.slice(0, 1500)}`;
+        case "board_post":
+        case "board_take":
+        case "board_comment":
+        case "board_done":
           return inner;
         case "web_fetch":
           return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;

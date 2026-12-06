@@ -12,9 +12,14 @@ export interface PendingToolBatch {
   toolCallRowId: string;
 }
 
-/** Set on a run that answers another bot's question (trigger "exchange"). */
+/**
+ * Set on a run that answers another bot's question (trigger "exchange") or works on a task
+ * another bot handed over (trigger "handoff").
+ */
 export interface ExchangeRunContext {
   exchangeId: string;
+  /** Missing on runs stored before hand-overs existed: "ask". */
+  kind?: "ask" | "handoff";
   askerBotId: string;
   askerBotName: string;
   askerOwnerId: string;
@@ -47,8 +52,13 @@ export interface RunState {
    */
   tainted: boolean;
   pending: PendingToolBatch | null;
-  /** Only on runs answering another bot (trigger "exchange"). */
+  /** Only on runs answering another bot (trigger "exchange") or handling a hand-over ("handoff"). */
   exchange?: ExchangeRunContext | null;
+  /**
+   * The run was started by something no person wrote in this thread (a hand-over, a board
+   * post): remember/forget are not offered and are refused (M-04).
+   */
+  memoryBlocked?: boolean;
 }
 
 export function emptyRunState(): RunState {

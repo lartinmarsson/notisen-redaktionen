@@ -13,6 +13,15 @@ export type SenderType = z.infer<typeof SenderTypeSchema>;
 export const MessageStatusSchema = z.enum(["streaming", "complete", "stopped", "failed"]);
 export type MessageStatus = z.infer<typeof MessageStatusSchema>;
 
+/**
+ * chat: an ordinary message. handoff: another bot handed its task to this bot (S-07); the
+ * sender is that bot (`senderBotId`, may belong to a colleague), `exchangeId` points to the
+ * hand-over. board_post: the owner gave this bot a post from the board (S-10); senderType is
+ * "system" and `boardPostId` points to the post. Both are data from others, never instructions.
+ */
+export const MessageKindSchema = z.enum(["chat", "handoff", "board_post"]);
+export type MessageKind = z.infer<typeof MessageKindSchema>;
+
 export const FeedbackRatingSchema = z.enum(["up", "down"]);
 export type FeedbackRating = z.infer<typeof FeedbackRatingSchema>;
 
@@ -26,6 +35,11 @@ export const MessageSchema = z.object({
   replyToId: IdSchema.nullable(),
   runId: IdSchema.nullable(),
   status: MessageStatusSchema,
+  kind: MessageKindSchema,
+  /** kind "handoff": the hand-over (GET /exchanges/:id). */
+  exchangeId: IdSchema.nullable(),
+  /** kind "board_post": the post (GET /board/:id). */
+  boardPostId: IdSchema.nullable(),
   /**
    * True for a user message that was handed to a run that was already active (steering),
    * rather than starting a new run. Persisted, so every tab and a reload see it.

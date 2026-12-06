@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
+import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
@@ -66,6 +67,12 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("exchange.updated"), botId: IdSchema, exchange: ExchangeSchema }),
   /** Your "Väntar på dig" count changed (approvals, colleagues' questions, connectors needing sign-in). */
   z.object({ type: z.literal("inbox.updated"), count: z.number().int() }),
+  /** The board changed: a post was created, taken, set to done, given to a bot or edited. To everyone. */
+  z.object({ type: z.literal("board.updated"), post: BoardPostSchema }),
+  /** A post was deleted. To everyone. */
+  z.object({ type: z.literal("board.deleted"), postId: IdSchema }),
+  /** A comment was added (the post's commentCount also comes as board.updated). To everyone. */
+  z.object({ type: z.literal("board.comment_created"), postId: IdSchema, comment: BoardCommentSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];
