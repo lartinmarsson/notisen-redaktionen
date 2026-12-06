@@ -1,9 +1,10 @@
 import { DevLoginRequestSchema, type DevUsersResponse, type MeResponse, type OkResponse } from "@redaktionen/shared";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AppContext } from "../context.js";
 import { users } from "../db/schema.js";
 import { notFound } from "../lib/errors.js";
+import { RateLimiter } from "../lib/rate-limit.js";
 import { parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import { ensureDefaultBot } from "../services/bots.js";
@@ -12,14 +13,22 @@ import { endSession, requireUser, startSession } from "./sessions.js";
 
 /** AUTH_MODE=dev: pick any user in the database, no passwords. */
 export function registerDevAuthRoutes(app: FastifyInstance, ctx: AppContext): void {
+  // M7: rate-limited only when exposed beyond this machine (DEV_AUTH_ALLOW_REMOTE); locally and in the
+  // tests and e2e suites people sign in far more often than a limit for strangers would allow.
+  const limiter = ctx.config.devAuthAllowRemote ? new RateLimiter(ctx.config.loginRateLimitPerMin) : null;
+  // M7: deactivated people are not offered and cannot sign in.
   app.get("/auth/dev-users", async (): Promise<DevUsersResponse> => {
-    const rows = await ctx.db.select().from(users).orderBy(asc(users.name));
+    const rows = await ctx.db.select().from(users).where(isNull(users.deactivatedAt)).orderBy(asc(users.name));
     return { users: rows.map(toUser) };
   });
 
   app.post("/auth/dev-login", async (req, reply): Promise<MeResponse> => {
+    limiter?.check(req.ip);
     const { userId } = parse(DevLoginRequestSchema, req.body);
-    const [user] = await ctx.db.select().from(users).where(eq(users.id, userId));
+    const [user] = await ctx.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.deactivatedAt)));
     if (!user) throw notFound("Användaren");
     await ensureDefaultBot(ctx, user);
     await ctx.db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));

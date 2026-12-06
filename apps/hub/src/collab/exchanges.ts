@@ -306,7 +306,7 @@ export class ExchangeService {
     }
     // Time may have passed (a permission card): the recipient must still be able to work.
     const blocked = await this.blockedTarget(db, target);
-    if (blocked && (target.bot.archived || !target.bot.modelId)) {
+    if (blocked && (target.bot.archived || !target.bot.modelId || target.owner.deactivatedAt)) {
       await discardHandoffFiles(config.dataDir, ex.id);
       await this.close(ex, "refused", blocked);
       return;
@@ -360,7 +360,9 @@ export class ExchangeService {
       "refused",
       reason === "no_model"
         ? { code: "ask_bot_no_model", message: `${name} har ingen modell vald och kan inte ta överlämningen.` }
-        : { code: "ask_bot_archived", message: `${name} arkiverades innan överlämningen hann starta.` },
+        : reason === "owner_inactive"
+          ? { code: "ask_bot_owner_inactive", message: `Ägaren till ${name} stängdes av innan överlämningen hann starta.` }
+          : { code: "ask_bot_archived", message: `${name} arkiverades innan överlämningen hann starta.` },
     );
   }
 
@@ -1058,6 +1060,10 @@ export class ExchangeService {
       return { code: "ask_emergency_stop", message: "Nödstoppet är aktiverat. Inga frågor mellan bots startas förrän en admin har slagit av det." };
     }
     if (b.archived) return { code: "ask_bot_archived", message: `${b.name} är arkiverad och tar inte emot frågor.` };
+    // M7: a deactivated person's bots take no new work.
+    if (target.owner.deactivatedAt) {
+      return { code: "ask_bot_owner_inactive", message: `Ägaren till ${b.name} är avstängd, så boten tar inte emot frågor.` };
+    }
     if (b.paused) return { code: "ask_bot_paused", message: `${b.name} är pausad och tar inte emot frågor just nu.` };
     if (!b.modelId) return { code: "ask_bot_no_model", message: `${b.name} har ingen modell vald och kan inte svara.` };
     if (b.dailyBudgetUsd !== null && (await spentTodayUsd(db, b.id)) >= b.dailyBudgetUsd) {

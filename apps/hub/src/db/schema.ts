@@ -96,6 +96,27 @@ export const users = pgTable("users", {
   reviewModelId: uuid("review_model_id"),
   /** M6 step B: the person's Slack member id (set by the person or an admin), how the Slack bridge knows them. */
   slackMemberId: text("slack_member_id").unique(),
+  /** M7 (U-01): Google's stable id (`sub`), stored at the first Google sign-in; cleared when an admin changes the e-mail. */
+  googleSub: text("google_sub").unique(),
+  /** M7: set while an admin has deactivated the person: no sign-in, no sessions, their bots take no new work. */
+  deactivatedAt: ts("deactivated_at"),
+  createdAt: createdAt(),
+});
+
+/**
+ * M7: one Google sign-in in progress (state, nonce, PKCE verifier), single use and short-lived. Only a hash
+ * of the state is stored; the browser holds the state in a cookie too, so a callback must come from the
+ * browser that started it.
+ */
+export const authLoginStates = pgTable("auth_login_states", {
+  id: id(),
+  stateHash: text("state_hash").notNull().unique(),
+  nonce: text("nonce").notNull(),
+  codeVerifier: text("code_verifier").notNull(),
+  /** A path in the app to return to (validated: starts with one "/"). */
+  returnTo: text("return_to").notNull().default("/"),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
   createdAt: createdAt(),
 });
 

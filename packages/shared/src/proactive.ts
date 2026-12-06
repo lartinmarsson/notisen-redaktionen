@@ -68,6 +68,8 @@ export const ProactiveSkipReasonSchema = z.enum([
   "budget",
   "no_model",
   "proactive_budget",
+  /** M7: the bot's owner is deactivated. */
+  "owner_inactive",
 ]);
 export type ProactiveSkipReason = z.infer<typeof ProactiveSkipReasonSchema>;
 

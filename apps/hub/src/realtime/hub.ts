@@ -4,6 +4,7 @@ import type { RealtimeEvent } from "@redaktionen/shared";
 export interface RealtimeSocket {
   readyState: number;
   send(data: string): void;
+  close?(code?: number, reason?: string): void;
 }
 
 const OPEN = 1;
@@ -96,6 +97,21 @@ export class RealtimeHub {
   }
 
   /** Calls `fn` with every event given to toUser (before any hiding). Errors in `fn` are not the sender's. */
+  /** M7: the person was deactivated: their open sockets are closed (4401, as for a missing session) and forgotten. */
+  closeUser(userId: string): number {
+    const set = this.sockets.get(userId);
+    if (!set) return 0;
+    this.sockets.delete(userId);
+    for (const socket of set) {
+      try {
+        socket.close?.(4401, "Kontot är avstängt");
+      } catch {
+        // already closing
+      }
+    }
+    return set.size;
+  }
+
   observe(fn: (userId: string, event: RealtimeEvent) => void): void {
     this.observers.push(fn);
   }

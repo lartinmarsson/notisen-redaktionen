@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { SESSION_COOKIE, userFromToken } from "../auth/sessions.js";
+import { sessionToken, userFromToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { UserRow } from "../services/serialize.js";
 
@@ -18,7 +18,7 @@ export function registerRealtimeRoutes(app: FastifyInstance, ctx: AppContext): v
         .send({ error: { code: "forbidden", message: "Anslutningen kommer från en otillåten webbplats." } });
     }
     // Resolved before the upgrade, so the handler below can subscribe without awaiting anything.
-    users.set(req, await userFromToken(ctx, req.cookies[SESSION_COOKIE]));
+    users.set(req, await userFromToken(ctx, sessionToken(ctx, req)));
   };
   // Synchronous on purpose: the socket is subscribed in the same tick as the upgrade completes,
   // before the client can see "open", and before "hello". A client that fetches state after

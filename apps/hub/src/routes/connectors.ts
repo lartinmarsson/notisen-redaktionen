@@ -20,7 +20,7 @@ import {
   UpdateConnectorRequestSchema,
 } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
-import { requireAdmin, requireUser, SESSION_COOKIE } from "../auth/sessions.js";
+import { requireAdmin, requireUser, sessionToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import { AppError, conflict } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
@@ -118,7 +118,7 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     const out = await svc.finishOAuth(
       { state: str(q.state), code: str(q.code), error: str(q.error) },
       req.user,
-      req.cookies[SESSION_COOKIE],
+      sessionToken(ctx, req),
     );
     const target = new URL(ctx.config.connectors.returnUrl);
     if (out.connectorId) target.searchParams.set("connector", out.connectorId);
@@ -141,7 +141,7 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     const user = requireUser(req);
     const id = paramId(req.params, "Kopplingen");
     const input = parse(ConnectRequestSchema, req.body ?? {});
-    const token = req.cookies[SESSION_COOKIE];
+    const token = sessionToken(ctx, req);
     if (!token) throw new AppError(401, "unauthorized", "Du är inte inloggad.");
     const authorizationUrl = await svc.connect(user, id, input.secret, token);
     return { connector: await svc.toPersonal(await svc.load(id), user.id), authorizationUrl };

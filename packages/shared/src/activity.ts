@@ -208,8 +208,22 @@ export const SlackActivityEventTypeSchema = z.enum([
   "slack.delivery_failed",
 ]);
 export type SlackActivityEventType = z.infer<typeof SlackActivityEventTypeSchema>;
+/** M7: sign-in and the people who may sign in (U-01). Payloads hold ids and metadata only — never tokens. */
+export const AccountActivityEventTypeSchema = z.enum([
+  /** A sign-in that was refused (unknown person, deactivated, bad token …); payload: method, reason, detail, and the e-mail when Google verified it. */
+  "auth.login_refused",
+  /** An admin (or the user command, or an allowed domain at first sign-in) added a person. */
+  "user.created",
+  /** Name, role or e-mail changed (payload: fields). */
+  "user.updated",
+  /** Deactivated by an admin (payload: sessionsEnded, socketsClosed, bots). */
+  "user.deactivated",
+  "user.reactivated",
+]);
+export type AccountActivityEventType = z.infer<typeof AccountActivityEventTypeSchema>;
 export type AnyActivityEventType =
   | ActivityEventType
+  | AccountActivityEventType
   | ConnectorActivityEventType
   | CollaborationActivityEventType
   | ProactivityActivityEventType
@@ -227,6 +241,7 @@ export const ActivityEventSchema = z.object({
   actorId: IdSchema.nullable(),
   type: z.union([
     ActivityEventTypeSchema,
+    AccountActivityEventTypeSchema,
     ConnectorActivityEventTypeSchema,
     CollaborationActivityEventTypeSchema,
     ProactivityActivityEventTypeSchema,

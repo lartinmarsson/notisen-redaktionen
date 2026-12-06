@@ -15,7 +15,7 @@ import {
   type SlackThreadsQuery,
   type SlackThreadsResponse,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -83,6 +83,7 @@ const ACTION_REQ_DENY = "redaktionen_request_deny";
 const BLOCKED_TEXT: Record<BlockReason, string> = {
   emergency: "Nödstoppet är aktiverat i Redaktionen, så jag kan inte svara just nu.",
   archived: "Jag är arkiverad och svarar inte längre.",
+  owner_inactive: "Min ägare har inte tillgång till Redaktionen just nu, så jag kan inte svara.",
   paused: "Jag är pausad och kan inte svara just nu.",
   no_model: "Jag har ingen modell vald och kan inte svara just nu.",
   budget: "Jag har nått min dagsbudget och kan inte svara förrän i morgon.",
@@ -115,8 +116,13 @@ export class SlackService {
     const rows = await db.select({ threadId: slackThreads.threadId }).from(slackThreads);
     for (const r of rows) this.app.realtime.hideSlack(r.threadId);
     await this.expireRequests();
-    const conns = await db.select().from(slackConnections).where(eq(slackConnections.enabled, true));
-    for (const c of conns) this.start(c);
+    // M7: a deactivated person's connections stay off until they are reactivated.
+    const conns = await db
+      .select({ conn: slackConnections })
+      .from(slackConnections)
+      .innerJoin(users, eq(users.id, slackConnections.ownerId))
+      .where(and(eq(slackConnections.enabled, true), isNull(users.deactivatedAt)));
+    for (const c of conns) this.start(c.conn);
     this.timer = setInterval(() => {
       this.expireRequests().catch((err) => console.error("expire slack requests failed", err));
     }, 60_000);
@@ -340,6 +346,34 @@ export class SlackService {
     });
     this.publishConnection(row);
     return this.toConnection(row);
+  }
+
+  /**
+   * M7: an admin deactivated the person: their connections stop now and show as off with a reason.
+   * `enabled` stays as the owner left it, so reactivation starts them again.
+   */
+  async suspendOwner(userId: string): Promise<void> {
+    const rows = await this.app.db.select().from(slackConnections).where(eq(slackConnections.ownerId, userId));
+    for (const c of rows) await this.stop(c.botId);
+    const updated = await this.app.db
+      .update(slackConnections)
+      .set({ status: "off", statusReason: "Ägaren är avstängd i Redaktionen.", updatedAt: new Date() })
+      .where(and(eq(slackConnections.ownerId, userId), eq(slackConnections.enabled, true)))
+      .returning();
+    for (const row of updated) this.publishConnection(row);
+  }
+
+  /** M7: the person was reactivated: the connections they had on start again. */
+  async resumeOwner(userId: string): Promise<void> {
+    const updated = await this.app.db
+      .update(slackConnections)
+      .set({ status: "connecting", statusReason: null, updatedAt: new Date() })
+      .where(and(eq(slackConnections.ownerId, userId), eq(slackConnections.enabled, true)))
+      .returning();
+    for (const row of updated) {
+      this.start(row);
+      this.publishConnection(row);
+    }
   }
 
   /** DELETE /bots/:id/slack: disconnects and deletes the tokens; the Slack threads stay. */

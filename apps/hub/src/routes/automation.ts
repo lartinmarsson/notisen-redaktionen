@@ -27,6 +27,8 @@ import { requireUser } from "../auth/sessions.js";
 import { automationsFor } from "../automation/overview.js";
 import { WEBHOOK_MAX_BODY_BYTES } from "../automation/webhooks.js";
 import type { AppContext } from "../context.js";
+import { AppError } from "../lib/errors.js";
+import { RateLimiter } from "../lib/rate-limit.js";
 import { paramId, parse } from "../lib/validate.js";
 import { loadOwnedBot } from "../services/bots.js";
 
@@ -137,7 +139,16 @@ export function registerAutomationRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // The public endpoint: the raw body is needed for the signature, whatever its content type.
+  // M7: per address and per hook, checked before the body is read; the per-hook maxPerHour still applies after.
+  const perIp = new RateLimiter(ctx.config.webhookRateLimitPerMin);
+  const perHook = new RateLimiter(ctx.config.webhookRateLimitPerMin);
   void app.register(async (scope) => {
+    scope.addHook("onRequest", async (req) => {
+      const id = String((req.params as { id?: string }).id ?? "");
+      if (!perIp.hit(`ip:${req.ip}`) || !perHook.hit(`hook:${id}`)) {
+        throw new AppError(429, "rate_limited", "För många anrop. Vänta en stund och försök igen.");
+      }
+    });
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: WEBHOOK_MAX_BODY_BYTES }, (_req, body, done) => done(null, body));
     scope.post("/hooks/:id", { bodyLimit: WEBHOOK_MAX_BODY_BYTES }, async (req, reply) => {
