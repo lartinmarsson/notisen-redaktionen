@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
+import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema } from "./browser.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
 import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
@@ -131,6 +132,12 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("board_trigger.updated"), botId: IdSchema, trigger: BoardTriggerSchema }),
   z.object({ type: z.literal("board_trigger.deleted"), botId: IdSchema, triggerId: IdSchema }),
   z.object({ type: z.literal("board_trigger.event.updated"), botId: IdSchema, event: BoardTriggerEventSchema }),
+  /** Milestone 5: your browser profile changed (holder, queue, takeover, address). */
+  z.object({ type: z.literal("browser.updated"), browser: BrowserProfileStatusSchema }),
+  /** A "Logga in åt mig" request was created or changed (also in the inbox while pending). */
+  z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
+  /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */
+  z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

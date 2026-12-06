@@ -41,6 +41,7 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
       inputPricePerMTok: input.inputPricePerMTok ?? 0,
       outputPricePerMTok: input.outputPricePerMTok ?? 0,
       enabled: input.enabled ?? true,
+      supportsImages: input.supportsImages ?? false,
     })
     .onConflictDoUpdate({
       target: [models.providerId, models.name],
@@ -49,6 +50,7 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
         ...(input.inputPricePerMTok !== undefined ? { inputPricePerMTok: input.inputPricePerMTok } : {}),
         ...(input.outputPricePerMTok !== undefined ? { outputPricePerMTok: input.outputPricePerMTok } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.supportsImages !== undefined ? { supportsImages: input.supportsImages } : {}),
       },
     })
     .returning();

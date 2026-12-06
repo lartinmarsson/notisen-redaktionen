@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
+import { BrowserApprovalSchema } from "./browser.js";
 import { ActionCategorySchema } from "./tools.js";
 
 export const ApprovalStatusSchema = z.enum([
@@ -57,6 +58,11 @@ export const ApprovalSchema = z.object({
   /** The arguments the owner edited before allowing, if any. These are what executed. */
   editedArguments: JsonObjectSchema.nullable(),
   status: ApprovalStatusSchema,
+  /**
+   * Browser and vault cards (milestone 5): what exactly will happen on which page, with a
+   * screenshot. For click/type/key, "allow always" stores a site rule (bot + domain), not a tool rule.
+   */
+  browser: BrowserApprovalSchema.nullable(),
   /** Why the approval closed, in Swedish (e.g. closed by a new message). */
   resolutionNote: z.string().nullable(),
   decidedBy: IdSchema.nullable(),

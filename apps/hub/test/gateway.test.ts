@@ -93,6 +93,7 @@ describe("tool gateway", () => {
         reason: "rule",
         arguments: { amount: 5, to: "SE1" },
         editedArguments: null,
+        browser: null,
         status: "allowed_always",
         resolutionNote: null,
         decidedBy: martin.user.id,

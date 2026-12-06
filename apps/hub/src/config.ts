@@ -53,6 +53,29 @@ const EnvSchema = z.object({
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().min(0).default(15_000),
   /** The hub's address as webhook senders reach it (webhook URLs). Default http://HOST:PORT. */
   HUB_PUBLIC_URL: z.url().optional(),
+  /**
+   * Chromium for the bots' browser (milestone 5). Unset: playwright-core's own lookup
+   * (PLAYWRIGHT_BROWSERS_PATH). Nothing is ever downloaded; without a browser the hub still starts
+   * and the browser tools answer with a clear error.
+   */
+  BROWSER_EXECUTABLE_PATH: z.string().min(1).optional(),
+  /** The browser closes after this long without use (no task, no live view). */
+  BROWSER_IDLE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 60_000),
+  /** How long a task waits in line for the profile before its tool call fails. */
+  BROWSER_QUEUE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 60_000),
+  /**
+   * Test-only: comma-separated origins (http://127.0.0.1:5123) the browser may reach although
+   * they are on loopback. Never the hub itself. Empty in production.
+   */
+  BROWSER_TEST_ALLOW_ORIGINS: z.string().default(""),
 });
 
 export interface Config {
@@ -80,6 +103,18 @@ export interface Config {
   schedulerIntervalMs: number;
   /** Base of webhook URLs, without a trailing slash. */
   publicUrl: string;
+  browser: BrowserConfig;
+}
+
+export interface BrowserConfig {
+  /** null: playwright-core's default lookup. */
+  executablePath: string | null;
+  idleMs: number;
+  queueTimeoutMs: number;
+  /** Test-only loopback origins the network lock lets through (never the hub). */
+  testAllowOrigins: string[];
+  /** Tests: how often a waiting task looks again whether the holder's run has ended. */
+  staleCheckMs: number;
 }
 
 export interface ConnectorConfig {
@@ -151,6 +186,16 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
     schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
     publicUrl: (e.HUB_PUBLIC_URL ?? `http://${e.HOST.includes(":") ? `[${e.HOST}]` : e.HOST}:${e.PORT}`).replace(/\/$/, ""),
+    browser: {
+      executablePath: e.BROWSER_EXECUTABLE_PATH ?? null,
+      idleMs: e.BROWSER_IDLE_MS,
+      queueTimeoutMs: e.BROWSER_QUEUE_TIMEOUT_MS,
+      testAllowOrigins: e.BROWSER_TEST_ALLOW_ORIGINS.split(",")
+        .map((o) => o.trim())
+        .filter(Boolean)
+        .map((o) => new URL(o).origin),
+      staleCheckMs: 2000,
+    },
     connectors: {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
       returnUrl: new URL(e.CONNECTOR_RETURN_URL ?? "/kopplingar", e.WEB_ORIGIN).href,

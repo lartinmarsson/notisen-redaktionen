@@ -2,7 +2,8 @@ import { describeFieldErrors, validateToolArgs } from "../gateway/args.js";
 import type { ApprovalStatus, DecideApprovalRequest } from "@redaktionen/shared";
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { approvals } from "../db/schema.js";
+import { approvals, browserSiteRules } from "../db/schema.js";
+import { toSiteRule } from "../browser/logins.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "./activity.js";
 import { type ApprovalRow, toApproval, type UserRow } from "./serialize.js";
@@ -56,6 +57,10 @@ export async function decideApproval(
   // A memory write after outside content, or an action for a colleague's bot (asked_by_other),
   // is always asked: "allow always" covers this call only.
   const storesRule = req.decision === "allow_always" && approval.reason === "rule";
+  // W-07: on a browser card "allow always" means "on this site": a site rule for bot + domain,
+  // never a tool rule that would let the bot click anywhere.
+  const siteRule = storesRule && approval.browser && approval.browser.action !== "fill_login" ? approval.browser.domain : null;
+  let createdRule = null as typeof browserSiteRules.$inferSelect | null;
   // The decision and the stored rule commit together: whoever sees the card decided "allow
   // always" (GET /approvals, approval.resolved, the response) also sees the rule.
   const updated = await ctx.db.transaction(async (tx) => {
@@ -78,7 +83,19 @@ export async function decideApproval(
       .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
       .returning();
     if (!row) throw conflict("Godkännandet är redan avgjort.");
-    if (storesRule) await ctx.gateway.setRule(row.botId, row.tool, { rule: "allow" }, tx);
+    if (siteRule) {
+      const [rule] = await tx
+        .insert(browserSiteRules)
+        .values({ botId: row.botId, domain: siteRule, createdBy: user.id })
+        .onConflictDoNothing()
+        .returning();
+      createdRule = rule ?? null;
+      await tx
+        .update(approvals)
+        .set({ resolutionNote: `Tillåts alltid på ${siteRule} för den här boten.` })
+        .where(eq(approvals.id, row.id));
+      row.resolutionNote = `Tillåts alltid på ${siteRule} för den här boten.`;
+    } else if (storesRule) await ctx.gateway.setRule(row.botId, row.tool, { rule: "allow" }, tx);
     return row;
   });
 
@@ -97,8 +114,22 @@ export async function decideApproval(
       runId: updated.runId,
       reason: updated.reason,
       ruleStored: storesRule,
+      ...(siteRule ? { siteRule } : {}),
     },
   });
+  if (createdRule) {
+    await logActivity(ctx.db, {
+      actorType: "user",
+      actorId: user.id,
+      type: "browser.site_rule_created",
+      objectType: "browser_site_rule",
+      objectId: createdRule.id,
+      botId: createdRule.botId,
+      ownerId: user.id,
+      payload: { domain: createdRule.domain },
+    });
+    ctx.realtime.toUser(user.id, { type: "browser_site_rule.updated", botId: createdRule.botId, rule: toSiteRule(createdRule), deleted: false });
+  }
   ctx.realtime.toUser(user.id, { type: "approval.resolved", botId: updated.botId, approval: toApproval(updated) });
   ctx.engine.resume(updated.runId, updated.botId);
   return updated;

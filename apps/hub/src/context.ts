@@ -19,6 +19,9 @@ import type { NotificationService } from "./proactive/notifications.js";
 import type { ProactiveScheduler } from "./proactive/scheduler.js";
 import type { ScanService } from "./proactive/scan.js";
 import type { SuggestionService } from "./proactive/suggestions.js";
+import type { BrowserLoginService } from "./browser/logins.js";
+import type { BrowserService } from "./browser/service.js";
+import type { VaultService } from "./browser/vault.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -43,6 +46,10 @@ export interface AppContext {
   briefs: BriefService;
   boardTriggers: BoardTriggerService;
   proactive: ProactiveScheduler;
+  /** Milestone 5 step A: the browser, "Logga in åt mig" and the vault. */
+  browser: BrowserService;
+  browserLogins: BrowserLoginService;
+  vault: VaultService;
   /** Scheduler and webhook time (tests control it). */
   clock: Clock;
 }

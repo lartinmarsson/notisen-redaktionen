@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   APPROVAL_CATEGORIES,
   type ApprovalReason,
+  type BrowserApproval,
   type BotTool,
   type ToolCallErrorCode,
   type ToolCallOutcome,
@@ -10,7 +11,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, runs, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, bots, browserLogins, runs, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -19,7 +20,7 @@ import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToo
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf } from "./registry.js";
 import { defaultRule, isForbidden } from "./rules.js";
-import { type RegisteredTool, type ToolContext, ToolError, ToolRefusal } from "./types.js";
+import { type RegisteredTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { wrapToolResult } from "./wrap.js";
 
 export interface Invocation {
@@ -53,7 +54,11 @@ export type GatewayOutcome =
       externalContent?: boolean;
       /** handoff_decline succeeded: the run ends after this result. */
       endsRun?: boolean;
+      /** browser_screenshot: stored screenshots the model sees as images (if it can). */
+      imageIds?: string[];
     }
+  /** browser_request_login: the run parks until the owner has logged in (Klar), cancels, or it expires. */
+  | { kind: "login_pending"; loginId: string; toolCallId: string; statusLine: string }
   | { kind: "approval_required"; approvalId: string; toolCallId: string }
   /** ask_bot: the run parks until the exchange ends (the other bot answers, or it is refused or expires). */
   | { kind: "exchange_pending"; exchangeId: string; toolCallId: string; statusLine: string };
@@ -161,8 +166,36 @@ export class ToolGateway {
         !forbidden &&
         !tool.onlyInHandoff &&
         !tool.onlyInScan &&
-        (!tool.onlyPrimary || (await this.isPrimary(botId))),
+        (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
+        (!tool.browser || (await this.browserEnabled(botId))),
     };
+  }
+
+  private async browserEnabled(botId: string): Promise<boolean> {
+    const [bot] = await this.app.db.select({ on: bots.browserEnabled }).from(bots).where(eq(bots.id, botId));
+    return bot?.on === true;
+  }
+
+  /** Why a browser tool may not run in this call (W-02), or null. */
+  private async browserRefusal(inv: Invocation): Promise<string | null> {
+    if (!(await this.browserEnabled(inv.botId))) return "Webbläsaren är avstängd för den här boten. Bara ägaren kan slå på den.";
+    if (inv.scan) return "En genomsökning använder inte webbläsaren.";
+    if (inv.exchange && inv.exchange.kind !== "handoff") return "Webbläsaren används inte när du svarar på en annan bots fråga.";
+    return null;
+  }
+
+  /** A browser/vault hook threw before anything ran: recorded, and the message goes back to the model. */
+  private async failEarly(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>, err: unknown): Promise<GatewayOutcome> {
+    if (inv.signal.aborted) throw err;
+    const refused = err instanceof ToolRefusal;
+    const known = refused || err instanceof ToolError;
+    const message = this.app.browser.scrub(
+      inv.ownerId,
+      known ? (err as Error).message : `Verktyget misslyckades: ${(err as Error)?.message ?? String(err)}`,
+    );
+    const code = known ? (err as ToolError | ToolRefusal).code : "tool_failed";
+    await this.recordImmediate(inv, tool, args, refused ? "refused" : "error", message.slice(0, 2000), code);
+    return result(tool.name, `Fel: ${message}`);
   }
 
   private async isPrimary(botId: string): Promise<boolean> {
@@ -173,6 +206,7 @@ export class ToolGateway {
   /** A scan's view of a tool (P-02): read tools that need no approval, and create_suggestion. */
   private scanAllows(tool: RegisteredTool, rule: ToolRule): boolean {
     if (tool.onlyInScan) return true;
+    if (tool.browser) return false;
     if (tool.toolClass !== "read" || tool.startsExchange || tool.startsHandoff || tool.writesMemory || tool.alwaysAsk) return false;
     return rule === "allow";
   }
@@ -208,6 +242,7 @@ export class ToolGateway {
     const specs: ToolSpec[] = [];
     if (opts.noTools) return specs;
     const primary = await this.isPrimary(botId);
+    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
@@ -218,6 +253,8 @@ export class ToolGateway {
       // create_suggestion only in a scan; team_overview only for the main bot.
       if (tool.onlyInScan && !opts.scan) continue;
       if (tool.onlyPrimary && !primary) continue;
+      // W-02: browser tools only when the owner has turned the browser on for the bot.
+      if (tool.browser && !browserOn) continue;
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
@@ -272,6 +309,13 @@ export class ToolGateway {
       const msg = "Ägaren har spärrat det här verktyget för boten.";
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "tool_blocked");
       return result(tool.name, `Fel: ${msg}`);
+    }
+    if (tool.browser) {
+      const msg = await this.browserRefusal(inv);
+      if (msg) {
+        await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "browser_disabled");
+        return result(tool.name, `Fel: ${msg}`);
+      }
     }
     if (rawArgs === null) {
       const msg = "Argumenten var inte giltig JSON.";
@@ -328,18 +372,34 @@ export class ToolGateway {
     // A tool that only proposes (propose_routine): always the owner's yes, never a stored rule.
     if (tool.alwaysAsk) return this.park(inv, tool, args, "confirm");
 
-    const needsApproval = eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
+    // Browser / vault: a site rule may allow (W-07), a login may always ask (A-02).
+    let siteRuleDomain: string | null = null;
+    if (tool.approvalPolicy) {
+      let policy;
+      try {
+        policy = await tool.approvalPolicy(args, this.toolContext(inv));
+      } catch (err) {
+        return this.failEarly(inv, tool, args, err);
+      }
+      if (policy.mode === "ask") return this.park(inv, tool, args, "confirm");
+      if (policy.mode === "allow") siteRuleDomain = policy.domain ?? null;
+    }
+
+    const needsApproval =
+      siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
     if (needsApproval) return this.park(inv, tool, args, "rule");
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
+    if (tool.startsLogin) return this.startLogin(inv, tool, args, null);
 
-    const out = await this.execute(inv, tool, args, null);
+    const out = await this.execute(inv, tool, args, null, { siteRuleDomain });
     return {
       kind: "result",
       content: out.content,
       ...(out.external ? { externalContent: true } : {}),
       ...(out.ok && tool.endsRun ? { endsRun: true } : {}),
+      ...(out.imageIds.length ? { imageIds: out.imageIds } : {}),
     };
   }
 
@@ -379,14 +439,34 @@ export class ToolGateway {
       if (tool.startsHandoff) {
         return this.startHandoff({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
       }
-      const out = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
+      if (tool.startsLogin) {
+        return this.startLogin({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
+      }
+      const out = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row, {
+        approval: { id: approval.id, browser: approval.browser ?? null },
+      });
       return {
         kind: "result",
         content: out.content,
         ...(approval.reason === "rule" && eff.rule === "ask_once_per_run" ? { approvedOnceTool: tool.name } : {}),
         ...(out.external ? { externalContent: true } : {}),
         ...(out.ok && tool.endsRun ? { endsRun: true } : {}),
+        ...(out.imageIds.length ? { imageIds: out.imageIds } : {}),
       };
+    }
+    // A-04: a vault use the owner said no to is logged too.
+    if (approval.browser?.action === "fill_login" && approval.browser.login) {
+      await this.app.vault
+        .logUse({
+          ownerId: inv.ownerId,
+          botId: inv.botId,
+          runId: inv.runId,
+          loginId: approval.browser.login.id,
+          loginTitle: approval.browser.login.title,
+          domain: approval.browser.domain,
+          outcome: "denied",
+        })
+        .catch((err) => console.error("vault usage log failed", err));
     }
     await this.finish(row, "denied", null, null, inv);
     return result(tool.name, DENIED_RESULT);
@@ -521,16 +601,97 @@ export class ToolGateway {
     return { kind: "result", content: wrapToolResult("ask_bot", out.text), ...(out.external ? { externalContent: true } : {}) };
   }
 
+  /**
+   * browser_request_login: records the call (running) and creates the login request; the run
+   * parks on it. Failures (no browser …) return at once.
+   */
+  private async startLogin(
+    inv: Invocation,
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    existing: ToolCallRow | null,
+  ): Promise<GatewayOutcome> {
+    const { db, realtime } = this.app;
+    let page: { url: string; domain: string; reason: string };
+    try {
+      page = await tool.startsLogin!(args, this.toolContext(inv));
+    } catch (err) {
+      if (existing) {
+        const message = this.app.browser.scrub(inv.ownerId, (err as Error).message ?? String(err));
+        await this.finish(existing, "error", message, 0, inv, err instanceof ToolError || err instanceof ToolRefusal ? err.code : "tool_failed");
+        return result(tool.name, `Fel: ${message}`);
+      }
+      return this.failEarly(inv, tool, args, err);
+    }
+    let row: ToolCallRow;
+    if (existing) {
+      [row] = (await db.update(toolCalls).set({ outcome: "running" }).where(eq(toolCalls.id, existing.id)).returning()) as [ToolCallRow];
+    } else {
+      [row] = (await db
+        .insert(toolCalls)
+        .values({
+          runId: inv.runId,
+          botId: inv.botId,
+          modelCallId: inv.call.id,
+          tool: tool.name,
+          toolClass: tool.toolClass,
+          categories: tool.categories,
+          arguments: redactObject(args),
+          outcome: "running",
+        })
+        .returning()) as [ToolCallRow];
+      realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row) });
+    }
+    const login = await this.app.browserLogins.create({
+      ownerId: inv.ownerId,
+      botId: inv.botId,
+      runId: inv.runId,
+      threadId: inv.threadId,
+      toolCallId: row.id,
+      url: page.url,
+      domain: page.domain,
+      reason: page.reason,
+    });
+    return { kind: "login_pending", loginId: login.id, toolCallId: row.id, statusLine: `Väntar på att du loggar in på ${page.domain}` };
+  }
+
+  /** Feeds a login request's outcome back as the browser_request_login result. */
+  async completeLogin(loginId: string, toolCallId: string, inv: { runId: string; botId: string; ownerId: string }): Promise<GatewayOutcome> {
+    const [login] = await this.app.db.select().from(browserLogins).where(eq(browserLogins.id, loginId));
+    const out = this.app.browserLogins.resultFor(login ?? null);
+    const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, toolCallId));
+    if (row && row.outcome === "running") {
+      await this.finish(
+        row,
+        out.ok ? "ok" : "error",
+        out.ok ? null : out.text.replace(/^Fel:\s*/, ""),
+        Date.now() - row.createdAt.getTime(),
+        inv,
+        out.ok ? null : "tool_failed",
+      );
+    }
+    return result("browser_request_login", out.text);
+  }
+
   private async park(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>, reason: ApprovalReason): Promise<GatewayOutcome> {
     const { db, config, realtime } = this.app;
+    // Browser / vault cards: the page, the target and a screenshot, looked up now.
+    let prepared: { summary: string; browser: BrowserApproval } | null = null;
+    if (tool.prepareApproval) {
+      try {
+        prepared = await tool.prepareApproval(args, this.toolContext(inv));
+      } catch (err) {
+        return this.failEarly(inv, tool, args, err);
+      }
+    }
     const summary =
       reason === "external_content"
-        ? `${EXTERNAL_CONTENT_NOTE}\n\n${await tool.describeForApproval(args, this.toolContext(inv))}`
+        ? `${EXTERNAL_CONTENT_NOTE}\n\n${prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv)))}`
         : reason === "confirm"
-          ? await tool.describeForApproval(args, this.toolContext(inv))
+          ? (prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv))))
           : reason === "asked_by_other" && inv.exchange
-            ? `${askedByOtherNote(inv.exchange)}\n\n${tool.summarize(args)}`
-            : tool.summarize(args);
+            ? `${askedByOtherNote(inv.exchange)}\n\n${prepared?.summary ?? tool.summarize(args)}`
+            : (prepared?.summary ?? tool.summarize(args));
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     const { row, approval } = await db.transaction(async (tx) => {
@@ -567,6 +728,7 @@ export class ToolGateway {
           exchangeId: inv.exchange?.exchangeId ?? null,
           groupId: runRow?.groupId ?? null,
           arguments: args,
+          browser: prepared?.browser ?? null,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })
         .returning();
@@ -600,8 +762,13 @@ export class ToolGateway {
     return { kind: "approval_required", approvalId: approval.id, toolCallId: row.id };
   }
 
-  private toolContext(inv: Omit<Invocation, "call">): ToolContext {
+  private toolContext(
+    inv: Omit<Invocation, "call">,
+    extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null } = {},
+  ): ToolContext {
     return {
+      approval: extra.approval ?? null,
+      siteRuleDomain: extra.siteRuleDomain ?? null,
       app: this.app,
       botId: inv.botId,
       ownerId: inv.ownerId,
@@ -623,7 +790,8 @@ export class ToolGateway {
     tool: RegisteredTool,
     args: Record<string, unknown>,
     existing: ToolCallRow | null,
-  ): Promise<{ content: string; external: boolean; ok: boolean }> {
+    extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null } = {},
+  ): Promise<{ content: string; external: boolean; ok: boolean; imageIds: string[] }> {
     const { db, realtime } = this.app;
     let row: ToolCallRow | undefined = existing ?? undefined;
     if (!row) {
@@ -646,13 +814,16 @@ export class ToolGateway {
     } else {
       await db.update(toolCalls).set({ outcome: "running" }).where(eq(toolCalls.id, row.id));
     }
-    const ctx = this.toolContext(inv);
+    const ctx = this.toolContext(inv, extra);
     const started = Date.now();
+    // A-03: a password the vault filled never appears in any tool result, whatever the tool.
+    const scrub = (text: string) => this.app.browser.scrub(inv.ownerId, text);
     try {
       inv.signal.throwIfAborted();
-      const out = await tool.execute(args, ctx);
+      const raw: string | ToolOutput = await tool.execute(args, ctx);
+      const out = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
       await this.finish(row!, "ok", null, Date.now() - started, inv);
-      return { content: wrapToolResult(tool.name, out), external: tool.returnsExternalContent, ok: true };
+      return { content: wrapToolResult(tool.name, scrub(out.text)), external: tool.returnsExternalContent, ok: true, imageIds: out.imageIds };
     } catch (err) {
       const duration = Date.now() - started;
       if (inv.signal.aborted) {
@@ -660,13 +831,19 @@ export class ToolGateway {
         throw err;
       }
       if (err instanceof ToolRefusal) {
-        await this.finish(row!, "refused", err.message, duration, inv, err.code);
-        return { content: wrapToolResult(tool.name, `Fel: ${err.message}`), external: false, ok: false };
+        const message = scrub(err.message);
+        await this.finish(row!, "refused", message, duration, inv, err.code);
+        return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false, ok: false, imageIds: [] };
       }
-      const message = err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
+      const message = scrub(err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`);
       await this.finish(row!, "error", message.slice(0, 2000), duration, inv, err instanceof ToolError ? err.code : "tool_failed");
       // An error text written by an outside server is outside content too.
-      return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: err instanceof ToolError && err.external, ok: false };
+      return {
+        content: wrapToolResult(tool.name, `Fel: ${message}`),
+        external: err instanceof ToolError && err.external,
+        ok: false,
+        imageIds: [],
+      };
     }
   }
 

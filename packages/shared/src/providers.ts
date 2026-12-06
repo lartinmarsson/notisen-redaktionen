@@ -26,6 +26,11 @@ export const ModelSchema = z.object({
   inputPricePerMTok: z.number(),
   outputPricePerMTok: z.number(),
   enabled: z.boolean(),
+  /**
+   * The model takes images (vision). Browser screenshots (browser_screenshot) reach the model as
+   * images only then; otherwise it gets text only. Default false.
+   */
+  supportsImages: z.boolean(),
 });
 export type Model = z.infer<typeof ModelSchema>;
 
@@ -78,6 +83,7 @@ export const CreateModelRequestSchema = z.object({
   inputPricePerMTok: z.number().min(0).optional(),
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
+  supportsImages: z.boolean().optional(),
 });
 export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 
@@ -87,6 +93,7 @@ export const UpdateModelRequestSchema = z.object({
   inputPricePerMTok: z.number().min(0).optional(),
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
+  supportsImages: z.boolean().optional(),
 });
 export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 export const ModelResponseSchema = z.object({ model: ModelSchema });

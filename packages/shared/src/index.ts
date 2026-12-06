@@ -16,4 +16,5 @@ export * from "./board.js";
 export * from "./groups.js";
 export * from "./automation.js";
 export * from "./proactive.js";
+export * from "./browser.js";
 export * from "./realtime.js";
