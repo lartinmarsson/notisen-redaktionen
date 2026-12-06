@@ -1,5 +1,5 @@
 {
-  "id": "c5b09e29-c63a-4f50-a20a-3d650e13ed68",
+  "id": "7fd25a0c-649a-4648-961b-350063eb7e78",
   "prevId": "7daef52d-b355-4341-b344-dcf8bf39ee21",
   "version": "7",
   "dialect": "postgresql",
@@ -4476,6 +4476,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "prompt_caching": {
+          "name": "prompt_caching",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "cached_input_price_per_mtok": {
+          "name": "cached_input_price_per_mtok",
+          "type": "numeric(14, 6)",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

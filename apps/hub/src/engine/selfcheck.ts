@@ -76,7 +76,9 @@ export function reviewMessages(
         ...(sources.length ? ["<underlag>", ...sources, "</underlag>"] : []),
         ...(material.notes?.length ? ["<minne>", ...material.notes.map((n) => `- ${clip(n, 500)}`), "</minne>"] : []),
         ...(material.skillText ? ["<färdighet>", clip(material.skillText, 4000), "</färdighet>"] : []),
-        ...(material.toolsUsed?.length ? ["<verktyg som anropades>", ...material.toolsUsed.slice(0, 40).map((x) => `- ${x}`), "</verktyg som anropades>"] : []),
+        ...(material.toolsUsed?.length
+          ? ["<verktyg som anropades>", ...material.toolsUsed.slice(0, 40).map((x) => `- ${x}`), "</verktyg som anropades>"]
+          : []),
         "<utkast>",
         clip(draft, 12_000),
         "</utkast>",

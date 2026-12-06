@@ -1011,7 +1011,13 @@ export class RunEngine implements AgentEngine {
       {
         notes: (await this.promptNotes(rc)).map((n) => n.text),
         skillText: rc.state.skill ? skillText(rc.state.skill) : null,
-        toolsUsed: calls.map((c) => `${c.tool}: ${traceOutcome(c.outcome, cards.find((a) => a.id === c.approvalId))}`),
+        toolsUsed: calls.map(
+          (c) =>
+            `${c.tool}: ${traceOutcome(
+              c.outcome,
+              cards.find((a) => a.id === c.approvalId),
+            )}`,
+        ),
       },
     );
     let verdict: ReviewVerdict = null;

@@ -12,8 +12,7 @@ import { defineTool, ToolError, ToolRefusal } from "../types.js";
  */
 export const shareFileTool = defineTool({
   name: "share_file",
-  description:
-    "Ge ägaren en fil ur arbetsytan (bifogad i er tråd). Skriv filen först.",
+  description: "Ge ägaren en fil ur arbetsytan (bifogad i er tråd). Skriv filen först.",
   schema: z.object({
     path: z.string().min(1).max(500).describe('T.ex. "rapport.csv".'),
     message: z.string().trim().max(2000).optional().describe("Kort text till ägaren om filen."),

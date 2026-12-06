@@ -86,10 +86,7 @@ export async function loadUsableModel(app: AppContext, modelId: string | null): 
  * The cost of a call in USD: what the provider reported (OpenRouter's usage.cost) when given, else the
  * admin's prices – cached input tokens at the cached price when one is set (M6 step C).
  */
-export function costOf(
-  model: ModelRow,
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; costUsd?: number },
-): number {
+export function costOf(model: ModelRow, usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; costUsd?: number }): number {
   if (usage.costUsd !== undefined) return usage.costUsd;
   const cached = Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens);
   const cachedPrice = model.cachedInputPricePerMTok ?? model.inputPricePerMTok;

@@ -1656,6 +1656,98 @@ has not been run against a real Slack workspace yet.
   hub do not see it.
 - The hub cannot verify the model's maker (see step A).
 
+## Milestone 6 step C: fixes from the first live test
+
+### Earlier answers carry their tool trace
+
+The history (`buildHistory`, the bot's own thread) gives the bot's answers from its latest
+`CONTEXT_TOOL_TRACE_RUNS` runs (default 5; 0 = off) with what the run did: an assistant turn with the
+run's tool calls (arguments repeated only when short), then one short hub-written tool message per call
+— `[Hubbens anteckning] web_fetch: lyckades. Resultatet visas inte längre.` — never the result, placed
+where the calls happened, then the answer. Card outcomes are part of it: "lyckades efter godkännande
+(tillåts en gång)", "nekades av ägaren, inte utfört", "godkännandekortet stängdes utan beslut eftersom
+ägaren skrev ett nytt meddelande, inte utfört", "godkännandet gick ut utan beslut". At most 12 calls per
+run; a trace that does not fit `CONTEXT_HISTORY_TOKENS` is left out (the answer stays as text); older runs
+are text only. A standing rule says earlier answers were based on tool results no longer shown and are
+not to be taken back without a concrete reason. Group chats and Slack threads build their context their
+own way and are unchanged.
+
+### A new message closes an open card without a decision
+
+The card gets status `cancelled` with `closedByMessage: true` and the note "Stängdes utan beslut
+eftersom du skrev ett nytt meddelande." (in a group: "… ett nytt meddelande skrevs i gruppen."); the
+tool call ends as `aborted`. The run is not told it was refused: it is told the card closed without a
+decision because the owner wrote a new message, that nothing was done, to answer the new message first,
+to say in one short sentence that it can be taken up again, and not to create the same card again
+unless asked. A real "Neka" is unchanged (`denied`, "Ägaren nekade …").
+
+### The demo reviewer
+
+The seeded demo reviewer only ever reviews the demo model's answers. As the admin's default or a
+person's own choice it is skipped for any other answer (with no other usable reviewer:
+`review.status = "not_available"`, "Demogranskaren granskar bara demomodellens svar"). Choosing it
+(`PUT /review/settings`, `PATCH /admin/settings {defaultReviewModelId}`) is refused with 400 while a
+real model exists (an enabled model on an enabled provider that is not built in), and
+`GET /review/settings` does not show it as the default then (`defaultReviewModelId: null`). Without real
+models the demo setup works as before.
+
+### Self-check material
+
+The self-check also gets the memory notes that were in the bot's prompt (`<minne>`), the skill's steps
+and requirements when the run uses one (`<färdighet>`), and every tool the run called with its outcome
+(`<verktyg som anropades>`). Its checklist asks for contradictions, wrong arithmetic and missing parts,
+and says not to flag a statement only because it has no quoted source.
+
+### Prompt size
+
+Measured for a plain owner message ("Hej") to a bot with a label and an area, in a team of six bots,
+no memory notes or skills, system prompt plus the tools JSON as sent:
+
+| | before (step B) | after | change |
+| --- | --- | --- | --- |
+| browser off | 2 710 + 11 662 = 14 372 | 2 497 + 6 438 = 8 935 | −37.8 % |
+| browser on | 3 888 + 14 583 = 18 471 | 3 603 + 9 207 = 12 810 | −30.6 % |
+
+How: the built-in tools' schemas are sent to the model without validation-only keywords (uuid and
+e-mail patterns, lengths; the gateway still validates the arguments in full, connector schemas are sent
+as given), shorter tool descriptions, and rules said once (the data rule in the system prompt, not
+repeated in each tool). Tools that do not apply were already not offered (hand-over answers only in a
+hand-over, `create_suggestion` only in a scan, `propose_improvement` only in a reflection, browser tools
+only when on). With the browser off the prompt says so in one line ("Webbläsaren är avstängd. Ägaren kan
+slå på den i botens inställningar."), and `GET /bots/:id/tools` gives browser tools `offered: false` and
+`unavailableReason` (new, optional) with the reason.
+
+### Prompt caching and the provider's own cost (OpenRouter)
+
+- Per model, default off: `promptCaching` and `cachedInputPricePerMTok` (null = the input price) on
+  `POST /admin/models` and `PATCH /admin/models/:id`, shown on the model views.
+- Only a provider whose address is `openrouter.ai` gets `cache_control: {"type": "ephemeral"}` (OpenRouter's
+  automatic caching: it places one breakpoint on the last cacheable block and moves it as the
+  conversation grows; Anthropic models on OpenRouter cache from 512–4 096 tokens depending on the model).
+  No other provider is ever sent the field. With caching on, the clock line in the prompt is the run's
+  start, so the prefix stays the same between a run's calls.
+- From OpenRouter the hub reads `usage.cost` (what the call cost; OpenRouter always includes it) and
+  `usage.prompt_tokens_details.cached_tokens` / `cache_write_tokens`. When `usage.cost` is given it is
+  the run's cost; otherwise the admin's prices, cached input tokens at the cached price. `costEstimated`
+  keeps its meaning (true only when the provider reported no usage), so it is false for these runs.
+
+### Small things
+
+- `propose_routine` takes an optional `name` (at most 40 characters), shown on the card ("Ny rutin: …")
+  and used for the routine.
+- "Kör nu" on a routine gives `Run.manual: true` (as for a scan, a brief and a reflection).
+- A run waiting for another bot (ask_bot) has status `waiting_approval`; `Run.waitingForExchangeId`
+  is set and `statusLine` says who it waits for ("Väntar på …"). Unchanged.
+
+### What cannot be guaranteed (step C)
+
+- The tool trace in the history is written in the OpenAI format (an assistant turn with tool calls, then
+  tool messages). Providers that check tool names against the tools offered in the request could refuse
+  a trace that names a tool not offered now; this has only been tested against the scripted model and
+  the fake OpenAI-compatible server.
+- Prompt caching and `usage.cost` follow OpenRouter's documentation (read 2026-12-06); tested only
+  against a fake server. Whether a call hits the cache depends on OpenRouter and the upstream provider.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

@@ -46,7 +46,10 @@ describe("item 1: earlier answers carry their tool trace", () => {
     await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
     await martin.waitForRun(r2!);
     // 3: a card closed by a new message (the run continues with the new message).
-    t.script.push({ toolCalls: [{ name: "send_email", args: { to: "b@example.com", subject: "Hej", body: "y" } }] }, { text: "Okej, jag väntar med mejlet." });
+    t.script.push(
+      { toolCalls: [{ name: "send_email", args: { to: "b@example.com", subject: "Hej", body: "y" } }] },
+      { text: "Okej, jag väntar med mejlet." },
+    );
     const { runId: r3 } = await martin.send(bot.id, "Mejla b@example.com");
     await martin.waitForRun(r3!, ["waiting_approval"]);
     await martin.send(bot.id, "Vänta lite med det");
@@ -130,7 +133,10 @@ describe("item 3: the demo reviewer never reviews a non-demo answer", () => {
     const demo = await demoReviewerId();
     await updateSettings(t.hub.ctx.db, { defaultReviewModelId: demo });
     const { db } = t.hub.ctx;
-    const [p] = await db.insert(providers).values({ name: "Riktig leverantör (test)", kind: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1" }).returning();
+    const [p] = await db
+      .insert(providers)
+      .values({ name: "Riktig leverantör (test)", kind: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1" })
+      .returning();
     const [real] = await db.insert(models).values({ providerId: p!.id, name: "gpt-test-real", displayName: "Riktig modell" }).returning();
     try {
       const put = await martin.put("/review/settings", { reviewModelId: demo });
@@ -158,7 +164,12 @@ describe("item 3: the demo reviewer never reviews a non-demo answer", () => {
 describe("item 4: the self-check sees what the bot saw", () => {
   it("gets the memory notes from the prompt, the skill's steps and the tools called with outcomes; the checklist does not ask for quoted sources", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
-    await ask(bot, "Kom ihåg att jag bor i Malmö", { toolCalls: [{ name: "remember", args: { text: "Martin bor i Malmö", scope: "user" } }] }, { text: "Sparat." });
+    await ask(
+      bot,
+      "Kom ihåg att jag bor i Malmö",
+      { toolCalls: [{ name: "remember", args: { text: "Martin bor i Malmö", scope: "user" } }] },
+      { text: "Sparat." },
+    );
     await martin.patch(`/bots/${bot.id}`, { selfCheck: "always" });
     const skill = (
       await martin.post(`/bots/${bot.id}/skills`, {
@@ -173,7 +184,9 @@ describe("item 4: the self-check sees what the bot saw", () => {
     const res = await martin.post(`/bots/${bot.id}/skills/${skill.id}/run`, { input: "Var bor jag och vad är klockan?" });
     const run = await martin.waitForRun(res.body.runId);
     expect(run.status).toBe("completed");
-    const review = t.script.requests.find((r) => r.some((m) => m.role === "user" && (m.content as string).startsWith("[Självgranskning av ett utkast]")))!;
+    const review = t.script.requests.find((r) =>
+      r.some((m) => m.role === "user" && (m.content as string).startsWith("[Självgranskning av ett utkast]")),
+    )!;
     expect(review).toBeDefined();
     const sys = review[0]!.content as string;
     const user = review[1]!.content as string;
@@ -294,12 +307,18 @@ describe("items 7c and 8: prompt caching and the provider's own cost (OpenRouter
     const model = { inputPricePerMTok: 3, outputPricePerMTok: 15, cachedInputPricePerMTok: 0.3 } as Parameters<typeof costOf>[0];
     expect(costOf(model, { inputTokens: 1000, outputTokens: 10, costUsd: 0.5 })).toBe(0.5);
     expect(costOf(model, { inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800 })).toBeCloseTo((200 * 3 + 800 * 0.3 + 10 * 15) / 1e6, 12);
-    expect(costOf({ ...model, cachedInputPricePerMTok: null }, { inputTokens: 1000, outputTokens: 0, cachedInputTokens: 800 })).toBeCloseTo(0.003, 12);
+    expect(costOf({ ...model, cachedInputPricePerMTok: null }, { inputTokens: 1000, outputTokens: 0, cachedInputTokens: 800 })).toBeCloseTo(
+      0.003,
+      12,
+    );
   });
 
   it("a run records the reported cost (not estimated); the admin sets caching and the cached price per model", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
-    t.script.push({ text: "Svar.", usage: { inputTokens: 1000, outputTokens: 10, costUsd: 0.0421 } as { inputTokens: number; outputTokens: number } });
+    t.script.push({
+      text: "Svar.",
+      usage: { inputTokens: 1000, outputTokens: 10, costUsd: 0.0421 } as { inputTokens: number; outputTokens: number },
+    });
     const run = await ask(bot, "Vad kostar det?");
     expect(run.costUsd).toBeCloseTo(0.0421, 6);
     expect(run.costEstimated).toBe(false);
@@ -314,5 +333,49 @@ describe("items 7c and 8: prompt caching and the provider's own cost (OpenRouter
     } finally {
       await martin.patch(`/admin/models/${t.scriptedModelId}`, { promptCaching: false, cachedInputPricePerMTok: null });
     }
+  });
+});
+
+describe("item 9: small things", () => {
+  it("(a) propose_routine takes an optional short name (≤ 40), shown on the card and used for the routine", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    t.script.push(
+      { toolCalls: [{ name: "propose_routine", args: { text: "varje fredag 15:00: sammanställ veckans annonsintäkter", name: "Fredagsintäkter" } }] },
+      { text: "Föreslaget." },
+    );
+    const { runId } = await martin.send(bot.id, "Föreslå en rutin");
+    await martin.waitForRun(runId!, ["waiting_approval"]);
+    const [card] = (await martin.get(`/approvals?botId=${bot.id}&status=pending`)).body.approvals;
+    expect(card.summary.split("\n")[0]).toBe("Ny rutin: Fredagsintäkter");
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "allow_once" });
+    await martin.waitForRun(runId!);
+    const routines = (await martin.get(`/bots/${bot.id}/routines`)).body.routines as { name: string }[];
+    expect(routines.map((r) => r.name)).toContain("Fredagsintäkter");
+    // Too long: refused by the schema, nothing proposed.
+    t.script.reset();
+    t.script.push({ toolCalls: [{ name: "propose_routine", args: { text: "varje dag kl 8: läs", name: "x".repeat(41) } }] }, { text: "Ok." });
+    const r2 = await ask(bot, "En till");
+    const calls = (await martin.get(`/runs/${r2.id}`)).body.toolCalls;
+    expect(calls[0].outcome).toBe("error");
+  });
+
+  it("(b) Kör nu on a routine gives a manual run", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const res = await martin.post(`/bots/${bot.id}/routines`, {
+      name: "Koll",
+      task: "Kolla läget",
+      schedule: { kind: "weekly", days: [5], times: ["15:00"] },
+    });
+    expect(res.status).toBe(201);
+    t.script.push({ text: "Läget är bra." });
+    const now = await martin.post(`/routines/${res.body.routine.id}/run`);
+    expect(now.status).toBe(202);
+    let runId: string | null = null;
+    for (let i = 0; i < 100 && !runId; i++) {
+      runId = (await martin.get(`/routines/${res.body.routine.id}/runs`)).body.runs[0]?.runId ?? null;
+      if (!runId) await new Promise((r) => setTimeout(r, 40));
+    }
+    const run = await martin.waitForRun(runId!);
+    expect(run.manual).toBe(true);
   });
 });

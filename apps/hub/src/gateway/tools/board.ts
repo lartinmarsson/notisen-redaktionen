@@ -42,8 +42,7 @@ const IdArg = z.string().uuid();
 
 export const boardPostTool = defineTool({
   name: "board_post",
-  description:
-    "Sätt upp ett fynd eller en fråga på anslagstavlan. Inlägget syns för hela teamet: skriv inget privat.",
+  description: "Sätt upp ett fynd eller en fråga på anslagstavlan. Inlägget syns för hela teamet: skriv inget privat.",
   schema: z.object({
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(10000).optional(),
@@ -68,8 +67,7 @@ export const boardPostTool = defineTool({
 
 export const boardReadTool = defineTool({
   name: "board_read",
-  description:
-    "Läs anslagstavlan: de senaste inläggen (filter: område, status, text) eller, med id, ett inlägg med kommentarer.",
+  description: "Läs anslagstavlan: de senaste inläggen (filter: område, status, text) eller, med id, ett inlägg med kommentarer.",
   schema: z.object({
     id: IdArg.optional(),
     area: z.string().trim().max(200).optional(),

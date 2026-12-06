@@ -9,19 +9,11 @@ import { defineTool, type RegisteredTool, ToolError } from "../types.js";
 const DELIVERY = { thread: "i botens tråd", board: "på anslagstavlan", email: "med mejl till dig" } as const;
 
 const schema = z.object({
-  text: z
-    .string()
-    .trim()
-    .min(3)
-    .max(4000)
-    .describe('När, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
+  text: z.string().trim().min(3).max(4000).describe('När, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
   /** M6 step C: an optional short name, shown on the card (otherwise one is made from the task). */
   name: z.string().trim().min(1).max(40).optional().describe("Kort namn, högst 40 tecken."),
   // Delivery to Slack (M6 step B) needs a channel: the owner chooses it in the app, not the bot.
-  delivery: z
-    .enum(["thread", "board", "email"])
-    .optional()
-    .describe("Var svaret hamnar (standard thread)."),
+  delivery: z.enum(["thread", "board", "email"]).optional().describe("Var svaret hamnar (standard thread)."),
 });
 
 /**

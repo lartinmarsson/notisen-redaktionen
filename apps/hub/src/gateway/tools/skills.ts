@@ -12,8 +12,7 @@ import { defineTool, type RegisteredTool, ToolError, ToolRefusal } from "../type
  */
 export const useSkillTool: RegisteredTool = defineTool({
   name: "use_skill",
-  description:
-    "Hämta en av ägarens färdigheter (steg och krav) och följ den. Högst en per uppdrag.",
+  description: "Hämta en av ägarens färdigheter (steg och krav) och följ den. Högst en per uppdrag.",
   schema: z.object({ name: z.string().trim().min(1).max(100) }),
   toolClass: "read",
   categories: [],
@@ -64,8 +63,7 @@ export const SKILL_TAINT_NOTE =
 export const proposeSkillTool: RegisteredTool = {
   ...defineTool({
     name: "propose_skill",
-    description:
-      "Föreslå en färdighet (ett sparat sätt att göra en återkommande uppgift). Sparas först när ägaren säger ja.",
+    description: "Föreslå en färdighet (ett sparat sätt att göra en återkommande uppgift). Sparas först när ägaren säger ja.",
     schema: proposeSchema,
     toolClass: "write",
     categories: [],
