@@ -328,7 +328,15 @@ export class RunEngine implements AgentEngine {
     if (this.closing) return;
     const { db } = this.app;
     let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
-    let cancelled: { exchangeId: string | null; routineRunId: string | null; webhookEventId: string | null; reason: BlockReason } | null = null;
+    let cancelled: {
+      exchangeId: string | null;
+      routineRunId: string | null;
+      webhookEventId: string | null;
+      boardTriggerEventId: string | null;
+      suggestionId: string | null;
+      briefId: string | null;
+      reason: BlockReason;
+    } | null = null;
     let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
     try {
       const out = await db.transaction(async (tx) => {
@@ -360,7 +368,15 @@ export class RunEngine implements AgentEngine {
           // It would never start: give up the item instead of keeping it forever.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
           return {
-            cancelled: { exchangeId: item.exchangeId, routineRunId: item.routineRunId, webhookEventId: item.webhookEventId, reason: blocked },
+            cancelled: {
+              exchangeId: item.exchangeId,
+              routineRunId: item.routineRunId,
+              webhookEventId: item.webhookEventId,
+              boardTriggerEventId: item.boardTriggerEventId,
+              suggestionId: item.suggestionId,
+              briefId: item.briefId,
+              reason: blocked,
+            },
           };
         }
         if (blocked || !bot) return null; // paused, emergency stop, budget: waits
@@ -369,7 +385,13 @@ export class RunEngine implements AgentEngine {
           ? await this.app.routines.runValues(tx, item.routineRunId)
           : item.webhookEventId
             ? await this.app.webhooks.runValues(tx, item.webhookEventId)
-            : {};
+            : item.boardTriggerEventId
+              ? await this.app.boardTriggers.runValues(tx, item.boardTriggerEventId)
+              : item.suggestionId
+                ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
+                : item.briefId
+                  ? await this.app.briefs.runValues(tx, item.briefId)
+                  : {};
         if (!extra) {
           // The routine or trigger was deleted meanwhile.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
@@ -404,6 +426,9 @@ export class RunEngine implements AgentEngine {
         }
         if (item.routineRunId) await this.app.routines.markStarted(tx, item.routineRunId, run!.id);
         if (item.webhookEventId) await this.app.webhooks.markStarted(tx, item.webhookEventId, run!.id);
+        if (item.boardTriggerEventId) await this.app.boardTriggers.markStarted(tx, item.boardTriggerEventId, run!.id);
+        if (item.suggestionId) await this.app.suggestions.markStarted(tx, item.suggestionId, run!.id);
+        if (item.briefId) await this.app.briefs.markStarted(tx, item.briefId, run!.id);
         return { started: { run: run!, bot, message } };
       });
       if (out && "removed" in out) return this.drain(threadId);
@@ -423,6 +448,8 @@ export class RunEngine implements AgentEngine {
       if (cancelled.exchangeId) await this.app.exchanges.cancelUndelivered(cancelled.exchangeId, cancelled.reason);
       if (cancelled.routineRunId) await this.app.routines.queueCancelled(cancelled.routineRunId);
       if (cancelled.webhookEventId) await this.app.webhooks.queueCancelled(cancelled.webhookEventId);
+      if (cancelled.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(cancelled.boardTriggerEventId);
+      if (cancelled.briefId) await this.app.briefs.queueCancelled(cancelled.briefId);
       return this.drain(threadId);
     }
     if (!started) return;
@@ -436,6 +463,8 @@ export class RunEngine implements AgentEngine {
     }
     if (run.routineRunId) await this.app.routines.publishRun(run.routineRunId);
     if (run.webhookEventId) await this.app.webhooks.publishEvent(run.webhookEventId);
+    if (run.boardTriggerEventId) await this.app.boardTriggers.publishEvent(run.boardTriggerEventId);
+    if (run.suggestionId) await this.app.suggestions.publishById(run.suggestionId);
     this.launch(run.id, bot.id);
     if (run.groupId) await this.app.groups.publishById(run.groupId);
   }
@@ -569,6 +598,18 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "board_post") return this.initBoardPostState(rc);
     if (rc.run.trigger === "routine") return this.initRoutineState(rc);
     if (rc.run.trigger === "webhook") return this.initWebhookState(rc);
+    if (rc.run.trigger === "scan") return this.initScanState(rc);
+    if (rc.run.trigger === "brief") return this.initBriefState(rc);
+    if (rc.run.trigger === "suggestion") {
+      const turn = await this.app.suggestions.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Förslaget finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
+    if (rc.run.trigger === "board_trigger") {
+      const turn = await this.app.boardTriggers.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Tavelbevakningen finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
     rc.state.history = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens);
     await this.saveState(rc);
@@ -658,6 +699,30 @@ export class RunEngine implements AgentEngine {
     await this.initFromTrigger(rc, turn);
   }
 
+  /**
+   * A scan (P-01, P-02): no DM history, the scan's task with the new board posts as data. Always
+   * tainted; read-only (the gateway refuses writes), so memory cannot change either.
+   */
+  private async initScanState(rc: RunCtx): Promise<void> {
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: await this.app.scans.runTurn(rc.run, rc.bot) });
+    rc.state.tainted = true;
+    rc.state.memoryBlocked = true;
+    await this.saveState(rc);
+  }
+
+  /** The morning brief (P-08): the hub's gathered data as the only turn; no tools, no memory. */
+  private async initBriefState(rc: RunCtx): Promise<void> {
+    const turn = await this.app.briefs.runTurn(rc.run, rc.owner.name);
+    if (!turn) throw new RunFailure("Morgonbriefen finns inte längre.");
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: turn });
+    if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    rc.state.tainted = true;
+    rc.state.memoryBlocked = true;
+    await this.saveState(rc);
+  }
+
   private async initFromTrigger(rc: RunCtx, turn: string, opts: { tainted?: boolean } = {}): Promise<void> {
     const { db, config } = this.app;
     // The row may have waited in the queue: the history runs up to the run's start, without it.
@@ -704,6 +769,10 @@ export class RunEngine implements AgentEngine {
     if (rc.bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, rc.bot.id)) >= rc.bot.dailyBudgetUsd) {
       throw new StopSignal("budget");
     }
+    // P-09: scans and morning briefs also stop at the bot's proactive budget.
+    if ((rc.run.trigger === "scan" || rc.run.trigger === "brief") && (await this.app.scans.overBudget(rc.bot))) {
+      throw new StopSignal("proactive_budget");
+    }
   }
 
   private async resolveModel(modelId: string | null): Promise<ResolvedModel> {
@@ -742,6 +811,20 @@ export class RunEngine implements AgentEngine {
    */
   private async pickTier(rc: RunCtx): Promise<TierChoice> {
     const { bot, run } = rc;
+    // Scans and morning briefs always run on Lätt (P-01, P-08), whatever the locks say.
+    if (run.trigger === "scan" || run.trigger === "brief") {
+      return {
+        tier: "light",
+        modelId: tierModelId(bot, "light"),
+        reason: "light_task",
+        note: run.trigger === "scan" ? "Genomsökningar körs alltid på Lätt" : "Morgonbriefen skrivs på Lätt",
+      };
+    }
+    // An accepted suggestion: the owner chose Standard or Tung (P-05).
+    if (run.trigger === "suggestion" && run.requestedTier) {
+      const tier = run.requestedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: "owner_choice", note: `Du valde nivån ${TIER_LABEL[tier]} när du godtog förslaget` };
+    }
     const byRoutine = run.trigger === "routine";
     const lockReason = byRoutine ? "routine_lock" : "message_lock";
     const who = byRoutine ? "Rutinen" : "Meddelandet";
@@ -957,11 +1040,16 @@ export class RunEngine implements AgentEngine {
       boardPost: rc.run.trigger === "board_post",
       group: rc.run.groupId ? await this.app.groups.promptContext(rc.run.groupId, rc.bot.id) : null,
       groupBotTurn: rc.run.trigger === "group_turn",
+      scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
+      brief: rc.run.trigger === "brief",
+      trigger: rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" ? rc.run.trigger : null,
     });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null,
       memoryBlocked: rc.state.memoryBlocked === true,
       handoff: exchange?.kind === "handoff",
+      scan: rc.run.trigger === "scan",
+      noTools: rc.run.trigger === "brief",
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -1072,6 +1160,7 @@ export class RunEngine implements AgentEngine {
         tainted: rc.state.tainted,
         exchange: rc.state.exchange ?? null,
         memoryBlocked: rc.state.memoryBlocked === true,
+        scan: rc.run.trigger === "scan",
       });
       if (out.kind === "exchange_pending") {
         await this.parkOnExchange(rc, calls, i, out);
@@ -1156,6 +1245,7 @@ export class RunEngine implements AgentEngine {
       tainted: rc.state.tainted,
       exchange: rc.state.exchange ?? null,
       memoryBlocked: rc.state.memoryBlocked === true,
+      scan: rc.run.trigger === "scan",
     };
   }
 
@@ -1249,6 +1339,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Nödstopp: en admin stoppade alla uppdrag. Det som redan hunnit utföras ångras inte.",
       paused: `${bot.name} pausades, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
       budget: `Dagsbudgeten på ${usd(bot.dailyBudgetUsd ?? 0)} USD är nådd, så jag stoppade uppdraget. Nya uppdrag startar i morgon (svensk tid) eller när budgeten höjs.`,
+      proactive_budget: `Den proaktiva budgeten på ${usd(bot.proactiveBudgetUsd ?? 0)} USD är nådd, så uppdraget stoppades. Genomsökningen fortsätter i morgon (svensk tid) eller när budgeten höjs.`,
     };
     const lines: Record<Exclude<StopKind, "shutdown">, string> = {
       user: "Stoppad",
@@ -1256,6 +1347,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Stoppad av nödstopp",
       paused: "Stoppad – boten pausades",
       budget: "Stoppad – dagsbudgeten är nådd",
+      proactive_budget: "Stoppad – den proaktiva budgeten är nådd",
     };
     await this.endRun(run, bot, {
       status: "stopped",
@@ -1276,6 +1368,7 @@ export class RunEngine implements AgentEngine {
         payload: { dailyBudgetUsd: bot.dailyBudgetUsd, stoppedRunId: run.id },
       });
     }
+    if (kind === "proactive_budget") await this.app.scans.budgetReached(bot);
   }
 
   private async finalizeFailed(run: RunRow, bot: BotRow, message: string): Promise<void> {
@@ -1287,6 +1380,17 @@ export class RunEngine implements AgentEngine {
       botStatus: "error",
       reason: "failed",
     });
+    // N-01, N-02: a failed run always notifies the owner.
+    await this.app.notifications
+      .notify({
+        userId: bot.ownerId,
+        kind: "run_failed",
+        botId: bot.id,
+        title: `${bot.name}: ett uppdrag misslyckades`,
+        body: message,
+        link: { type: "run", id: run.id },
+      })
+      .catch((err) => console.error("notify run_failed failed", err));
   }
 
   private async endRun(
@@ -1353,6 +1457,9 @@ export class RunEngine implements AgentEngine {
     try {
       if (row.routineRunId) await this.app.routines.runEnded(row, end);
       if (row.webhookEventId) await this.app.webhooks.runEnded(row, end);
+      if (row.boardTriggerEventId) await this.app.boardTriggers.runEnded(row, end);
+      if (row.briefId) await this.app.briefs.runEnded(row, end);
+      if (row.trigger === "scan") await this.app.scans.ended(row);
     } catch (err) {
       console.error("automation run end failed", err);
     }

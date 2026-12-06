@@ -41,6 +41,8 @@ export const TierReasonSchema = z.enum([
   "demo_model",
   "default",
   "light_task",
+  /** The owner chose Standard or Tung when accepting a suggestion (P-05). */
+  "owner_choice",
 ]);
 export type TierReason = z.infer<typeof TierReasonSchema>;
 
@@ -58,7 +60,26 @@ export type TierReason = z.infer<typeof TierReasonSchema>;
  * routine: a routine's run in the bot's own thread (the owner's own text, trusted; no memory tools).
  * webhook: a webhook trigger's run in the bot's own thread (event data is untrusted; tainted).
  */
-export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing", "routine", "webhook"]);
+/**
+ * scan: the bot's scan (P-01) in a hidden thread of its own, read-only tools, Lätt tier;
+ * suggestion: the owner accepted a suggestion (P-05), in the bot's thread;
+ * brief: the main bot writes the morning brief (P-08) in its thread;
+ * board_trigger: a new board post matched a board trigger (R-08), in the bot's thread.
+ */
+export const RunTriggerSchema = z.enum([
+  "message",
+  "exchange",
+  "handoff",
+  "board_post",
+  "group_turn",
+  "group_routing",
+  "routine",
+  "webhook",
+  "scan",
+  "suggestion",
+  "brief",
+  "board_trigger",
+]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum(["queued", "running", "waiting_approval", "completed", "failed", "stopped"]);
@@ -165,6 +186,12 @@ export const ToolCallErrorCodeSchema = z.enum([
   "board_not_found",
   /** board_take / board_done: the post's status does not allow it (already taken, done …). */
   "board_conflict",
+  /** A scan has read-only rights (P-02): a writing tool (or one that needs approval) is refused. */
+  "scan_read_only",
+  /** create_suggestion outside a scan. */
+  "scan_only",
+  /** team_overview: only the person's main bot has it (B-17). */
+  "primary_only",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -216,6 +243,15 @@ export const RunSchema = z.object({
   /** trigger "webhook": the trigger (GET /webhooks/:id) and the event. */
   webhookId: IdSchema.nullable(),
   webhookEventId: IdSchema.nullable(),
+  /** trigger "suggestion": the accepted suggestion (GET /suggestions/:id). */
+  suggestionId: IdSchema.nullable(),
+  /** trigger "brief": the morning brief being written. */
+  briefId: IdSchema.nullable(),
+  /** trigger "board_trigger": the trigger (GET /board-triggers/:id) and its event. */
+  boardTriggerId: IdSchema.nullable(),
+  boardTriggerEventId: IdSchema.nullable(),
+  /** A scan or morning brief started with "Kör nu". */
+  manual: z.boolean(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").

@@ -38,6 +38,8 @@ export interface Invocation {
   exchange?: ExchangeRunContext | null;
   /** No person's message started this run (hand-over, board post): memory tools are refused (M-04). */
   memoryBlocked?: boolean;
+  /** A scan (P-02): read-only — only read tools (that need no approval) and create_suggestion. */
+  scan?: boolean;
 }
 
 export type GatewayOutcome =
@@ -88,6 +90,11 @@ export const MEMORY_IN_EXCHANGE_RESULT =
 export const MEMORY_BLOCKED_RESULT =
   "Minnet kan inte ändras i det här uppdraget: det startades av en överlämning eller ett inlägg, och minne skrivs bara från det en person har skrivit. Inget ändrades.";
 export const HANDOFF_ONLY_RESULT = "Verktyget finns bara när du har fått en överlämning från en annan bot.";
+/** P-02: a scan may only read. */
+export const SCAN_READ_ONLY_RESULT =
+  "En genomsökning har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå åtgärden med create_suggestion i stället.";
+export const SCAN_ONLY_RESULT = "Förslag kan bara göras under en genomsökning.";
+export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -146,9 +153,28 @@ export class ToolGateway {
       connectorId: tool.connector?.id ?? null,
       connectorName: tool.connector?.name ?? null,
       reviewed: tool.reviewed ?? true,
-      // handoff_accept / handoff_decline reach the model only in a hand-over's run.
-      offered: canReach && eff.enabled && eff.rule !== "block" && !forbidden && !tool.onlyInHandoff,
+      // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
+      offered:
+        canReach &&
+        eff.enabled &&
+        eff.rule !== "block" &&
+        !forbidden &&
+        !tool.onlyInHandoff &&
+        !tool.onlyInScan &&
+        (!tool.onlyPrimary || (await this.isPrimary(botId))),
     };
+  }
+
+  private async isPrimary(botId: string): Promise<boolean> {
+    const [bot] = await this.app.db.select({ isPrimary: bots.isPrimary }).from(bots).where(eq(bots.id, botId));
+    return bot?.isPrimary === true;
+  }
+
+  /** A scan's view of a tool (P-02): read tools that need no approval, and create_suggestion. */
+  private scanAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.onlyInScan) return true;
+    if (tool.toolClass !== "read" || tool.startsExchange || tool.startsHandoff || tool.writesMemory || tool.alwaysAsk) return false;
+    return rule === "allow";
   }
 
   /** A tool by its model-facing name (built-in or connector), with no access checks. */
@@ -177,9 +203,11 @@ export class ToolGateway {
   async specsForBot(
     botId: string,
     ownerId?: string,
-    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean } = {},
+    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean; scan?: boolean; noTools?: boolean } = {},
   ): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
+    if (opts.noTools) return specs;
+    const primary = await this.isPrimary(botId);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
@@ -187,8 +215,12 @@ export class ToolGateway {
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.
       if (tool.onlyInHandoff && !opts.handoff) continue;
+      // create_suggestion only in a scan; team_overview only for the main bot.
+      if (tool.onlyInScan && !opts.scan) continue;
+      if (tool.onlyPrimary && !primary) continue;
       const eff = await this.effectiveRule(botId, tool);
       if (!eff.enabled || eff.rule === "block") continue;
+      if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
       // The model sees which connector a tool comes from; the API shows the server's text as is.
       const description = tool.connector ? `[${tool.connector.name}] ${tool.description}` : tool.description;
       specs.push({ name: tool.name, description, parameters: jsonSchemaOf(tool) });
@@ -264,6 +296,19 @@ export class ToolGateway {
     if (tool.onlyInHandoff && inv.exchange?.kind !== "handoff") {
       await this.recordImmediate(inv, tool, args, "refused", HANDOFF_ONLY_RESULT, "handoff_not_open");
       return result(tool.name, `Fel: ${HANDOFF_ONLY_RESULT}`);
+    }
+    if (tool.onlyInScan && !inv.scan) {
+      await this.recordImmediate(inv, tool, args, "refused", SCAN_ONLY_RESULT, "scan_only");
+      return result(tool.name, `Fel: ${SCAN_ONLY_RESULT}`);
+    }
+    if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) {
+      await this.recordImmediate(inv, tool, args, "refused", PRIMARY_ONLY_RESULT, "primary_only");
+      return result(tool.name, `Fel: ${PRIMARY_ONLY_RESULT}`);
+    }
+    // P-02: the lock is here, not in the prompt — a scan's writing call is refused whatever the model tries.
+    if (inv.scan && !this.scanAllows(tool, eff.rule)) {
+      await this.recordImmediate(inv, tool, args, "refused", SCAN_READ_ONLY_RESULT, "scan_read_only");
+      return result(tool.name, `Fel: ${SCAN_READ_ONLY_RESULT}`);
     }
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
@@ -541,6 +586,17 @@ export class ToolGateway {
     });
     realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row) });
     realtime.toUser(inv.ownerId, { type: "approval.created", botId: inv.botId, approval: toApproval(approval) });
+    // N-01, N-02: a bot waiting for approval always notifies its owner.
+    await this.app.notifications
+      .notify({
+        userId: inv.ownerId,
+        kind: "approval",
+        botId: inv.botId,
+        title: "En bot väntar på ditt godkännande",
+        body: summary.split("\n")[0]!.slice(0, 300),
+        link: { type: "approval", id: approval.id },
+      })
+      .catch((err) => console.error("notify approval failed", err));
     return { kind: "approval_required", approvalId: approval.id, toolCallId: row.id };
   }
 

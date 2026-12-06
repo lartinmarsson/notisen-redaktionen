@@ -42,6 +42,14 @@ import type {
   AutomationSkipReason,
   SelfCheckStatus,
   TierReason,
+  BoardTriggerFilter,
+  BriefData,
+  BriefKind,
+  NotificationKind,
+  NotificationKindToggles,
+  SuggestionSource,
+  SuggestionStatus,
+  WorkHours,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -57,6 +65,15 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   role: text("role").$type<Role>().notNull().default("member"),
   lastLoginAt: ts("last_login_at"),
+  /** Working hours (P-10); null = Monday–Friday 07:00–19:00, Europe/Stockholm. */
+  workHours: jsonb("work_hours").$type<WorkHours>(),
+  /** Which notification kinds the person wants (N-02); missing = on. */
+  notificationKinds: jsonb("notification_kinds").$type<NotificationKindToggles>().notNull().default({}),
+  /** The morning brief (P-08): on/off, time, and when the next one is due. */
+  briefEnabled: boolean("brief_enabled").notNull().default(true),
+  briefTime: text("brief_time").notNull().default("07:00"),
+  briefNextAt: ts("brief_next_at"),
+  briefLastAt: ts("brief_last_at"),
   createdAt: createdAt(),
 });
 
@@ -146,6 +163,22 @@ export const bots = pgTable(
     lockedModelId: uuid("locked_model_id").references(() => models.id, { onDelete: "set null" }),
     /** Self-check before delivery (L-01). */
     selfCheck: text("self_check").$type<SelfCheckMode>().notNull().default("scheduled"),
+    /** The scan (P-01): off by default; schedule null = every fourth hour on weekdays 07–19. */
+    scanEnabled: boolean("scan_enabled").notNull().default(false),
+    scanSchedule: jsonb("scan_schedule").$type<RoutineSchedule>(),
+    scanAnchorAt: ts("scan_anchor_at"),
+    scanNextAt: ts("scan_next_at"),
+    scanLastAt: ts("scan_last_at"),
+    /** Board posts created after this were already shown to a scan (S-11). */
+    scanBoardSince: ts("scan_board_since"),
+    /** P-09: the daily cap for scans and briefs (USD); null = none of its own. */
+    proactiveBudgetUsd: money("proactive_budget_usd").default(1),
+    /** The proactive budget ran out: no scans until then. */
+    proactivePausedUntil: ts("proactive_paused_until"),
+    /** The owner's free-text rule for urgent suggestions (P-10). */
+    urgentRule: text("urgent_rule"),
+    /** Per-bot notification overrides (N-02). */
+    notificationKinds: jsonb("notification_kinds").$type<NotificationKindToggles>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -160,7 +193,8 @@ export const bots = pgTable(
 /** private: one owner + one bot. group / bot_to_bot are reserved for milestone 2. */
 export const threads = pgTable("threads", {
   id: id(),
-  type: text("type").$type<"private" | "group" | "bot_to_bot">().notNull(),
+  /** scan: a bot's hidden scan thread (never shown as its DM). */
+  type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan">().notNull(),
   title: text("title"),
   createdAt: createdAt(),
 });
@@ -221,6 +255,13 @@ export const runs = pgTable(
     /** trigger "webhook": the trigger and the event. */
     webhookId: uuid("webhook_id"),
     webhookEventId: uuid("webhook_event_id"),
+    /** trigger "suggestion" / "brief" / "board_trigger". */
+    suggestionId: uuid("suggestion_id"),
+    briefId: uuid("brief_id"),
+    boardTriggerId: uuid("board_trigger_id"),
+    boardTriggerEventId: uuid("board_trigger_event_id"),
+    /** A scan or brief the owner started with "Kör nu". */
+    manual: boolean("manual").notNull().default(false),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -288,6 +329,9 @@ export const messages = pgTable(
     boardPostId: uuid("board_post_id"),
     routineId: uuid("routine_id"),
     webhookId: uuid("webhook_id"),
+    suggestionId: uuid("suggestion_id"),
+    briefId: uuid("brief_id"),
+    boardTriggerId: uuid("board_trigger_id"),
     /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
     addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
     addressedReason: text("addressed_reason").$type<AddressReason>(),
@@ -732,7 +776,9 @@ export const runQueue = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     /** The run trigger the started run gets: handoff, board_post, message (a person's group message) or group_turn. */
-    trigger: text("trigger").$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook">().notNull(),
+    trigger: text("trigger")
+      .$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook" | "suggestion" | "brief" | "board_trigger">()
+      .notNull(),
     /** The row already shown in the thread (kind handoff / board_post). */
     messageId: uuid("message_id")
       .notNull()
@@ -742,6 +788,11 @@ export const runQueue = pgTable(
     /** trigger "routine" / "webhook": the history row the run belongs to. */
     routineRunId: uuid("routine_run_id"),
     webhookEventId: uuid("webhook_event_id"),
+    /** trigger "suggestion" (with the tier the owner chose), "brief", "board_trigger". */
+    suggestionId: uuid("suggestion_id"),
+    requestedTier: text("requested_tier").$type<ModelTier>(),
+    briefId: uuid("brief_id"),
+    boardTriggerEventId: uuid("board_trigger_event_id"),
     status: text("status").$type<"waiting" | "started" | "cancelled">().notNull().default("waiting"),
     runId: uuid("run_id"),
     createdAt: createdAt(),
@@ -775,6 +826,8 @@ export const boardPosts = pgTable(
     takenByBotName: text("taken_by_bot_name"),
     result: text("result"),
     tainted: boolean("tainted").notNull().default(false),
+    /** Board triggers whose runs led to this post (R-08): none of them fires on it again. */
+    triggerChain: jsonb("trigger_chain").$type<string[]>().notNull().default([]),
     takenAt: ts("taken_at"),
     doneAt: ts("done_at"),
     createdAt: createdAt(),
@@ -952,4 +1005,168 @@ export const webhookEvents = pgTable(
     endedAt: ts("ended_at"),
   },
   (t) => [uniqueIndex("webhook_events_event_uq").on(t.webhookId, t.eventId), index("webhook_events_received_idx").on(t.webhookId, t.receivedAt)],
+);
+
+// ---------------------------------------------------------------- proactivity, step B
+
+/** A suggestion from a scan (P-04–P-07). */
+export const suggestions = pgTable(
+  "suggestions",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scanRunId: uuid("scan_run_id"),
+    title: text("title").notNull(),
+    why: text("why").notNull(),
+    sources: jsonb("sources").$type<SuggestionSource[]>().notNull().default([]),
+    action: text("action").notNull(),
+    urgent: boolean("urgent").notNull().default(false),
+    urgentReason: text("urgent_reason"),
+    importance: integer("importance").notNull().default(2),
+    boardPostId: uuid("board_post_id"),
+    /** Normalized title for duplicate checks. */
+    dedupeKey: text("dedupe_key").notNull(),
+    status: text("status").$type<SuggestionStatus>().notNull().default("open"),
+    featured: boolean("featured").notNull().default(false),
+    /** Stockholm day (YYYY-MM-DD) it was made: at most 5 featured per bot and day. */
+    day: text("day").notNull(),
+    /** null while held outside working hours (or not featured). */
+    deliveredAt: ts("delivered_at"),
+    snoozedUntil: ts("snoozed_until"),
+    decidedAt: ts("decided_at"),
+    runId: uuid("run_id"),
+    routineId: uuid("routine_id"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("suggestions_bot_created_idx").on(t.botId, t.createdAt),
+    index("suggestions_owner_status_idx").on(t.ownerId, t.status),
+    index("suggestions_scan_idx").on(t.scanRunId),
+  ],
+);
+
+/** "Föreslå inte sånt här" (P-05): rules the scan's system text lists. */
+export const suggestionRules = pgTable(
+  "suggestion_rules",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    suggestionId: uuid("suggestion_id"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("suggestion_rules_bot_idx").on(t.botId)],
+);
+
+/** In-app notifications (N-01). Held (deliveredAt null) outside working hours unless urgent (P-10). */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").references(() => bots.id, { onDelete: "set null" }),
+    kind: text("kind").$type<NotificationKind>().notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    linkType: text("link_type"),
+    linkId: uuid("link_id"),
+    urgent: boolean("urgent").notNull().default(false),
+    deliveredAt: ts("delivered_at"),
+    readAt: ts("read_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("notifications_user_delivered_idx").on(t.userId, t.deliveredAt),
+    index("notifications_held_idx")
+      .on(t.userId)
+      .where(sql`${t.deliveredAt} is null`),
+  ],
+);
+
+/** The morning brief (P-08), one row per brief. */
+export const briefs = pgTable(
+  "briefs",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").references(() => bots.id, { onDelete: "set null" }),
+    runId: uuid("run_id"),
+    messageId: uuid("message_id"),
+    kind: text("kind").$type<BriefKind>().notNull(),
+    status: text("status").$type<"writing" | "done">().notNull(),
+    text: text("text").notNull().default(""),
+    data: jsonb("data").$type<BriefData>().notNull(),
+    costUsd: money("cost_usd").notNull().default(0),
+    manual: boolean("manual").notNull().default(false),
+    createdAt: createdAt(),
+    completedAt: ts("completed_at"),
+  },
+  (t) => [index("briefs_user_created_idx").on(t.userId, t.createdAt)],
+);
+
+/** A board trigger (R-08): a new matching post on the board starts the owner's task. */
+export const boardTriggers = pgTable(
+  "board_triggers",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    task: text("task").notNull(),
+    filter: jsonb("filter").$type<BoardTriggerFilter>().notNull(),
+    paused: boolean("paused").notNull().default(false),
+    lastEventAt: ts("last_event_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("board_triggers_bot_idx").on(t.botId)],
+);
+
+/** One matching post per trigger (history, R-04 style). */
+export const boardTriggerEvents = pgTable(
+  "board_trigger_events",
+  {
+    id: id(),
+    triggerId: uuid("trigger_id")
+      .notNull()
+      .references(() => boardTriggers.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").notNull(),
+    boardPostId: uuid("board_post_id").notNull(),
+    postTitle: text("post_title").notNull(),
+    /** The post's chain plus this trigger: posts its run writes carry it (no loops). */
+    chain: jsonb("chain").$type<string[]>().notNull().default([]),
+    status: text("status").$type<AutomationRunStatus>().notNull(),
+    skipReason: text("skip_reason").$type<AutomationSkipReason>(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    costUsd: money("cost_usd").notNull().default(0),
+    result: text("result"),
+    error: text("error"),
+    createdAt: createdAt(),
+    startedAt: ts("started_at"),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    uniqueIndex("board_trigger_events_post_uq").on(t.triggerId, t.boardPostId),
+    index("board_trigger_events_created_idx").on(t.triggerId, t.createdAt),
+  ],
 );

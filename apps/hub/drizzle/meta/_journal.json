@@ -85,6 +85,13 @@
       "when": 1796530268765,
       "tag": "0011_self_check_superseded",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796532163964,
+      "tag": "0012_proactive_step_b",
+      "breakpoints": true
     }
   ]
 }

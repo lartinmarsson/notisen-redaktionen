@@ -85,6 +85,10 @@ export interface RegisteredTool {
   onlyInHandoff?: boolean;
   /** handoff_decline: once it succeeds the run ends without another model turn. */
   endsRun?: boolean;
+  /** create_suggestion: offered and allowed only in a scan (P-02, P-04). */
+  onlyInScan?: boolean;
+  /** team_overview: offered and allowed only to the person's main bot (B-17). */
+  onlyPrimary?: boolean;
   /** See ToolDefinition.alwaysAsk. */
   alwaysAsk?: boolean;
   precheck?(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null>;

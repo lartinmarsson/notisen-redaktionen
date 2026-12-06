@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ApprovalSchema } from "./approvals.js";
 import { RoutineSchema } from "./automation.js";
+import { SuggestionSchema } from "./proactive.js";
 import { IdSchema, TimestampSchema } from "./common.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
@@ -235,6 +236,11 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
     /** The last run's error. */
     lastError: z.string().nullable(),
   }),
+  /**
+   * A suggestion from one of your bots' scans (P-04): among its day's top 5 and delivered (held
+   * outside your working hours unless urgent). Answer with /suggestions/:id/accept | dismiss | snooze | routine.
+   */
+  z.object({ kind: z.literal("suggestion"), suggestion: SuggestionSchema }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 

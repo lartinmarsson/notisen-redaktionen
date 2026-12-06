@@ -947,6 +947,7 @@ export class ExchangeService {
     }
     items.push(...byConnector.values());
     items.push(...(await this.app.routines.inboxItems(user)));
+    items.push(...(await this.app.suggestions.inboxItems(user)));
     return items;
   }
 

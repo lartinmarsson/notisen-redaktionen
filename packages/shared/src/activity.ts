@@ -111,6 +111,29 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "webhook.resumed",
   /** An event passed the signature check and was accepted (or skipped). */
   "webhook.received",
+  /** Milestone 4 step B: scans, suggestions, notifications, the morning brief and board triggers. */
+  "scan.settings_updated",
+  /** A scan was due or asked for but did not start (payload reason). */
+  "scan.skipped",
+  /** The proactive budget ran out: scans pause until the next day (P-09). */
+  "scan.budget_reached",
+  "suggestion.created",
+  "suggestion.accepted",
+  "suggestion.dismissed",
+  "suggestion.snoozed",
+  "suggestion.routine",
+  "suggestion_rule.created",
+  "suggestion_rule.updated",
+  "suggestion_rule.deleted",
+  "notification.settings_updated",
+  "brief.created",
+  "board_trigger.created",
+  "board_trigger.updated",
+  "board_trigger.deleted",
+  "board_trigger.paused",
+  "board_trigger.resumed",
+  /** A new post matched (payload: boardTriggerEventId, status, skipReason). */
+  "board_trigger.matched",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
 export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;

@@ -1,0 +1,532 @@
+import type { Notification, Run, ScanSettings, Suggestion } from "@redaktionen/shared";
+import { and, eq, inArray } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bots, runs, users } from "../src/db/schema.js";
+import type { ChatMessage } from "../src/providers/types.js";
+import { addConnector, enable, review, toolCall } from "./support/connectors.js";
+import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
+import { type Client, startHub, type TestHub } from "./support/harness.js";
+
+/** The scheduler's clock: Monday 23 March 2026, 09.00 in Stockholm (winter time). */
+const clock = {
+  t: new Date("2026-03-23T08:00:00Z"),
+  now() {
+    return new Date(this.t);
+  },
+  set(iso: string) {
+    this.t = new Date(iso);
+  },
+};
+
+let t: TestHub;
+let martin: Client;
+let fredrik: Client;
+let fake: FakeMcpServer;
+let redaktorenId: string | null = null;
+const created: string[] = [];
+
+beforeAll(async () => {
+  fake = await startFakeMcp({ auth: "keys", keys: { "nyckel-martin": "martin" } });
+  t = await startHub({ clock });
+  martin = await t.login("Martin");
+  fredrik = await t.login("Fredrik");
+  const [primary] = await t.hub.ctx.db
+    .select()
+    .from(bots)
+    .where(and(eq(bots.ownerId, martin.user.id), eq(bots.isPrimary, true)));
+  redaktorenId = primary?.id ?? null;
+});
+afterAll(async () => {
+  const { db } = t.hub.ctx;
+  // Leave the shared users and their main bot as they were for later test files.
+  if (created.length) await db.update(bots).set({ scanEnabled: false, scanNextAt: null, isPrimary: false }).where(inArray(bots.id, created));
+  if (redaktorenId) await db.update(bots).set({ isPrimary: true }).where(eq(bots.id, redaktorenId));
+  await db.update(users).set({ workHours: null, notificationKinds: {}, briefNextAt: null });
+  await t.close();
+  await fake.stop();
+});
+beforeEach(() => {
+  t.script.reset();
+  clock.set("2026-03-23T08:00:00Z");
+});
+afterEach(async () => {
+  await t.hub.ctx.engine.idle();
+});
+
+async function newBot(c: Client = martin, overrides: Record<string, unknown> = {}) {
+  const bot = await c.createBot(t, { selfCheck: "off", ...overrides });
+  created.push(bot.id);
+  return bot;
+}
+
+async function scan(botId: string, ...steps: Parameters<TestHub["script"]["push"]>): Promise<Run> {
+  t.script.push(...steps);
+  const res = await martin.post(`/bots/${botId}/scan/run`);
+  expect(res.status).toBe(202);
+  expect(res.body.skipped).toBeNull();
+  const run = await martin.waitForRun(res.body.runId);
+  // The scan's end (ranking, showing, the budget check) runs right after the run's own end.
+  await t.hub.ctx.engine.idle();
+  return run;
+}
+
+const suggest = (title: string, extra: Record<string, unknown> = {}) =>
+  toolCall("create_suggestion", {
+    title,
+    why: `Därför: ${title}`,
+    action: `Jag tar hand om ${title}`,
+    sources: [{ title: "Källa", url: "https://example.se/a" }],
+    ...extra,
+  });
+
+async function suggestionsOf(botId: string, query = ""): Promise<Suggestion[]> {
+  const res = await martin.get(`/bots/${botId}/suggestions${query}`);
+  expect(res.status).toBe(200);
+  return res.body.suggestions;
+}
+
+const lastToolResult = (msgs: ChatMessage[]) =>
+  [...msgs].reverse().find((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool")!.content;
+
+describe("the scan (P-01, P-02, P-03)", () => {
+  it("is off by default; on, it follows the default schedule (weekdays 07–19, every fourth hour) or the bot's own", async () => {
+    const bot = await newBot();
+    const off = (await martin.get(`/bots/${bot.id}/scan`)).body.scan as ScanSettings;
+    expect(off).toMatchObject({ enabled: false, nextScanAt: null, dailyBudgetUsd: 1, urgentRule: null });
+    expect(off.schedule).toEqual({ kind: "weekly", days: [1, 2, 3, 4, 5], times: ["07:00", "11:00", "15:00", "19:00"] });
+    expect(off.description).toContain("07.00");
+
+    const on = (await martin.patch(`/bots/${bot.id}/scan`, { enabled: true })).body.scan as ScanSettings;
+    expect(on.enabled).toBe(true);
+    expect(on.nextScanAt).toBe("2026-03-23T10:00:00.000Z"); // 11.00 in Stockholm
+    expect((await martin.get(`/bots/${bot.id}`)).body.bot.scanEnabled).toBe(true);
+
+    // Not due yet: nothing starts.
+    await t.hub.ctx.scans.tick();
+    expect((await martin.get(`/bots/${bot.id}/scans`)).body.scans).toHaveLength(0);
+
+    t.script.push({ text: "Inget att föreslå." });
+    clock.set("2026-03-23T10:00:20Z");
+    await t.hub.ctx.scans.tick();
+    await t.hub.ctx.engine.idle();
+    const scans = (await martin.get(`/bots/${bot.id}/scans`)).body.scans;
+    expect(scans).toHaveLength(1);
+    expect(scans[0]).toMatchObject({ status: "completed", manual: false, suggestions: 0 });
+    const after = (await martin.get(`/bots/${bot.id}/scan`)).body.scan as ScanSettings;
+    expect(after.nextScanAt).toBe("2026-03-23T14:00:00.000Z");
+    expect(after.lastScanAt).not.toBeNull();
+
+    // The owner's own schedule.
+    const own = (await martin.patch(`/bots/${bot.id}/scan`, { schedule: { kind: "weekly", days: [2], times: ["08:30"] } })).body.scan;
+    expect(own.nextScanAt).toBe("2026-03-24T07:30:00.000Z");
+    // Off: no next scan.
+    expect((await martin.patch(`/bots/${bot.id}/scan`, { enabled: false })).body.scan.nextScanAt).toBeNull();
+    // Only the owner.
+    expect((await fredrik.get(`/bots/${bot.id}/scan`)).status).toBe(403);
+  });
+
+  it("offers only read tools and create_suggestion; the gateway refuses writes, also unreviewed connector tools", async () => {
+    const connector = await addConnector(martin, fake, { mode: "user_secret" });
+    const bot = await newBot();
+    await enable(martin, bot.id, connector.id, "read_write", "nyckel-martin");
+    await review(martin, connector.id, "read_inbox", { toolClass: "read", categories: [] });
+    const readTool = `${connector.slug}__read_inbox`;
+    const unreviewed = `${connector.slug}__send_message`;
+
+    const run = await scan(
+      bot.id,
+      {
+        toolCalls: [
+          { name: "write_file", args: { path: "a.txt", content: "x" } },
+          { name: unreviewed, args: { to: "Anna", text: "Hej" } },
+          { name: "send_email", args: { to: "a@example.se", subject: "Hej", body: "Hej" } },
+          { name: "remember", args: { text: "Ägaren gillar kaffe", scope: "user" } },
+          { name: readTool, args: {} },
+        ],
+      },
+      { text: "Inget att föreslå." },
+    );
+    expect(run).toMatchObject({ trigger: "scan", status: "completed", tier: "light", tierReason: "light_task", manual: true });
+
+    const offered = t.script.offered[0]!;
+    expect(offered).toContain("create_suggestion");
+    expect(offered).toContain(readTool);
+    expect(offered).toContain("board_read");
+    for (const name of [
+      "write_file",
+      "send_email",
+      "remember",
+      "forget",
+      "hand_off",
+      "ask_bot",
+      "board_post",
+      "propose_routine",
+      unreviewed,
+      "team_overview",
+    ]) {
+      expect(offered).not.toContain(name);
+    }
+
+    const detail = (await martin.get(`/runs/${run.id}`)).body;
+    const codes = Object.fromEntries(
+      detail.toolCalls.map((c: { tool: string; errorCode: string | null; outcome: string }) => [c.tool, [c.outcome, c.errorCode]]),
+    );
+    expect(codes.write_file).toEqual(["refused", "scan_read_only"]);
+    expect(codes[unreviewed]).toEqual(["refused", "scan_read_only"]);
+    expect(codes.send_email).toEqual(["refused", "scan_read_only"]);
+    // Memory is closed in a scan before the read-only lock is reached.
+    expect(codes.remember![0]).toBe("refused");
+    expect(codes[readTool]![0]).toBe("ok");
+    expect(fake.calls.filter((c) => c.tool === "send_message")).toHaveLength(0);
+    expect(fake.calls.filter((c) => c.tool === "read_inbox").length).toBeGreaterThan(0);
+    // No approval card was made.
+    expect((await martin.get(`/approvals?status=pending&botId=${bot.id}`)).body.approvals).toHaveLength(0);
+
+    // create_suggestion outside a scan: not offered, and refused if called anyway.
+    t.script.reset();
+    t.script.push(suggest("Något"), { text: "Ok." });
+    const normal = await martin.send(bot.id, "Hej");
+    await martin.waitForRun(normal.runId!);
+    expect(t.script.offered[0]).not.toContain("create_suggestion");
+    const nd = (await martin.get(`/runs/${normal.runId}`)).body;
+    expect(nd.toolCalls[0]).toMatchObject({ tool: "create_suggestion", outcome: "refused", errorCode: "scan_only" });
+  });
+
+  it("runs in a hidden thread of its own: nothing in the DM and no DM-shaped events; always tainted", async () => {
+    const bot = await newBot();
+    const ws = await martin.ws();
+    try {
+      const run = await scan(bot.id, { toolCalls: [{ name: "board_read", args: {} }] }, { text: "Inget att föreslå." });
+      expect(run.threadId).not.toBe(bot.threadId);
+      // The scan's system text and turn.
+      const system = t.script.requests[0]![0]!.content as string;
+      expect(system).toContain("Just nu: en genomsökning");
+      expect(system).toContain("Markera ingenting som brådskande");
+      expect((t.script.requests[0]![1]!.content as string).startsWith("[Genomsökning ")).toBe(true);
+      // The DM has no messages from it.
+      const dm = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+      expect(dm.filter((m: { runId: string | null }) => m.runId === run.id)).toHaveLength(0);
+      // Not one DM-shaped event about the scan's thread or run.
+      await new Promise((r) => setTimeout(r, 100));
+      for (const e of ws.events) {
+        if (e.type === "message.created" || e.type === "message.completed") expect(e.message.threadId).not.toBe(run.threadId);
+        if (e.type === "message.delta") expect(e.threadId).not.toBe(run.threadId);
+        if (e.type === "run.updated") expect(e.run.id).not.toBe(run.id);
+        if (e.type === "tool_call.started" || e.type === "tool_call.finished") expect(e.toolCall.runId).not.toBe(run.id);
+      }
+      expect(ws.ofType("scan.updated").some((e) => e.botId === bot.id)).toBe(true);
+      // The bot's list of runs in the DM does not show the scan either: it is listed under /scans.
+      expect((await martin.get(`/bots/${bot.id}/scans`)).body.scans[0].runId).toBe(run.id);
+      // Tainted, so memory tools are not offered either.
+      expect(t.script.offered[0]).not.toContain("remember");
+      const [row] = await t.hub.ctx.db.select().from(runs).where(eq(runs.id, run.id));
+      expect(row!.trigger).toBe("scan");
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("the proactive budget stops a scan, pauses scanning until the next day and tells the owner", async () => {
+    const bot = await newBot();
+    await martin.patch(`/bots/${bot.id}/scan`, { enabled: true, dailyBudgetUsd: 0.0001 });
+    // One model call costs 0.00014 USD (100 in / 20 out): the second step is stopped.
+    const run = await scan(bot.id, { toolCalls: [{ name: "board_read", args: {} }] }, { text: "Ska inte nås." });
+    expect(run.status).toBe("stopped");
+    expect(run.statusLine).toBe("Stoppad – den proaktiva budgeten är nådd");
+    expect(t.script.requests).toHaveLength(1);
+
+    const s = (await martin.get(`/bots/${bot.id}/scan`)).body.scan as ScanSettings;
+    expect(s.pausedUntil).toBe("2026-03-23T23:00:00.000Z"); // midnight in Stockholm
+    expect(s.spentTodayUsd).toBeGreaterThanOrEqual(0.0001);
+    const notes = (await martin.get("/notifications")).body.notifications as Notification[];
+    const budget = notes.filter((n) => n.kind === "proactive_budget" && n.botId === bot.id);
+    expect(budget).toHaveLength(1);
+    expect(budget[0]!.link).toEqual({ type: "bot", id: bot.id });
+
+    // "Kör nu" and the schedule both skip while paused; the owner is told only once.
+    const again = await martin.post(`/bots/${bot.id}/scan/run`);
+    expect(again.body).toEqual({ runId: null, skipped: "proactive_budget" });
+    clock.set("2026-03-23T10:00:30Z");
+    await t.hub.ctx.scans.tick();
+    expect((await martin.get(`/bots/${bot.id}/scans`)).body.scans).toHaveLength(1);
+    const notes2 = (await martin.get("/notifications")).body.notifications as Notification[];
+    expect(notes2.filter((n) => n.kind === "proactive_budget" && n.botId === bot.id)).toHaveLength(1);
+
+    // Raising the cap lifts the pause.
+    const raised = (await martin.patch(`/bots/${bot.id}/scan`, { dailyBudgetUsd: 5 })).body.scan as ScanSettings;
+    expect(raised.pausedUntil).toBeNull();
+    t.script.push({ text: "Inget att föreslå." });
+    const ok = await martin.post(`/bots/${bot.id}/scan/run`);
+    expect(ok.body.skipped).toBeNull();
+    await martin.waitForRun(ok.body.runId);
+  });
+});
+
+describe("suggestions (P-04–P-07)", () => {
+  it("are stored by the scan with sources and shown in the inbox; duplicates are refused", async () => {
+    const bot = await newBot();
+    const ws = await martin.ws();
+    try {
+      await scan(bot.id, suggest("Jaga obetalda fakturor från mars"), { text: "Klart." });
+      expect(lastToolResult(t.script.requests[1]!)).toContain("Förslaget är sparat");
+      const [s] = await suggestionsOf(bot.id);
+      expect(s).toMatchObject({
+        title: "Jaga obetalda fakturor från mars",
+        why: "Därför: Jaga obetalda fakturor från mars",
+        sources: [{ title: "Källa", url: "https://example.se/a" }],
+        status: "open",
+        featured: true,
+        delivered: true,
+        urgent: false,
+        botName: bot.name,
+      });
+      const inbox = (await martin.get("/inbox")).body.items;
+      expect(inbox.some((i: { kind: string; suggestion?: Suggestion }) => i.kind === "suggestion" && i.suggestion!.id === s!.id)).toBe(true);
+      await ws.waitFor((e) => e.type === "suggestion.updated" && e.suggestion.id === s!.id);
+      await ws.waitFor((e) => e.type === "notification.created" && e.notification.kind === "suggestion" && e.notification.link?.id === s!.id);
+
+      // The same thing again (slightly different wording): refused.
+      t.script.reset();
+      await scan(bot.id, suggest("Jaga obetalda fakturor från mars!"), { text: "Klart." });
+      expect(lastToolResult(t.script.requests[1]!)).toContain("Sparades inte: det finns redan ett liknande förslag");
+      expect(await suggestionsOf(bot.id)).toHaveLength(1);
+
+      // The scan's system text lists recent suggestions.
+      expect(t.script.requests[0]![0]!.content).toContain("Jaga obetalda fakturor från mars");
+
+      // Recently dismissed counts too.
+      await martin.post(`/suggestions/${s!.id}/dismiss`, {});
+      t.script.reset();
+      await scan(bot.id, suggest("jaga obetalda fakturor från mars"), { text: "Klart." });
+      expect(lastToolResult(t.script.requests[1]!)).toContain("Sparades inte");
+      expect(await suggestionsOf(bot.id)).toHaveLength(1);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("at most five a day per bot are shown; the rest are in the list", async () => {
+    const bot = await newBot();
+    const titles = [
+      "Annonsintäkter sjunker",
+      "Prenumeranter säger upp",
+      "Pressmeddelande saknar svar",
+      "Kalendern krockar torsdag",
+      "Leverantör vill förhandla",
+      "Tipset om kommunen",
+      "Rättelse behövs i artikel",
+    ];
+    await scan(
+      bot.id,
+      { toolCalls: titles.map((title, i) => ({ name: "create_suggestion", args: { title, why: "x", action: "y", importance: i === 6 ? 3 : 2 } })) },
+      { text: "Klart." },
+    );
+    const all = await suggestionsOf(bot.id);
+    expect(all).toHaveLength(7);
+    const shown = await suggestionsOf(bot.id, "?featured=true");
+    expect(shown).toHaveLength(5);
+    // Ranking: the most important first.
+    expect(shown.map((s) => s.title)).toContain("Rättelse behövs i artikel");
+    expect(await suggestionsOf(bot.id, "?featured=false")).toHaveLength(2);
+    const inbox = (await martin.get("/inbox")).body.items.filter(
+      (i: { kind: string; suggestion?: Suggestion }) => i.kind === "suggestion" && i.suggestion!.botId === bot.id,
+    );
+    expect(inbox).toHaveLength(5);
+
+    // A later scan the same day: no more room, so it goes to the list only.
+    t.script.reset();
+    await scan(bot.id, suggest("Nytt avtal med tryckeriet"), { text: "Klart." });
+    expect(await suggestionsOf(bot.id, "?featured=true")).toHaveLength(5);
+    const latest = (await suggestionsOf(bot.id)).find((s) => s.title === "Nytt avtal med tryckeriet")!;
+    expect(latest.featured).toBe(false);
+    expect((await martin.get(`/bots/${bot.id}/scans`)).body.scans[0].suggestions).toBe(1);
+  });
+
+  it("Godta: a normal tainted run in the bot's thread on the owner's tier, with approvals as usual", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Skicka påminnelse till Anna"), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    t.script.reset();
+    t.script.push(toolCall("send_email", { to: "anna@example.se", subject: "Påminnelse", body: "Hej Anna" }), { text: "Skickat." });
+    const res = await martin.post(`/suggestions/${s!.id}/accept`, { tier: "heavy" });
+    expect(res.status).toBe(200);
+    expect(res.body.suggestion.status).toBe("accepted");
+    // Not twice.
+    expect((await martin.post(`/suggestions/${s!.id}/accept`, {})).status).toBe(409);
+
+    const runId = await waitFor(async () => (await martin.get(`/suggestions/${s!.id}`)).body.suggestion.runId as string | null);
+    const parked = await martin.waitForRun(runId, ["waiting_approval"]);
+    expect(parked).toMatchObject({ trigger: "suggestion", threadId: bot.threadId, tier: "heavy", tierReason: "owner_choice", suggestionId: s!.id });
+    const [row] = await t.hub.ctx.db.select().from(runs).where(eq(runs.id, runId));
+    expect(row!.state?.tainted).toBe(true);
+    expect(t.script.offered[0]).not.toContain("remember");
+    expect(t.script.offered[0]).not.toContain("create_suggestion");
+    expect((t.script.requests[0]!.at(-1)!.content as string).startsWith(`[${martin.user.name} godtog ditt förslag`)).toBe(true);
+    // The suggestion is its own row in the thread.
+    const dm = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+    expect(dm.some((m: { kind: string; suggestionId: string | null }) => m.kind === "suggestion" && m.suggestionId === s!.id)).toBe(true);
+    // The approval card, and its notification.
+    const cards = (await martin.get(`/approvals?status=pending&botId=${bot.id}`)).body.approvals;
+    expect(cards).toHaveLength(1);
+    const notes = (await martin.get("/notifications")).body.notifications as Notification[];
+    expect(notes.some((n) => n.kind === "approval" && n.link?.id === cards[0].id)).toBe(true);
+    await martin.post(`/approvals/${cards[0].id}/decision`, { decision: "allow_once" });
+    expect((await martin.waitForRun(runId)).status).toBe("completed");
+  });
+
+  it("Avfärda with 'never again': a rule the next scan sees; rules can be listed, edited and deleted", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Bevaka konkurrentens kampanjer"), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    const res = await martin.post(`/suggestions/${s!.id}/dismiss`, { neverAgain: true, rule: "Föreslå aldrig bevakning av konkurrenter" });
+    expect(res.status).toBe(200);
+    expect(res.body.suggestion.status).toBe("dismissed");
+    expect(res.body.rule).toMatchObject({ text: "Föreslå aldrig bevakning av konkurrenter", suggestionId: s!.id });
+    const ruleId = res.body.rule.id;
+
+    t.script.reset();
+    await scan(bot.id, { text: "Inget att föreslå." });
+    expect(t.script.requests[0]![0]!.content).toContain("Föreslå aldrig bevakning av konkurrenter");
+
+    const rules = (await martin.get(`/bots/${bot.id}/suggestion-rules`)).body.rules;
+    expect(rules.map((r: { id: string }) => r.id)).toEqual([ruleId]);
+    expect((await martin.patch(`/suggestion-rules/${ruleId}`, { text: "Inga konkurrentbevakningar" })).body.rule.text).toBe(
+      "Inga konkurrentbevakningar",
+    );
+    expect((await fredrik.del(`/suggestion-rules/${ruleId}`)).status).toBe(404);
+    expect((await martin.del(`/suggestion-rules/${ruleId}`)).status).toBe(200);
+    expect((await martin.get(`/bots/${bot.id}/suggestion-rules`)).body.rules).toHaveLength(0);
+
+    t.script.reset();
+    await scan(bot.id, { text: "Inget att föreslå." });
+    expect(t.script.requests[0]![0]!.content).not.toContain("Inga konkurrentbevakningar");
+
+    // A rule written directly, and "never again" without own wording.
+    expect((await martin.post(`/bots/${bot.id}/suggestion-rules`, { text: "Inget om väder" })).status).toBe(201);
+    t.script.reset();
+    await scan(bot.id, suggest("Uppdatera prislistan"), { text: "Klart." });
+    const p = (await suggestionsOf(bot.id)).find((x) => x.title === "Uppdatera prislistan")!;
+    const r2 = await martin.post(`/suggestions/${p.id}/dismiss`, { neverAgain: true });
+    expect(r2.body.rule.text).toContain("Uppdatera prislistan");
+    // A plain dismissal makes no rule.
+    t.script.reset();
+    await scan(bot.id, suggest("Rensa gamla utkast"), { text: "Klart." });
+    const q = (await suggestionsOf(bot.id)).find((x) => x.title === "Rensa gamla utkast")!;
+    expect((await martin.post(`/suggestions/${q.id}/dismiss`, {})).body.rule).toBeNull();
+    expect((await martin.get(`/bots/${bot.id}/suggestion-rules`)).body.rules).toHaveLength(2);
+  });
+
+  it("Senare: snoozed until the next working morning by default, back on time", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Ring tillbaka till annonsören"), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    const res = await martin.post(`/suggestions/${s!.id}/snooze`, {});
+    expect(res.body.suggestion).toMatchObject({ status: "snoozed", snoozedUntil: "2026-03-24T06:00:00.000Z", delivered: false });
+    const inInbox = async () =>
+      (await martin.get("/inbox")).body.items.some(
+        (i: { kind: string; suggestion?: Suggestion }) => i.kind === "suggestion" && i.suggestion!.id === s!.id,
+      );
+    expect(await inInbox()).toBe(false);
+    expect((await martin.post(`/suggestions/${s!.id}/snooze`, { until: "2026-03-20T10:00:00Z" })).status).toBe(400);
+
+    clock.set("2026-03-24T05:59:00Z");
+    await t.hub.ctx.suggestions.wake();
+    expect((await martin.get(`/suggestions/${s!.id}`)).body.suggestion.status).toBe("snoozed");
+    clock.set("2026-03-24T06:00:30Z");
+    await t.hub.ctx.suggestions.wake();
+    const back = (await martin.get(`/suggestions/${s!.id}`)).body.suggestion as Suggestion;
+    expect(back).toMatchObject({ status: "open", delivered: true, snoozedUntil: null });
+    expect(await inInbox()).toBe(true);
+    const notes = (await martin.get("/notifications")).body.notifications as Notification[];
+    expect(notes.find((n) => n.link?.id === s!.id && n.title.startsWith("Påminnelse"))).toBeTruthy();
+
+    // An explicit time.
+    const later = await martin.post(`/suggestions/${s!.id}/snooze`, { until: "2026-03-25T12:00:00Z" });
+    expect(later.body.suggestion.snoozedUntil).toBe("2026-03-25T12:00:00.000Z");
+  });
+
+  it("Gör till rutin: a routine proposal from the action, confirmed by the owner as usual", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Veckorapport om annonser", { action: "varje fredag 15.00: sammanställ veckans annonsintäkter" }), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    const res = await martin.post(`/suggestions/${s!.id}/routine`);
+    expect(res.status).toBe(200);
+    expect(res.body.proposal).toMatchObject({
+      task: "sammanställ veckans annonsintäkter",
+      schedule: { kind: "weekly", days: [5], times: ["15:00"] },
+    });
+    // Still open until the owner confirms.
+    expect(res.body.suggestion.status).toBe("open");
+    const created = await martin.post(`/bots/${bot.id}/routines`, {
+      name: res.body.proposal.name,
+      task: res.body.proposal.task,
+      schedule: res.body.proposal.schedule,
+      suggestionId: s!.id,
+    });
+    expect(created.status).toBe(201);
+    const done = (await martin.get(`/suggestions/${s!.id}`)).body.suggestion as Suggestion;
+    expect(done).toMatchObject({ status: "routine", routineId: created.body.routine.id });
+    // A decided suggestion cannot become a routine again.
+    expect(
+      (await martin.post(`/bots/${bot.id}/routines`, { name: "x", task: "y", schedule: res.body.proposal.schedule, suggestionId: s!.id })).status,
+    ).toBe(409);
+    await martin.del(`/routines/${created.body.routine.id}`);
+  });
+
+  it("only the owner sees and decides", async () => {
+    const bot = await newBot();
+    await scan(bot.id, suggest("Hemligt förslag"), { text: "Klart." });
+    const [s] = await suggestionsOf(bot.id);
+    expect((await fredrik.get(`/suggestions/${s!.id}`)).status).toBe(404);
+    expect((await fredrik.post(`/suggestions/${s!.id}/accept`, {})).status).toBe(404);
+    expect((await fredrik.get(`/bots/${bot.id}/suggestions`)).status).toBe(403);
+    expect((await fredrik.get("/suggestions")).body.suggestions.some((x: Suggestion) => x.id === s!.id)).toBe(false);
+    expect((await martin.get("/suggestions")).body.suggestions.some((x: Suggestion) => x.id === s!.id)).toBe(true);
+  });
+});
+
+describe("the main bot's overview (B-17)", () => {
+  it("only the main bot has team_overview, and it shows only the owner's own bots", async () => {
+    const helper = await newBot(martin, { name: `Hjälpreda ${Date.now().toString(36)}` });
+    const colleague = await newBot(fredrik, { name: `Kollega ${Date.now().toString(36)}` });
+    const primary = await newBot(martin, { name: `Chefen ${Date.now().toString(36)}`, isPrimary: true });
+
+    t.script.push(toolCall("team_overview"), { text: "Här är läget." });
+    const r = await martin.send(primary.id, "Hur går det för teamet?");
+    await martin.waitForRun(r.runId!);
+    expect(t.script.offered[0]).toContain("team_overview");
+    expect(t.script.offered[0]).toContain("hand_off");
+    const system = t.script.requests[0]![0]!.content as string;
+    expect(system).toContain("huvudbot");
+    expect(system).toContain("hand_off");
+    expect(system).toContain("ask_bot");
+    const result = lastToolResult(t.script.requests[1]!);
+    expect(result).toContain(helper.name);
+    expect(result).toContain(`${primary.name} (du)`);
+    expect(result).not.toContain(colleague.name);
+    expect(result).toContain("Öppna godkännanden: 0");
+
+    // Another bot: not offered, and refused if called anyway.
+    t.script.reset();
+    t.script.push(toolCall("team_overview"), { text: "Ok." });
+    const r2 = await martin.send(helper.id, "Överblick?");
+    await martin.waitForRun(r2.runId!);
+    expect(t.script.offered[0]).not.toContain("team_overview");
+    expect((await martin.get(`/runs/${r2.runId}`)).body.toolCalls[0]).toMatchObject({
+      tool: "team_overview",
+      outcome: "refused",
+      errorCode: "primary_only",
+    });
+    expect(t.script.requests[0]![0]!.content).not.toContain("huvudbot");
+  });
+});
+
+async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 8000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > deadline) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 40));
+  }
+}

@@ -116,6 +116,8 @@ export const CreateRoutineRequestSchema = z.object({
   tier: ModelTierSchema.nullable().optional(),
   modelId: IdSchema.nullable().optional(),
   delivery: RoutineDeliverySchema.optional(),
+  /** Made from a suggestion ("Gör till rutin", P-05): the suggestion is marked as made into a routine. */
+  suggestionId: IdSchema.optional(),
 });
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 
@@ -152,6 +154,8 @@ export const AutomationSkipReasonSchema = z.enum([
   "budget",
   "no_model",
   "cancelled",
+  /** Board triggers: the post came from this trigger's own chain (a run it started posted it), so it would loop (R-08). */
+  "loop",
 ]);
 export type AutomationSkipReason = z.infer<typeof AutomationSkipReasonSchema>;
 

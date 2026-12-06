@@ -24,7 +24,12 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * routine: the row "Rutin: namn" a routine's run starts from (senderType "system", `routineId`).
  * webhook: the row "Webhook: namn" a webhook event's run starts from (senderType "system", `webhookId`).
  */
-export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook"]);
+/**
+ * suggestion: the accepted suggestion a run starts from (senderType "system", `suggestionId`).
+ * brief: the morning brief's row (senderType "system", `briefId`); the main bot's answer follows.
+ * board_trigger: the row "Tavla: namn – rubrik" a board trigger's run starts from (`boardTriggerId`, `boardPostId`).
+ */
+export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook", "suggestion", "brief", "board_trigger"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**
@@ -64,6 +69,12 @@ export const MessageSchema = z.object({
   routineId: IdSchema.nullable(),
   /** kind "webhook": the webhook trigger (GET /webhooks/:id). */
   webhookId: IdSchema.nullable(),
+  /** kind "suggestion": the suggestion (GET /suggestions/:id). */
+  suggestionId: IdSchema.nullable(),
+  /** kind "brief": the morning brief (GET /briefs). */
+  briefId: IdSchema.nullable(),
+  /** kind "board_trigger": the board trigger (GET /board-triggers/:id). */
+  boardTriggerId: IdSchema.nullable(),
   /** Group chats only: whom this message addressed and why; null elsewhere (and while routing). */
   addressing: MessageAddressingSchema.nullable(),
   /**

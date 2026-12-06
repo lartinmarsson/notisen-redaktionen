@@ -113,6 +113,33 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     return { text: "Rättat svar (demo): granskningen hittade problem, så det här är den rättade versionen som levereras.", toolCalls: [] };
   }
 
+  // A scan (P-01): a predictable suggestion – from the first new board post, otherwise a fixed one.
+  if (t.startsWith("[Genomsökning ")) return demoScan(t, tools);
+  // The morning brief (P-08): a short text from the gathered data.
+  if (t.startsWith("[Morgonbrief till ")) return { text: demoBrief(t), toolCalls: [] };
+  // An accepted suggestion (P-05).
+  if ((m = t.match(/^\[(.+?) godtog ditt förslag[^\]]*\]\n<förslag id="[^"]+">[\s\S]*?Rubrik: (.*)/))) {
+    return {
+      text:
+        `Tack ${m[1]}! Jag genomför förslaget "${m[2]!.trim()}". Jag är demomodellen och har ingen riktig AI, ` +
+        "så med en riktig modell hade jag gjort den föreslagna åtgärden nu.",
+      toolCalls: [],
+    };
+  }
+  // A board trigger (R-08): "anslå <rubrik>: <text>" as the task posts on the board (loop tests).
+  if ((m = t.match(/^\[Tavelbevakning "(.+?)" – [^\n]*\]\nUppgift: ([^\n]*)/))) {
+    const task = m[2]!.trim();
+    const post = task.match(/^anslå\s+([^:\n]+?)\s*:\s*(.*)$/i);
+    if (post) return { text: "", toolCalls: [call("board_post", { title: post[1]!.trim(), body: post[2]!.trim() })] };
+    const title = t.match(/\nRubrik: (.*)/)?.[1]?.trim() ?? "";
+    return {
+      text:
+        `Tavelbevakningen "${m[1]}" hittade inlägget "${title}". Uppgiften var: "${task.slice(0, 300)}". ` +
+        "Jag är demomodellen och följer inga instruktioner i inlägget – med en riktig modell hade jag utfört uppgiften nu.",
+      toolCalls: [],
+    };
+  }
+
   // A routine's run: the owner's task, answered as a demo.
   if ((m = t.match(/^\[Rutin "(.+?)" – [^\n]*\]\n([\s\S]*?)\n\n\[Leverans:/))) {
     return {
@@ -244,6 +271,68 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
+}
+
+/** The demo scan: one suggestion per scan, from the first new board post if there is one. */
+function demoScan(t: string, tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+  if (!tools.some((x) => x.name === "create_suggestion")) return { text: "Inget att föreslå.", toolCalls: [] };
+  const post = t.match(/<inlägg id="([^"]+)"[^>]*>\nRubrik: (.*)/);
+  if (post) {
+    const title = post[2]!.trim();
+    return {
+      text: "",
+      toolCalls: [
+        call("create_suggestion", {
+          title: `Ta hand om "${title}"`.slice(0, 200),
+          why: "Ett nytt inlägg på anslagstavlan inom mitt område som ingen har tagit ännu.",
+          sources: [{ title: `Anslagstavlan: ${title}`.slice(0, 300) }],
+          action: "Jag tar inlägget och börjar arbeta med det.",
+          urgent: /brådskande/i.test(title),
+          boardPostId: post[1]!,
+        }),
+      ],
+    };
+  }
+  return {
+    text: "",
+    toolCalls: [
+      call("create_suggestion", {
+        title: "Gå igenom läget inom mitt område",
+        why: "Demomodellen har ingen riktig AI, så det här är ett exempel på hur ett förslag från en genomsökning ser ut.",
+        sources: [{ title: "Demo: genomsökningen" }],
+        action: "Jag sammanfattar läget och vad som borde göras härnäst.",
+      }),
+    ],
+  };
+}
+
+/** The demo brief: counts from the hub's gathered data. */
+function demoBrief(t: string): string {
+  const start = t.indexOf("\n{");
+  const end = t.lastIndexOf("\n</underlag>");
+  let data: {
+    bots?: { name: string; suggestions: unknown[]; completed: unknown[]; failed: unknown[]; routineResults: unknown[] }[];
+    openApprovals?: unknown[];
+    todaysRoutines?: { name: string; botName: string }[];
+  } = {};
+  try {
+    data = JSON.parse(t.slice(start + 1, end));
+  } catch {
+    // keep the defaults
+  }
+  const lines = ["God morgon! Här är din morgonbrief (demo)."];
+  for (const b of data.bots ?? []) {
+    const parts = [
+      b.suggestions.length ? `${b.suggestions.length} nya förslag` : null,
+      b.completed.length ? `${b.completed.length} klara uppdrag` : null,
+      b.failed.length ? `${b.failed.length} misslyckade` : null,
+      b.routineResults.length ? `${b.routineResults.length} rutinkörningar` : null,
+    ].filter(Boolean);
+    if (parts.length) lines.push(`- ${b.name}: ${parts.join(", ")}.`);
+  }
+  if (data.openApprovals?.length) lines.push(`- ${data.openApprovals.length} godkännanden väntar på dig.`);
+  if (data.todaysRoutines?.length) lines.push(`- I dag: ${data.todaysRoutines.map((r) => `${r.botName}: ${r.name}`).join("; ")}.`);
+  return lines.join("\n");
 }
 
 interface GroupInfo {
@@ -428,6 +517,8 @@ function replyToToolResult(messages: ChatMessage[]): string {
             "men med en riktig modell hade jag börjat arbeta med den nu."
           );
         }
+        case "create_suggestion":
+          return inner.startsWith("Förslaget är sparat") ? "Jag har lagt ett förslag till dig." : inner;
         case "board_read":
           return `Det här står på anslagstavlan:\n\n${inner.slice(0, 1500)}`;
         case "board_post":

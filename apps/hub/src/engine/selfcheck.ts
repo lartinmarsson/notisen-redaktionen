@@ -11,9 +11,9 @@ export const REVIEW_MARK = "[Självgranskning av ett utkast]";
 export const CORRECTION_MARK = "[Självgranskning]";
 
 export function selfCheckApplies(mode: SelfCheckMode, run: RunRow): boolean {
-  if (run.trigger === "group_routing") return false;
+  if (run.trigger === "group_routing" || run.trigger === "scan" || run.trigger === "brief") return false;
   if (mode === "always") return true;
-  if (mode === "scheduled") return run.trigger === "routine" || run.trigger === "webhook";
+  if (mode === "scheduled") return run.trigger === "routine" || run.trigger === "webhook" || run.trigger === "board_trigger";
   return false;
 }
 

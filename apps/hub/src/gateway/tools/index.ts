@@ -6,6 +6,7 @@ import { sendEmailTool } from "./email.js";
 import { forgetTool, rememberTool } from "./memory.js";
 import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
+import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
 import { webFetchTool } from "./web-fetch.js";
 import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
 
@@ -30,5 +31,7 @@ export function builtinTools(): RegisteredTool[] {
     boardCommentTool,
     boardDoneTool,
     proposeRoutineTool,
+    createSuggestionTool,
+    teamOverviewTool,
   ];
 }

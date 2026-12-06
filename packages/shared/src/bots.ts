@@ -81,6 +81,8 @@ export const BotSchema = z.object({
   pinned: z.boolean(),
   hidden: z.boolean(),
   isPrimary: z.boolean(),
+  /** The scan (P-01) is on; see GET /bots/:id/scan. */
+  scanEnabled: z.boolean(),
   notifications: z.boolean(),
   dailyBudgetUsd: z.number().nullable(),
   /** Cost so far today (Europe/Stockholm calendar day). */

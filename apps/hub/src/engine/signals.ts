@@ -1,4 +1,4 @@
-export type StopKind = "user" | "emergency" | "budget" | "paused" | "deleted" | "shutdown";
+export type StopKind = "user" | "emergency" | "budget" | "paused" | "deleted" | "shutdown" | "proactive_budget";
 
 /** Abort reason for a run's AbortController, or thrown by the loop itself. */
 export class StopSignal extends Error {

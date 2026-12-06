@@ -272,6 +272,8 @@ export class RoutineService {
     const { db } = this.app;
     if (input.modelId) await assertUsableModel(db, input.modelId);
     const schedule = normalizeSchedule(input.schedule);
+    // "Gör till rutin" (P-07): the suggestion must be this bot's and still open.
+    if (input.suggestionId) await this.app.suggestions.assertConvertible(bot, input.suggestionId);
     const now = this.now();
     const row = await db.transaction(async (tx) => {
       // One at a time per bot, so the limit holds.
@@ -302,8 +304,13 @@ export class RoutineService {
         .returning();
       return row!;
     });
-    await this.log(row, opts.actor ?? "user", "routine.created", { proposedByBot: row.proposedByBot, schedule: row.schedule });
+    await this.log(row, opts.actor ?? "user", "routine.created", {
+      proposedByBot: row.proposedByBot,
+      schedule: row.schedule,
+      ...(input.suggestionId ? { suggestionId: input.suggestionId } : {}),
+    });
     this.publish(row);
+    if (input.suggestionId) await this.app.suggestions.markRoutine(bot, input.suggestionId, row.id);
     return this.toRoutine(row);
   }
 
@@ -469,7 +476,11 @@ export class RoutineService {
     const ms = this.app.config.schedulerIntervalMs;
     if (ms <= 0 || this.timer) return;
     this.timer = setInterval(() => {
-      this.tick().catch((err) => console.error("routine scheduler failed", err));
+      this.tick()
+        .catch((err) => console.error("routine scheduler failed", err))
+        // Step B's timed work (scans, briefs, snoozed suggestions, held notifications).
+        .then(() => (this.closing ? undefined : this.app.proactive.tick()))
+        .catch((err) => console.error("proactive scheduler failed", err));
     }, ms);
     this.timer.unref();
   }
@@ -661,6 +672,14 @@ export class RoutineService {
     await this.log(paused!, "system", "routine.paused", { reason: "failures", failures: r.consecutiveFailures });
     // routine.updated also refreshes the owner's Väntar på dig count.
     this.publish(paused!);
+    await this.app.notifications.notify({
+      userId: r.ownerId,
+      kind: "routine_paused",
+      botId: r.botId,
+      title: `Rutinen "${r.name}" är pausad`,
+      body: `Den har misslyckats ${MAX_CONSECUTIVE_FAILURES} gånger i rad. Senaste felet: ${run.error ?? "okänt"}.`,
+      link: { type: "routine", id: r.id },
+    });
   }
 
   /** Väntar på dig: routines paused after repeated failures. */

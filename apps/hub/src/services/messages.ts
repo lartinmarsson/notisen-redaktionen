@@ -33,6 +33,9 @@ export interface NewMessage {
   boardPostId?: string | null;
   routineId?: string | null;
   webhookId?: string | null;
+  suggestionId?: string | null;
+  briefId?: string | null;
+  boardTriggerId?: string | null;
   addressedBotIds?: string[] | null;
   addressedReason?: AddressReason | null;
 }
@@ -55,6 +58,9 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       boardPostId: m.boardPostId ?? null,
       routineId: m.routineId ?? null,
       webhookId: m.webhookId ?? null,
+      suggestionId: m.suggestionId ?? null,
+      briefId: m.briefId ?? null,
+      boardTriggerId: m.boardTriggerId ?? null,
       addressedBotIds: m.addressedBotIds ?? null,
       addressedReason: m.addressedReason ?? null,
     })

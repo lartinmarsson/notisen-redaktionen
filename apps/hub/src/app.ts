@@ -37,6 +37,13 @@ import { registerAutomationRoutes } from "./routes/automation.js";
 import { RoutineService } from "./automation/routines.js";
 import { WebhookService } from "./automation/webhooks.js";
 import { type Clock, systemClock } from "./lib/clock.js";
+import { BoardTriggerService } from "./proactive/board-triggers.js";
+import { BriefService } from "./proactive/brief.js";
+import { NotificationService } from "./proactive/notifications.js";
+import { ProactiveScheduler } from "./proactive/scheduler.js";
+import { ScanService } from "./proactive/scan.js";
+import { SuggestionService } from "./proactive/suggestions.js";
+import { registerProactiveRoutes } from "./routes/proactive.js";
 
 export interface BuildOptions {
   config: Config;
@@ -75,6 +82,12 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.groups = new GroupService(ctx);
   ctx.routines = new RoutineService(ctx);
   ctx.webhooks = new WebhookService(ctx);
+  ctx.scans = new ScanService(ctx);
+  ctx.suggestions = new SuggestionService(ctx);
+  ctx.notifications = new NotificationService(ctx);
+  ctx.briefs = new BriefService(ctx);
+  ctx.boardTriggers = new BoardTriggerService(ctx);
+  ctx.proactive = new ProactiveScheduler(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -143,19 +156,23 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerBoardRoutes(app, ctx);
   registerGroupRoutes(app, ctx);
   registerAutomationRoutes(app, ctx);
+  registerProactiveRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
+    await ctx.proactive.init();
     await ctx.engine.recover();
     ctx.engine.startExpiryTimer();
     // Routines due while the hub was down: one catch-up run if less than an hour late (R-02).
     await ctx.routines.tick();
+    if (config.schedulerIntervalMs > 0) await ctx.proactive.tick();
     ctx.routines.startTimer();
   });
   // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
   // this process (bounded), close MCP sessions (bounded), then the database.
   app.addHook("preClose", async () => {
     await ctx.routines.shutdown();
+    await ctx.proactive.shutdown();
     await ctx.engine.shutdown();
   });
   app.addHook("onClose", async () => {
