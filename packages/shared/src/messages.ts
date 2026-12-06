@@ -34,6 +34,14 @@ export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routi
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**
+ * M6 step E: what a hub-written system row in a run is about, so the app can fold it into the answer's
+ * review line instead of showing it twice. review: the independent review (remarks, not available, failed);
+ * self_check: the self-check found problems and the answer is corrected.
+ */
+export const MessageSystemKindSchema = z.enum(["review", "self_check"]);
+export type MessageSystemKind = z.infer<typeof MessageSystemKindSchema>;
+
+/**
  * Group chats: whom a message addressed and why.
  * - mention: @Namn in the text (botIds in the order they were named);
  * - all: @alla — every member, in order;
@@ -103,6 +111,13 @@ export const MessageSchema = z.object({
    * follows in the same run, and that one is what is delivered.
    */
   superseded: z.boolean(),
+  /**
+   * M6 step E: a person's message marked important ("Viktigt"), or one that started a run made important by
+   * an important skill. False otherwise (also for bot and system rows).
+   */
+  important: z.boolean(),
+  /** M6 step E: set on system rows about the independent review or the self-check (see MessageSystemKind); else null. */
+  systemKind: MessageSystemKindSchema.nullable(),
   /**
    * Files attached to the message (V-07): a person's upload, or a file a bot handed over with
    * share_file. Paths in the bot owner's workspace; [] when none.

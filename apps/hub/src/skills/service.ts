@@ -209,6 +209,7 @@ export class SkillService {
     const [row] = await this.app.db.update(skills).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(skills.id, current.id)).returning();
     await this.log(this.app.db, bot, row!, "skill.deleted", { actorId, author: "owner" }, {});
     this.app.realtime.toUser(bot.ownerId, { type: "skill.updated", botId: bot.id, skill: await this.view(bot, row!), deleted: true });
+    await this.app.improvements.refreshUndo(bot.id);
   }
 
   async versions(skillId: string): Promise<SkillVersion[]> {
@@ -279,7 +280,10 @@ export class SkillService {
       if (isUniqueViolation(err)) throw NAME_TAKEN();
       throw err;
     }
-    return this.publish(bot, row);
+    const view = await this.publish(bot, row);
+    // Step E: an accepted skill proposal can no longer be undone once the skill has a newer version.
+    await this.app.improvements.refreshUndo(bot.id);
+    return view;
   }
 
   private async addVersion(tx: DbOrTx, row: SkillRow, change: SkillVersionChange, restoredFrom: number | null, author: "owner" | "bot") {

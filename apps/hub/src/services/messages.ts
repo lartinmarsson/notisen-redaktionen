@@ -4,6 +4,7 @@ import type {
   Message,
   MessageFile,
   MessageKind,
+  MessageSystemKind,
   MessagesQuery,
   MessagesResponse,
   MessageStatus,
@@ -29,6 +30,8 @@ export interface NewMessage {
   runId?: string | null;
   status?: MessageStatus;
   steered?: boolean;
+  important?: boolean;
+  systemKind?: MessageSystemKind | null;
   kind?: MessageKind;
   exchangeId?: string | null;
   boardPostId?: string | null;
@@ -56,6 +59,8 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       runId: m.runId ?? null,
       status: m.status ?? "complete",
       steered: m.steered ?? false,
+      important: m.important ?? false,
+      systemKind: m.systemKind ?? null,
       kind: m.kind ?? "chat",
       exchangeId: m.exchangeId ?? null,
       boardPostId: m.boardPostId ?? null,

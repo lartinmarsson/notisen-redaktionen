@@ -1,5 +1,5 @@
 import type { ProactiveSkipReason, Reflection, ReflectionSettings, RoutineSchedule, UpdateReflectionSettingsRequest } from "@redaktionen/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, notInArray, or } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -288,7 +288,7 @@ export class ReflectionService {
       if (active) return null;
       const [row] = await tx
         .insert(reflections)
-        .values({ ...base, status: "running", material: material.text })
+        .values({ ...base, status: "running", material: material.text, materialTainted: material.tainted })
         .returning();
       const [run] = await tx
         .insert(runs)
@@ -315,7 +315,7 @@ export class ReflectionService {
   // ------------------------------------------------------------------ the week's material
 
   /** What the hub gathers for the reflection; `empty` when there is nothing to go through. */
-  async material(bot: BotRow, from: Date, until: Date): Promise<{ text: string; empty: boolean }> {
+  async material(bot: BotRow, from: Date, until: Date): Promise<{ text: string; empty: boolean; tainted: boolean }> {
     const { db } = this.app;
     const runRows = await db
       .select()
@@ -388,6 +388,23 @@ export class ReflectionService {
       .where(and(eq(skills.botId, bot.id), isNull(skills.deletedAt)))
       .orderBy(asc(skills.name));
     const earlier = await this.app.improvements.promptContext(bot.id);
+
+    // Step E: whether anything in the material comes from a run that read outside content (its answer,
+    // notes, remarks or errors): the week's runs, the answers given a thumbs down, failed routine runs.
+    const otherRunIds = [...thumbs.map((x) => x.m.runId), ...failedRoutineRuns.map((f) => f.rr.runId)].filter(
+      (id): id is string => !!id && !runRows.some((r) => r.id === id),
+    );
+    // A run without the mark ended before step E: not known, so counted as outside content.
+    const tainted =
+      runRows.some((r) => r.tainted !== false) ||
+      (otherRunIds.length > 0 &&
+        (
+          await db
+            .select({ id: runs.id })
+            .from(runs)
+            .where(and(inArray(runs.id, otherRunIds), or(isNull(runs.tainted), eq(runs.tainted, true))))
+            .limit(1)
+        ).length > 0);
 
     const empty =
       runRows.length === 0 &&
@@ -477,7 +494,7 @@ export class ReflectionService {
       );
     if (earlier.waiting.length)
       lines.push("", "Förbättringsförslag som redan väntar på ägaren (föreslå dem inte igen):", ...earlier.waiting.map((d) => `- ${d}`));
-    return { text: lines.join("\n"), empty };
+    return { text: lines.join("\n"), empty, tainted };
   }
 
   // ------------------------------------------------------------------ the engine's hooks

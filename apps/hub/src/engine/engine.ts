@@ -147,6 +147,8 @@ export class RunEngine implements AgentEngine {
             text: input.text,
             replyToId: input.replyToId ?? null,
             files: input.files ?? [],
+            // Step E: the person's "Viktigt" mark stays on their message (also when it steers or is blocked).
+            important: input.important === true,
           };
           const [active] = await tx
             .select()
@@ -1072,6 +1074,7 @@ export class RunEngine implements AgentEngine {
         senderType: "system",
         text: `Självgranskningen hittade problem i utkastet: ${note} Svaret rättas en gång med ${where}.`,
         runId: rc.run.id,
+        systemKind: "self_check",
       });
       publishMessageCreated(this.app, rc.bot, row);
       rc.state.turns.push({ role: "user", content: correctionTurn(verdict.problems) });
@@ -1329,8 +1332,15 @@ export class RunEngine implements AgentEngine {
     return first && typeof first.content === "string" ? first.content : "";
   }
 
+  /** A system row about the independent review (step E: systemKind "review", so the app can fold it into the review line). */
   private async postRunSystemRow(rc: RunCtx, text: string): Promise<void> {
-    const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
+    const row = await insertMessageRow(this.app.db, {
+      threadId: rc.run.threadId,
+      senderType: "system",
+      text,
+      runId: rc.run.id,
+      systemKind: "review",
+    });
     publishMessageCreated(this.app, rc.bot, row);
   }
 
@@ -1750,6 +1760,15 @@ export class RunEngine implements AgentEngine {
       skillVersion: skill.version,
       ...(own?.important ? { important: true } : {}),
     });
+    // Step E: the person's message that started the run shows it as important too.
+    if (own?.important && rc.run.triggerMessageId) {
+      const [marked] = await this.app.db
+        .update(messages)
+        .set({ important: true, updatedAt: new Date() })
+        .where(and(eq(messages.id, rc.run.triggerMessageId), eq(messages.senderType, "user"), eq(messages.important, false)))
+        .returning();
+      if (marked) publishMessageCompleted(this.app, rc.bot, marked);
+    }
     await this.app.skills.logUsed(rc.bot, skill, rc.run.id, how);
     await this.app.skills.publishById(skill.id);
   }
@@ -1809,7 +1828,7 @@ export class RunEngine implements AgentEngine {
       if (waiting.some((m) => !rc.state.injectedMessageIds.includes(m.id))) return null;
       const [row] = await tx
         .update(runs)
-        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null })
+        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true })
         .where(eq(runs.id, rc.run.id))
         .returning();
       // The bot's status changes in the same commit as the run's end.
@@ -1939,6 +1958,8 @@ export class RunEngine implements AgentEngine {
           statusLine: end.statusLine,
           error: end.error,
           endedAt: new Date(),
+          // Step E: keep whether the run read outside content once its state is cleared.
+          tainted: sql`coalesce(${runs.tainted}, false) or coalesce((${runs.state}->>'tainted')::boolean, false)`,
           state: null,
           stopKind: end.status === "stopped" ? end.reason : null,
         })
@@ -2068,7 +2089,10 @@ export class RunEngine implements AgentEngine {
   // ---------------------------------------------------------------- persistence helpers
 
   private async saveState(rc: RunCtx): Promise<void> {
-    await this.app.db.update(runs).set({ state: rc.state }).where(eq(runs.id, rc.run.id));
+    await this.app.db
+      .update(runs)
+      .set({ state: rc.state, ...(rc.state.tainted ? { tainted: true } : {}) })
+      .where(eq(runs.id, rc.run.id));
   }
 
   /** With `botStatus`, the bot's status is recomputed in the same commit (e.g. parking on a card). */
