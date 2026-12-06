@@ -16,6 +16,9 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "group.approval.resolved",
   "exchange.updated",
   "connection.updated",
+  "routine.updated",
+  "routine.deleted",
+  "suggestion.updated",
 ]);
 
 /**
@@ -41,6 +44,9 @@ export class RealtimeHub {
   /** Group threads and the runs in them → groupId. */
   private readonly groupThreads = new Map<string, string>();
   private readonly groupRuns = new Map<string, string>();
+  /** Scan threads and runs (P-01): their DM-shaped events are never sent. */
+  private readonly scanThreads = new Set<string>();
+  private readonly scanRuns = new Set<string>();
   private inboxCounter: ((userId: string) => Promise<number>) | null = null;
   private readonly inboxTimers = new Map<string, NodeJS.Timeout>();
 
@@ -64,6 +70,12 @@ export class RealtimeHub {
   hideExchange(threadId: string | null, runId: string | null, exchangeId: string): void {
     if (threadId) this.hiddenThreads.set(threadId, exchangeId);
     if (runId) this.hiddenRuns.set(runId, exchangeId);
+  }
+
+  /** Marks a scan's thread and run: their DM-shaped events are not sent (the scan is never in the DM). */
+  hideScan(threadId: string | null, runId: string | null): void {
+    if (threadId) this.scanThreads.add(threadId);
+    if (runId) this.scanRuns.add(runId);
   }
 
   /** Marks a thread as a group's: its DM-shaped events are sent as group.* events. */
@@ -213,14 +225,17 @@ export class RealtimeHub {
     switch (event.type) {
       case "message.created":
       case "message.completed":
-        return this.hiddenThreads.has(event.message.threadId);
+        return this.hiddenThreads.has(event.message.threadId) || this.scanThreads.has(event.message.threadId);
       case "message.delta":
-        return this.hiddenThreads.has(event.threadId);
+        return this.hiddenThreads.has(event.threadId) || this.scanThreads.has(event.threadId);
       case "run.updated":
-        return event.run.trigger === "exchange" || this.hiddenRuns.has(event.run.id);
+        return event.run.trigger === "exchange" || event.run.trigger === "scan" || this.hiddenRuns.has(event.run.id);
       case "tool_call.started":
       case "tool_call.finished":
-        return this.hiddenRuns.has(event.toolCall.runId);
+        return this.hiddenRuns.has(event.toolCall.runId) || this.scanRuns.has(event.toolCall.runId);
+      case "approval.created":
+      case "approval.resolved":
+        return this.scanThreads.has(event.approval.threadId);
       default:
         return false;
     }

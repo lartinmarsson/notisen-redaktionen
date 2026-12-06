@@ -21,6 +21,7 @@ import { paramId, parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import {
   activeBotCount,
+  assertTierSettings,
   assertUsableModel,
   createBot,
   isUniqueViolation,
@@ -53,11 +54,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   app.get("/bots", async (req): Promise<BotsResponse> => {
     const user = requireUser(req);
-    const rows = await db
-      .select()
-      .from(bots)
-      .where(eq(bots.ownerId, user.id))
-      .orderBy(desc(bots.isPrimary), desc(bots.pinned), asc(bots.name));
+    const rows = await db.select().from(bots).where(eq(bots.ownerId, user.id)).orderBy(desc(bots.isPrimary), desc(bots.pinned), asc(bots.name));
     return { bots: await Promise.all(rows.map((b) => toBotView(db, b))) };
   });
 
@@ -93,6 +90,10 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const input = parse(UpdateBotRequestSchema, req.body);
     if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
+    await assertTierSettings(db, input);
+    // One lock at a time: setting one clears the other.
+    if (input.lockedTier) input.lockedModelId = null;
+    if (input.lockedModelId) input.lockedTier = null;
     let updated: BotRow;
     try {
       updated = await db.transaction(async (tx) => {
@@ -190,7 +191,13 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
         .innerJoin(threads, eq(threads.id, threadParticipants.threadId))
         // Its DM and the threads of its exchanges with other bots (those exchanges go with the bot).
         .where(and(eq(threadParticipants.botId, bot.id), inArray(threads.type, ["private", "bot_to_bot"])));
-      if (own.length) await tx.delete(threads).where(inArray(threads.id, own.map((t) => t.id)));
+      if (own.length)
+        await tx.delete(threads).where(
+          inArray(
+            threads.id,
+            own.map((t) => t.id),
+          ),
+        );
       await tx.delete(bots).where(eq(bots.id, bot.id)); // cascades: runs, memory (bot scope), rules, approvals
       await logActivity(tx, {
         actorType: "user",

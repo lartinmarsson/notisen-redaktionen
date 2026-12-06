@@ -40,8 +40,10 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
   - `apps/web` — appen. Next.js (App Router), React, Tailwind. Pratar bara med hubbens API.
   - `packages/shared` — zod-scheman och typer för API och realtidshändelser. Enda sanningen
     om kontraktet mellan hub och app.
-- **Redis** införs först när rutiner och köer byggs (milstolpe 4). Innan dess körs uppdrag i
-  hubbens process, med tillståndet sparat i databasen så att ett parkerat uppdrag överlever omstart.
+- **Ingen Redis.** Schemaläggning och köer ligger i Postgres (`routines.next_run_at` hämtas med
+  radlås, `run_queue` för turer och köat arbete) och körs i hubbens process. Tillståndet ligger i
+  databasen, så parkerade uppdrag, köat arbete och scheman överlever omstart, och systemet
+  startar lokalt med bara en databas.
 - **Inloggning lokalt:** `AUTH_MODE=dev` — välj bland användarna i databasen, ingen lösenordshantering.
   Google-inloggning (U-01) byggs när systemet ska driftsättas, bakom samma sessionslager.
 - **Språk:** gränssnittet och botarnas systemtexter är på svenska. Kod, tabeller och API på engelska.

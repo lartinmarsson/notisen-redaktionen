@@ -54,10 +54,22 @@ export class ProviderError extends Error {
     readonly kind: ProviderErrorKind,
     message: string,
     readonly partialText = "",
+    /** The HTTP status, for kind "http" / "auth" errors from the provider. */
+    readonly status?: number,
   ) {
     super(message);
     this.name = "ProviderError";
   }
+}
+
+/**
+ * True for a failure where another try (or the fallback model, B-07) may help: the provider could
+ * not be reached, answered 5xx, or limited the rate (429).
+ */
+export function isTransientProviderError(err: unknown): err is ProviderError {
+  if (!(err instanceof ProviderError)) return false;
+  if (err.kind === "network") return true;
+  return err.kind === "http" && err.status !== undefined && (err.status >= 500 || err.status === 429);
 }
 
 /** Rough token estimate (≈4 characters per token) used when usage is missing. */

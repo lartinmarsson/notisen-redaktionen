@@ -79,7 +79,11 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   }
 
   // A hand-over from another bot: acknowledge it (or decline if the summary says "avböj", for tests).
-  if ((m = t.match(/^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/))) {
+  if (
+    (m = t.match(
+      /^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/,
+    ))
+  ) {
     const summary = m[3]!.trim();
     if (/avböj/i.test(summary)) {
       return { text: "", toolCalls: [call("handoff_decline", { reason: "Demomodellen avböjer eftersom sammanfattningen bad om det." })] };
@@ -97,13 +101,79 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     };
   }
 
+  // Self-check (L-01): the review fails when the task asked for it ("underkänn"), so the
+  // correction round a tier up can be tried without a key.
+  if (t.startsWith("[Självgranskning av ett utkast]")) {
+    const task = t.slice(t.indexOf("<uppgift>"), t.indexOf("</uppgift>"));
+    return /underkänn/i.test(task)
+      ? { text: '{"ok": false, "problems": ["Demo: uppgiften bad granskningen att underkänna utkastet."]}', toolCalls: [] }
+      : { text: '{"ok": true}', toolCalls: [] };
+  }
+  if (t.startsWith("[Självgranskning] Granskningen")) {
+    return { text: "Rättat svar (demo): granskningen hittade problem, så det här är den rättade versionen som levereras.", toolCalls: [] };
+  }
+
+  // A scan (P-01): a predictable suggestion – from the first new board post, otherwise a fixed one.
+  if (t.startsWith("[Genomsökning ")) return demoScan(t, tools);
+  // The morning brief (P-08): a short text from the gathered data.
+  if (t.startsWith("[Morgonbrief till ")) return { text: demoBrief(t), toolCalls: [] };
+  // An accepted suggestion (P-05).
+  if ((m = t.match(/^\[(.+?) godtog ditt förslag[^\]]*\]\n<förslag id="[^"]+">[\s\S]*?Rubrik: (.*)/))) {
+    return {
+      text:
+        `Tack ${m[1]}! Jag genomför förslaget "${m[2]!.trim()}". Jag är demomodellen och har ingen riktig AI, ` +
+        "så med en riktig modell hade jag gjort den föreslagna åtgärden nu.",
+      toolCalls: [],
+    };
+  }
+  // A board trigger (R-08): "anslå <rubrik>: <text>" as the task posts on the board (loop tests).
+  if ((m = t.match(/^\[Tavelbevakning "(.+?)" – [^\n]*\]\nUppgift: ([^\n]*)/))) {
+    const task = m[2]!.trim();
+    const post = task.match(/^anslå\s+([^:\n]+?)\s*:\s*(.*)$/i);
+    if (post) return { text: "", toolCalls: [call("board_post", { title: post[1]!.trim(), body: post[2]!.trim() })] };
+    const title = t.match(/\nRubrik: (.*)/)?.[1]?.trim() ?? "";
+    return {
+      text:
+        `Tavelbevakningen "${m[1]}" hittade inlägget "${title}". Uppgiften var: "${task.slice(0, 300)}". ` +
+        "Jag är demomodellen och följer inga instruktioner i inlägget – med en riktig modell hade jag utfört uppgiften nu.",
+      toolCalls: [],
+    };
+  }
+
+  // A routine's run: the owner's task, answered as a demo.
+  if ((m = t.match(/^\[Rutin "(.+?)" – [^\n]*\]\n([\s\S]*?)\n\n\[Leverans:/))) {
+    return {
+      text:
+        `Rutinen "${m[1]}" kördes. Jag är demomodellen och har ingen riktig AI, så det här är bara en demo av uppgiften: ` +
+        `"${m[2]!.trim().slice(0, 300)}". Med en riktig modell hade svaret stått här.`,
+      toolCalls: [],
+    };
+  }
+  // A webhook event: the task is answered, the event data is only data.
+  if ((m = t.match(/^\[Webhook "(.+?)" – [^\n]*\]\nUppgift: ([^\n]*)/))) {
+    const bytes = t.slice(t.indexOf("<webhook-data")).length;
+    return {
+      text:
+        `Webhooken "${m[1]}" tog emot ett event (${bytes} tecken data). Uppgiften var: "${m[2]!.trim().slice(0, 300)}". ` +
+        "Jag är demomodellen och följer inga instruktioner i eventdatan – med en riktig modell hade jag utfört uppgiften med datan som underlag.",
+      toolCalls: [],
+    };
+  }
+  // "rutin: <när>: <vad>" / "föreslå rutin: …": proposes a routine (the owner confirms on a card).
+  if ((m = t.match(/^(?:föreslå\s+)?rutin\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("propose_routine", { text: m[1]!.trim() })] };
+  }
+
   // "lämna över till <bot>: <sammanfattning> [återstår: …] [filer: a, b]": hand_off.
   if ((m = t.match(/^lämna över till\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
     let rest = m[2]!.trim();
     let files: string[] | undefined;
     const f = rest.match(/\s*filer:\s*(.+)$/i);
     if (f) {
-      files = f[1]!.split(",").map((x) => x.trim()).filter(Boolean);
+      files = f[1]!
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean);
       rest = rest.slice(0, f.index).trim();
     }
     let remaining: string | undefined;
@@ -167,7 +237,11 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   }
   if ((m = t.match(/mejla\s+(\S+@\S+?)[,:]?(?:\s+(.*))?$/is))) {
     const body = (m[2] ?? "").trim() || "Hej!";
-    const subject = body.split(/\s+/).slice(0, 6).join(" ").replace(/[.!?,]+$/, "");
+    const subject = body
+      .split(/\s+/)
+      .slice(0, 6)
+      .join(" ")
+      .replace(/[.!?,]+$/, "");
     return {
       text: "",
       toolCalls: [call("send_email", { to: m[1]!, subject: capitalize(subject), body: capitalize(body) })],
@@ -191,10 +265,74 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
       `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
-      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>" eller "använd <verktyg> {…}" ` +
+      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>", ` +
+      `"rutin: varje fredag 15.00: <uppgift>" eller "använd <verktyg> {…}" ` +
+      `(med självgranskning på "alltid" underkänns ett utkast när meddelandet innehåller "underkänn") ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
+}
+
+/** The demo scan: one suggestion per scan, from the first new board post if there is one. */
+function demoScan(t: string, tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+  if (!tools.some((x) => x.name === "create_suggestion")) return { text: "Inget att föreslå.", toolCalls: [] };
+  const post = t.match(/<inlägg id="([^"]+)"[^>]*>\nRubrik: (.*)/);
+  if (post) {
+    const title = post[2]!.trim();
+    return {
+      text: "",
+      toolCalls: [
+        call("create_suggestion", {
+          title: `Ta hand om "${title}"`.slice(0, 200),
+          why: "Ett nytt inlägg på anslagstavlan inom mitt område som ingen har tagit ännu.",
+          sources: [{ title: `Anslagstavlan: ${title}`.slice(0, 300) }],
+          action: "Jag tar inlägget och börjar arbeta med det.",
+          urgent: /brådskande/i.test(title),
+          boardPostId: post[1]!,
+        }),
+      ],
+    };
+  }
+  return {
+    text: "",
+    toolCalls: [
+      call("create_suggestion", {
+        title: "Gå igenom läget inom mitt område",
+        why: "Demomodellen har ingen riktig AI, så det här är ett exempel på hur ett förslag från en genomsökning ser ut.",
+        sources: [{ title: "Demo: genomsökningen" }],
+        action: "Jag sammanfattar läget och vad som borde göras härnäst.",
+      }),
+    ],
+  };
+}
+
+/** The demo brief: counts from the hub's gathered data. */
+function demoBrief(t: string): string {
+  const start = t.indexOf("\n{");
+  const end = t.lastIndexOf("\n</underlag>");
+  let data: {
+    bots?: { name: string; suggestions: unknown[]; completed: unknown[]; failed: unknown[]; routineResults: unknown[] }[];
+    openApprovals?: unknown[];
+    todaysRoutines?: { name: string; botName: string }[];
+  } = {};
+  try {
+    data = JSON.parse(t.slice(start + 1, end));
+  } catch {
+    // keep the defaults
+  }
+  const lines = ["God morgon! Här är din morgonbrief (demo)."];
+  for (const b of data.bots ?? []) {
+    const parts = [
+      b.suggestions.length ? `${b.suggestions.length} nya förslag` : null,
+      b.completed.length ? `${b.completed.length} klara uppdrag` : null,
+      b.failed.length ? `${b.failed.length} misslyckade` : null,
+      b.routineResults.length ? `${b.routineResults.length} rutinkörningar` : null,
+    ].filter(Boolean);
+    if (parts.length) lines.push(`- ${b.name}: ${parts.join(", ")}.`);
+  }
+  if (data.openApprovals?.length) lines.push(`- ${data.openApprovals.length} godkännanden väntar på dig.`);
+  if (data.todaysRoutines?.length) lines.push(`- I dag: ${data.todaysRoutines.map((r) => `${r.botName}: ${r.name}`).join("; ")}.`);
+  return lines.join("\n");
 }
 
 interface GroupInfo {
@@ -213,7 +351,10 @@ function groupInfo(messages: ChatMessage[]): GroupInfo | null {
   const names = [self];
   for (const line of system.slice(at).split("\n").slice(1)) {
     if (!line.startsWith("- ")) break;
-    const name = line.slice(2).split(/ \(| – /)[0]!.trim();
+    const name = line
+      .slice(2)
+      .split(/ \(| – /)[0]!
+      .trim();
     if (name && !line.startsWith("- Svara bara")) names.push(name);
   }
   return { self, names: names.sort((a, b) => b.length - a.length) };
@@ -321,7 +462,10 @@ function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[]): { text
 /** Finds the memory note in the system prompt whose text best matches the words given. */
 function findNote(query: string, messages: ChatMessage[]): string | null {
   const system = messages.find((m) => m.role === "system")?.content ?? "";
-  const words = query.toLowerCase().split(/\W+/u).filter((w) => w.length > 2);
+  const words = query
+    .toLowerCase()
+    .split(/\W+/u)
+    .filter((w) => w.length > 2);
   let best: { id: string; score: number } | null = null;
   for (const line of system.split("\n")) {
     const m = line.match(/\[id: ([0-9a-f-]{36})\]\s*(.*)$/i);
@@ -373,6 +517,8 @@ function replyToToolResult(messages: ChatMessage[]): string {
             "men med en riktig modell hade jag börjat arbeta med den nu."
           );
         }
+        case "create_suggestion":
+          return inner.startsWith("Förslaget är sparat") ? "Jag har lagt ett förslag till dig." : inner;
         case "board_read":
           return `Det här står på anslagstavlan:\n\n${inner.slice(0, 1500)}`;
         case "board_post":

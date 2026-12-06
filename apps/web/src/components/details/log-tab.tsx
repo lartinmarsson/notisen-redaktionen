@@ -3,12 +3,14 @@
 import type { Bot, Exchange, ExchangeKind, Run } from "@redaktionen/shared";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { excerpt, formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
 import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/labels";
 import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
 import { ExchangeStatusText } from "../exchanges/exchange-parts";
+import { RunFacts, tierModelText } from "../proactive/run-info";
+import { useShell } from "../shell/shell-context";
 import { Segmented } from "../ui/segmented";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -30,6 +32,7 @@ function RunToolCalls({ runId }: { runId: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       {run.error && <p className="text-xs text-danger">{run.error}</p>}
+      <RunFacts run={run} />
       {toolCalls.length === 0 ? (
         <p className="text-xs text-text-3">Inga verktyg användes.</p>
       ) : (
@@ -59,10 +62,17 @@ function RunToolCalls({ runId }: { runId: string }) {
   );
 }
 
-function RunRow({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
+function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
+  const [open, setOpen] = useState(focused);
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) {
+      setOpen(true);
+      ref.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [focused]);
   return (
-    <li className="py-2" data-testid="run-row" data-status={run.status}>
+    <li ref={ref} className={`py-2 ${focused ? "rounded-md bg-accent-soft/40" : ""}`} data-testid="run-row" data-run-id={run.id} data-status={run.status} data-focused={focused || undefined}>
       <button
         type="button"
         aria-expanded={open}
@@ -79,7 +89,8 @@ function RunRow({ run }: { run: Run }) {
             {run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>}
           </span>
           <span className="tabular mt-0.5 block text-xs text-text-3">
-            {run.modelName ?? "Ingen modell"} · {formatTokens(run.tokensIn)} in / {formatTokens(run.tokensOut)} ut ·{" "}
+            {tierModelText(run) ?? "Ingen modell"}
+            {run.fallbackFromModelName ? " (reserv)" : ""} · {formatTokens(run.tokensIn)} in / {formatTokens(run.tokensOut)} ut ·{" "}
             {run.costEstimated ? "≈ " : ""}
             {formatUsd(run.costUsd)}
             {run.costEstimated && <span title="Leverantören rapporterade inte förbrukningen"> (uppskattad)</span>}
@@ -185,7 +196,7 @@ function Exchanges({ bot }: { bot: Bot }) {
               <Link href={`/fraga/${x.id}`} className="flex flex-col gap-0.5 rounded-md py-2 hover:bg-surface-2">
                 <span className="flex flex-wrap items-center gap-x-2 text-[13px]">
                   <span className="font-medium">{title(x)}</span>
-                  <ExchangeStatusText status={x.status} kind={x.kind} className="text-xs" />
+                  <ExchangeStatusText status={x.status} kind={x.kind} delivery={x.handoffDelivery} className="text-xs" />
                   <span className="ml-auto text-xs text-text-3">{formatWhen(x.createdAt)}</span>
                 </span>
                 <span className="truncate text-xs text-text-3">{excerpt(x.question, 120)}</span>
@@ -203,10 +214,25 @@ function Exchanges({ bot }: { bot: Bot }) {
   );
 }
 
+/** A run linked from a routine's or trigger's history that is not among the latest runs. */
+function FocusedRun({ runId }: { runId: string }) {
+  const detail = useRunDetail(runId);
+  if (detail.isPending) return <Spinner className="size-4 text-text-3" label="Laddar uppdraget" />;
+  if (detail.error) return <p role="alert" className="text-sm text-danger">{errorMessage(detail.error)}</p>;
+  return (
+    <ul className="rounded-md border border-line" data-testid="focused-run">
+      <RunRow run={detail.data.run} focused />
+    </ul>
+  );
+}
+
 export function LogTab({ bot }: { bot: Bot }) {
   const runs = useRuns(bot.id);
+  const { focusRunId } = useShell();
+  const listed = focusRunId !== null && (runs.data ?? []).some((r) => r.id === focusRunId);
   return (
     <div className="flex flex-col gap-6">
+      {focusRunId && runs.isSuccess && !listed && <FocusedRun runId={focusRunId} />}
       <section>
         <h3 className="mb-1 text-[13px] font-semibold">Uppdrag</h3>
         {runs.isPending ? (
@@ -218,7 +244,7 @@ export function LogTab({ bot }: { bot: Bot }) {
         ) : (
           <ul className="divide-y divide-line" data-testid="runs">
             {runs.data.map((r) => (
-              <RunRow key={r.id} run={r} />
+              <RunRow key={r.id} run={r} focused={r.id === focusRunId} />
             ))}
           </ul>
         )}

@@ -10,6 +10,7 @@ import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { AccountMenu } from "./account-menu";
+import { NotificationBell } from "./notification-bell";
 import { BotRow, ColleagueBotRow } from "./bot-row";
 import { GroupRow } from "./group-row";
 
@@ -88,6 +89,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex h-full w-full flex-col">
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <span className="pl-1 text-[15px] font-semibold tracking-tight">Redaktionen</span>
+        <NotificationBell onNavigate={onNavigate} />
+        <span className="flex-1" />
         <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">
           <Plus className="size-3.5" aria-hidden />
           Ny bot

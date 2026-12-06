@@ -59,6 +59,9 @@ function toolTurn(body: ChatBody): { text: string[]; call: { name: string; argum
   return { text: [], call: { name: tool, arguments: m[2] ?? "{}" } };
 }
 
+/** A model that never answers (HTTP 503), for the fallback model (B-07). */
+export const BROKEN_MODEL = "fejk-trasig";
+
 export const FAKE_KEY = "fejk-nyckel-7f3a9c";
 export const FAKE_REPLY = ["Hej ", "från ", "fejkservern ", "i e2e-testet."];
 export const FAKE_USAGE = { prompt_tokens: 42, completion_tokens: 7 };
@@ -90,6 +93,7 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeC
             { id: "fejk-snabb", object: "model" },
             { id: "fejk-stor", object: "model" },
             { id: TOOL_MODEL, object: "model" },
+            { id: BROKEN_MODEL, object: "model" },
           ],
         });
       }
@@ -97,6 +101,7 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeC
         const body = JSON.parse(raw || "{}") as ChatBody;
         calls.push({ path: "/v1/chat/completions", authorization, model: body.model, stream: body.stream });
         if (!authorized) return json(401, { error: { message: "Incorrect API key provided" } });
+        if (body.model === BROKEN_MODEL) return json(503, { error: { message: "The server is overloaded" } });
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         const chunk = (choices: unknown[], extra: Record<string, unknown> = {}) =>
           `data: ${JSON.stringify({ id: "chatcmpl-fejk", object: "chat.completion.chunk", model: body.model, choices, ...extra })}\n\n`;

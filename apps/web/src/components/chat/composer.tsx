@@ -1,9 +1,11 @@
 "use client";
 
-import type { Message } from "@redaktionen/shared";
-import { ArrowUp, Square, X } from "lucide-react";
+import type { Message, ModelTier } from "@redaktionen/shared";
+import { ArrowUp, Check, ChevronDown, Square, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
+import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
 import { Button } from "../ui/button";
 
 export type ComposerHandle = { focus: () => void };
@@ -22,10 +24,12 @@ type Props = {
   placeholder?: string;
   /** What the stop button stops (default "Stoppa uppdraget"). */
   stopLabel?: string;
+  /** A bot's DM: a discreet choice of tier for the next message (Auto = the bot decides). */
+  tierChoice?: boolean;
   working: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (text: string, tier: ModelTier | null) => Promise<boolean>;
   onStop: () => void;
   stopping: boolean;
   error: string | null;
@@ -33,10 +37,12 @@ type Props = {
 
 /** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", working, replyTo, onCancelReply, onSend, onStop, stopping, error },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
   ref,
 ) {
   const [text, setText] = useState("");
+  // The tier holds for the next message only; a steering message keeps the running task's tier.
+  const [tier, setTier] = useState<ModelTier | null>(null);
   const [sending, setSending] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   // The @ list: the query typed after "@" at the caret, and the highlighted option.
@@ -97,9 +103,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const t = text.trim();
     if (!t || sending) return;
     setSending(true);
-    const ok = await onSend(t);
+    const ok = await onSend(t, working ? null : tier);
     setSending(false);
-    if (ok) setText("");
+    if (ok) {
+      setText("");
+      setTier(null);
+    }
     area.current?.focus();
   };
 
@@ -197,6 +206,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
               data-testid="composer-input"
             />
+            {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
             {working && (
               <Button
                 variant="secondary"
@@ -230,3 +240,41 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     </div>
   );
 });
+
+const ITEM =
+  "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] outline-none select-none data-[highlighted]:bg-surface-2";
+
+/** Auto (the bot decides) or Lätt / Standard / Tung for the next message. */
+function TierChoice({ value, onChange }: { value: ModelTier | null; onChange: (t: ModelTier | null) => void }) {
+  const options: { value: ModelTier | null; label: string; hint: string }[] = [
+    { value: null, label: "Auto", hint: "Boten väljer nivå" },
+    ...TIER_ORDER.map((t) => ({ value: t, label: TIER_LABELS[t], hint: "Bara för det här meddelandet" })),
+  ];
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        className={`inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-2 text-[12.5px] font-medium hover:bg-surface-2 data-[state=open]:bg-surface-2 ${
+          value ? "text-accent-text" : "text-text-3"
+        }`}
+        aria-label={`Nivå för meddelandet: ${value ? TIER_LABELS[value] : "Auto"}`}
+        data-testid="tier-choice"
+        data-tier={value ?? "auto"}
+      >
+        {value ? TIER_LABELS[value] : "Auto"}
+        <ChevronDown className="size-3" aria-hidden />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content side="top" align="end" sideOffset={6} className="z-50 min-w-[200px] rounded-lg border border-line bg-surface p-1 shadow-pop">
+          <DropdownMenu.Label className="px-2.5 py-1 text-[11.5px] text-text-3">Nivå för nästa meddelande</DropdownMenu.Label>
+          {options.map((o) => (
+            <DropdownMenu.Item key={o.label} className={ITEM} onSelect={() => onChange(o.value)} data-testid="tier-option" data-tier={o.value ?? "auto"}>
+              <Check className={`size-3.5 ${o.value === value ? "" : "invisible"}`} aria-hidden />
+              <span className="font-medium">{o.label}</span>
+              <span className="ml-auto text-[11.5px] text-text-3">{o.hint}</span>
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}

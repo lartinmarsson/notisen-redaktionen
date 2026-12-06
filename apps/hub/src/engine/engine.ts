@@ -1,21 +1,32 @@
-import { ACTIVE_RUN_STATUSES, type RunStatus } from "@redaktionen/shared";
+import { ACTIVE_RUN_STATUSES, type ModelTier, type RunStatus } from "@redaktionen/shared";
 import { and, asc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
-import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
-import { logActivity } from "../services/activity.js";
-import { isUniqueViolation, privateThreadId, publishBot, recomputeBotStatus, spentTodayUsd } from "../services/bots.js";
-import { activeNotesForBot } from "../services/memory.js";
 import {
-  insertMessageRow,
-  publishMessageCompleted,
-  publishMessageCreated,
-  postSystemMessage,
-} from "../services/messages.js";
+  ProviderError,
+  estimateMessagesTokens,
+  estimateTokens,
+  isTransientProviderError,
+  type ChatMessage,
+  type ModelToolCall,
+  type ModelTurn,
+} from "../providers/types.js";
+import { logActivity } from "../services/activity.js";
+import {
+  type BlockReason,
+  botBlockReason,
+  isUniqueViolation,
+  privateThreadId,
+  publishBot,
+  recomputeBotStatus,
+  spentTodayUsd,
+} from "../services/bots.js";
+import { activeNotesForBot } from "../services/memory.js";
+import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
-import { within } from "../lib/time.js";
+import { sleep, within } from "../lib/time.js";
 import { buildHistory } from "./history.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
@@ -24,23 +35,33 @@ import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
-import type { AgentEngine, HandleMessageResult } from "./types.js";
+import type { AutomationRunEnd } from "../automation/routines.js";
+import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
+import {
+  CLASSIFIED_NOTE,
+  classifyTask,
+  costOf,
+  distinctTierModels,
+  fallbackModelId,
+  isDemoModel,
+  loadUsableModel,
+  type ResolvedModel,
+  TIER_LABEL,
+  type TierChoice,
+  tierModelId,
+  tierOfModel,
+  tierUp,
+} from "./tiers.js";
+import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies } from "./selfcheck.js";
 
 export const MAX_STEPS = 25;
 
 const ACTIVE = [...ACTIVE_RUN_STATUSES];
 
-type BlockReason = "emergency" | "paused" | "archived" | "no_model" | "budget";
-
 interface ActiveLoop {
   botId: string;
   controller: AbortController;
   done: Promise<void>;
-}
-
-interface ResolvedModel {
-  model: ModelRow;
-  provider: ModelProvider;
 }
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
@@ -50,6 +71,8 @@ interface RunCtx {
   bot: BotRow;
   owner: UserRow;
   signal: AbortSignal;
+  /** The model the loop calls (the tier's; the fallback's once one took over). */
+  model?: ResolvedModel;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -72,11 +95,7 @@ export class RunEngine implements AgentEngine {
    * Stores a message from the bot's owner and starts a run — or, if a run is already active
    * in the thread, hands the message to that run (steering). Never two active runs per thread.
    */
-  async handleUserMessage(
-    user: UserRow,
-    bot: BotRow,
-    input: { text: string; replyToId?: string | null },
-  ): Promise<HandleMessageResult> {
+  async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput): Promise<HandleMessageResult> {
     const { db } = this.app;
     const threadId = await privateThreadId(db, bot.id);
     const reopened = await this.closeOpenApprovals(threadId, bot);
@@ -115,7 +134,16 @@ export class RunEngine implements AgentEngine {
           const modelName = await this.modelDisplayName(tx, bot.modelId!);
           const [run] = await tx
             .insert(runs)
-            .values({ botId: bot.id, threadId, trigger: "message", status: "queued", modelId: bot.modelId, modelName })
+            .values({
+              botId: bot.id,
+              threadId,
+              trigger: "message",
+              status: "queued",
+              modelId: bot.modelId,
+              modelName,
+              requestedTier: input.tier ?? null,
+              requestedModelId: input.modelId ?? null,
+            })
             .returning();
           const message = await insertMessageRow(tx, { ...base, runId: run!.id });
           await tx.update(runs).set({ triggerMessageId: message.id }).where(eq(runs.id, run!.id));
@@ -300,7 +328,15 @@ export class RunEngine implements AgentEngine {
     if (this.closing) return;
     const { db } = this.app;
     let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
-    let cancelled: { exchangeId: string | null; reason: BlockReason } | null = null;
+    let cancelled: {
+      exchangeId: string | null;
+      routineRunId: string | null;
+      webhookEventId: string | null;
+      boardTriggerEventId: string | null;
+      suggestionId: string | null;
+      briefId: string | null;
+      reason: BlockReason;
+    } | null = null;
     let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
     try {
       const out = await db.transaction(async (tx) => {
@@ -331,9 +367,36 @@ export class RunEngine implements AgentEngine {
         if (blocked === "archived" || blocked === "no_model") {
           // It would never start: give up the item instead of keeping it forever.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
-          return { cancelled: { exchangeId: item.exchangeId, reason: blocked } };
+          return {
+            cancelled: {
+              exchangeId: item.exchangeId,
+              routineRunId: item.routineRunId,
+              webhookEventId: item.webhookEventId,
+              boardTriggerEventId: item.boardTriggerEventId,
+              suggestionId: item.suggestionId,
+              briefId: item.briefId,
+              reason: blocked,
+            },
+          };
         }
         if (blocked || !bot) return null; // paused, emergency stop, budget: waits
+        // A routine's or webhook's run: its links (and the routine's tier or model lock).
+        const extra = item.routineRunId
+          ? await this.app.routines.runValues(tx, item.routineRunId)
+          : item.webhookEventId
+            ? await this.app.webhooks.runValues(tx, item.webhookEventId)
+            : item.boardTriggerEventId
+              ? await this.app.boardTriggers.runValues(tx, item.boardTriggerEventId)
+              : item.suggestionId
+                ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
+                : item.briefId
+                  ? await this.app.briefs.runValues(tx, item.briefId)
+                  : {};
+        if (!extra) {
+          // The routine or trigger was deleted meanwhile.
+          await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+          return { removed: true };
+        }
         const modelName = await this.modelDisplayName(tx, bot.modelId!);
         const [run] = await tx
           .insert(runs)
@@ -348,6 +411,7 @@ export class RunEngine implements AgentEngine {
             status: "queued",
             modelId: bot.modelId,
             modelName,
+            ...extra,
           })
           .returning();
         const [message] = await tx
@@ -360,8 +424,14 @@ export class RunEngine implements AgentEngine {
         if (item.exchangeId) {
           await tx.update(exchanges).set({ targetRunId: run!.id, updatedAt: new Date() }).where(eq(exchanges.id, item.exchangeId));
         }
+        if (item.routineRunId) await this.app.routines.markStarted(tx, item.routineRunId, run!.id);
+        if (item.webhookEventId) await this.app.webhooks.markStarted(tx, item.webhookEventId, run!.id);
+        if (item.boardTriggerEventId) await this.app.boardTriggers.markStarted(tx, item.boardTriggerEventId, run!.id);
+        if (item.suggestionId) await this.app.suggestions.markStarted(tx, item.suggestionId, run!.id);
+        if (item.briefId) await this.app.briefs.markStarted(tx, item.briefId, run!.id);
         return { started: { run: run!, bot, message } };
       });
+      if (out && "removed" in out) return this.drain(threadId);
       started = out?.started ?? null;
       cancelled = out?.cancelled ?? null;
       skipped = out?.skipped ?? null;
@@ -376,6 +446,10 @@ export class RunEngine implements AgentEngine {
     }
     if (cancelled) {
       if (cancelled.exchangeId) await this.app.exchanges.cancelUndelivered(cancelled.exchangeId, cancelled.reason);
+      if (cancelled.routineRunId) await this.app.routines.queueCancelled(cancelled.routineRunId);
+      if (cancelled.webhookEventId) await this.app.webhooks.queueCancelled(cancelled.webhookEventId);
+      if (cancelled.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(cancelled.boardTriggerEventId);
+      if (cancelled.briefId) await this.app.briefs.queueCancelled(cancelled.briefId);
       return this.drain(threadId);
     }
     if (!started) return;
@@ -387,6 +461,10 @@ export class RunEngine implements AgentEngine {
       const ex = await this.app.exchanges.find(run.exchangeId);
       if (ex) await this.app.exchanges.publish(ex);
     }
+    if (run.routineRunId) await this.app.routines.publishRun(run.routineRunId);
+    if (run.webhookEventId) await this.app.webhooks.publishEvent(run.webhookEventId);
+    if (run.boardTriggerEventId) await this.app.boardTriggers.publishEvent(run.boardTriggerEventId);
+    if (run.suggestionId) await this.app.suggestions.publishById(run.suggestionId);
     this.launch(run.id, bot.id);
     if (run.groupId) await this.app.groups.publishById(run.groupId);
   }
@@ -394,23 +472,14 @@ export class RunEngine implements AgentEngine {
   /** drain() for every thread with something queued. */
   async drainAll(): Promise<void> {
     if (this.closing) return;
-    const rows = await this.app.db
-      .selectDistinct({ threadId: runQueue.threadId })
-      .from(runQueue)
-      .where(eq(runQueue.status, "waiting"));
+    const rows = await this.app.db.selectDistinct({ threadId: runQueue.threadId }).from(runQueue).where(eq(runQueue.status, "waiting"));
     for (const r of rows) await this.drain(r.threadId);
   }
 
   // ---------------------------------------------------------------- blocking rules
 
   private async blockReason(db: DbOrTx, bot: BotRow): Promise<BlockReason | null> {
-    const settings = await getSettings(db);
-    if (settings.emergencyStop) return "emergency";
-    if (bot.archived) return "archived";
-    if (bot.paused) return "paused";
-    if (!bot.modelId) return "no_model";
-    if (bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, bot.id)) >= bot.dailyBudgetUsd) return "budget";
-    return null;
+    return botBlockReason(db, bot);
   }
 
   private async explainBlocked(bot: BotRow, threadId: string, reason: BlockReason): Promise<void> {
@@ -477,6 +546,7 @@ export class RunEngine implements AgentEngine {
     try {
       if (fresh) {
         await this.initState(rc);
+        await this.chooseTier(rc);
         await logActivity(db, {
           actorType: "bot",
           actorId: bot.id,
@@ -485,32 +555,32 @@ export class RunEngine implements AgentEngine {
           objectId: runId,
           botId: bot.id,
           ownerId: owner.id,
-          payload: { trigger: claimed.trigger, modelId: claimed.modelId },
+          payload: { trigger: claimed.trigger, modelId: rc.run.modelId, tier: rc.run.tier, tierReason: rc.run.tierReason },
         });
       }
-      const model = await this.resolveModel(rc.run.modelId);
+      rc.model = await this.resolveModel(rc.run.modelId);
       if (rc.state.pending && (await this.resumePending(rc))) return;
-      await this.loop(rc, model);
+      await this.loop(rc);
     } catch (err) {
       await this.handleError(rc, err);
     }
   }
 
-  private async loop(rc: RunCtx, model: ResolvedModel): Promise<void> {
+  private async loop(rc: RunCtx): Promise<void> {
     for (;;) {
       rc.signal.throwIfAborted();
       await this.injectUserMessages(rc);
       await this.checkLimits(rc);
       if (rc.run.steps >= MAX_STEPS) {
-        throw new RunFailure(
-          `Uppdraget avbröts efter ${MAX_STEPS} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`,
-        );
+        throw new RunFailure(`Uppdraget avbröts efter ${MAX_STEPS} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
       }
       await this.updateRun(rc, { statusLine: "Tänker …" });
-      const turn = await this.callModel(rc, model);
+      const turn = await this.callModel(rc);
 
       if (turn.toolCalls.length === 0) {
         rc.state.turns.push({ role: "assistant", content: turn.text });
+        // L-01: the draft is reviewed first; problems start one correction round (B-06).
+        if (await this.selfCheck(rc, turn.text)) continue;
         if (await this.tryComplete(rc)) return;
         continue; // a steering message arrived; give it to the model
       }
@@ -526,15 +596,22 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "exchange") return this.initExchangeState(rc);
     if (rc.run.trigger === "handoff") return this.initHandoffState(rc);
     if (rc.run.trigger === "board_post") return this.initBoardPostState(rc);
-    const [trigger] = rc.run.triggerMessageId
-      ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId))
-      : [];
-    rc.state.history = await buildHistory(
-      db,
-      rc.run.threadId,
-      trigger?.createdAt ?? rc.run.createdAt,
-      config.contextHistoryTokens,
-    );
+    if (rc.run.trigger === "routine") return this.initRoutineState(rc);
+    if (rc.run.trigger === "webhook") return this.initWebhookState(rc);
+    if (rc.run.trigger === "scan") return this.initScanState(rc);
+    if (rc.run.trigger === "brief") return this.initBriefState(rc);
+    if (rc.run.trigger === "suggestion") {
+      const turn = await this.app.suggestions.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Förslaget finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
+    if (rc.run.trigger === "board_trigger") {
+      const turn = await this.app.boardTriggers.runTurn(rc.run, rc.owner.name);
+      if (!turn) throw new RunFailure("Tavelbevakningen finns inte längre.");
+      return this.initFromTrigger(rc, turn);
+    }
+    const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
+    rc.state.history = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens);
     await this.saveState(rc);
   }
 
@@ -605,13 +682,54 @@ export class RunEngine implements AgentEngine {
     );
   }
 
-  private async initFromTrigger(rc: RunCtx, turn: string): Promise<void> {
+  /**
+   * A routine's run: the owner's own task (trusted, not tainted). No person's message in the run,
+   * so memory tools are not offered (M-04).
+   */
+  private async initRoutineState(rc: RunCtx): Promise<void> {
+    const turn = await this.app.routines.runTurn(rc.run, rc.owner.name);
+    if (!turn) throw new RunFailure("Rutinen finns inte längre.");
+    await this.initFromTrigger(rc, turn, { tainted: false });
+  }
+
+  /** A webhook event: the owner's task with the event as untrusted data (G-07); tainted from the start. */
+  private async initWebhookState(rc: RunCtx): Promise<void> {
+    const turn = await this.app.webhooks.runTurn(rc.run, rc.owner.name);
+    if (!turn) throw new RunFailure("Webhooken finns inte längre.");
+    await this.initFromTrigger(rc, turn);
+  }
+
+  /**
+   * A scan (P-01, P-02): no DM history, the scan's task with the new board posts as data. Always
+   * tainted; read-only (the gateway refuses writes), so memory cannot change either.
+   */
+  private async initScanState(rc: RunCtx): Promise<void> {
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: await this.app.scans.runTurn(rc.run, rc.bot) });
+    rc.state.tainted = true;
+    rc.state.memoryBlocked = true;
+    await this.saveState(rc);
+  }
+
+  /** The morning brief (P-08): the hub's gathered data as the only turn; no tools, no memory. */
+  private async initBriefState(rc: RunCtx): Promise<void> {
+    const turn = await this.app.briefs.runTurn(rc.run, rc.owner.name);
+    if (!turn) throw new RunFailure("Morgonbriefen finns inte längre.");
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: turn });
+    if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    rc.state.tainted = true;
+    rc.state.memoryBlocked = true;
+    await this.saveState(rc);
+  }
+
+  private async initFromTrigger(rc: RunCtx, turn: string, opts: { tainted?: boolean } = {}): Promise<void> {
     const { db, config } = this.app;
     // The row may have waited in the queue: the history runs up to the run's start, without it.
     rc.state.history = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, rc.run.triggerMessageId);
     rc.state.turns.push({ role: "user", content: turn });
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
-    rc.state.tainted = true;
+    rc.state.tainted = opts.tainted ?? true;
     rc.state.memoryBlocked = true;
     await this.saveState(rc);
   }
@@ -627,10 +745,7 @@ export class RunEngine implements AgentEngine {
     if (fresh.length === 0) return;
     for (const m of fresh) {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
-      const prefix =
-        m.id === rc.run.triggerMessageId
-          ? ""
-          : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
+      const prefix = m.id === rc.run.triggerMessageId ? "" : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
       const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
       rc.state.turns.push({ role: "user", content: `${prefix}${quote}${m.text}` });
       rc.state.injectedMessageIds.push(m.id);
@@ -654,6 +769,10 @@ export class RunEngine implements AgentEngine {
     if (rc.bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, rc.bot.id)) >= rc.bot.dailyBudgetUsd) {
       throw new StopSignal("budget");
     }
+    // P-09: scans and morning briefs also stop at the bot's proactive budget.
+    if ((rc.run.trigger === "scan" || rc.run.trigger === "brief") && (await this.app.scans.overBudget(rc.bot))) {
+      throw new StopSignal("proactive_budget");
+    }
   }
 
   private async resolveModel(modelId: string | null): Promise<ResolvedModel> {
@@ -667,11 +786,243 @@ export class RunEngine implements AgentEngine {
     if (!row.model.enabled || !row.provider.enabled) {
       throw new RunFailure(`Modellen ${row.model.displayName} är avstängd. Välj en annan modell eller be en admin aktivera den.`);
     }
-    return { model: row.model, provider: this.app.providers.resolve(row.provider, row.model) };
+    return { model: row.model, providerRow: row.provider, provider: this.app.providers.resolve(row.provider, row.model) };
+  }
+
+  // ---------------------------------------------------------------- model tiers (B-04, B-05, B-08)
+
+  /** Picks the fresh run's tier and model and records them (and why) on the run. */
+  private async chooseTier(rc: RunCtx): Promise<void> {
+    const choice = await this.pickTier(rc);
+    const modelName = choice.modelId ? await this.modelDisplayName(this.app.db, choice.modelId) : null;
+    await this.updateRun(rc, {
+      tier: choice.tier,
+      tierReason: choice.reason,
+      tierNote: choice.note,
+      modelId: choice.modelId,
+      modelName: modelName ?? rc.run.modelName,
+    });
+  }
+
+  /**
+   * A lock beats the automatic choice: the message's or routine's lock, then the bot's. Otherwise
+   * a person's message is classified on the Lätt model (when the bot has two or more different
+   * models); every other task runs on Standard (B-05).
+   */
+  private async pickTier(rc: RunCtx): Promise<TierChoice> {
+    const { bot, run } = rc;
+    // Scans and morning briefs always run on Lätt (P-01, P-08), whatever the locks say.
+    if (run.trigger === "scan" || run.trigger === "brief") {
+      return {
+        tier: "light",
+        modelId: tierModelId(bot, "light"),
+        reason: "light_task",
+        note: run.trigger === "scan" ? "Genomsökningar körs alltid på Lätt" : "Morgonbriefen skrivs på Lätt",
+      };
+    }
+    // An accepted suggestion: the owner chose Standard or Tung (P-05).
+    if (run.trigger === "suggestion" && run.requestedTier) {
+      const tier = run.requestedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: "owner_choice", note: `Du valde nivån ${TIER_LABEL[tier]} när du godtog förslaget` };
+    }
+    const byRoutine = run.trigger === "routine";
+    const lockReason = byRoutine ? "routine_lock" : "message_lock";
+    const who = byRoutine ? "Rutinen" : "Meddelandet";
+    if (run.requestedModelId) {
+      return {
+        tier: tierOfModel(bot, run.requestedModelId),
+        modelId: run.requestedModelId,
+        reason: lockReason,
+        note: `${who} är låst till en modell`,
+      };
+    }
+    if (run.requestedTier) {
+      const tier = run.requestedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: lockReason, note: `${who} är låst till nivån ${TIER_LABEL[tier]}` };
+    }
+    if (bot.lockedModelId) {
+      return { tier: tierOfModel(bot, bot.lockedModelId), modelId: bot.lockedModelId, reason: "bot_lock", note: "Boten är låst till en modell" };
+    }
+    if (bot.lockedTier) {
+      const tier = bot.lockedTier;
+      return { tier, modelId: tierModelId(bot, tier), reason: "bot_lock", note: `Boten är låst till nivån ${TIER_LABEL[tier]}` };
+    }
+    const standard = (reason: TierChoice["reason"], note: string): TierChoice => ({ tier: "standard", modelId: bot.modelId, reason, note });
+    if (run.trigger !== "message") return standard("default", "Standard för den här sortens uppgift");
+    if (distinctTierModels(bot) < 2) return standard("single_model", "Boten har bara en modell");
+    const classifier = await loadUsableModel(this.app, tierModelId(bot, "light"));
+    if (!classifier) return standard("classify_failed", "Lätt-modellen gick inte att använda, så Standard valdes");
+    if (isDemoModel(classifier)) return standard("demo_model", "Demomodellen klassar inte uppgifter, så Standard valdes");
+    const text = await this.taskText(rc);
+    try {
+      const c = await classifyTask(classifier, text, rc.signal);
+      await this.updateRun(rc, {
+        tokensIn: rc.run.tokensIn + c.usage.inputTokens,
+        tokensOut: rc.run.tokensOut + c.usage.outputTokens,
+        costUsd: rc.run.costUsd + c.costUsd,
+        costEstimated: rc.run.costEstimated || c.estimated,
+      });
+      if (!c.tier) return standard("classify_failed", "Klassningen gav inget användbart svar, så Standard valdes");
+      return { tier: c.tier, modelId: tierModelId(bot, c.tier), reason: "classified", note: CLASSIFIED_NOTE[c.tier] };
+    } catch (err) {
+      if (rc.signal.aborted) throw err;
+      return standard("classify_failed", "Klassningen misslyckades, så Standard valdes");
+    }
+  }
+
+  // ---------------------------------------------------------------- self-check (L-01, B-06)
+
+  /**
+   * Reviews the draft against the task and the checklist, once per run. Returns true when it
+   * found problems and a correction round (one tier up; Tung stays Tung; a model lock keeps its
+   * model) should follow. A failed review delivers the draft unchecked (status "error").
+   */
+  private async selfCheck(rc: RunCtx, draft: string): Promise<boolean> {
+    if (rc.state.checked || !selfCheckApplies(rc.bot.selfCheck, rc.run)) return false;
+    rc.state.checked = true;
+    await this.saveState(rc);
+    await this.updateRun(rc, { statusLine: "Granskar svaret …" });
+    const reviewer = rc.model!;
+    const chat = reviewMessages(rc.state.turns.slice(0, -1), draft);
+    let verdict: ReviewVerdict = null;
+    let cost = 0;
+    let failure: string | null = null;
+    try {
+      const turn = await reviewer.provider.streamTurn({
+        model: reviewer.model.name,
+        messages: chat,
+        tools: [],
+        signal: AbortSignal.any([rc.signal, AbortSignal.timeout(60_000)]),
+        onDelta: () => undefined,
+      });
+      const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
+      cost = costOf(reviewer.model, usage);
+      await this.updateRun(rc, {
+        tokensIn: rc.run.tokensIn + usage.inputTokens,
+        tokensOut: rc.run.tokensOut + usage.outputTokens,
+        costUsd: rc.run.costUsd + cost,
+        costEstimated: rc.run.costEstimated || turn.usage === null,
+      });
+      verdict = parseReview(turn.text);
+      if (!verdict) failure = "Granskningen gav inget användbart svar, så svaret levereras ogranskat.";
+    } catch (err) {
+      if (rc.signal.aborted) throw err;
+      failure = `Granskningen kunde inte genomföras (${(err as Error).message}), så svaret levereras ogranskat.`;
+    }
+
+    let corrected = false;
+    if (!verdict || verdict.ok) {
+      await this.updateRun(rc, { checkStatus: verdict ? "passed" : "error", checkNote: failure, checkCostUsd: cost });
+    } else {
+      const next = await this.escalation(rc);
+      const note = verdict.problems.join(" ");
+      await this.updateRun(rc, {
+        checkStatus: "corrected",
+        checkNote: note,
+        checkCostUsd: cost,
+        escalatedTier: next.tier,
+        escalatedModelName: next.model.model.displayName,
+        modelId: next.model.model.id,
+        modelName: next.model.model.displayName,
+      });
+      rc.model = next.model;
+      // The draft stays visible, marked as replaced; a row says why a corrected answer follows.
+      const [draftRow] = await this.app.db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "bot")))
+        .orderBy(sql`${messages.createdAt} desc`)
+        .limit(1);
+      if (draftRow) {
+        const [marked] = await this.app.db
+          .update(messages)
+          .set({ superseded: true, updatedAt: new Date() })
+          .where(eq(messages.id, draftRow.id))
+          .returning();
+        publishMessageCompleted(this.app, rc.bot, marked!);
+      }
+      const where = next.tier ? `nivån ${TIER_LABEL[next.tier]} (${next.model.model.displayName})` : next.model.model.displayName;
+      const row = await insertMessageRow(this.app.db, {
+        threadId: rc.run.threadId,
+        senderType: "system",
+        text: `Självgranskningen hittade problem i utkastet: ${note} Svaret rättas en gång med ${where}.`,
+        runId: rc.run.id,
+      });
+      publishMessageCreated(this.app, rc.bot, row);
+      rc.state.turns.push({ role: "user", content: correctionTurn(verdict.problems) });
+      await this.saveState(rc);
+      corrected = true;
+    }
+    await logActivity(this.app.db, {
+      actorType: "bot",
+      actorId: rc.bot.id,
+      type: "run.checked",
+      objectType: "run",
+      objectId: rc.run.id,
+      botId: rc.bot.id,
+      ownerId: rc.owner.id,
+      payload: {
+        status: rc.run.checkStatus,
+        costUsd: cost,
+        problems: verdict && !verdict.ok ? verdict.problems.length : 0,
+        escalatedTier: rc.run.escalatedTier,
+        model: reviewer.model.displayName,
+      },
+    });
+    return corrected;
+  }
+
+  /** The correction round's model: one tier up (Tung stays Tung); a model lock keeps its model. */
+  private async escalation(rc: RunCtx): Promise<{ tier: ModelTier | null; model: ResolvedModel }> {
+    const modelLocked = !!rc.run.requestedModelId || (rc.run.tierReason === "bot_lock" && !!rc.bot.lockedModelId);
+    if (modelLocked) return { tier: rc.run.tier, model: rc.model! };
+    const tier = tierUp(rc.run.tier);
+    const model = (await loadUsableModel(this.app, tierModelId(rc.bot, tier))) ?? rc.model!;
+    return { tier, model };
+  }
+
+  /** The person's message that started the run (for classification). */
+  private async taskText(rc: RunCtx): Promise<string> {
+    if (rc.run.triggerMessageId) {
+      const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, rc.run.triggerMessageId));
+      if (m) return m.text;
+    }
+    const last = [...rc.state.turns].reverse().find((t) => t.role === "user");
+    return last && typeof last.content === "string" ? last.content : "";
+  }
+
+  /**
+   * B-07: the model did not answer (network, 5xx, 429 after one retry) before anything streamed:
+   * the tier's fallback takes over for the rest of the run, with a system row in the thread.
+   * Returns null when there is no usable fallback (or one was already used).
+   */
+  private async switchToFallback(rc: RunCtx, err: ProviderError): Promise<ResolvedModel | null> {
+    if (rc.run.fallbackFromModelName) return null;
+    const fbId = fallbackModelId(rc.bot, rc.run.tier);
+    if (!fbId || fbId === rc.model?.model.id) return null;
+    const fb = await loadUsableModel(this.app, fbId);
+    if (!fb) return null;
+    const failed = rc.model?.model.displayName ?? rc.run.modelName ?? "Modellen";
+    const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
+    const text = `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
+    const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
+    publishMessageCreated(this.app, rc.bot, row);
+    await this.updateRun(rc, { modelId: fb.model.id, modelName: fb.model.displayName, fallbackFromModelName: failed });
+    await logActivity(this.app.db, {
+      actorType: "system",
+      type: "run.fallback",
+      objectType: "run",
+      objectId: rc.run.id,
+      botId: rc.bot.id,
+      ownerId: rc.owner.id,
+      payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind },
+    });
+    return fb;
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
-  private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
+  private async callModel(rc: RunCtx): Promise<ModelTurn> {
+    let { model, provider } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
     let notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
@@ -689,11 +1040,16 @@ export class RunEngine implements AgentEngine {
       boardPost: rc.run.trigger === "board_post",
       group: rc.run.groupId ? await this.app.groups.promptContext(rc.run.groupId, rc.bot.id) : null,
       groupBotTurn: rc.run.trigger === "group_turn",
+      scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
+      brief: rc.run.trigger === "brief",
+      trigger: rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" ? rc.run.trigger : null,
     });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null,
       memoryBlocked: rc.state.memoryBlocked === true,
       handoff: exchange?.kind === "handoff",
+      scan: rc.run.trigger === "scan",
+      noTools: rc.run.trigger === "brief",
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -730,24 +1086,40 @@ export class RunEngine implements AgentEngine {
     const finishMessage = async (finalText: string, status: "complete" | "stopped" | "failed") => {
       if (!created) return;
       const row = await created;
-      const [updated] = await db
-        .update(messages)
-        .set({ text: finalText, status, updatedAt: new Date() })
-        .where(eq(messages.id, row.id))
-        .returning();
+      const [updated] = await db.update(messages).set({ text: finalText, status, updatedAt: new Date() }).where(eq(messages.id, row.id)).returning();
       publishMessageCompleted(this.app, rc.bot, updated!);
     };
 
-    let turn: ModelTurn;
-    try {
-      turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
-    } catch (err) {
-      const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
-      await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
-      if (partial) {
-        await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
+    let turn!: ModelTurn;
+    let retried = false;
+    for (;;) {
+      try {
+        turn = await provider.streamTurn({ model: model.name, messages: chat, tools, signal: rc.signal, onDelta });
+        break;
+      } catch (err) {
+        // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
+        if (!created && !rc.signal.aborted && isTransientProviderError(err)) {
+          if (!retried) {
+            retried = true;
+            await sleep(this.app.config.providerRetryDelayMs, rc.signal).catch(() => undefined);
+            rc.signal.throwIfAborted();
+            continue;
+          }
+          const fb = await this.switchToFallback(rc, err);
+          if (fb) {
+            rc.model = fb;
+            ({ model, provider } = fb);
+            retried = false;
+            continue;
+          }
+        }
+        const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
+        await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
+        if (partial) {
+          await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
+        }
+        throw err;
       }
-      throw err;
     }
     const estimated = turn.usage === null;
     const usage = turn.usage ?? {
@@ -759,13 +1131,8 @@ export class RunEngine implements AgentEngine {
     return turn;
   }
 
-  private async account(
-    rc: RunCtx,
-    model: ModelRow,
-    usage: { inputTokens: number; outputTokens: number },
-    estimated: boolean,
-  ): Promise<void> {
-    const cost = (usage.inputTokens * model.inputPricePerMTok + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
+  private async account(rc: RunCtx, model: ModelRow, usage: { inputTokens: number; outputTokens: number }, estimated: boolean): Promise<void> {
+    const cost = costOf(model, usage);
     await this.updateRun(rc, {
       steps: rc.run.steps + 1,
       tokensIn: rc.run.tokensIn + usage.inputTokens,
@@ -793,6 +1160,7 @@ export class RunEngine implements AgentEngine {
         tainted: rc.state.tainted,
         exchange: rc.state.exchange ?? null,
         memoryBlocked: rc.state.memoryBlocked === true,
+        scan: rc.run.trigger === "scan",
       });
       if (out.kind === "exchange_pending") {
         await this.parkOnExchange(rc, calls, i, out);
@@ -800,11 +1168,7 @@ export class RunEngine implements AgentEngine {
       }
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
-        await this.updateRun(
-          rc,
-          { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state },
-          "waiting",
-        );
+        await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
         return true;
       }
       rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
@@ -881,6 +1245,7 @@ export class RunEngine implements AgentEngine {
       tainted: rc.state.tainted,
       exchange: rc.state.exchange ?? null,
       memoryBlocked: rc.state.memoryBlocked === true,
+      scan: rc.run.trigger === "scan",
     };
   }
 
@@ -934,10 +1299,9 @@ export class RunEngine implements AgentEngine {
     await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
     const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
-    await this.app.exchanges.runEnded(done, {
-      status: "completed",
-      answer: last && typeof last.content === "string" ? last.content : null,
-    });
+    const answer = last && typeof last.content === "string" ? last.content : null;
+    await this.app.exchanges.runEnded(done, { status: "completed", answer });
+    await this.automationEnded(done, { status: "completed", answer, tainted: rc.state.tainted });
     // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.
     if (done.groupId) await this.app.groups.afterTurn(done);
     await this.drain(done.threadId);
@@ -947,12 +1311,7 @@ export class RunEngine implements AgentEngine {
   // ---------------------------------------------------------------- endings
 
   private async handleError(rc: RunCtx, err: unknown): Promise<void> {
-    const stop =
-      err instanceof StopSignal
-        ? err
-        : rc.signal.aborted && rc.signal.reason instanceof StopSignal
-          ? rc.signal.reason
-          : null;
+    const stop = err instanceof StopSignal ? err : rc.signal.aborted && rc.signal.reason instanceof StopSignal ? rc.signal.reason : null;
     if (stop) {
       await this.finalizeStopped(rc.run, rc.bot, stop.kind);
       return;
@@ -967,7 +1326,11 @@ export class RunEngine implements AgentEngine {
 
   private async finalizeStopped(run: RunRow, bot: BotRow, kind: StopKind): Promise<void> {
     if (kind === "shutdown") {
-      await this.finalizeFailed(run, bot, "Hubben stängdes av medan uppdraget pågick, så det avbröts. Skicka meddelandet igen om du vill att jag fortsätter.");
+      await this.finalizeFailed(
+        run,
+        bot,
+        "Hubben stängdes av medan uppdraget pågick, så det avbröts. Skicka meddelandet igen om du vill att jag fortsätter.",
+      );
       return;
     }
     const messagesByKind: Record<Exclude<StopKind, "shutdown">, string | null> = {
@@ -976,6 +1339,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Nödstopp: en admin stoppade alla uppdrag. Det som redan hunnit utföras ångras inte.",
       paused: `${bot.name} pausades, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
       budget: `Dagsbudgeten på ${usd(bot.dailyBudgetUsd ?? 0)} USD är nådd, så jag stoppade uppdraget. Nya uppdrag startar i morgon (svensk tid) eller när budgeten höjs.`,
+      proactive_budget: `Den proaktiva budgeten på ${usd(bot.proactiveBudgetUsd ?? 0)} USD är nådd, så uppdraget stoppades. Genomsökningen fortsätter i morgon (svensk tid) eller när budgeten höjs.`,
     };
     const lines: Record<Exclude<StopKind, "shutdown">, string> = {
       user: "Stoppad",
@@ -983,6 +1347,7 @@ export class RunEngine implements AgentEngine {
       emergency: "Stoppad av nödstopp",
       paused: "Stoppad – boten pausades",
       budget: "Stoppad – dagsbudgeten är nådd",
+      proactive_budget: "Stoppad – den proaktiva budgeten är nådd",
     };
     await this.endRun(run, bot, {
       status: "stopped",
@@ -1003,6 +1368,7 @@ export class RunEngine implements AgentEngine {
         payload: { dailyBudgetUsd: bot.dailyBudgetUsd, stoppedRunId: run.id },
       });
     }
+    if (kind === "proactive_budget") await this.app.scans.budgetReached(bot);
   }
 
   private async finalizeFailed(run: RunRow, bot: BotRow, message: string): Promise<void> {
@@ -1014,6 +1380,17 @@ export class RunEngine implements AgentEngine {
       botStatus: "error",
       reason: "failed",
     });
+    // N-01, N-02: a failed run always notifies the owner.
+    await this.app.notifications
+      .notify({
+        userId: bot.ownerId,
+        kind: "run_failed",
+        botId: bot.id,
+        title: `${bot.name}: ett uppdrag misslyckades`,
+        body: message,
+        link: { type: "run", id: run.id },
+      })
+      .catch((err) => console.error("notify run_failed failed", err));
   }
 
   private async endRun(
@@ -1069,9 +1446,23 @@ export class RunEngine implements AgentEngine {
     await this.logFinished(row, bot, end.status, end.reason);
     // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
     await this.app.exchanges.runEnded(row, { status: end.status });
+    await this.automationEnded(row, { status: end.status });
     // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
     await this.drain(row.threadId);
     if (row.groupId) await this.app.groups.publishById(row.groupId);
+  }
+
+  /** A routine's or webhook's run ended: history, delivery, failure count. */
+  private async automationEnded(row: RunRow, end: AutomationRunEnd): Promise<void> {
+    try {
+      if (row.routineRunId) await this.app.routines.runEnded(row, end);
+      if (row.webhookEventId) await this.app.webhooks.runEnded(row, end);
+      if (row.boardTriggerEventId) await this.app.boardTriggers.runEnded(row, end);
+      if (row.briefId) await this.app.briefs.runEnded(row, end);
+      if (row.trigger === "scan") await this.app.scans.ended(row);
+    } catch (err) {
+      console.error("automation run end failed", err);
+    }
   }
 
   private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {

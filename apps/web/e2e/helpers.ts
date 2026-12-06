@@ -43,15 +43,19 @@ export function lastBotMessage(page: Page) {
   return page.getByTestId("bot-message").last();
 }
 
-export async function openDetails(page: Page, tab?: "Detaljer" | "Verktyg" | "Minne" | "Samarbete" | "Logg") {
+export async function openDetails(page: Page, tab?: "Detaljer" | "Verktyg" | "Minne" | "Rutiner" | "Triggers" | "Förslag" | "Samarbete" | "Logg") {
   const panel = page.getByTestId("details-panel");
-  if (!(await panel.isVisible())) await page.getByTestId("chat-header").click();
+  // The panel's open state is remembered on wide screens and restored after a reload: ask the
+  // header (aria-expanded) rather than the panel, which may not have rendered yet.
+  const header = page.getByTestId("chat-header");
+  await expect(header).toBeVisible();
+  if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
   await expect(panel).toBeVisible();
   if (tab) await panel.getByRole("tab", { name: tab }).click();
   return panel;
 }
 
-export async function openSettings(page: Page, section: "general" | "about" | "admin" | "outbox") {
+export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "admin" | "outbox") {
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Inställningar" }).click();
   const dialog = page.getByTestId("settings-dialog");

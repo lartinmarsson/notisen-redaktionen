@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Config, configFromEnv } from "../../src/config.js";
 
-export const TEST_DATABASE_URL =
-  process.env.TEST_DATABASE_URL ?? "postgres://redaktionen:redaktionen@127.0.0.1:5432/redaktionen_test";
+export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://redaktionen:redaktionen@127.0.0.1:5432/redaktionen_test";
 
 /** One key per test process, so separate app instances can read each other's secrets. */
 const SECRETS_KEY = randomBytes(32).toString("base64");
@@ -21,6 +20,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     CONNECTOR_COMMANDS_ENABLED: "true",
     MCP_TOOL_TIMEOUT_MS: "3000",
     MCP_CONNECT_TIMEOUT_MS: "5000",
+    PROVIDER_RETRY_DELAY_MS: "20",
+    SCHEDULER_INTERVAL_MS: "0",
   });
   return { ...base, ...overrides };
 }

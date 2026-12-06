@@ -1,8 +1,8 @@
 "use client";
 
-import type { Bot, Message } from "@redaktionen/shared";
+import type { Bot, Message, Run } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CornerDownRight, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ChevronRight, CircleAlert, CornerDownRight, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
 import { memo, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatFull, formatTime } from "@/lib/format";
@@ -14,6 +14,8 @@ import { Button, IconButton } from "../ui/button";
 import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
 import { BoardPostMessageCard, HandoffMessageCard } from "./special-messages";
+import { AutomationMessageCard } from "../proactive/automation-messages";
+import { RunInfo } from "../proactive/run-info";
 
 function Quote({ target, onJump }: { target: Message | undefined; onJump: (id: string) => void }) {
   if (!target) {
@@ -145,7 +147,38 @@ type Props = {
   groupNames?: Map<string, string>;
   /** The thread's cache entry (default: the bot's DM). */
   threadKey?: ThreadKey;
+  /** The run this message is the final answer of: its tier, model and self-check are shown under it. */
+  run?: Run;
 };
+
+/**
+ * A draft the self-check found problems in (L-01): kept, but collapsed, with the corrected
+ * answer after it as the one that counts.
+ */
+function SupersededDraft({ message, anchor, ring }: { message: Message; anchor: { id: string; "data-message-id": string }; ring: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div {...anchor} className={`flex gap-2.5 ${ring}`} data-testid="superseded-draft">
+      <div className="w-7 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12.5px] text-text-3 hover:bg-surface-2 hover:text-text-2"
+        >
+          <ChevronRight className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+          Utkast som rättades
+        </button>
+        {open && (
+          <div className="mt-1 border-l-2 border-line-strong pl-3 text-[14px] leading-relaxed text-text-3 line-through decoration-text-3/40" data-testid="superseded-text">
+            <Markdown text={message.text} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** Under the person's message in a group, discreetly: who got the floor and why. */
 function Addressing({ message, names }: { message: Message; names: Map<string, string> }) {
@@ -173,12 +206,15 @@ export const MessageItem = memo(function MessageItem({
   readOnly = false,
   groupNames,
   threadKey,
+  run,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
 
   if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind === "board_post") return <BoardPostMessageCard message={message} anchor={anchor} ring={ring} />;
+  if (message.kind !== "chat") return <AutomationMessageCard message={message} botId={bot.id} anchor={anchor} ring={ring} />;
+  if (message.superseded) return <SupersededDraft message={message} anchor={anchor} ring={ring} />;
 
   if (message.senderType === "system") {
     return (
@@ -243,6 +279,7 @@ export const MessageItem = memo(function MessageItem({
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
         <StatusMarker status={message.status} />
+        {run && !streaming && <RunInfo run={run} />}
         {groupNames && message.addressing && message.addressing.botIds.length > 0 && (
           <p className="mt-1 flex items-center gap-1 text-[11.5px] text-text-3" data-testid="handover" data-reason={message.addressing.reason}>
             <CornerDownRight className="size-3" aria-hidden />

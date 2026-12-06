@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import WebSocket from "ws";
 import { buildApp, type Hub } from "../../src/app.js";
 import type { Config } from "../../src/config.js";
+import type { Clock } from "../../src/lib/clock.js";
 import type { ConnectorNet } from "../../src/connectors/net.js";
 import { models, providers } from "../../src/db/schema.js";
 import { DEMO_MODEL_NAME, seed } from "../../src/db/seed.js";
@@ -132,6 +133,8 @@ export interface TestHub {
   demoModelId: string;
   users: Record<string, User>;
   login(name: "Martin" | "Fredrik" | "Kristoffer"): Promise<Client>;
+  /** Another model answered by the scripted provider (its requests are told apart by `script.models`). */
+  scriptedModel(name: `scripted-${string}`, displayName?: string): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -141,6 +144,8 @@ export interface StartOptions {
   script?: ScriptedProvider;
   /** Resolver/transport for the connector SSRF rules (simulates public addresses). */
   connectorNet?: Partial<ConnectorNet>;
+  /** The scheduler's clock (routines, webhook timestamps). */
+  clock?: Clock;
 }
 
 export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
@@ -150,7 +155,8 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
   const hub = await buildApp({
     config,
     extraTools: opts.extraTools,
-    providerOverride: ({ model }) => (model.name === "scripted" ? script : undefined),
+    clock: opts.clock,
+    providerOverride: ({ model }) => (model.name === "scripted" || model.name.startsWith("scripted-") ? script : undefined),
   });
   const { db } = hub.ctx;
   await seed(db, config);
@@ -199,6 +205,14 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
       });
       const setCookie = res.headers.get("set-cookie") ?? "";
       return new Client(baseUrl, setCookie.split(";")[0]!, user);
+    },
+    async scriptedModel(name, displayName) {
+      const [row] = await db
+        .insert(models)
+        .values({ providerId: testProvider!.id, name, displayName: displayName ?? name, inputPricePerMTok: 1, outputPricePerMTok: 2 })
+        .onConflictDoUpdate({ target: [models.providerId, models.name], set: { enabled: true } })
+        .returning();
+      return row!.id;
     },
     async close() {
       await hub.app.close();

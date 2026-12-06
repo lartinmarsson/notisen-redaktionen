@@ -27,14 +27,11 @@ describe("queued hand-over and restart", () => {
     const exId = (await martin1.get(`/runs/${sender.runId}`)).body.toolCalls[0].exchangeId as string;
     const [queued] = await first.hub.ctx.db.select().from(runQueue).where(eq(runQueue.exchangeId, exId));
     expect(queued).toMatchObject({ status: "waiting", runId: null, trigger: "handoff" });
+    expect((await martin1.get(`/exchanges/${exId}`)).body.exchange).toMatchObject({ kind: "handoff", status: "running", handoffDelivery: "queued" });
     await first.close();
 
     const script = new ScriptedProvider();
-    script.push(
-      { text: "Mejlet är skickat." },
-      { toolCalls: [{ name: "handoff_accept", args: {} }] },
-      { text: "Jag följer upp kunden." },
-    );
+    script.push({ text: "Mejlet är skickat." }, { toolCalls: [{ name: "handoff_accept", args: {} }] }, { text: "Jag följer upp kunden." });
     const second = await startHub({ script });
     hubs.push(second);
     const martin2 = await second.login("Martin");
@@ -52,6 +49,7 @@ describe("queued hand-over and restart", () => {
       await new Promise((r) => setTimeout(r, 40));
     }
     expect(ex.status).toBe("completed");
+    expect(ex.handoffDelivery).toBe("started");
     const texts = (await martin2.get(`/bots/${salj.id}/messages`)).body.messages.map((m: { kind: string; text: string }) => [m.kind, m.text]);
     expect(texts.at(-1)).toEqual(["chat", "Jag följer upp kunden."]);
     const [row] = await second.hub.ctx.db.select().from(runQueue).where(eq(runQueue.exchangeId, exId));

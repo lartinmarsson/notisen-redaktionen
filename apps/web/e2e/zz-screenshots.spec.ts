@@ -11,6 +11,7 @@ import {
 } from "./connector-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
+import { sendAndWait } from "./proactive-helpers";
 import { createBot, lastBotMessage, openDetails, openSettings, PHONE, send, signIn } from "./helpers";
 
 /**
@@ -452,5 +453,143 @@ test("screenshots: handoff, board, groups", async ({ browser }) => {
   } finally {
     await martin.context.close();
     await fredrik.context.close();
+  }
+});
+
+/** Milestone 4: tiers, routines, webhooks, suggestions, notifications and the brief. */
+test("screenshots: proactivity", async ({ browser }) => {
+  const martin = await personPage(browser, "Martin", "light", "desktop");
+  const m = martin.page;
+  const ok = async (res: Promise<import("@playwright/test").APIResponse>) => {
+    const r = await res;
+    expect(r.ok(), await r.text()).toBe(true);
+    return (await r.json()) as Record<string, { id: string }>;
+  };
+  try {
+    await ok(m.request.patch("/api/notifications/settings", { data: { workHours: { days: [1, 2, 3, 4, 5, 6, 7], from: "00:00", to: "23:59" } } }));
+    const created = await m.request.post("/api/bots", { data: { name: "Annonsbevakaren", label: "Annonser och kampanjer" } });
+    if (created.status() === 409) await ok(m.request.patch("/api/admin/settings", { data: { botCapPerUser: 100 } }));
+    const botId = (
+      created.ok() ? ((await created.json()) as { bot: { id: string } }) : await ok(m.request.post("/api/bots", { data: { name: "Annonsbevakaren", label: "Annonser och kampanjer" } }))
+    ).bot.id;
+    await ok(m.request.patch(`/api/bots/${botId}`, { data: { area: "Annonser, kampanjer och annonsörer", selfCheck: "always" } }));
+
+    // A message on Tung, and one whose draft the review failed.
+    await m.goto(`/bot/${botId}`);
+    await m.getByTestId("tier-choice").click();
+    await m.locator('[data-testid="tier-option"][data-tier="heavy"]').click();
+    await sendAndWait(m, "Hur gick vårens kampanj jämfört med i fjol?");
+    await sendAndWait(m, "Sammanfatta veckans annonsbokningar, underkänn utkastet");
+    await expect(lastBotMessage(m)).toContainText("Rättat svar");
+
+    // Routines: two saved, one run.
+    for (const text of ["varje fredag 15.00: sammanställ veckans annonsintäkter", "vardagar kl 8: läs igenom nattens bokningar"]) {
+      const { proposal } = (await ok(m.request.post(`/api/bots/${botId}/routines/parse`, { data: { text } }))) as unknown as {
+        proposal: { name: string; task: string; schedule: unknown };
+      };
+      await ok(m.request.post(`/api/bots/${botId}/routines`, { data: { name: proposal.name, task: proposal.task, schedule: proposal.schedule, sourceText: text } }));
+    }
+    const { routines } = (await (await m.request.get(`/api/bots/${botId}/routines`)).json()) as { routines: { id: string }[] };
+    await ok(m.request.post(`/api/routines/${routines.at(-1)!.id}/run`));
+
+    // A webhook, and suggestions from a scan of the board.
+    await ok(m.request.post(`/api/bots/${botId}/webhooks`, { data: { name: "Nya annonsörer", task: "Sammanfatta den nya annonsören i en mening." } }));
+    for (const title of ["Ica Maxi vill boka helguppslag i december", "Annonsören Bygg AB har inte betalat novemberfakturan"]) {
+      await ok(m.request.post("/api/board", { data: { title, body: "Behöver en kontakt i dag.", area: "Annonser", kind: "question" } }));
+      await expect
+        .poll(async () => ((await ok(m.request.post(`/api/bots/${botId}/scan/run`))) as unknown as { skipped: string | null }).skipped, { timeout: 20_000 })
+        .toBeNull();
+      await expect
+        .poll(async () => ((await (await m.request.get(`/api/bots/${botId}/suggestions`)).json()) as { suggestions: { title: string }[] }).suggestions.some((s) => s.title.includes(title)), {
+          timeout: 20_000,
+        })
+        .toBe(true);
+    }
+
+    // The morning brief, written by the main bot.
+    await ok(m.request.post("/api/briefs/run"));
+    const primary = ((await (await m.request.get("/api/bots")).json()) as { bots: { id: string; isPrimary: boolean }[] }).bots.find((b) => b.isPrimary)!.id;
+    await m.goto(`/bot/${primary}`);
+    await expect(m.getByTestId("brief-message").last()).toBeVisible({ timeout: 20_000 });
+    await idle(m);
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const device of ["desktop", "phone"] as const) {
+        const s = await personPage(browser, "Martin", scheme, device);
+        const p = s.page;
+        const shot = (n: string) => p.screenshot({ path: `${dir}/${scheme}-${device}-${n}.png` });
+        await p.goto(`/bot/${botId}`);
+        await expect(p.getByTestId("superseded-draft").last()).toBeVisible();
+        await lastBotMessage(p).getByTestId("run-info-toggle").click();
+        await lastBotMessage(p).evaluate((el) => el.scrollIntoView({ block: "end" }));
+        await p.waitForTimeout(300);
+        await shot("50-svar-niva-granskning");
+
+        await p.getByTestId("tier-choice").click();
+        await p.waitForTimeout(200);
+        await shot("51-nivaval");
+        await p.keyboard.press("Escape");
+
+        const panel = await openDetails(p, "Detaljer");
+        await panel.getByTestId("model-settings").evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await shot("52-nivaer");
+
+        await openDetails(p, "Rutiner");
+        await panel.getByTestId("routine-text").fill("den 1:a varje månad kl 9: skicka månadens annonsintäkter till Fredrik");
+        await panel.getByTestId("routine-parse").click();
+        await expect(panel.getByTestId("routine-proposal")).toBeVisible();
+        await p.waitForTimeout(300);
+        await shot("53-rutinforslag");
+        await panel.getByTestId("routine-proposal").getByRole("button", { name: "Avbryt" }).click();
+        await panel.getByTestId("routine-history-toggle").last().click();
+        await expect(panel.getByTestId("routine-run-row").first()).toBeVisible();
+        await panel.getByTestId("routine-list").evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await shot("54-rutiner");
+
+        await openDetails(p, "Triggers");
+        await panel.getByTestId("webhook-rotate").first().click();
+        await panel.getByTestId("webhook-confirm").click();
+        await expect(panel.getByTestId("webhook-secret-reveal")).toBeVisible();
+        await panel.getByTestId("webhook-secret-reveal").evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await shot("55-webhook-hemlighet");
+        await panel.getByTestId("webhook-secret-done").click();
+
+        await openDetails(p, "Förslag");
+        await p.waitForTimeout(300);
+        await shot("56-genomsokning");
+        await panel.getByTestId("close-details").click();
+
+        await p.goto("/vantar");
+        await expect(p.getByTestId("pending-list").getByTestId("suggestion-card").first()).toBeVisible();
+        await p.waitForTimeout(300);
+        await shot("57-forslag");
+
+        if (device === "phone") {
+          await p.getByTestId("open-sidebar").click();
+          await p.getByRole("dialog", { name: "Sidopanel" }).getByTestId("notification-bell").click();
+        } else {
+          await p.getByTestId("notification-bell").click();
+        }
+        await expect(p.getByTestId("notification").first()).toBeVisible();
+        await p.waitForTimeout(300);
+        await shot("58-notiser");
+        await p.getByTestId("notification-settings-link").click();
+        await expect(p.getByTestId("notifications-section")).toBeVisible();
+        await p.waitForTimeout(300);
+        await shot("59-notisinstallningar");
+        await p.keyboard.press("Escape");
+
+        await p.goto(`/bot/${primary}`);
+        await p.getByTestId("brief-message").last().evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await shot("60-brief");
+        await s.context.close();
+      }
+    }
+  } finally {
+    await martin.context.close();
   }
 });

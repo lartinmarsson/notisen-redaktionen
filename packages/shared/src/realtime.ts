@@ -8,6 +8,16 @@ import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
+import {
+  BoardTriggerEventSchema,
+  BoardTriggerSchema,
+  BriefSchema,
+  NotificationSchema,
+  ScanSettingsSchema,
+  SuggestionRuleSchema,
+  SuggestionSchema,
+} from "./proactive.js";
 
 /**
  * Server → client events on the WebSocket at /ws (authenticated by the session cookie).
@@ -101,6 +111,26 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("group.tool_call.finished"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
   z.object({ type: z.literal("group.approval.created"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
   z.object({ type: z.literal("group.approval.resolved"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
+  /** Routines and webhook triggers (owner only): created or changed, deleted, and their history rows. */
+  z.object({ type: z.literal("routine.updated"), botId: IdSchema, routine: RoutineSchema }),
+  z.object({ type: z.literal("routine.deleted"), botId: IdSchema, routineId: IdSchema }),
+  z.object({ type: z.literal("routine.run.updated"), botId: IdSchema, run: RoutineRunSchema }),
+  z.object({ type: z.literal("webhook.updated"), botId: IdSchema, webhook: WebhookSchema }),
+  z.object({ type: z.literal("webhook.deleted"), botId: IdSchema, webhookId: IdSchema }),
+  z.object({ type: z.literal("webhook.event.updated"), botId: IdSchema, event: WebhookEventSchema }),
+  /** Milestone 4 step B. A scan's own run/message events are never sent (it runs in a hidden thread). */
+  z.object({ type: z.literal("scan.updated"), botId: IdSchema, scan: ScanSettingsSchema }),
+  z.object({ type: z.literal("suggestion.updated"), botId: IdSchema, suggestion: SuggestionSchema }),
+  z.object({ type: z.literal("suggestion_rule.updated"), botId: IdSchema, rule: SuggestionRuleSchema }),
+  z.object({ type: z.literal("suggestion_rule.deleted"), botId: IdSchema, ruleId: IdSchema }),
+  /** A notification reached you (N-01); `unreadCount` is the new count. */
+  z.object({ type: z.literal("notification.created"), notification: NotificationSchema, unreadCount: z.number().int() }),
+  /** Notifications were marked read (`ids` null = all). */
+  z.object({ type: z.literal("notification.read"), ids: z.array(IdSchema).nullable(), unreadCount: z.number().int() }),
+  z.object({ type: z.literal("brief.updated"), brief: BriefSchema }),
+  z.object({ type: z.literal("board_trigger.updated"), botId: IdSchema, trigger: BoardTriggerSchema }),
+  z.object({ type: z.literal("board_trigger.deleted"), botId: IdSchema, triggerId: IdSchema }),
+  z.object({ type: z.literal("board_trigger.event.updated"), botId: IdSchema, event: BoardTriggerEventSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

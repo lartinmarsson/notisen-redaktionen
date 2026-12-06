@@ -1,0 +1,47 @@
+import type { AppContext } from "../context.js";
+
+/**
+ * Milestone 4 step B's timed work, run from the routine scheduler's timer: due scans, due morning
+ * briefs, snoozed suggestions coming back, and notifications held outside working hours.
+ */
+export class ProactiveScheduler {
+  private ticking: Promise<void> | null = null;
+  private closing = false;
+
+  constructor(private readonly app: AppContext) {}
+
+  /** On boot, before runs are recovered: scan threads stay hidden from the DM. */
+  async init(): Promise<void> {
+    await this.app.scans.registerHidden();
+  }
+
+  /** One pass; overlapping calls share the running one. */
+  tick(): Promise<void> {
+    if (this.closing) return Promise.resolve();
+    this.ticking ??= this.pass().finally(() => {
+      this.ticking = null;
+    });
+    return this.ticking;
+  }
+
+  async shutdown(): Promise<void> {
+    this.closing = true;
+    await this.ticking?.catch(() => undefined);
+  }
+
+  private async pass(): Promise<void> {
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ["scans", () => this.app.scans.tick()],
+      ["briefs", () => this.app.briefs.tick()],
+      ["suggestions", () => this.app.suggestions.wake()],
+      ["notifications", () => this.app.notifications.release()],
+    ];
+    for (const [name, step] of steps) {
+      try {
+        await step();
+      } catch (err) {
+        console.error(`proactive ${name} tick failed`, err);
+      }
+    }
+  }
+}

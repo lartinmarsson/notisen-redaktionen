@@ -4,6 +4,20 @@ import { IdSchema, TimestampSchema } from "./common.js";
 export const BotStatusSchema = z.enum(["idle", "working", "waiting", "error"]);
 export type BotStatus = z.infer<typeof BotStatusSchema>;
 
+/**
+ * Model tiers (B-04): Lätt (light), Standard, Tung (heavy). The bot's `modelId` is Standard; a
+ * missing light or heavy model uses Standard.
+ */
+export const ModelTierSchema = z.enum(["light", "standard", "heavy"]);
+export type ModelTier = z.infer<typeof ModelTierSchema>;
+
+/**
+ * Self-check before delivery (L-01): off, scheduled (routines and webhook triggers only) or
+ * always (every task).
+ */
+export const SelfCheckModeSchema = z.enum(["off", "scheduled", "always"]);
+export type SelfCheckMode = z.infer<typeof SelfCheckModeSchema>;
+
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Färgen måste anges som #rrggbb");
 
 /** Avatar: either a shape or an initial, always with a colour. No image upload yet. */
@@ -21,11 +35,7 @@ export const AvatarSchema = z.discriminatedUnion("kind", [
 ]);
 export type Avatar = z.infer<typeof AvatarSchema>;
 
-export const BotNameSchema = z
-  .string()
-  .trim()
-  .min(2, "Namnet måste ha minst 2 tecken")
-  .max(30, "Namnet får ha högst 30 tecken");
+export const BotNameSchema = z.string().trim().min(2, "Namnet måste ha minst 2 tecken").max(30, "Namnet får ha högst 30 tecken");
 
 /** Full bot, only ever returned to its owner. */
 export const BotSchema = z.object({
@@ -36,7 +46,26 @@ export const BotSchema = z.object({
   area: z.string().nullable(),
   instructions: z.string().nullable(),
   avatar: AvatarSchema,
+  /** The Standard tier's model. */
   modelId: IdSchema.nullable(),
+  /** The Lätt (light) tier's model; null = uses Standard. */
+  lightModelId: IdSchema.nullable(),
+  /** The Tung (heavy) tier's model; null = uses Standard. */
+  heavyModelId: IdSchema.nullable(),
+  /**
+   * Fallback per tier (B-07): used when the tier's model does not answer (network error, HTTP 5xx
+   * or 429 after one retry) before anything has streamed. A missing light/heavy fallback uses
+   * the Standard fallback.
+   */
+  lightFallbackModelId: IdSchema.nullable(),
+  standardFallbackModelId: IdSchema.nullable(),
+  heavyFallbackModelId: IdSchema.nullable(),
+  /** Lock (B-08): every task of the bot runs on this tier (unless a message or routine locks otherwise). */
+  lockedTier: ModelTierSchema.nullable(),
+  /** Lock (B-08) on one model; beats lockedTier. At most one of the two is set. */
+  lockedModelId: IdSchema.nullable(),
+  /** Self-check before delivery (L-01). Default "scheduled". */
+  selfCheck: SelfCheckModeSchema,
   status: BotStatusSchema,
   /** Swedish explanation of the last failure while status is "error". */
   errorMessage: z.string().nullable(),
@@ -52,6 +81,8 @@ export const BotSchema = z.object({
   pinned: z.boolean(),
   hidden: z.boolean(),
   isPrimary: z.boolean(),
+  /** The scan (P-01) is on; see GET /bots/:id/scan. */
+  scanEnabled: z.boolean(),
   notifications: z.boolean(),
   dailyBudgetUsd: z.number().nullable(),
   /** Cost so far today (Europe/Stockholm calendar day). */
@@ -93,6 +124,16 @@ export const CreateBotRequestSchema = z.object({
   hidden: z.boolean().optional(),
   notifications: z.boolean().optional(),
   dailyBudgetUsd: z.number().positive().nullable().optional(),
+  /** Model tiers (see BotSchema). null clears. */
+  lightModelId: IdSchema.nullable().optional(),
+  heavyModelId: IdSchema.nullable().optional(),
+  lightFallbackModelId: IdSchema.nullable().optional(),
+  standardFallbackModelId: IdSchema.nullable().optional(),
+  heavyFallbackModelId: IdSchema.nullable().optional(),
+  /** Setting one lock clears the other (sending both non-null is a 400). */
+  lockedTier: ModelTierSchema.nullable().optional(),
+  lockedModelId: IdSchema.nullable().optional(),
+  selfCheck: SelfCheckModeSchema.optional(),
 });
 export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 

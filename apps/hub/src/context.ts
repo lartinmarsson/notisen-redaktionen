@@ -10,6 +10,15 @@ import type { ToolGateway } from "./gateway/gateway.js";
 import type { ToolRegistry } from "./gateway/registry.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type { RealtimeHub } from "./realtime/hub.js";
+import type { Clock } from "./lib/clock.js";
+import type { RoutineService } from "./automation/routines.js";
+import type { WebhookService } from "./automation/webhooks.js";
+import type { BoardTriggerService } from "./proactive/board-triggers.js";
+import type { BriefService } from "./proactive/brief.js";
+import type { NotificationService } from "./proactive/notifications.js";
+import type { ProactiveScheduler } from "./proactive/scheduler.js";
+import type { ScanService } from "./proactive/scan.js";
+import type { SuggestionService } from "./proactive/suggestions.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -25,4 +34,15 @@ export interface AppContext {
   exchanges: ExchangeService;
   board: BoardService;
   groups: GroupService;
+  routines: RoutineService;
+  webhooks: WebhookService;
+  /** Milestone 4 step B: scans, suggestions, notifications, the morning brief, board triggers. */
+  scans: ScanService;
+  suggestions: SuggestionService;
+  notifications: NotificationService;
+  briefs: BriefService;
+  boardTriggers: BoardTriggerService;
+  proactive: ProactiveScheduler;
+  /** Scheduler and webhook time (tests control it). */
+  clock: Clock;
 }

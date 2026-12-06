@@ -64,6 +64,34 @@
       "when": 1796523863934,
       "tag": "0008_group_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796529029488,
+      "tag": "0009_model_tiers",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796529798606,
+      "tag": "0010_proactivity",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796530268765,
+      "tag": "0011_self_check_superseded",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796532163964,
+      "tag": "0012_proactive_step_b",
+      "breakpoints": true
     }
   ]
 }

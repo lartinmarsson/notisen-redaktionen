@@ -1,4 +1,13 @@
-import type { AddressReason, FeedbackRating, Message, MessageKind, MessagesQuery, MessagesResponse, MessageStatus, SenderType } from "@redaktionen/shared";
+import type {
+  AddressReason,
+  FeedbackRating,
+  Message,
+  MessageKind,
+  MessagesQuery,
+  MessagesResponse,
+  MessageStatus,
+  SenderType,
+} from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -7,8 +16,7 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { publishBot } from "./bots.js";
 import { type BotRow, type MessageRow, toApproval, toMessage, toRun, toToolCall } from "./serialize.js";
 
-export const THUMBS_DOWN_FOLLOW_UP =
-  "Tack för att du säger till. Vad blev fel? Berätta gärna, så gör jag bättre nästa gång.";
+export const THUMBS_DOWN_FOLLOW_UP = "Tack för att du säger till. Vad blev fel? Berätta gärna, så gör jag bättre nästa gång.";
 
 export interface NewMessage {
   threadId: string;
@@ -23,6 +31,11 @@ export interface NewMessage {
   kind?: MessageKind;
   exchangeId?: string | null;
   boardPostId?: string | null;
+  routineId?: string | null;
+  webhookId?: string | null;
+  suggestionId?: string | null;
+  briefId?: string | null;
+  boardTriggerId?: string | null;
   addressedBotIds?: string[] | null;
   addressedReason?: AddressReason | null;
 }
@@ -43,6 +56,11 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       kind: m.kind ?? "chat",
       exchangeId: m.exchangeId ?? null,
       boardPostId: m.boardPostId ?? null,
+      routineId: m.routineId ?? null,
+      webhookId: m.webhookId ?? null,
+      suggestionId: m.suggestionId ?? null,
+      briefId: m.briefId ?? null,
+      boardTriggerId: m.boardTriggerId ?? null,
       addressedBotIds: m.addressedBotIds ?? null,
       addressedReason: m.addressedReason ?? null,
     })
@@ -80,17 +98,16 @@ async function feedbackFor(db: DbOrTx, userId: string, ids: string[]) {
   const rows = await db
     .select()
     .from(messageFeedback)
-    .where(
-      and(
-        eq(messageFeedback.userId, userId),
-        inArray(messageFeedback.messageId, ids),
-      ),
-    );
+    .where(and(eq(messageFeedback.userId, userId), inArray(messageFeedback.messageId, ids)));
   return new Map(rows.map((r) => [r.messageId, { rating: r.rating, comment: r.comment }]));
 }
 
 export async function withFeedback(db: DbOrTx, userId: string, rows: MessageRow[]): Promise<Message[]> {
-  const fb = await feedbackFor(db, userId, rows.map((r) => r.id));
+  const fb = await feedbackFor(
+    db,
+    userId,
+    rows.map((r) => r.id),
+  );
   return rows.map((r) => toMessage(r, fb.get(r.id) ?? null));
 }
 
@@ -103,20 +120,12 @@ function relativeTo(op: "<" | ">", cursorId: string): SQL {
   return sql`(${messages.createdAt}, ${messages.id}) ${sql.raw(op)} (select m2.created_at, m2.id from messages m2 where m2.id = ${cursorId})`;
 }
 
-async function pageFrom(
-  db: DbOrTx,
-  threadId: string,
-  direction: "older" | "newer",
-  cursorId: string | null,
-  limit: number,
-): Promise<MessageRow[]> {
+async function pageFrom(db: DbOrTx, threadId: string, direction: "older" | "newer", cursorId: string | null, limit: number): Promise<MessageRow[]> {
   const order = direction === "older" ? [desc(messages.createdAt), desc(messages.id)] : [asc(messages.createdAt), asc(messages.id)];
   return db
     .select()
     .from(messages)
-    .where(
-      and(eq(messages.threadId, threadId), cursorId ? relativeTo(direction === "older" ? "<" : ">", cursorId) : undefined),
-    )
+    .where(and(eq(messages.threadId, threadId), cursorId ? relativeTo(direction === "older" ? "<" : ">", cursorId) : undefined))
     .orderBy(...order)
     .limit(limit);
 }
@@ -150,7 +159,15 @@ export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = fa
     const started = await db
       .select({ id: runs.id })
       .from(runs)
-      .where(and(inArray(runs.triggerMessageId, rows.map((r) => r.id)), ne(runs.trigger, "group_routing")));
+      .where(
+        and(
+          inArray(
+            runs.triggerMessageId,
+            rows.map((r) => r.id),
+          ),
+          ne(runs.trigger, "group_routing"),
+        ),
+      );
     for (const r of started) if (!runIds.includes(r.id)) runIds.push(r.id);
   }
   if (runIds.length === 0) return { runs: [], toolCalls: [], approvals: [] };
@@ -163,13 +180,7 @@ export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = fa
 }
 
 /** GET /bots/:id/messages — see MessagesQuerySchema. Pages are always oldest first. */
-export async function listMessages(
-  db: DbOrTx,
-  threadId: string,
-  userId: string,
-  opts: MessagesQuery,
-  group = false,
-): Promise<MessagesResponse> {
+export async function listMessages(db: DbOrTx, threadId: string, userId: string, opts: MessagesQuery, group = false): Promise<MessagesResponse> {
   const given = [opts.before, opts.after, opts.around].filter((v) => v !== undefined).length;
   if (given > 1) throw badRequest("Ange högst en av before, after och around.");
 
@@ -214,13 +225,7 @@ export async function listMessages(
   };
 }
 
-export async function searchMessages(
-  db: DbOrTx,
-  threadId: string,
-  userId: string,
-  q: string,
-  limit: number,
-) {
+export async function searchMessages(db: DbOrTx, threadId: string, userId: string, q: string, limit: number) {
   const vector = sql`to_tsvector('swedish', ${messages.text})`;
   const query = sql`websearch_to_tsquery('swedish', ${q})`;
   const rows = await db

@@ -80,11 +80,15 @@ export class BoardService {
   ): Promise<BoardPost> {
     const who = this.authorFields(author);
     const area = input.area?.trim() || (author.type === "bot" ? author.bot.area?.trim() || null : null);
+    // R-08: a post written by a board trigger's run carries that trigger chain (no loops).
+    const triggerChain = author.type === "bot" ? await this.app.boardTriggers.chainForRun(author.runId) : [];
     const [row] = await this.app.db
       .insert(boardPosts)
-      .values({ title: input.title, body: input.body, area, kind: input.kind, ...who })
+      .values({ title: input.title, body: input.body, area, kind: input.kind, triggerChain, ...who })
       .returning();
-    return this.changed(row!, author, "board.post_created");
+    const view = await this.changed(row!, author, "board.post_created");
+    await this.app.boardTriggers.onPost(row!);
+    return view;
   }
 
   async comment(author: BoardAuthor, postId: string, text: string): Promise<BoardComment> {
@@ -296,6 +300,11 @@ export class BoardService {
     const [view] = await this.views([row]);
     this.app.realtime.toAll({ type: "board.updated", post: view! });
     return view!;
+  }
+
+  /** board.updated for a post changed elsewhere (e.g. taken when a suggestion was accepted). */
+  async publishById(postId: string): Promise<void> {
+    await this.publish(postId);
   }
 
   private async publish(postId: string): Promise<void> {

@@ -68,7 +68,9 @@ describe("openai-compatible provider against a fake SSE server", () => {
   });
 
   it("reports a stream cut mid-reply with the partial text", async () => {
-    const err = await good().streamTurn(req("fake-cut")).catch((e: unknown) => e);
+    const err = await good()
+      .streamTurn(req("fake-cut"))
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ProviderError);
     expect((err as ProviderError).kind).toBe("stream_cut");
     expect((err as ProviderError).message).toBe("Anslutningen till modellen bröts mitt i svaret.");
@@ -197,5 +199,16 @@ describe("openai-compatible provider through the hub", () => {
     const run = await martin.waitForRun((await martin.send(bot.id, "Hej")).runId!);
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(/svarade med ett fel \(HTTP 500\)/);
+  });
+
+  it("HTTP 500 twice before anything streamed: the fallback model answers (B-07)", async () => {
+    const bot = await martin.createBot(t, { modelId: modelIds["fake-500"], standardFallbackModelId: modelIds["fake-plain"] });
+    const run = await martin.waitForRun((await martin.send(bot.id, "Hej")).runId!);
+    expect(run).toMatchObject({ status: "completed", modelId: modelIds["fake-plain"], fallbackFromModelName: "fake-500" });
+    const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.map((m: { senderType: string; text: string }) => `${m.senderType}: ${m.text}`).slice(-2)).toEqual([
+      expect.stringMatching(/^system: fake-500 svarade inte \(HTTP 500\)/),
+      "bot: Hej från fejkservern.",
+    ]);
   });
 });

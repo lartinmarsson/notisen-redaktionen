@@ -595,6 +595,21 @@ export class ConnectorService {
     await this.log({ type: "system" }, "connection.needs_auth", row, { userId }, undefined, userId);
     this.publishConnection(row, userId, "needs_auth", message);
     await this.publishBotsOf(row.id, userId);
+    await this.notifyNeedsAuth(userId, null, row.name, row.id);
+  }
+
+  /** N-01: a connection that needs a new sign-in notifies its person. */
+  private async notifyNeedsAuth(userId: string, botId: string | null, name: string, connectorId: string): Promise<void> {
+    await this.app.notifications
+      .notify({
+        userId,
+        kind: "connector_auth",
+        botId,
+        title: `${name} behöver loggas in igen`,
+        body: `Kopplingen till ${name} måste loggas in på nytt under Koppla appar innan botarna kan använda den.`,
+        link: { type: "connector", id: connectorId },
+      })
+      .catch((err) => console.error("notify connector_auth failed", err));
   }
 
   private publishConnection(row: ConnectorRow, userId: string, status: ConnectionStatus, statusMessage: string | null) {
@@ -1142,6 +1157,8 @@ export class ConnectorService {
       runId: ctx.runId,
     });
     publishMessageCreated(this.app, { id: ctx.botId, ownerId: ctx.ownerId }, row);
+    const [connector] = await this.app.db.select({ id: connectors.id }).from(connectors).where(eq(connectors.name, name)).limit(1);
+    if (connector) await this.notifyNeedsAuth(ctx.ownerId, ctx.botId, name, connector.id);
   }
 
   toolFromRow(row: ConnectorToolRow, connector: ConnectorRow): RegisteredTool {

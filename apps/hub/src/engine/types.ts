@@ -1,5 +1,14 @@
+import type { ModelTier } from "@redaktionen/shared";
 import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
 import type { StopKind } from "./signals.js";
+
+/** A person's message in the bot's thread; `tier` / `modelId` lock its task (B-08). */
+export interface UserMessageInput {
+  text: string;
+  replyToId?: string | null;
+  tier?: ModelTier;
+  modelId?: string;
+}
 
 export interface HandleMessageResult {
   message: MessageRow;
@@ -13,11 +22,7 @@ export interface HandleMessageResult {
  * implementation; another engine can replace it behind this interface.
  */
 export interface AgentEngine {
-  handleUserMessage(
-    user: UserRow,
-    bot: BotRow,
-    input: { text: string; replyToId?: string | null },
-  ): Promise<HandleMessageResult>;
+  handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput): Promise<HandleMessageResult>;
   /** Continue a parked run after its approval was decided. */
   resume(runId: string, botId: string): void;
   stop(runId: string, kind?: StopKind): Promise<void>;

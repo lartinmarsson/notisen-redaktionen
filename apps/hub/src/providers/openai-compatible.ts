@@ -65,18 +65,15 @@ function toWire(m: ChatMessage): Record<string, unknown> {
 function httpError(status: number, detail: string): ProviderError {
   const suffix = detail ? ` Svar: ${detail}` : "";
   if (status === 401 || status === 403) {
-    return new ProviderError(
-      "auth",
-      `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`,
-    );
+    return new ProviderError("auth", `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`, "", status);
   }
   if (status === 404) {
-    return new ProviderError("http", `Modellen eller adressen hittades inte hos leverantören (HTTP 404).${suffix}`);
+    return new ProviderError("http", `Modellen eller adressen hittades inte hos leverantören (HTTP 404).${suffix}`, "", status);
   }
   if (status === 429) {
-    return new ProviderError("http", `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`);
+    return new ProviderError("http", `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`, "", status);
   }
-  return new ProviderError("http", `Modelleverantören svarade med ett fel (HTTP ${status}).${suffix}`);
+  return new ProviderError("http", `Modelleverantören svarade med ett fel (HTTP ${status}).${suffix}`, "", status);
 }
 
 async function errorDetail(res: Response): Promise<string> {
