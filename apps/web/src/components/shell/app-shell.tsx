@@ -16,7 +16,7 @@ import { Sidebar } from "../sidebar/sidebar";
 import { Sheet } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
 import { ConnectionBanner, EmergencyBanner } from "./banners";
-import { type SettingsSection, type Shell, ShellContext } from "./shell-context";
+import { type DetailsTabId, type SettingsSection, type Shell, ShellContext } from "./shell-context";
 
 const DETAILS_KEY = "redaktionen:details-open";
 
@@ -39,6 +39,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [deleteBot, setDeleteBot] = useState<Bot | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [detailsOpen, setDetailsOpenState] = useState(false);
+  const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("details");
+  const [focusRunId, setFocusRunId] = useState<string | null>(null);
 
   useEffect(() => {
     // Remember the panel only on wide screens, where it sits next to the chat.
@@ -57,6 +59,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const map: Record<string, SettingsSection> = {
       allmant: "general",
       "om-dig": "about",
+      notiser: "notifications",
       admin: "admin",
       kopplingar: "connectors",
       utkorg: "outbox",
@@ -69,8 +72,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const setDetailsOpen = useCallback((open: boolean) => {
     setDetailsOpenState(open);
+    // Like a freshly opened panel: closing it goes back to Detaljer.
+    if (!open) {
+      setDetailsTabState("details");
+      setFocusRunId(null);
+    }
     if (window.matchMedia("(min-width: 1280px)").matches) localStorage.setItem(DETAILS_KEY, open ? "1" : "0");
   }, []);
+
+  const setDetailsTab = useCallback((tab: DetailsTabId) => {
+    setDetailsTabState(tab);
+    setFocusRunId(null);
+  }, []);
+  const openDetails = useCallback(
+    (tab: DetailsTabId, runId?: string) => {
+      setDetailsTabState(tab);
+      setFocusRunId(runId ?? null);
+      setDetailsOpen(true);
+    },
+    [setDetailsOpen],
+  );
 
   const shell = useMemo<Shell | null>(
     () =>
@@ -95,9 +116,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             setSidebarOpen,
             detailsOpen,
             setDetailsOpen,
+            detailsTab,
+            setDetailsTab,
+            openDetails,
+            focusRunId,
           }
         : null,
-    [me.data, sidebarOpen, detailsOpen, setDetailsOpen],
+    [me.data, sidebarOpen, detailsOpen, setDetailsOpen, detailsTab, setDetailsTab, openDetails, focusRunId],
   );
 
   if (!shell) {

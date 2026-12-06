@@ -1,12 +1,14 @@
 "use client";
 
-import type { Bot, Message } from "@redaktionen/shared";
+import type { Bot, Message, ModelTier } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
 import { loadAroundMessage, qk, refresh, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
+import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { Composer, type ComposerHandle } from "./composer";
@@ -43,6 +45,43 @@ function useMarkRead(bot: Bot) {
   }, [unread, mark]);
 }
 
+/** ?flik=rutiner (and the like) opens the details panel on that tab: links from notifications and Väntar på dig. */
+const TAB_PARAMS: Record<string, DetailsTabId> = {
+  detaljer: "details",
+  verktyg: "tools",
+  minne: "memory",
+  rutiner: "routines",
+  triggers: "triggers",
+  forslag: "suggestions",
+  samarbete: "collaboration",
+  logg: "log",
+};
+
+function useTabFromLink(botId: string) {
+  const { openDetails, setDetailsTab } = useShell();
+  const search = useSearchParams();
+  const flik = search.get("flik");
+  const uppdrag = search.get("uppdrag");
+  const lastBot = useRef<string | null>(null);
+  useEffect(() => {
+    const botChanged = lastBot.current !== botId;
+    lastBot.current = botId;
+    const tab = TAB_PARAMS[flik ?? ""];
+    if (!tab) {
+      // Another bot: its panel starts on Detaljer, as a freshly opened one.
+      if (botChanged) setDetailsTab("details");
+      return;
+    }
+    openDetails(tab, uppdrag ?? undefined);
+    const params = new URLSearchParams(window.location.search);
+    params.delete("flik");
+    params.delete("uppdrag");
+    const rest = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    // When the bot changes or a link with ?flik= is followed (also to the bot already open).
+  }, [botId, flik, uppdrag]);
+}
+
 export function ChatView({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -57,6 +96,7 @@ export function ChatView({ bot }: { bot: Bot }) {
   const composer = useRef<ComposerHandle>(null);
 
   useMarkRead(bot);
+  useTabFromLink(bot.id);
 
   const {
     fetchNextPage,
@@ -68,10 +108,14 @@ export function ChatView({ bot }: { bot: Bot }) {
   } = messagesQuery;
 
   const onSend = useCallback(
-    async (text: string) => {
+    async (text: string, tier: ModelTier | null) => {
       setSendError(null);
       try {
-        const res = await api.sendMessage(bot.id, { text, ...(replyTo ? { replyToId: replyTo.id } : {}) });
+        const res = await api.sendMessage(bot.id, {
+          text,
+          ...(replyTo ? { replyToId: replyTo.id } : {}),
+          ...(tier ? { tier } : {}),
+        });
         setReplyTo(null);
         transcript.current?.scrollToBottom();
         // After a search jump the newest messages may not be loaded: go back to them.
@@ -186,6 +230,7 @@ export function ChatView({ bot }: { bot: Bot }) {
           ref={composer}
           draftKey={bot.id}
           targetName={bot.name}
+          tierChoice
           working={activeRun !== undefined}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

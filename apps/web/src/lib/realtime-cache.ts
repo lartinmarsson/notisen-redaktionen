@@ -18,6 +18,24 @@ import {
   upsertRun,
   upsertToolCall,
 } from "./queries";
+import {
+  addNotification,
+  markReadInCache,
+  removeBoardTrigger,
+  removeRoutine,
+  removeSuggestionRule,
+  removeWebhook,
+  setScan,
+  upsertBoardTrigger,
+  upsertBoardTriggerEvent,
+  upsertBrief,
+  upsertRoutine,
+  upsertRoutineRun,
+  upsertSuggestion,
+  upsertSuggestionRule,
+  upsertWebhook,
+  upsertWebhookEvent,
+} from "./proactive-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -208,6 +226,58 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       if (event.type === "group.approval.resolved" && event.approval.status === "allowed_always") {
         void refresh(qc, { queryKey: qk.tools(event.botId) });
       }
+      return;
+    // Proactivity (milestone 4): routines, triggers, scans, suggestions, notifications, briefs.
+    case "routine.updated":
+      upsertRoutine(qc, event.routine);
+      return;
+    case "routine.deleted":
+      removeRoutine(qc, event.botId, event.routineId);
+      return;
+    case "routine.run.updated":
+      upsertRoutineRun(qc, event.run);
+      return;
+    case "webhook.updated":
+      upsertWebhook(qc, event.webhook);
+      return;
+    case "webhook.deleted":
+      removeWebhook(qc, event.botId, event.webhookId);
+      return;
+    case "webhook.event.updated":
+      upsertWebhookEvent(qc, event.event);
+      return;
+    case "board_trigger.updated":
+      upsertBoardTrigger(qc, event.trigger);
+      return;
+    case "board_trigger.deleted":
+      removeBoardTrigger(qc, event.botId, event.triggerId);
+      return;
+    case "board_trigger.event.updated":
+      upsertBoardTriggerEvent(qc, event.event);
+      return;
+    case "scan.updated":
+      // Also sent when a scan ends (its run has no events of its own: it runs in a hidden thread).
+      setScan(qc, event.scan);
+      void refresh(qc, { queryKey: qk.scans(event.botId) });
+      void refresh(qc, { queryKey: qk.runs(event.botId) });
+      return;
+    case "suggestion.updated":
+      upsertSuggestion(qc, event.suggestion);
+      return;
+    case "suggestion_rule.updated":
+      upsertSuggestionRule(qc, event.rule);
+      return;
+    case "suggestion_rule.deleted":
+      removeSuggestionRule(qc, event.botId, event.ruleId);
+      return;
+    case "notification.created":
+      addNotification(qc, event.notification, event.unreadCount);
+      return;
+    case "notification.read":
+      markReadInCache(qc, event.ids, event.unreadCount);
+      return;
+    case "brief.updated":
+      upsertBrief(qc, event.brief);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

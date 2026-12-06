@@ -1,14 +1,17 @@
 "use client";
 
-import type { Bot, UpdateBotRequest } from "@redaktionen/shared";
+import type { Bot, ModelTier, SelfCheckMode, UpdateBotRequest } from "@redaktionen/shared";
 import { useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
+import { SELF_CHECK_MODE_HINTS, SELF_CHECK_MODE_LABELS, TIER_HINTS, TIER_LABELS, TIER_ORDER } from "@/lib/labels";
 import { useBotAction, useModels, useUpdateBot } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
+import { Segmented } from "../ui/segmented";
+import { Spinner } from "../ui/spinner";
 import { useToast } from "../ui/toast";
 import { useSyncedDraft } from "./use-synced-draft";
 
@@ -82,36 +85,200 @@ function ProfileForm({ bot }: { bot: Bot }) {
   );
 }
 
-function ModelPicker({ bot }: { bot: Bot }) {
-  const models = useModels();
-  const update = useUpdateBot(bot.id);
-  const current = models.data?.find((m) => m.id === bot.modelId);
+type ModelList = NonNullable<ReturnType<typeof useModels>["data"]>;
+
+function ModelOptions({ models }: { models: ModelList }) {
   return (
-    <Field
-      label="Modell"
-      htmlFor="bot-model"
-      hint="Byter du modell behåller boten sitt minne och sin historik."
-      error={update.error ? errorMessage(update.error) : models.error ? errorMessage(models.error) : null}
-    >
-      <Select
-        id="bot-model"
-        value={bot.modelId ?? ""}
-        disabled={update.isPending || !models.data}
-        onChange={(e) => e.target.value && update.mutate({ modelId: e.target.value })}
-      >
-        {!current && <option value="">{bot.modelId ? "Modellen är inte längre tillgänglig" : "Ingen modell vald"}</option>}
-        {models.data?.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.displayName} – {m.providerName}
-          </option>
-        ))}
-      </Select>
+    <>
+      {models.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.displayName} – {m.providerName}
+        </option>
+      ))}
+    </>
+  );
+}
+
+const MODEL_FIELD: Record<ModelTier, "lightModelId" | "modelId" | "heavyModelId"> = {
+  light: "lightModelId",
+  standard: "modelId",
+  heavy: "heavyModelId",
+};
+const FALLBACK_FIELD: Record<ModelTier, "lightFallbackModelId" | "standardFallbackModelId" | "heavyFallbackModelId"> = {
+  light: "lightFallbackModelId",
+  standard: "standardFallbackModelId",
+  heavy: "heavyFallbackModelId",
+};
+
+/** B-06/B-07: a model and a fallback model per tier. */
+function TierRow({ bot, tier, models, update }: { bot: Bot; tier: ModelTier; models: ModelList; update: ReturnType<typeof useUpdateBot> }) {
+  const modelId = bot[MODEL_FIELD[tier]];
+  const fallbackId = bot[FALLBACK_FIELD[tier]];
+  const known = (id: string | null) => id === null || models.some((m) => m.id === id);
+  const current = models.find((m) => m.id === modelId);
+  const isStandard = tier === "standard";
+  const id = isStandard ? "bot-model" : `bot-model-${tier}`;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-line p-3" data-testid="tier-row" data-tier={tier}>
+      <div>
+        <p className="text-[13.5px] font-semibold">{TIER_LABELS[tier]}</p>
+        <p className="text-[12.5px] text-text-3">{TIER_HINTS[tier]}</p>
+      </div>
+      <div className="grid gap-2">
+        <label className="flex flex-col gap-1 text-[12.5px] text-text-2" htmlFor={id}>
+          Modell
+          <Select
+            id={id}
+            value={modelId ?? ""}
+            disabled={update.isPending}
+            onChange={(e) => {
+              const v = e.target.value || null;
+              if (isStandard) {
+                if (v) update.mutate({ modelId: v });
+              } else update.mutate({ [MODEL_FIELD[tier]]: v });
+            }}
+            data-testid="tier-model"
+          >
+            {isStandard ? (
+              !current && <option value="">{modelId ? "Modellen är inte längre tillgänglig" : "Ingen modell vald"}</option>
+            ) : (
+              <option value="">Samma som Standard</option>
+            )}
+            {!isStandard && !known(modelId) && <option value={modelId ?? ""}>Modellen är inte längre tillgänglig</option>}
+            <ModelOptions models={models} />
+          </Select>
+        </label>
+        <label className="flex flex-col gap-1 text-[12.5px] text-text-2" htmlFor={`${id}-fallback`}>
+          Reservmodell
+          <Select
+            id={`${id}-fallback`}
+            value={fallbackId ?? ""}
+            disabled={update.isPending}
+            onChange={(e) => update.mutate({ [FALLBACK_FIELD[tier]]: e.target.value || null })}
+            data-testid="tier-fallback"
+          >
+            <option value="">{isStandard ? "Ingen reserv" : "Samma reserv som Standard"}</option>
+            {!known(fallbackId) && <option value={fallbackId ?? ""}>Modellen är inte längre tillgänglig</option>}
+            <ModelOptions models={models} />
+          </Select>
+        </label>
+      </div>
       {current && (
         <p className="text-xs text-text-3">
           {current.providerName} · {priceText(current.inputPricePerMTok, current.outputPricePerMTok)}
         </p>
       )}
-    </Field>
+    </div>
+  );
+}
+
+type LockKind = "none" | "tier" | "model";
+
+/** B-08: lock every task of the bot on one tier or one model. */
+function LockPicker({ bot, models, update }: { bot: Bot; models: ModelList; update: ReturnType<typeof useUpdateBot> }) {
+  const kind: LockKind = bot.lockedModelId ? "model" : bot.lockedTier ? "tier" : "none";
+  const setKind = (k: LockKind) => {
+    if (k === "none") update.mutate({ lockedTier: null, lockedModelId: null });
+    else if (k === "tier") update.mutate({ lockedModelId: null, lockedTier: "standard" });
+    else {
+      const first = bot.modelId ?? models[0]?.id;
+      if (first) update.mutate({ lockedTier: null, lockedModelId: first });
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="tier-lock" data-lock={kind}>
+      <span className="text-[13px] font-medium">Lås</span>
+      <Segmented<LockKind>
+        label="Lås"
+        value={kind}
+        disabled={update.isPending}
+        onChange={setKind}
+        testId="tier-lock-kind"
+        options={[
+          { value: "none", label: "Välj själv" },
+          { value: "tier", label: "Låst nivå" },
+          { value: "model", label: "Låst modell" },
+        ]}
+      />
+      {kind === "tier" && (
+        <Select
+          aria-label="Låst nivå"
+          value={bot.lockedTier ?? "standard"}
+          disabled={update.isPending}
+          onChange={(e) => update.mutate({ lockedTier: e.target.value as ModelTier })}
+          data-testid="tier-lock-tier"
+        >
+          {TIER_ORDER.map((t) => (
+            <option key={t} value={t}>
+              {TIER_LABELS[t]}
+            </option>
+          ))}
+        </Select>
+      )}
+      {kind === "model" && (
+        <Select
+          aria-label="Låst modell"
+          value={bot.lockedModelId ?? ""}
+          disabled={update.isPending}
+          onChange={(e) => e.target.value && update.mutate({ lockedModelId: e.target.value })}
+          data-testid="tier-lock-model"
+        >
+          <ModelOptions models={models} />
+        </Select>
+      )}
+      <p className="text-xs text-text-3">
+        {kind === "none"
+          ? "Boten väljer nivå efter uppgiften: Lätt för enkla frågor, Tung för svåra. Du kan välja nivå för ett enskilt meddelande."
+          : kind === "tier"
+            ? "Alla uppgifter körs på den här nivån, utom när du väljer en annan för ett enskilt meddelande eller en rutin."
+            : "Alla uppgifter körs på den här modellen, oavsett nivå. Reservmodellen för Standard används om den inte svarar."}
+      </p>
+    </div>
+  );
+}
+
+/** L-01: self-check before delivery. */
+function SelfCheckPicker({ bot, update }: { bot: Bot; update: ReturnType<typeof useUpdateBot> }) {
+  return (
+    <div className="flex flex-col gap-2" data-testid="self-check" data-mode={bot.selfCheck}>
+      <span className="text-[13px] font-medium">Självgranskning</span>
+      <Segmented<SelfCheckMode>
+        label="Självgranskning"
+        value={bot.selfCheck}
+        disabled={update.isPending}
+        onChange={(v) => update.mutate({ selfCheck: v })}
+        testId="self-check-mode"
+        options={(Object.keys(SELF_CHECK_MODE_LABELS) as SelfCheckMode[]).map((m) => ({ value: m, label: SELF_CHECK_MODE_LABELS[m] }))}
+      />
+      <p className="text-xs text-text-3">
+        Boten läser igenom sitt svar mot uppgiften och rättar det innan det levereras. {SELF_CHECK_MODE_HINTS[bot.selfCheck]}
+      </p>
+    </div>
+  );
+}
+
+function ModelSettings({ bot }: { bot: Bot }) {
+  const models = useModels();
+  const update = useUpdateBot(bot.id);
+  if (models.isPending) return <Spinner className="size-4 text-text-3" label="Laddar modeller" />;
+  if (models.error)
+    return (
+      <p role="alert" className="text-sm text-danger">
+        {errorMessage(models.error)}
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-4" data-testid="model-settings">
+      <p className="text-[13px] text-text-2">
+        Tre nivåer med var sin modell. Reservmodellen tar över om nivåns modell inte svarar. Byter du modell behåller boten sitt minne och sin historik.
+      </p>
+      {TIER_ORDER.map((t) => (
+        <TierRow key={t} bot={bot} tier={t} models={models.data} update={update} />
+      ))}
+      <LockPicker bot={bot} models={models.data} update={update} />
+      <SelfCheckPicker bot={bot} update={update} />
+      <ErrorText error={update.error ? errorMessage(update.error) : null} />
+    </div>
   );
 }
 
@@ -177,11 +344,9 @@ export function DetailsTab({ bot }: { bot: Bot }) {
       </section>
       <section className="flex flex-col gap-4">
         <SectionTitle>Modell och kostnad</SectionTitle>
-        <ModelPicker bot={bot} />
+        <ModelSettings bot={bot} />
         <BudgetForm bot={bot} />
       </section>
-      {/* Notifications are not built yet (no delivery in the hub), so the bot's `notifications`
-          flag has no switch here until they exist. */}
       <section className="flex flex-col gap-3">
         <SectionTitle>Drift</SectionTitle>
         <div className="flex flex-wrap gap-2">

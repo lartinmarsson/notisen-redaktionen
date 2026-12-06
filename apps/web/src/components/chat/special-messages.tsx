@@ -32,7 +32,7 @@ export function HandoffMessageCard({ message, anchor, ring }: { message: Message
           <span className="font-semibold" data-testid="handoff-message-sender">
             Överlämning från {sender}
           </span>
-          {ex && <ExchangeStatusText status={ex.status} kind="handoff" className="text-[12px]" />}
+          {ex && <ExchangeStatusText status={ex.status} kind="handoff" delivery={ex.handoffDelivery} className="text-[12px]" />}
           <time className="ml-auto text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>

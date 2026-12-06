@@ -1,11 +1,12 @@
 "use client";
 
-import type { Approval, Message, ToolCall } from "@redaktionen/shared";
+import type { Approval, Message, Run, ToolCall } from "@redaktionen/shared";
 import { useMemo } from "react";
 import { type ThreadQuery, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
-  | { kind: "message"; id: string; at: string; message: Message; steered: boolean }
+  /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
+  | { kind: "message"; id: string; at: string; message: Message; steered: boolean; run?: Run }
   | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
   /** ask_bot: the question to another bot, shown as an exchange row. */
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
@@ -55,8 +56,23 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       } else if (t.approvalId) continue;
       else if (inRange(t.createdAt)) out.push({ kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t });
     }
+    // Each run's final answer: its last bot message that was not replaced by a corrected one.
+    const runs = new Map<string, Run>();
+    for (const p of pages) for (const r of p.runs) runs.set(r.id, r);
+    const finalOf = new Map<string, string>();
     for (const m of messages) {
-      out.push({ kind: "message", id: `m-${m.id}`, at: m.createdAt, message: m, steered: m.senderType === "user" && m.steered });
+      if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m.id);
+    }
+    for (const m of messages) {
+      const run = m.runId && finalOf.get(m.runId) === m.id ? runs.get(m.runId) : undefined;
+      out.push({
+        kind: "message",
+        id: `m-${m.id}`,
+        at: m.createdAt,
+        message: m,
+        steered: m.senderType === "user" && m.steered,
+        ...(run ? { run } : {}),
+      });
     }
     for (const a of approvals.values()) {
       if (inRange(a.createdAt)) {

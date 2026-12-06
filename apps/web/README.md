@@ -44,8 +44,10 @@ reconnect after the hub restarts.
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
   colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar),
   `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
-  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat).
-  `?installningar=<allmant|om-dig|admin|kopplingar|utkorg>` on any page opens that settings
+  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat). `/bot/[id]?flik=<detaljer|verktyg|
+  minne|rutiner|triggers|forslag|samarbete|logg>[&uppdrag=<runId>]` opens the details panel on that tab
+  (and, for Logg, that run); the parameters are removed from the URL.
+  `?installningar=<allmant|om-dig|notiser|admin|kopplingar|utkorg>` on any page opens that settings
   section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
   Swedish message.
@@ -126,6 +128,32 @@ Connectors with auth `none` or `shared_secret` are shared: they are connected fo
 no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
 (`""`) or Eget prefix.
 
+**Proactivity (milestone 4).** `components/proactive/`: the details panel has Rutiner, Triggers and
+Förslag tabs. Rutiner: plain text → `POST /bots/:id/routines/parse` → an editable proposal
+(`routine-editor.tsx`, `schedule-editor.tsx`: weekdays and times, day of month, interval ≥ 15 min,
+delivery, tier); the hub's 422 explanation is shown for text it cannot read. The list has Kör nu,
+pause/resume, edit and delete, and a history whose "Visa uppdraget" opens Logg on that run. Triggers:
+webhooks (URL and secret shown once with copy buttons and the signing rule, rotate, pause, test event,
+history) and board triggers (area, kind, words; history; pause). Förslag: the scan's settings
+(on/off, schedule, proactive budget, urgent rule), Kör nu with history, the day's top five and "Fler",
+and the "föreslå inte sånt här" list. `suggestion-card.tsx` is used there and in Väntar på dig:
+title, why, sources as plain links (http/https only, `rel="noopener noreferrer nofollow"`, never
+fetched or embedded), action; Godta (Standard/Tung), Avfärda (optionally a rule in own words),
+Senare (presets or a time), Gör till rutin (the hub's proposal, or a schedule of your own when the
+action has no time). Routines paused after three failures are cards in Väntar på dig. New message
+kinds (routine, webhook, board_trigger, suggestion, brief) are cards in the thread
+(`automation-messages.tsx`); outside data is marked "Innehåll utifrån". Model tiers: Detaljer has a
+model and a fallback per tier, a lock (tier or model) and the self-check mode, each with a sentence
+of explanation; the composer has Auto/Lätt/Standard/Tung per message; under each final answer
+`run-info.tsx` shows tier and model and expands to why, fallback and self-check; a superseded draft
+is collapsed as "Utkast som rättades". The bell in the sidebar (`sidebar/notification-bell.tsx`) lists
+notifications with links (approval → Väntar på dig, suggestion/routine/run → the bot's tab, connector
+→ Koppla appar, brief → the main bot) and marks read; Inställningar → Notiser och brief has working
+hours, kinds (approvals and errors locked on), per-bot overrides, the brief on/off and time, and
+"Kör brief nu". New lists follow the same race rules: `proactive-queries.ts` merges by `updatedAt`,
+keeps deleted ids as tombstones, never moves a history row or a brief backwards, and keeps read
+marks made here when an older list arrives.
+
 ## Tests
 
 ```bash
@@ -155,4 +183,11 @@ Tests 35–37 use the demo model: "lämna över till <bot>: <sammanfattning> åt
 containing "avböj" makes the recipient decline), "anslå <rubrik>: <text>", and in a group
 "skicka vidare till <bot>" / "bolla med <bot>" (the loop guard stops after 6 turns) and
 "radera fil <x>" for an approval card.
+Tests 38–42 cover milestone 4 with the demo model ("underkänn" fails a self-check when it is
+"Alltid", "rutin: <när>: <vad>" proposes a routine, a scan turns the newest board post in the bot's
+area into a suggestion) and the fake provider (`fejk-trasig` answers 503, for the fallback model and
+for a routine that fails three times; `fejk-verktyg` makes a suggestion with links). Webhook events
+are signed in the test with `node:crypto`. `e2e/proactive-helpers.ts` makes every hour a working hour
+for the signed-in person (notifications are held outside working hours) and has `sendAndWait`, which
+waits for the run line under the answer (it appears only when the run has ended).
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

@@ -3,7 +3,10 @@
 import type { Bot, User } from "@redaktionen/shared";
 import { createContext, useContext } from "react";
 
-export type SettingsSection = "general" | "about" | "admin" | "connectors" | "outbox";
+export type SettingsSection = "general" | "about" | "notifications" | "admin" | "connectors" | "outbox";
+
+/** The tabs of a bot's details panel. */
+export type DetailsTabId = "details" | "tools" | "memory" | "routines" | "triggers" | "suggestions" | "collaboration" | "log";
 
 export type Shell = {
   me: User;
@@ -18,6 +21,12 @@ export type Shell = {
   /** The details panel next to the chat. */
   detailsOpen: boolean;
   setDetailsOpen: (open: boolean) => void;
+  detailsTab: DetailsTabId;
+  setDetailsTab: (tab: DetailsTabId) => void;
+  /** Opens the panel on a tab; `runId` shows that run first in Logg. */
+  openDetails: (tab: DetailsTabId, runId?: string) => void;
+  /** The run Logg shows first (a link from a routine's or trigger's history). */
+  focusRunId: string | null;
 };
 
 export const ShellContext = createContext<Shell | null>(null);

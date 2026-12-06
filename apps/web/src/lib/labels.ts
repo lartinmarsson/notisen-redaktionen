@@ -17,8 +17,23 @@ import type {
   ConnectorAuthMode,
   ConnectorTransport,
   BotStatus,
+  AutomationRunStatus,
+  AutomationSkipReason,
+  BriefKind,
+  HandoffDelivery,
+  ModelTier,
+  NotificationKind,
+  ProactiveSkipReason,
+  ProactivityActivityEventType,
+  RoutineDelivery,
+  RoutineRunTrigger,
   RunStatus,
   RunTrigger,
+  SelfCheckMode,
+  SelfCheckStatus,
+  SuggestionStatus,
+  TierReason,
+  ToolCallErrorCode,
   ToolCallOutcome,
   ToolRule,
 } from "@redaktionen/shared";
@@ -43,6 +58,9 @@ const TOOL_NAMES: Record<string, string> = {
   board_take: "Ta ett inlägg",
   board_comment: "Kommentera ett inlägg",
   board_done: "Markera ett inlägg som klart",
+  propose_routine: "Föreslå en rutin",
+  create_suggestion: "Lämna ett förslag",
+  team_overview: "Överblick över dina bots",
 };
 
 /** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
@@ -69,6 +87,11 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   board_take: "Tar ett inlägg på anslagstavlan, så att andra ser att någon arbetar med det.",
   board_comment: "Skriver en kommentar på ett inlägg. Kommentaren syns för hela teamet.",
   board_done: "Markerar ett inlägg som klart, med ett kort resultat.",
+  propose_routine:
+    "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
+  create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
+  team_overview:
+    "Ger huvudboten en överblick över dina bots: status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
 };
 
 export function toolDescription(tool: string, fallback: string): string {
@@ -154,6 +177,14 @@ const ARG_LABELS: Record<string, string> = {
   kind: "Typ",
   result: "Resultat",
   id: "Inlägg",
+  delivery: "Leverans",
+  why: "Varför",
+  sources: "Källor",
+  action: "Föreslagen åtgärd",
+  urgent: "Brådskande",
+  urgentReason: "Varför brådskande",
+  importance: "Vikt",
+  boardPostId: "Inlägg",
 };
 
 export function argLabel(key: string): string {
@@ -205,6 +236,12 @@ export const RUN_TRIGGER_LABELS: Record<RunTrigger, string> = {
   board_post: "Inlägg från anslagstavlan",
   group_turn: "Tur i en grupp",
   group_routing: "Val av vem som svarar i en grupp",
+  routine: "Rutin",
+  webhook: "Webhook",
+  scan: "Genomsökning",
+  suggestion: "Godtaget förslag",
+  brief: "Morgonbrief",
+  board_trigger: "Tavelbevakning",
 };
 
 export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
@@ -294,12 +331,50 @@ const COLLABORATION_EVENT_LABELS: Record<CollaborationActivityEventType, string>
   "group.loop_stopped": "Botarna i gruppen stannade efter sex turer",
 };
 
+const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
+  "run.fallback": "Reservmodellen tog över",
+  "run.checked": "Svaret självgranskades",
+  "routine.created": "Rutin skapades",
+  "routine.updated": "Rutin ändrades",
+  "routine.deleted": "Rutin raderades",
+  "routine.paused": "Rutin pausades",
+  "routine.resumed": "Rutin återupptogs",
+  "routine.run_skipped": "En rutinkörning hoppades över",
+  "webhook.created": "Webhook skapades",
+  "webhook.updated": "Webhook ändrades",
+  "webhook.deleted": "Webhook raderades",
+  "webhook.secret_rotated": "Webhookens hemlighet byttes",
+  "webhook.paused": "Webhook pausades",
+  "webhook.resumed": "Webhook återupptogs",
+  "webhook.received": "Webhook tog emot ett event",
+  "scan.settings_updated": "Inställningar för genomsökning ändrades",
+  "scan.skipped": "En genomsökning hoppades över",
+  "scan.budget_reached": "Den proaktiva budgeten nåddes",
+  "suggestion.created": "Förslag skapades",
+  "suggestion.accepted": "Förslag godtogs",
+  "suggestion.dismissed": "Förslag avfärdades",
+  "suggestion.snoozed": "Förslag sköts upp",
+  "suggestion.routine": "Förslag gjordes till rutin",
+  "suggestion_rule.created": "Regel för förslag lades till",
+  "suggestion_rule.updated": "Regel för förslag ändrades",
+  "suggestion_rule.deleted": "Regel för förslag togs bort",
+  "notification.settings_updated": "Inställningar för notiser ändrades",
+  "brief.created": "Morgonbrief skapades",
+  "board_trigger.created": "Tavelbevakning skapades",
+  "board_trigger.updated": "Tavelbevakning ändrades",
+  "board_trigger.deleted": "Tavelbevakning raderades",
+  "board_trigger.paused": "Tavelbevakning pausades",
+  "board_trigger.resumed": "Tavelbevakning återupptogs",
+  "board_trigger.matched": "Ett inlägg matchade en tavelbevakning",
+};
+
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
   return (
     (EVENT_LABELS as Record<string, string>)[type] ??
     (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
     (COLLABORATION_EVENT_LABELS as Record<string, string>)[type] ??
+    (PROACTIVITY_EVENT_LABELS as Record<string, string>)[type] ??
     "Händelse"
   );
 }
@@ -338,7 +413,14 @@ export const HANDOFF_STATUS_LABELS: Record<ExchangeStatus, string> = {
   cancelled: "Stoppad",
 };
 
-export function exchangeStatusLabel(kind: ExchangeKind, status: ExchangeStatus): string {
+/** A delivered hand-over: waiting in the recipient's queue, or its run has started. */
+export const HANDOFF_DELIVERY_LABELS: Record<HandoffDelivery, string> = {
+  queued: "Levererad – väntar i kö",
+  started: "Levererad – påbörjad",
+};
+
+export function exchangeStatusLabel(kind: ExchangeKind, status: ExchangeStatus, delivery: HandoffDelivery | null = null): string {
+  if (kind === "handoff" && status === "running" && delivery) return HANDOFF_DELIVERY_LABELS[delivery];
   return (kind === "handoff" ? HANDOFF_STATUS_LABELS : EXCHANGE_STATUS_LABELS)[status];
 }
 
@@ -416,6 +498,12 @@ export function askReason(code: string | null, target: string, owner: string, de
       return "Inlägget finns inte längre på anslagstavlan.";
     case "board_conflict":
       return "Inlägget har redan tagits eller är klart.";
+    case "scan_read_only":
+      return "Under en genomsökning får boten bara läsa, inte ändra något.";
+    case "scan_only":
+      return "Förslag lämnas bara under en genomsökning.";
+    case "primary_only":
+      return "Bara din huvudbot har överblick över dina bots.";
     default:
       return null;
   }
@@ -469,3 +557,138 @@ export function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} och ${names.at(-1)}`;
 }
+
+// ---- proactivity: tiers, self-check, routines, triggers, suggestions, notifications ----------
+
+export const TIER_LABELS: Record<ModelTier, string> = {
+  light: "Lätt",
+  standard: "Standard",
+  heavy: "Tung",
+};
+
+export const TIER_ORDER: ModelTier[] = ["light", "standard", "heavy"];
+
+/** One sentence per tier, for the bot's settings. */
+export const TIER_HINTS: Record<ModelTier, string> = {
+  light: "Snabb och billig modell för enkla frågor, sortering och genomsökningar.",
+  standard: "Botens vanliga modell, som används när inget annat är valt.",
+  heavy: "Den starkaste modellen, för planering, analys och svåra uppgifter.",
+};
+
+/** Why a task got its tier (the hub's `tierNote` says it in a sentence; this is the short form). */
+export const TIER_REASON_LABELS: Record<TierReason, string> = {
+  message_lock: "Du valde nivå för meddelandet",
+  routine_lock: "Rutinen är låst till nivån",
+  bot_lock: "Boten är låst",
+  classified: "Vald efter vad du skrev",
+  classify_failed: "Kunde inte bedömas – Standard",
+  single_model: "Boten har bara en modell",
+  demo_model: "Demomodellen bedömer inte – Standard",
+  default: "Standard för den här sortens uppgift",
+  light_task: "Lätt uppgift",
+  owner_choice: "Du valde nivå när du godtog förslaget",
+};
+
+export const SELF_CHECK_MODE_LABELS: Record<SelfCheckMode, string> = {
+  off: "Av",
+  scheduled: "Schemalagt",
+  always: "Alltid",
+};
+
+export const SELF_CHECK_MODE_HINTS: Record<SelfCheckMode, string> = {
+  off: "Svaren levereras utan granskning.",
+  scheduled: "Rutiner, webhooks och tavelbevakningar granskas innan svaret levereras – inget du skriver själv.",
+  always: "Varje svar granskas innan det levereras, även när du skriver till boten. Kostar ett extra anrop per uppdrag.",
+};
+
+export const SELF_CHECK_STATUS_LABELS: Record<SelfCheckStatus, string> = {
+  passed: "Godkänd vid självgranskning",
+  corrected: "Rättad efter självgranskning",
+  error: "Självgranskningen misslyckades – levererad ogranskad",
+};
+
+export const DELIVERY_LABELS: Record<RoutineDelivery, string> = {
+  thread: "I botens tråd",
+  board: "På anslagstavlan",
+  email: "Mejl till dig",
+};
+
+export const AUTOMATION_STATUS_LABELS: Record<AutomationRunStatus, string> = {
+  queued: "I kö",
+  running: "Arbetar",
+  waiting: "Väntar på godkännande",
+  completed: "Klar",
+  failed: "Misslyckades",
+  stopped: "Stoppad",
+  skipped: "Hoppades över",
+};
+
+export const SKIP_REASON_LABELS: Record<AutomationSkipReason, string> = {
+  previous_active: "förra körningen pågick fortfarande",
+  missed: "hubben var nere när det var dags",
+  bot_paused: "boten var pausad",
+  bot_archived: "boten var arkiverad",
+  emergency_stop: "nödstoppet var på",
+  budget: "dagsbudgeten var slut",
+  no_model: "boten hade ingen modell",
+  cancelled: "körningen ställdes in",
+  loop: "inlägget kom från bevakningens egen kedja – det hade blivit en loop",
+};
+
+export const PROACTIVE_SKIP_LABELS: Record<ProactiveSkipReason, string> = {
+  previous_active: "En genomsökning pågår redan.",
+  bot_paused: "Boten är pausad.",
+  bot_archived: "Boten är arkiverad.",
+  emergency_stop: "Nödstoppet är på.",
+  budget: "Botens dagsbudget är slut.",
+  no_model: "Boten har ingen modell.",
+  proactive_budget: "Den proaktiva budgeten är slut för i dag.",
+};
+
+export const ROUTINE_RUN_TRIGGER_LABELS: Record<RoutineRunTrigger, string> = {
+  schedule: "Enligt schema",
+  catch_up: "Ikappkörning",
+  manual: "Kör nu",
+};
+
+export const SUGGESTION_STATUS_LABELS: Record<SuggestionStatus, string> = {
+  open: "Öppet",
+  snoozed: "Senare",
+  accepted: "Godtaget",
+  dismissed: "Avfärdat",
+  routine: "Blev en rutin",
+};
+
+export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
+  approval: "Godkännanden",
+  connector_auth: "Appar som behöver loggas in igen",
+  suggestion: "Nya förslag",
+  run_failed: "Misslyckade uppdrag",
+  routine_paused: "Rutiner som pausats efter fel",
+  proactive_budget: "Proaktiv budget nådd",
+  brief: "Morgonbrief",
+};
+
+export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
+  model: "Skriven av huvudboten",
+  template: "Sammanställd av Redaktionen",
+  empty: "Inget nytt",
+};
+
+/** ISO weekdays, Monday first. */
+export const WEEKDAYS: { day: number; short: string; long: string }[] = [
+  { day: 1, short: "Mån", long: "måndag" },
+  { day: 2, short: "Tis", long: "tisdag" },
+  { day: 3, short: "Ons", long: "onsdag" },
+  { day: 4, short: "Tor", long: "torsdag" },
+  { day: 5, short: "Fre", long: "fredag" },
+  { day: 6, short: "Lör", long: "lördag" },
+  { day: 7, short: "Sön", long: "söndag" },
+];
+
+/** Tool errors with their own Swedish explanation (the rest show the hub's text). */
+export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
+  scan_read_only: "Under en genomsökning får boten bara läsa.",
+  scan_only: "Förslag lämnas bara under en genomsökning.",
+  primary_only: "Bara huvudboten har överblicken.",
+};

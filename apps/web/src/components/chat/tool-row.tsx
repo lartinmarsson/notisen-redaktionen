@@ -5,7 +5,7 @@ import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Wrench } from "
 import Link from "next/link";
 import { useState } from "react";
 import { formatDuration } from "@/lib/format";
-import { displayToolName, OUTCOME_LABELS } from "@/lib/labels";
+import { displayToolName, OUTCOME_LABELS, TOOL_ERROR_LABELS } from "@/lib/labels";
 import { findBotTool, useTools } from "@/lib/queries";
 import { Spinner } from "../ui/spinner";
 import { ArgumentsView } from "./arguments-view";
@@ -95,7 +95,9 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
         {toolCall.durationMs !== null && <span className="tabular shrink-0 text-text-3">{formatDuration(toolCall.durationMs)}</span>}
       </button>
       {failed && toolCall.error && !open && (
-        <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]">{toolCall.error}</p>
+        <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]">
+          {(toolCall.errorCode && TOOL_ERROR_LABELS[toolCall.errorCode]) ?? toolCall.error}
+        </p>
       )}
       {failed && toolCall.connectorId && connectorName && (
         <ConnectorAction code={toolCall.errorCode} connectorId={toolCall.connectorId} connectorName={connectorName} />

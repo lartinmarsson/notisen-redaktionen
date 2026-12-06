@@ -104,6 +104,23 @@ export const qk = {
   events: (botId: string) => ["events", botId] as const,
   outbox: ["outbox"] as const,
   connectors: ["connectors"] as const,
+  // Proactivity (milestone 4): see src/lib/proactive-queries.ts.
+  routines: (botId: string) => ["routines", botId] as const,
+  routineRuns: (routineId: string) => ["routineRuns", routineId] as const,
+  webhooks: (botId: string) => ["webhooks", botId] as const,
+  webhookEvents: (webhookId: string) => ["webhookEvents", webhookId] as const,
+  boardTriggers: (botId: string) => ["boardTriggers", botId] as const,
+  boardTriggerEvents: (triggerId: string) => ["boardTriggerEvents", triggerId] as const,
+  scan: (botId: string) => ["scan", botId] as const,
+  scans: (botId: string) => ["scans", botId] as const,
+  /** A bot's suggestions, newest first (paged): the day's shown ones and the rest. */
+  suggestions: (botId: string) => ["suggestions", botId] as const,
+  suggestion: (id: string) => ["suggestion", id] as const,
+  suggestionRules: (botId: string) => ["suggestionRules", botId] as const,
+  notifications: ["notifications", "list"] as const,
+  unreadCount: ["notifications", "unread"] as const,
+  notificationSettings: ["notificationSettings"] as const,
+  briefs: ["briefs"] as const,
   admin: {
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
@@ -266,7 +283,8 @@ export function useRuns(botId: string) {
  */
 export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
-  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.groupId === null);
+  // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's.
+  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.groupId === null);
 }
 
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
@@ -545,7 +563,7 @@ export function upsertApproval(qc: QueryClient, approval: Approval): void {
 }
 
 /** Changes the cached inbox's items; the count follows the items. */
-function updateInbox(qc: QueryClient, change: (items: InboxItem[]) => InboxItem[]): void {
+export function updateInbox(qc: QueryClient, change: (items: InboxItem[]) => InboxItem[]): void {
   qc.setQueryData<InboxResponse>(qk.inbox, (old) => {
     if (!old) return old;
     const items = change(old.items);

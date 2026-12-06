@@ -1,11 +1,17 @@
 "use client";
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
-import { ArrowUpRight, Inbox, MessagesSquare, RefreshCw, UsersRound } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowUpRight, CalendarX, Inbox, MessagesSquare, Play, RefreshCw, UsersRound } from "lucide-react";
 import Link from "next/link";
-import { errorMessage } from "@/lib/api";
+import { useState } from "react";
+import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
+import { upsertRoutine } from "@/lib/proactive-queries";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
+import { SuggestionCard } from "../proactive/suggestion-card";
+import { Button } from "../ui/button";
+import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
 import { AskPermissionCard } from "../exchanges/ask-permission-card";
 import { MenuButton } from "../shell/mobile-top-bar";
@@ -20,6 +26,10 @@ function itemKey(item: InboxItem): string {
       return `x-${item.exchange.id}`;
     case "connector_auth":
       return `c-${item.connectorId}`;
+    case "routine_paused":
+      return `r-${item.routine.id}`;
+    case "suggestion":
+      return `s-${item.suggestion.id}`;
   }
 }
 
@@ -89,6 +99,57 @@ function ConnectorAuthCard({ item, bots }: { item: Extract<InboxItem, { kind: "c
   );
 }
 
+/** A routine paused after three failed runs in a row (R-05): resume it here or open it. */
+function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine_paused" }> }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { routine } = item;
+  const resume = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.resumeRoutine(routine.id);
+      upsertRoutine(qc, res.routine);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-xl border border-danger/40 bg-surface px-4 py-3.5"
+      data-testid="inbox-routine-paused"
+      data-routine-id={routine.id}
+      aria-label={`Rutinen ${routine.name} pausades`}
+    >
+      <p className="flex items-center gap-2 text-[14px] font-semibold">
+        <CalendarX className="size-4 text-danger" aria-hidden />
+        Rutinen ”{routine.name}” pausades efter tre misslyckade körningar
+      </p>
+      <p className="text-[13px] text-text-2">
+        {item.botName} · {routine.description}
+      </p>
+      {item.lastError && <p className="text-[13px] text-danger">Senaste felet: {item.lastError}</p>}
+      <ErrorText error={error} />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void resume()} data-testid="inbox-routine-resume">
+          <Play className="size-3.5" aria-hidden />
+          Återuppta
+        </Button>
+        <Link
+          href={`/bot/${routine.botId}?flik=rutiner`}
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+        >
+          Visa rutinen
+          <ArrowUpRight className="size-3.5" aria-hidden />
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 /**
  * Everything waiting for you (GET /inbox): approval cards (those in an exchange link to the
  * exchange view), questions from colleagues' bots, and apps that need a new sign-in.
@@ -120,7 +181,8 @@ export function PendingPage() {
             <div className="py-16 text-center">
               <p className="text-[15px] font-medium">Inget väntar på dig.</p>
               <p className="mt-1 text-[13px] text-text-3">
-                Godkännanden, frågor från kollegors bots och appar som behöver ny inloggning hamnar här.
+                Godkännanden, frågor från kollegors bots, förslag från dina bots, pausade rutiner och appar som behöver ny
+                inloggning hamnar här.
               </p>
             </div>
           ) : (
@@ -155,6 +217,28 @@ export function PendingPage() {
                         <span className="ml-auto text-accent-text">
                           {item.exchange.kind === "handoff" ? "Öppna tråden" : "Öppna frågan"}
                         </span>
+                      </Link>
+                    }
+                  />
+                );
+              }
+              if (item.kind === "routine_paused") return <RoutinePausedCard key={key} item={item} />;
+              if (item.kind === "suggestion") {
+                const bot = own.find((b) => b.id === item.suggestion.botId);
+                return (
+                  <SuggestionCard
+                    key={key}
+                    suggestion={item.suggestion}
+                    context={
+                      <Link
+                        href={`/bot/${item.suggestion.botId}?flik=forslag`}
+                        className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+                        data-testid="inbox-item-link"
+                      >
+                        {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+                        <span className="font-medium">{item.suggestion.botName}</span>
+                        <span className="text-text-3">· förslag</span>
+                        <span className="ml-auto text-accent-text">Alla förslag</span>
                       </Link>
                     }
                   />

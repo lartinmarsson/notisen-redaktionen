@@ -1,6 +1,6 @@
 "use client";
 
-import type { Exchange, ExchangeKind, ExchangeStatus } from "@redaktionen/shared";
+import type { Exchange, ExchangeKind, ExchangeStatus, HandoffDelivery } from "@redaktionen/shared";
 import { Ban, Check, CircleAlert, Clock, FileText, Square } from "lucide-react";
 import { askReason, exchangeStatusLabel, exchangeTone, partyName } from "@/lib/labels";
 import { Spinner } from "../ui/spinner";
@@ -18,15 +18,20 @@ const TONE_CLASSES = {
 export function ExchangeStatusText({
   status,
   kind = "ask",
+  delivery = null,
   className = "",
 }: {
   status: ExchangeStatus;
   kind?: ExchangeKind;
+  /** Hand-overs: delivered and waiting in the recipient's queue, or its run has started. */
+  delivery?: HandoffDelivery | null;
   className?: string;
 }) {
   const tone = exchangeTone(status);
   const icon =
-    status === "running" && kind === "handoff" ? (
+    status === "running" && kind === "handoff" && delivery === "started" ? (
+      <Spinner className="size-3.5 text-accent" />
+    ) : status === "running" && kind === "handoff" ? (
       <Clock className="size-3.5" aria-hidden />
     ) : status === "running" ? (
       <Spinner className="size-3.5 text-accent" />
@@ -42,9 +47,9 @@ export function ExchangeStatusText({
       <Ban className="size-3.5" aria-hidden />
     );
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status}>
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status} data-delivery={delivery ?? undefined}>
       {icon}
-      {exchangeStatusLabel(kind, status)}
+      {exchangeStatusLabel(kind, status, delivery)}
     </span>
   );
 }

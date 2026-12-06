@@ -3,9 +3,8 @@
 import type { Bot } from "@redaktionen/shared";
 import { X } from "lucide-react";
 import { Tabs } from "radix-ui";
-import { useState } from "react";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { useShell } from "../shell/shell-context";
+import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Sheet } from "../ui/dialog";
@@ -14,19 +13,30 @@ import { DetailsTab } from "./details-tab";
 import { LogTab } from "./log-tab";
 import { MemoryTab } from "./memory-tab";
 import { ToolsTab } from "./tools-tab";
+import { RoutinesTab } from "../proactive/routines-tab";
+import { SuggestionsTab } from "../proactive/suggestions-tab";
+import { TriggersTab } from "../proactive/triggers-tab";
 
-const TABS = [
+const TABS: { value: DetailsTabId; label: string }[] = [
   { value: "details", label: "Detaljer" },
   { value: "tools", label: "Verktyg" },
   { value: "memory", label: "Minne" },
+  { value: "routines", label: "Rutiner" },
+  { value: "triggers", label: "Triggers" },
+  { value: "suggestions", label: "Förslag" },
   { value: "collaboration", label: "Samarbete" },
   { value: "log", label: "Logg" },
-] as const;
+];
 
 function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
-  const [tab, setTab] = useState<string>("details");
+  const { detailsTab, setDetailsTab } = useShell();
   return (
-    <Tabs.Root value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-col" id="details-panel">
+    <Tabs.Root
+      value={detailsTab}
+      onValueChange={(v) => setDetailsTab(v as DetailsTabId)}
+      className="flex h-full min-h-0 flex-col"
+      id="details-panel"
+    >
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-4">
         <BotAvatar avatar={bot.avatar} size={26} />
         <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{bot.name}</span>
@@ -54,6 +64,15 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         </Tabs.Content>
         <Tabs.Content value="memory" className="p-4 focus-visible:outline-none">
           <MemoryTab bot={bot} />
+        </Tabs.Content>
+        <Tabs.Content value="routines" className="p-4 focus-visible:outline-none">
+          <RoutinesTab bot={bot} />
+        </Tabs.Content>
+        <Tabs.Content value="triggers" className="p-4 focus-visible:outline-none">
+          <TriggersTab bot={bot} />
+        </Tabs.Content>
+        <Tabs.Content value="suggestions" className="p-4 focus-visible:outline-none">
+          <SuggestionsTab bot={bot} />
         </Tabs.Content>
         <Tabs.Content value="collaboration" className="p-4 focus-visible:outline-none">
           <CollaborationTab bot={bot} />

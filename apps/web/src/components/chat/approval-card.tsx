@@ -103,6 +103,39 @@ function StatusBadge({ approval }: { approval: Approval }) {
   );
 }
 
+/** propose_routine: the hub's summary is "Ny rutin: …\nNär: …\nUppgift: …\nLeverans: …\nNästa körningar: …". */
+function RoutineProposalView({ lines }: { lines: string[] }) {
+  const rows = lines
+    .map((l) => {
+      const i = l.indexOf(": ");
+      return i === -1 ? null : { label: l.slice(0, i), value: l.slice(i + 2) };
+    })
+    .filter((r): r is { label: string; value: string } => r !== null);
+  if (rows.length === 0) return null;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="routine-proposal-card">
+      {rows.map((r) => (
+        <div key={r.label} className="contents" data-testid="routine-proposal-row">
+          <dt className="text-text-3">{r.label}</dt>
+          <dd className="min-w-0 break-words">
+            {r.label === "Nästa körningar" ? (
+              <ul className="flex flex-col">
+                {r.value.split("; ").map((v) => (
+                  <li key={v} className="tabular">
+                    {v}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              r.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function outcomeText(toolCall: ToolCall | undefined): { text: string; tone: "ok" | "error" } | null {
   if (!toolCall) return null;
   if (toolCall.outcome === "ok") return { text: "Utfört.", tone: "ok" };
@@ -139,6 +172,9 @@ export function ApprovalCard({
   const executedArgs = approval.editedArguments ?? approval.arguments;
   // Answering a colleague's bot (S-12): the hub puts the explanation first, then the action.
   const askedByOther = approval.reason === "asked_by_other";
+  // A proposal (propose_routine): "Tillåt alltid" would only act as once, so it is not offered.
+  const confirmOnly = approval.reason === "confirm";
+  const isRoutineProposal = approval.tool === "propose_routine";
   const split = askedByOther ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
@@ -244,7 +280,7 @@ export function ApprovalCard({
               </Badge>
             ))}
           </div>
-          {rest.length > 0 && <span className="sr-only">{rest.join(" ")}</span>}
+          {rest.length > 0 && !isRoutineProposal && <span className="sr-only">{rest.join(" ")}</span>}
         </div>
 
         {editing ? (
@@ -294,6 +330,8 @@ export function ApprovalCard({
               );
             })}
           </div>
+        ) : isRoutineProposal && rest.length > 0 ? (
+          <RoutineProposalView lines={rest} />
         ) : (
           <ArgumentsView args={pending ? approval.arguments : executedArgs} previous={pending ? null : approval.editedArguments ? approval.arguments : null} />
         )}
@@ -334,7 +372,7 @@ export function ApprovalCard({
               Neka
             </Button>
             {/* No rule is saved when a colleague's bot asked: every such action is asked. */}
-            {!askedByOther && (
+            {!askedByOther && !confirmOnly && (
               <Button className="h-12 sm:h-9" disabled={busy !== null} onClick={() => void decide("allow_always", false)}>
                 <CheckCheck className="size-4" aria-hidden />
                 Tillåt alltid
@@ -348,7 +386,11 @@ export function ApprovalCard({
         )}
         {pending && !editing && (
           <p className="text-xs text-text-3">
-            {askedByOther
+            {confirmOnly
+              ? isRoutineProposal
+                ? "Rutinen sparas först när du tillåter den. Du kan ändra eller pausa den under Rutiner efteråt."
+                : "Boten frågar alltid först här, så det finns ingen ”Tillåt alltid”."
+              : askedByOther
               ? "När boten svarar en kollegas bot frågar den alltid först, så här finns ingen ”Tillåt alltid”."
               : "”Tillåt alltid” sparar en regel så att den här boten gör detta utan att fråga nästa gång."}
           </p>

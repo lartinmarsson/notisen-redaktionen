@@ -62,3 +62,70 @@ export function excerpt(text: string, max = 140): string {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
+
+const nextRunFmt = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: TZ,
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const aheadYearFmt = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: TZ,
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** A time ahead, with the weekday: "fre 12 dec. 15:00" (Swedish time); the year when it is not this one. */
+export function formatAhead(iso: string): string {
+  const d = new Date(iso);
+  const year = (x: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric" }).format(x);
+  return year(d) === year(new Date()) ? nextRunFmt.format(d) : aheadYearFmt.format(d);
+}
+
+/** "2026-12-06T09:30" in Swedish time, for a datetime-local input. */
+export function toLocalInput(d: Date): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone: TZ,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+/**
+ * A datetime-local value read as Swedish time → ISO (UTC). The offset is found by formatting
+ * the guess in Stockholm and correcting by the difference (summer and winter time).
+ */
+export function fromLocalInput(value: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return null;
+  const wanted = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!);
+  let guess = wanted;
+  for (let i = 0; i < 2; i++) {
+    const shown = toLocalInput(new Date(guess));
+    const s = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(shown)!;
+    const shownUtc = Date.UTC(+s[1]!, +s[2]! - 1, +s[3]!, +s[4]!, +s[5]!);
+    guess += wanted - shownUtc;
+  }
+  return new Date(guess).toISOString();
+}
+
+/** Today's date in Swedish time, "2026-12-06" (as Suggestion.day). */
+export function stockholmDay(now: Date = new Date()): string {
+  return dateKey(now);
+}

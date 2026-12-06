@@ -78,6 +78,45 @@ import type {
   ExchangesResponse,
   InboxResponse,
   UsersResponse,
+  AcceptSuggestionRequest,
+  BoardTriggerEventsResponse,
+  BoardTriggerResponse,
+  BoardTriggersResponse,
+  BotNotificationSettingsRequest,
+  BriefResponse,
+  BriefsResponse,
+  CreateBoardTriggerRequest,
+  CreateRoutineRequest,
+  CreateWebhookRequest,
+  DismissSuggestionRequest,
+  DismissSuggestionResponse,
+  NotificationSettingsResponse,
+  NotificationsResponse,
+  ParseRoutineResponse,
+  RoutineResponse,
+  RoutineRunResponse,
+  RoutineRunsResponse,
+  RoutinesResponse,
+  ScanRunsResponse,
+  ScanSettingsResponse,
+  StartScanResponse,
+  SuggestionResponse,
+  SuggestionRoutineResponse,
+  SuggestionRuleResponse,
+  SuggestionRulesResponse,
+  SuggestionsResponse,
+  SuggestionStatus,
+  UnreadCountResponse,
+  UpdateBoardTriggerRequest,
+  UpdateNotificationSettingsRequest,
+  UpdateRoutineRequest,
+  UpdateScanSettingsRequest,
+  UpdateWebhookRequest,
+  WebhookEventResponse,
+  WebhookEventsResponse,
+  WebhookResponse,
+  WebhookSecretResponse,
+  WebhooksResponse,
 } from "@redaktionen/shared";
 
 /**
@@ -256,6 +295,69 @@ export const api = {
   disconnect: (id: string) => del<ConnectorResponse>(`/connectors/${id}/connection`),
   setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess) =>
     put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access }),
+
+  // routines (R-01–R-05)
+  parseRoutine: (botId: string, text: string) => post<ParseRoutineResponse>(`/bots/${botId}/routines/parse`, { text }),
+  routines: (botId: string) => get<RoutinesResponse>(`/bots/${botId}/routines`),
+  createRoutine: (botId: string, body: CreateRoutineRequest) => post<RoutineResponse>(`/bots/${botId}/routines`, body),
+  updateRoutine: (id: string, body: UpdateRoutineRequest) => patch<RoutineResponse>(`/routines/${id}`, body),
+  deleteRoutine: (id: string) => del<OkResponse>(`/routines/${id}`),
+  pauseRoutine: (id: string) => post<RoutineResponse>(`/routines/${id}/pause`),
+  resumeRoutine: (id: string) => post<RoutineResponse>(`/routines/${id}/resume`),
+  runRoutine: (id: string) => post<RoutineRunResponse>(`/routines/${id}/run`),
+  routineRuns: (id: string) => get<RoutineRunsResponse>(`/routines/${id}/runs${qs({ limit: 30 })}`),
+
+  // webhook triggers (R-06, R-07)
+  webhooks: (botId: string) => get<WebhooksResponse>(`/bots/${botId}/webhooks`),
+  createWebhook: (botId: string, body: CreateWebhookRequest) => post<WebhookSecretResponse>(`/bots/${botId}/webhooks`, body),
+  updateWebhook: (id: string, body: UpdateWebhookRequest) => patch<WebhookResponse>(`/webhooks/${id}`, body),
+  deleteWebhook: (id: string) => del<OkResponse>(`/webhooks/${id}`),
+  rotateWebhook: (id: string) => post<WebhookSecretResponse>(`/webhooks/${id}/rotate`),
+  pauseWebhook: (id: string) => post<WebhookResponse>(`/webhooks/${id}/pause`),
+  resumeWebhook: (id: string) => post<WebhookResponse>(`/webhooks/${id}/resume`),
+  testWebhook: (id: string) => post<WebhookEventResponse>(`/webhooks/${id}/test`, {}),
+  webhookEvents: (id: string) => get<WebhookEventsResponse>(`/webhooks/${id}/events${qs({ limit: 30 })}`),
+
+  // board triggers (R-08)
+  boardTriggers: (botId: string) => get<BoardTriggersResponse>(`/bots/${botId}/board-triggers`),
+  createBoardTrigger: (botId: string, body: CreateBoardTriggerRequest) =>
+    post<BoardTriggerResponse>(`/bots/${botId}/board-triggers`, body),
+  updateBoardTrigger: (id: string, body: UpdateBoardTriggerRequest) => patch<BoardTriggerResponse>(`/board-triggers/${id}`, body),
+  deleteBoardTrigger: (id: string) => del<OkResponse>(`/board-triggers/${id}`),
+  pauseBoardTrigger: (id: string) => post<BoardTriggerResponse>(`/board-triggers/${id}/pause`),
+  resumeBoardTrigger: (id: string) => post<BoardTriggerResponse>(`/board-triggers/${id}/resume`),
+  boardTriggerEvents: (id: string) => get<BoardTriggerEventsResponse>(`/board-triggers/${id}/events${qs({ limit: 30 })}`),
+
+  // scan and suggestions (P-01–P-07)
+  scan: (botId: string) => get<ScanSettingsResponse>(`/bots/${botId}/scan`),
+  updateScan: (botId: string, body: UpdateScanSettingsRequest) => patch<ScanSettingsResponse>(`/bots/${botId}/scan`, body),
+  runScan: (botId: string) => post<StartScanResponse>(`/bots/${botId}/scan/run`),
+  scans: (botId: string) => get<ScanRunsResponse>(`/bots/${botId}/scans${qs({ limit: 20 })}`),
+  botSuggestions: (botId: string, params: { status?: SuggestionStatus; featured?: "true" | "false"; before?: string; limit?: number }) =>
+    get<SuggestionsResponse>(`/bots/${botId}/suggestions${qs(params)}`),
+  suggestion: (id: string) => get<SuggestionResponse>(`/suggestions/${id}`),
+  acceptSuggestion: (id: string, body: AcceptSuggestionRequest) => post<SuggestionResponse>(`/suggestions/${id}/accept`, body),
+  dismissSuggestion: (id: string, body: DismissSuggestionRequest) =>
+    post<DismissSuggestionResponse>(`/suggestions/${id}/dismiss`, body),
+  snoozeSuggestion: (id: string, until?: string) =>
+    post<SuggestionResponse>(`/suggestions/${id}/snooze`, until ? { until } : {}),
+  suggestionRoutine: (id: string) => post<SuggestionRoutineResponse>(`/suggestions/${id}/routine`),
+  suggestionRules: (botId: string) => get<SuggestionRulesResponse>(`/bots/${botId}/suggestion-rules`),
+  createSuggestionRule: (botId: string, text: string) => post<SuggestionRuleResponse>(`/bots/${botId}/suggestion-rules`, { text }),
+  updateSuggestionRule: (id: string, text: string) => patch<SuggestionRuleResponse>(`/suggestion-rules/${id}`, { text }),
+  deleteSuggestionRule: (id: string) => del<OkResponse>(`/suggestion-rules/${id}`),
+
+  // notifications and the morning brief (N-01, N-02, P-08, P-10)
+  notifications: (before?: string) => get<NotificationsResponse>(`/notifications${qs({ before, limit: 30 })}`),
+  unreadCount: () => get<UnreadCountResponse>("/notifications/unread-count"),
+  markNotificationsRead: (ids?: string[]) => post<UnreadCountResponse>("/notifications/read", ids ? { ids } : {}),
+  notificationSettings: () => get<NotificationSettingsResponse>("/notifications/settings"),
+  updateNotificationSettings: (body: UpdateNotificationSettingsRequest) =>
+    patch<NotificationSettingsResponse>("/notifications/settings", body),
+  botNotificationSettings: (botId: string, body: BotNotificationSettingsRequest) =>
+    put<NotificationSettingsResponse>(`/notifications/settings/bots/${botId}`, body),
+  briefs: () => get<BriefsResponse>(`/briefs${qs({ limit: 20 })}`),
+  runBrief: () => post<BriefResponse>("/briefs/run"),
 
   // memory
   memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
