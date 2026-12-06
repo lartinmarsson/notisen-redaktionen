@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import type { Bot, ToolCall, User } from "@redaktionen/shared";
+import { type Bot, SLACK_STRANGER_LINE, type ToolCall, type User } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { botBlockReason } from "../src/services/bots.js";
-import { bots, events, routines as routinesTable, runs, sessions, slackConnections, users } from "../src/db/schema.js";
+import { approvals, bots, events, exchanges, routines as routinesTable, runs, sessions, slackConnections, slackRequests, users } from "../src/db/schema.js";
 import { type FakeSlack, startFakeSlack } from "../src/slack/fake/server.js";
 import { Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -209,6 +209,113 @@ describe("/admin/users (M7)", () => {
     expect(types).toEqual(expect.arrayContaining(["user.created", "user.deactivated", "user.reactivated"]));
   });
 
+  it("questions and hand-overs waiting for a deactivated person's permission close at once; the asking bot gets a clear result", async () => {
+    const p = await newPerson();
+    const pc = await loginAs(p);
+    const target = await pc.createBot(t, { name: `Mottagaren-${uniq()}` });
+    // A hand-over waiting for the same person's permission.
+    const sender = await martin.createBot(t, { name: `Lämnaren-${uniq()}` });
+    t.script.push({ toolCalls: [{ name: "hand_off", args: { recipient: target.id, summary: "Ta över det här." } }] }, { text: "Lämnat." });
+    const handRun = await martin.waitForRun((await martin.send(sender.id, "Lämna över")).runId!);
+    const [hand] = await t.hub.ctx.db.select().from(exchanges).where(eq(exchanges.askerBotId, sender.id));
+    expect(handRun.status).toBe("completed");
+    expect(hand!.status).toBe("awaiting_permission");
+    const asker = await martin.createBot(t, { name: `Frågaren-${uniq()}` });
+    t.script.push({ toolCalls: [{ name: "ask_bot", args: { recipient: target.id, question: "Hinner du?" } }] }, { text: "Ok, då vet jag." });
+    const { runId } = await martin.send(asker.id, "Fråga");
+    await martin.waitForRun(runId!, ["waiting_approval"]);
+    const [ex] = await t.hub.ctx.db.select().from(exchanges).where(eq(exchanges.askerRunId, runId!));
+    expect(ex!.status).toBe("awaiting_permission");
+
+    expect((await martin.patch(`/admin/users/${p.id}`, { active: false })).status).toBe(200);
+    // Closed now, not at the deadline, with the reason; the asker's run continued with that result.
+    for (const id of [ex!.id, hand!.id]) {
+      const view = (await martin.get(`/exchanges/${id}`)).body.exchange;
+      expect(view).toMatchObject({ status: "cancelled", errorCode: "ask_bot_owner_inactive", statusMessage: "Ägaren är avstängd och kan inte svara." });
+    }
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    const calls = (await martin.get(`/runs/${runId}`)).body.toolCalls as ToolCall[];
+    expect(calls[0]).toMatchObject({ tool: "ask_bot", errorCode: "ask_bot_owner_inactive" });
+    expect(calls[0]!.error).toContain("Ägaren är avstängd och kan inte svara.");
+    const [logged] = await t.hub.ctx.db
+      .select()
+      .from(events)
+      .where(and(eq(events.type, "user.deactivated"), eq(events.objectId, p.id)));
+    expect(logged!.payload).toMatchObject({ permissionsClosed: 2 });
+  });
+
+  it("an approval card of the person that is still open closes as cancelled with the reason", async () => {
+    const p = await newPerson();
+    const pc = await loginAs(p);
+    const bot = await pc.createBot(t, { name: `Kortet-${uniq()}` });
+    t.script.push({ toolCalls: [{ name: "send_email", args: { to: "a@example.com", subject: "Hej", body: "Hej" } }] });
+    const runId = (await pc.send(bot.id, "Mejla")).runId!;
+    await pc.waitForRun(runId, ["waiting_approval"]);
+    const [card] = await t.hub.ctx.db.select().from(approvals).where(eq(approvals.runId, runId));
+    expect(card!.status).toBe("pending");
+    // A stray open card whose run has already ended (it should not exist, but must not outlive the person either).
+    const other = await pc.createBot(t, { name: `Annan-${uniq()}` });
+    t.script.push({ text: "Klart." });
+    const done = await pc.waitForRun((await pc.send(other.id, "Hej")).runId!);
+    expect((await t.hub.ctx.db.select().from(approvals).where(eq(approvals.id, card!.id)))[0]!.status).toBe("pending");
+    const [stray] = await t.hub.ctx.db
+      .insert(approvals)
+      .values({
+        runId: done.id,
+        botId: other.id,
+        ownerId: p.id,
+        threadId: done.threadId,
+        toolCallId: card!.toolCallId,
+        tool: "send_email",
+        categories: [],
+        summary: "x",
+        arguments: {},
+        expiresAt: new Date(Date.now() + 3_600_000),
+      })
+      .returning();
+    await martin.patch(`/admin/users/${p.id}`, { active: false });
+    const [strayAfter] = await t.hub.ctx.db.select().from(approvals).where(eq(approvals.id, stray!.id));
+    expect(strayAfter).toMatchObject({ status: "cancelled", resolutionNote: "Stängdes utan beslut eftersom ägaren är avstängd." });
+    const [after] = await t.hub.ctx.db.select().from(approvals).where(eq(approvals.id, card!.id));
+    // Closed by the stop of the run (the stop closes its cards), never left pending.
+    expect(after).toMatchObject({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut." });
+    expect(await t.hub.ctx.db.select().from(approvals).where(and(eq(approvals.ownerId, p.id), eq(approvals.status, "pending")))).toHaveLength(0);
+  });
+
+  it("a deactivated person is hidden from the people list, colleagues' bots, the team directory and ask-access lists; history keeps the name", async () => {
+    const p = await newPerson();
+    const pc = await loginAs(p);
+    const theirs = await pc.createBot(t, { name: `Doldis-${uniq()}` });
+    const mine = await martin.createBot(t, { name: `Listan-${uniq()}` });
+    const entry = await martin.post(`/bots/${mine.id}/ask-access/entries`, { subject: { type: "user", userId: p.id }, rule: "allow" });
+    expect(entry.status).toBe(201);
+    const botEntry = await martin.post(`/bots/${mine.id}/ask-access/entries`, { subject: { type: "bot", botId: theirs.id }, rule: "allow" });
+    expect(botEntry.status).toBe(201);
+    const [mineRow] = await t.hub.ctx.db.select().from(bots).where(eq(bots.id, mine.id));
+
+    await martin.patch(`/admin/users/${p.id}`, { active: false });
+    expect(((await fredrik.get("/users")).body.users as User[]).map((u) => u.id)).not.toContain(p.id);
+    expect(((await fredrik.get("/bots/colleagues")).body.bots as { id: string }[]).map((b) => b.id)).not.toContain(theirs.id);
+    expect(await t.hub.ctx.exchanges.directoryText(mineRow!)).not.toContain(theirs.name);
+    const access = (await martin.get(`/bots/${mine.id}/ask-access`)).body.access as { entries: { subjectName: string }[] };
+    expect(access.entries.map((e) => e.subjectName)).not.toContain(p.name);
+    expect(access.entries.map((e) => e.subjectName)).not.toContain(theirs.name);
+    const refused = await martin.post(`/bots/${mine.id}/ask-access/entries`, { subject: { type: "user", userId: p.id }, rule: "allow" });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain("avstängd");
+    // Admins still see the person; their bot's public profile (history links) still has the owner's name.
+    expect(((await martin.get("/admin/users")).body.users as { id: string; active: boolean }[]).find((u) => u.id === p.id)).toMatchObject({
+      active: false,
+    });
+    expect((await fredrik.get(`/bots/${theirs.id}`)).body.publicBot).toMatchObject({ name: theirs.name, ownerName: p.name });
+
+    // Back again: everything shows as before (the entries were kept).
+    await martin.patch(`/admin/users/${p.id}`, { active: true });
+    expect(((await fredrik.get("/users")).body.users as User[]).map((u) => u.id)).toContain(p.id);
+    expect(((await fredrik.get("/bots/colleagues")).body.bots as { id: string }[]).map((b) => b.id)).toContain(theirs.id);
+    expect(((await martin.get(`/bots/${mine.id}/ask-access`)).body.access.entries as unknown[]).length).toBe(2);
+  });
+
   it("a deactivated person's Slack connections stop and show off; reactivation starts them again", async () => {
     const p = await newPerson();
     const pc = await loginAs(p);
@@ -232,6 +339,55 @@ describe("/admin/users (M7)", () => {
       8000,
       "reconnected",
     );
+    expect((await (await loginAs(p)).del(`/bots/${bot.id}/slack`)).status).toBe(204);
+  });
+
+  it("colleagues' Slack questions waiting for a deactivated person close at once; a deactivated colleague is a stranger in Slack", async () => {
+    const ctl = async <T = any>(method: string, path: string, body?: unknown): Promise<T> =>
+      (await (
+        await fetch(`${fake.url}${path}`, {
+          method,
+          headers: body !== undefined ? { "content-type": "application/json" } : {},
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        })
+      ).json()) as T;
+    const p = await newPerson();
+    const pc = await loginAs(p);
+    const bot: Bot = await pc.createBot(t, { name: `Frågbar-${uniq()}` });
+    const app = await ctl<{ appToken: string; botToken: string; botUserId: string }>("POST", "/_fake/apps", { name: "Frågbar" });
+    expect((await pc.put(`/bots/${bot.id}/slack`, { appToken: app.appToken, botToken: app.botToken })).status).toBe(200);
+    await until(async () => (await pc.get(`/bots/${bot.id}/slack`)).body.connection?.status === "connected", 8000, "connected");
+    // A colleague, known to the hub by their Slack member id.
+    const q = await newPerson();
+    const qSlack = (await ctl<{ id: string }>("POST", "/_fake/users", { name: "Kollega", email: `k-${uniq()}@example.invalid` })).id;
+    await t.hub.ctx.db.update(users).set({ slackMemberId: qSlack }).where(eq(users.id, q.id));
+    const channel = (await ctl<{ id: string }>("POST", "/_fake/channels", { name: `kanal-${uniq()}`, members: [qSlack, app.botUserId] })).id;
+    const say = async (text: string, threadTs?: string) => {
+      const r = await ctl<{ ts: string }>("POST", "/_fake/messages", { user: qSlack, channel, text, threadTs });
+      await new Promise((res) => setTimeout(res, 80));
+      await t.hub.ctx.slack.idle();
+      return r.ts;
+    };
+    const ts = await say(`<@${app.botUserId}> får jag fråga en sak?`);
+    const [req] = await until(async () => {
+      const rows = await t.hub.ctx.db.select().from(slackRequests).where(eq(slackRequests.botId, bot.id));
+      return rows.length ? rows : null;
+    });
+    expect(req!.status).toBe("pending");
+
+    await martin.patch(`/admin/users/${p.id}`, { active: false });
+    const [closed] = await t.hub.ctx.db.select().from(slackRequests).where(eq(slackRequests.id, req!.id));
+    expect(closed!.status).toBe("cancelled");
+    const thread = (await ctl<{ messages: { text: string; user: string }[] }>("GET", `/_fake/messages?channel=${channel}&threadTs=${ts}`)).messages;
+    expect(thread.some((m) => m.user === app.botUserId && m.text.includes("är avstängd i Redaktionen och kan inte svara"))).toBe(true);
+
+    // Back, and now the colleague is deactivated: in Slack they are no longer a person in Redaktionen.
+    await martin.patch(`/admin/users/${p.id}`, { active: true });
+    await until(async () => (await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id)))[0]!.status === "connected");
+    await martin.patch(`/admin/users/${q.id}`, { active: false });
+    const ts2 = await say(`<@${app.botUserId}> hallå?`);
+    const replies = (await ctl<{ messages: { text: string; user: string }[] }>("GET", `/_fake/messages?channel=${channel}&threadTs=${ts2}`)).messages;
+    expect(replies.filter((m) => m.user === app.botUserId).map((m) => m.text)).toEqual([SLACK_STRANGER_LINE]);
     expect((await (await loginAs(p)).del(`/bots/${bot.id}/slack`)).status).toBe(204);
   });
 });

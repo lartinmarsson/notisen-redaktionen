@@ -89,6 +89,8 @@ export class SocketModeTransport implements SlackTransport {
         await this.wait(ms);
         continue;
       }
+      // Stopped while the address was being fetched: no socket is opened (stop() would never see it).
+      if (signal.aborted) return;
       const out = await this.session(url);
       if (signal.aborted) return;
       if (out.hello) attempt = 0;
@@ -104,6 +106,10 @@ export class SocketModeTransport implements SlackTransport {
     return new Promise((resolve) => {
       let hello = false;
       let refresh = false;
+      if (this.controller.signal.aborted) {
+        resolve({ hello, refresh });
+        return;
+      }
       let ws: WebSocket;
       try {
         ws = new WebSocket(url);
@@ -118,6 +124,13 @@ export class SocketModeTransport implements SlackTransport {
         resolve({ hello, refresh });
       };
       const onAbort = () => {
+        // Stopped while the socket is still opening: closing it now does not reliably fire "close" (stop() would
+        // wait forever), so the session ends here and the socket is closed as soon as it opens.
+        if (ws.readyState === WebSocket.CONNECTING) {
+          ws.addEventListener("open", () => ws.close());
+          done();
+          return;
+        }
         try {
           ws.close();
         } catch {

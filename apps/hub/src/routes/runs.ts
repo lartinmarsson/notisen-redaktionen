@@ -58,7 +58,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
     const bot = await loadBot(db, paramId(req.params, "Boten"));
     if (bot.ownerId !== user.id && user.role !== "admin") throw forbidden("Bara ägaren eller en admin kan se botens logg.");
     const q = parse(ActivityQuerySchema, req.query);
-    const { rows, nextCursor } = await listActivity(db, { botId: bot.id, before: q.before, cursor: q.cursor, limit: q.limit });
+    const { rows, nextCursor } = await listActivity(db, { botId: bot.id, before: q.before, cursor: q.cursor, limit: q.limit, adminOnlyTypes: "exclude" });
     return { events: rows.map(toActivityEvent), nextCursor };
   });
 }

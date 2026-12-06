@@ -4,6 +4,7 @@ import type {
   ActionCategory,
   ActorType,
   ApprovalReason,
+  ApprovalSlack,
   ApprovalStatus,
   Avatar,
   ConnectorAccess,
@@ -517,6 +518,8 @@ export const approvals = pgTable(
     resolutionNote: text("resolution_note"),
     /** M6 step C: closed without a decision because a new message was written (status "cancelled"). */
     closedByMessage: boolean("closed_by_message").notNull().default(false),
+    /** M7 step A2: the Slack conversation the card came from (null outside Slack). */
+    slack: jsonb("slack").$type<ApprovalSlack>(),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
     decidedAt: ts("decided_at"),
     expiresAt: ts("expires_at").notNull(),

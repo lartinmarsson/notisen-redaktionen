@@ -38,6 +38,18 @@ export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
 
+/**
+ * M7 step A2: the card came from a Slack conversation (a run started in Slack). Enough to say
+ * "Från Slack · #kanal" and link to GET /slack/threads/:slackThreadId without another fetch.
+ */
+export const ApprovalSlackSchema = z.object({
+  slackThreadId: IdSchema,
+  /** "#namn"; null for a direct message or when Slack did not say. */
+  channelName: z.string().nullable(),
+  isDm: z.boolean(),
+});
+export type ApprovalSlack = z.infer<typeof ApprovalSlackSchema>;
+
 export const ApprovalSchema = z.object({
   id: IdSchema,
   botId: IdSchema,
@@ -75,6 +87,8 @@ export const ApprovalSchema = z.object({
    * taken up again. False for every other card (a "cancelled" card with false: the run was stopped).
    */
   closedByMessage: z.boolean(),
+  /** Set when the card comes from a Slack conversation; null otherwise (and for cards made before M7 step A2). */
+  slack: ApprovalSlackSchema.nullable(),
   decidedBy: IdSchema.nullable(),
   decidedAt: TimestampSchema.nullable(),
   expiresAt: TimestampSchema,

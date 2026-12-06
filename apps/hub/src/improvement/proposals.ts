@@ -725,7 +725,7 @@ export class ImprovementService {
   /** To the owner, and to every admin (their Väntar på dig shows open wishes of owners who are not admins). */
   private async publishWish(row: ToolWishRow): Promise<void> {
     const [wish] = await this.wishViews([row]);
-    const admins = await this.app.db.select({ id: users.id }).from(users).where(eq(users.role, "admin"));
+    const admins = await this.app.db.select({ id: users.id }).from(users).where(and(eq(users.role, "admin"), isNull(users.deactivatedAt)));
     const to = new Set([row.ownerId, ...admins.map((a) => a.id)]);
     for (const id of to) this.app.realtime.toUser(id, { type: "tool_wish.updated", wish: wish! });
   }

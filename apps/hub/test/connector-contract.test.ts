@@ -10,8 +10,10 @@ import {
   SettingsResponseSchema,
   type ToolCall,
 } from "@redaktionen/shared";
+import { eq, isNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { configFromEnv } from "../src/config.js";
+import { connectorConnections, users } from "../src/db/schema.js";
 import { addConnector, enable, modelName, review, toolCall, tools } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -235,6 +237,38 @@ describe("tool calls carry errorCode and connector name (1)", () => {
 });
 
 describe("GET /admin/connectors/:id/usage (4)", () => {
+  /**
+   * Other test files add (and deactivate) people in the same database at the same time, so the number of
+   * people is never hard-coded: a per-person connector counts its own connections (exact), and a shared one
+   * is compared with the active people read just before and after the request (retried until both agree).
+   */
+  const activePeople = async (): Promise<number> => {
+    const [r] = await t.hub.ctx.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(users)
+      .where(isNull(users.deactivatedAt));
+    return r!.n;
+  };
+  async function usageAgainstActive(connectorId: string): Promise<{ connectedUsers: number; active: number }> {
+    for (let i = 0; i < 50; i++) {
+      const before = await activePeople();
+      const res = await martin.get(`/admin/connectors/${connectorId}/usage`);
+      expect(res.status).toBe(200);
+      const after = await activePeople();
+      if (before === after) return { connectedUsers: ConnectorUsageResponseSchema.parse(res.body).connectedUsers, active: before };
+    }
+    throw new Error("the number of active people kept changing");
+  }
+  /** A person who exists only for this test, deactivated, with a connection row of their own. */
+  async function deactivatedPersonConnectedTo(connectorId: string): Promise<string> {
+    const [u] = await t.hub.ctx.db
+      .insert(users)
+      .values({ email: `avstangd-${randomBytes(4).toString("hex")}@example.invalid`, name: "Avstängd", deactivatedAt: new Date() })
+      .returning();
+    await t.hub.ctx.db.insert(connectorConnections).values({ connectorId, userId: u!.id, status: "connected", connectedAt: new Date() });
+    return u!.id;
+  }
+
   it("counts connected people and lists bots with access, public facts only", async () => {
     const connector = await addConnector(martin, fake);
     const mBot = await martin.createBot(t, { name: `Usage M ${Date.now().toString(36)}` });
@@ -248,7 +282,6 @@ describe("GET /admin/connectors/:id/usage (4)", () => {
     const res = await martin.get(`/admin/connectors/${connector.id}/usage`);
     expect(res.status).toBe(200);
     const usage = ConnectorUsageResponseSchema.parse(res.body);
-    expect(usage.connectedUsers).toBe(3);
     expect(usage.bots).toHaveLength(2);
     expect(usage.bots).toEqual(
       expect.arrayContaining([
@@ -258,11 +291,35 @@ describe("GET /admin/connectors/:id/usage (4)", () => {
     );
     for (const b of res.body.bots) expect(Object.keys(b).sort()).toEqual(["access", "botId", "name", "ownerId", "ownerName"]);
 
-    // Auth "none" is connected for everyone (all three people) and cannot be disconnected.
+    // Auth "none" is connected for every active person (a deactivated one does not count) and cannot be disconnected.
+    const deactivatedId = await deactivatedPersonConnectedTo(connector.id);
+    const shared = await usageAgainstActive(connector.id);
+    expect(shared.connectedUsers).toBe(shared.active);
     expect((await fredrik.del(`/connectors/${connector.id}/connection`)).status).toBe(400);
-    expect((await martin.get(`/admin/connectors/${connector.id}/usage`)).body.connectedUsers).toBe(3);
+    await t.hub.ctx.db.delete(users).where(eq(users.id, deactivatedId));
     expect((await fredrik.get(`/admin/connectors/${connector.id}/usage`)).status).toBe(403);
     expect((await martin.get(`/admin/connectors/00000000-0000-4000-8000-000000000000/usage`)).status).toBe(404);
+  });
+
+  it("a per-person connector counts its active people's connections, exactly", async () => {
+    const keyed = await startFakeMcp({ auth: "keys", keys: { "nyckel-u1": "fredrik", "nyckel-u2": "kristoffer" } });
+    try {
+      const connector = await addConnector(martin, keyed, { mode: "user_secret" });
+      const count = async () => ConnectorUsageResponseSchema.parse((await martin.get(`/admin/connectors/${connector.id}/usage`)).body).connectedUsers;
+      expect(await count()).toBe(0);
+      expect((await fredrik.post(`/connectors/${connector.id}/connect`, { secret: "nyckel-u1" })).status).toBe(200);
+      expect((await kristoffer.post(`/connectors/${connector.id}/connect`, { secret: "nyckel-u2" })).status).toBe(200);
+      expect(await count()).toBe(2);
+      // A deactivated person's connection is kept but not counted.
+      const deactivatedId = await deactivatedPersonConnectedTo(connector.id);
+      expect(await count()).toBe(2);
+      await t.hub.ctx.db.update(users).set({ deactivatedAt: null }).where(eq(users.id, deactivatedId));
+      expect(await count()).toBe(3);
+      await t.hub.ctx.db.delete(users).where(eq(users.id, deactivatedId));
+      expect(await count()).toBe(2);
+    } finally {
+      await keyed.stop();
+    }
   });
 });
 

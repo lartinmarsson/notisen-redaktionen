@@ -97,6 +97,7 @@ describe("tool gateway", () => {
         status: "allowed_always",
         resolutionNote: null,
         closedByMessage: false,
+        slack: null,
         decidedBy: martin.user.id,
         decidedAt: new Date(),
         expiresAt: new Date(),

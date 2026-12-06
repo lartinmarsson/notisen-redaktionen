@@ -155,6 +155,13 @@
       "when": 1796563865221,
       "tag": "0021_m7_google_login_users",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796569403879,
+      "tag": "0022_m7a2_approval_slack",
+      "breakpoints": true
     }
   ]
 }

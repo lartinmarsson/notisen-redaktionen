@@ -19,9 +19,37 @@ export async function askEntryFor(db: DbOrTx, targetBotId: string, asker: BotRow
   return rows.find((r) => r.subjectBotId === asker.id) ?? rows.find((r) => r.subjectUserId === asker.ownerId) ?? null;
 }
 
+/**
+ * The owner's list. M7: entries for a deactivated person (or a deactivated person's bot) are hidden while they
+ * are deactivated; the entries are kept and show again when the person is reactivated.
+ */
 export async function askAccess(db: DbOrTx, bot: BotRow): Promise<AskAccess> {
   const rows = await db.select().from(botAskEntries).where(eq(botAskEntries.botId, bot.id)).orderBy(asc(botAskEntries.createdAt));
-  return { policy: bot.askPolicy, entries: await toEntries(db, rows) };
+  const inactive = new Set(
+    (
+      await db
+        .select({ id: users.id })
+        .from(users)
+        .where(isNotNull(users.deactivatedAt))
+    ).map((u) => u.id),
+  );
+  const botOwners = new Map(
+    (
+      await db
+        .select({ id: bots.id, ownerId: bots.ownerId })
+        .from(bots)
+        .where(
+          inArray(
+            bots.id,
+            rows.map((r) => r.subjectBotId).filter((x): x is string => !!x),
+          ),
+        )
+    ).map((b) => [b.id, b.ownerId]),
+  );
+  const visible = inactive.size
+    ? rows.filter((r) => !(r.subjectUserId && inactive.has(r.subjectUserId)) && !(r.subjectBotId && inactive.has(botOwners.get(r.subjectBotId) ?? "")))
+    : rows;
+  return { policy: bot.askPolicy, entries: await toEntries(db, visible) };
 }
 
 async function toEntries(db: DbOrTx, rows: AskEntryRow[]): Promise<AskEntry[]> {
@@ -83,10 +111,13 @@ export async function saveAskEntry(
   if (subject.type === "bot") {
     const [other] = await db.select().from(bots).where(eq(bots.id, subject.botId));
     if (!other) throw badRequest("Boten finns inte.");
+    const [owner] = await db.select({ deactivatedAt: users.deactivatedAt }).from(users).where(eq(users.id, other.ownerId));
+    if (owner?.deactivatedAt) throw badRequest("Botens ägare är avstängd i Redaktionen.");
     if (other.ownerId === bot.ownerId) throw badRequest("Dina egna bots får alltid fråga varandra; de behöver ingen post i listan.");
   } else {
     const [other] = await db.select().from(users).where(eq(users.id, subject.userId));
     if (!other) throw badRequest("Personen finns inte.");
+    if (other.deactivatedAt) throw badRequest("Personen är avstängd i Redaktionen.");
     if (other.id === bot.ownerId) throw badRequest("Dina egna bots får alltid fråga varandra; de behöver ingen post i listan.");
   }
   const now = new Date();
