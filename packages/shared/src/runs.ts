@@ -42,6 +42,15 @@ export const RunReviewSchema = z.object({
   reviewerProviderName: z.string().nullable(),
   /** The provider of the model that wrote the reviewed answer. */
   answerProviderName: z.string().nullable(),
+  /**
+   * How independence was decided: "vendor" (the two models' makers differ: the rule), or "provider" (a maker was
+   * unknown, so a different provider entry and address was required instead). null when no reviewer was found.
+   */
+  independence: z.enum(["vendor", "provider"]).nullable(),
+  /** The maker of the model that wrote the answer, as compared (null: unknown). */
+  answerVendor: z.string().nullable(),
+  /** The reviewer's maker, as compared (null: unknown or no reviewer). */
+  reviewerVendor: z.string().nullable(),
   /** Swedish remarks (status remarks); empty otherwise. */
   remarks: z.array(z.string()),
   /** True when the bot made its one correction pass after the remarks; the corrected answer is what was delivered. */
@@ -114,6 +123,8 @@ export const RunTriggerSchema = z.enum([
   "board_trigger",
   /** M6 (L-04): the bot's weekly reflection, in a hidden thread of its own (like a scan), Standard tier. */
   "reflection",
+  /** M6 step B (X-03): a bot answering in Slack (in its Slack thread's hub thread: GET /slack/threads/:id). */
+  "slack",
 ]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
@@ -410,6 +421,8 @@ export const RunSchema = z.object({
   review: RunReviewSchema.nullable(),
   /** trigger "reflection": the reflection (GET /bots/:id/reflections). */
   reflectionId: IdSchema.nullable(),
+  /** trigger "slack": the Slack thread (GET /slack/threads/:id). */
+  slackThreadId: IdSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

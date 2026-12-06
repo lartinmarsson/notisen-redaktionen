@@ -31,8 +31,36 @@ export const ModelSchema = z.object({
    * images only then; otherwise it gets text only. Default false.
    */
   supportsImages: z.boolean(),
+  /**
+   * The model's maker (e.g. "Anthropic", "OpenAI", "xAI", "Google"): what the admin entered, or the hub's guess
+   * from the model's name when none was entered (`vendorGuessed`). null: unknown. The independent review (L-02)
+   * compares makers; the hub cannot verify it.
+   */
+  vendor: z.string().nullable(),
+  /** True when `vendor` is the hub's guess from the name, not set by an admin. */
+  vendorGuessed: z.boolean(),
 });
 export type Model = z.infer<typeof ModelSchema>;
+
+/** Makers the hub knows (its guesses use these spellings). An admin may enter any other name. */
+export const KNOWN_MODEL_VENDORS = [
+  "Anthropic",
+  "OpenAI",
+  "xAI",
+  "Google",
+  "Mistral",
+  "Meta",
+  "DeepSeek",
+  "Alibaba",
+  "Cohere",
+  "Microsoft",
+  "Moonshot",
+  "Zhipu",
+  "Amazon",
+] as const;
+
+/** An admin's maker: a short name; null = unknown (also stops the hub's guess). */
+export const ModelVendorSchema = z.string().trim().min(1).max(40).nullable();
 
 /** GET /models — enabled models on enabled providers (for choosing a bot's model). */
 export const ModelsResponseSchema = z.object({ models: z.array(ModelSchema) });
@@ -84,6 +112,8 @@ export const CreateModelRequestSchema = z.object({
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
   supportsImages: z.boolean().optional(),
+  /** Omitted: the hub guesses from the name. null: unknown. */
+  vendor: ModelVendorSchema.optional(),
 });
 export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 
@@ -94,6 +124,8 @@ export const UpdateModelRequestSchema = z.object({
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
   supportsImages: z.boolean().optional(),
+  /** A name sets the maker; null = unknown; "auto" = back to the hub's guess from the name. */
+  vendor: z.union([ModelVendorSchema, z.literal("auto")]).optional(),
 });
 export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 export const ModelResponseSchema = z.object({ model: ModelSchema });

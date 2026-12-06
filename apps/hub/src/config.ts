@@ -93,6 +93,15 @@ const EnvSchema = z.object({
     .int()
     .positive()
     .default(1024 * 1024 * 1024),
+  /**
+   * M6 step B: where the hub calls Slack's Web API (and, through apps.connections.open, Socket Mode).
+   * Default Slack's own; the fake Slack (`pnpm --filter hub fake-slack`) for development and tests.
+   */
+  SLACK_API_BASE: z.url().default("https://slack.com/api"),
+  /** Longest wait between Socket Mode reconnects (backoff from 1 s, doubling). */
+  SLACK_RECONNECT_MAX_MS: z.coerce.number().int().positive().default(60_000),
+  /** How long a colleague's Slack question waits for the owner's decision. */
+  SLACK_REQUEST_TTL_HOURS: z.coerce.number().positive().default(24),
   /** V-06, run_code: wall time, memory, source and output limits. */
   CODE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   CODE_MEMORY_MB: z.coerce.number().int().positive().default(64),
@@ -138,6 +147,21 @@ export interface Config {
   workspace: { uploadMaxBytes: number; maxTotalBytes: number };
   /** V-06: run_code's limits. */
   code: CodeConfig;
+  /** M6 step B: the Slack bridge. */
+  slack: SlackConfig;
+}
+
+export interface SlackConfig {
+  /** Web API base, without a trailing slash (default https://slack.com/api). */
+  apiBase: string;
+  /** Socket Mode reconnect backoff: first wait and longest wait. */
+  reconnectBaseMs: number;
+  reconnectMaxMs: number;
+  /** How long a colleague's request waits for the owner. */
+  requestTtlMs: number;
+  /** Web API: retries after a rate-limit answer (429 + Retry-After), and the longest wait honoured. */
+  maxRetries: number;
+  maxRetryAfterMs: number;
 }
 
 export interface CodeConfig {
@@ -241,6 +265,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       sandbox: resolveSandbox(e.BROWSER_SANDBOX),
     },
     workspace: { uploadMaxBytes: e.WORKSPACE_UPLOAD_MAX_BYTES, maxTotalBytes: e.WORKSPACE_MAX_TOTAL_BYTES },
+    slack: {
+      apiBase: e.SLACK_API_BASE.replace(/\/+$/, ""),
+      reconnectBaseMs: 1000,
+      reconnectMaxMs: e.SLACK_RECONNECT_MAX_MS,
+      requestTtlMs: e.SLACK_REQUEST_TTL_HOURS * 3600 * 1000,
+      maxRetries: 3,
+      maxRetryAfterMs: 60_000,
+    },
     code: {
       timeoutMs: e.CODE_TIMEOUT_MS,
       memoryBytes: e.CODE_MEMORY_MB * 1024 * 1024,

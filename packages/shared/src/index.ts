@@ -21,4 +21,5 @@ export * from "./skills.js";
 export * from "./files.js";
 export * from "./overview.js";
 export * from "./improvement.js";
+export * from "./slack.js";
 export * from "./realtime.js";

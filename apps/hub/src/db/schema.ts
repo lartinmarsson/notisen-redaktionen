@@ -64,6 +64,9 @@ import type {
   ImprovementBefore,
   ImprovementApplied,
   InstructionChangeKind,
+  SlackConnectionStatus,
+  SlackMessageInfo,
+  SlackRequestStatus,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -90,6 +93,8 @@ export const users = pgTable("users", {
   briefLastAt: ts("brief_last_at"),
   /** M6 (L-02): the person's own review model; null = the admin's default. */
   reviewModelId: uuid("review_model_id"),
+  /** M6 step B: the person's Slack member id (set by the person or an admin), how the Slack bridge knows them. */
+  slackMemberId: text("slack_member_id").unique(),
   createdAt: createdAt(),
 });
 
@@ -139,6 +144,9 @@ export const models = pgTable(
     outputPricePerMTok: money("output_price_per_mtok").notNull().default(0),
     enabled: boolean("enabled").notNull().default(true),
     supportsImages: boolean("supports_images").notNull().default(false),
+    /** The maker (L-02): set by an admin when vendorSet, else guessed from the name (see engine/vendor.ts). */
+    vendor: text("vendor"),
+    vendorSet: boolean("vendor_set").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("models_provider_name_uq").on(t.providerId, t.name)],
@@ -219,7 +227,7 @@ export const bots = pgTable(
 export const threads = pgTable("threads", {
   id: id(),
   /** scan: a bot's hidden scan thread (never shown as its DM). */
-  type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan" | "reflection">().notNull(),
+  type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan" | "reflection" | "slack">().notNull(),
   title: text("title"),
   createdAt: createdAt(),
 });
@@ -320,11 +328,17 @@ export const runs = pgTable(
     reviewModelName: text("review_model_name"),
     reviewProviderName: text("review_provider_name"),
     answerProviderName: text("answer_provider_name"),
+    /** M6 step B: how independence was decided ("vendor" or "provider") and the makers compared. */
+    reviewIndependence: text("review_independence").$type<"vendor" | "provider">(),
+    answerVendor: text("answer_vendor"),
+    reviewerVendor: text("reviewer_vendor"),
     reviewRemarks: jsonb("review_remarks").$type<string[]>().notNull().default([]),
     reviewCorrected: boolean("review_corrected").notNull().default(false),
     reviewCostUsd: money("review_cost_usd").notNull().default(0),
     /** trigger "reflection" (M6, L-04). */
     reflectionId: uuid("reflection_id"),
+    /** trigger "slack" (M6 step B): the Slack thread the run answers in. */
+    slackThreadId: uuid("slack_thread_id"),
     /** How a stopped run was stopped (StopKind: user, paused, budget …); null otherwise. */
     stopKind: text("stop_kind"),
     steps: integer("steps").notNull().default(0),
@@ -382,11 +396,18 @@ export const messages = pgTable(
     addressedReason: text("addressed_reason").$type<AddressReason>(),
     /** V-07: files attached (a person's upload, or a file a bot handed over with share_file). */
     files: jsonb("files").$type<MessageFile[]>().notNull().default([]),
+    /** M6 step B: a message in a Slack thread — who wrote it in Slack (SlackMessageInfo); null elsewhere. */
+    slack: jsonb("slack").$type<SlackMessageInfo>(),
+    /** The Slack message ts (unique per hub thread: an event arriving twice is stored once). */
+    slackTs: text("slack_ts"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index("messages_thread_created_idx").on(t.threadId, t.createdAt),
+    uniqueIndex("messages_slack_ts_uq")
+      .on(t.threadId, t.slackTs)
+      .where(sql`${t.slackTs} is not null`),
     index("messages_thread_created_id_idx").on(t.threadId, t.createdAt, t.id),
     index("messages_run_idx").on(t.runId),
     index("messages_fts_idx").using("gin", sql`to_tsvector('swedish', ${t.text})`),
@@ -968,6 +989,8 @@ export const routines = pgTable(
     group: text("group_name"),
     /** M6 (L-02): its runs get the independent review. */
     important: boolean("important").notNull().default(false),
+    /** M6 step B (X-08): delivery "slack": the channel. */
+    slackChannelId: text("slack_channel_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1035,6 +1058,8 @@ export const webhooks = pgTable(
     skillId: uuid("skill_id"),
     /** The owner's own grouping (a short name), null = none. */
     group: text("group_name"),
+    /** M6 step B (X-08): also post each answer in this Slack channel. */
+    slackChannelId: text("slack_channel_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1061,6 +1086,8 @@ export const webhookEvents = pgTable(
     costUsd: money("cost_usd").notNull().default(0),
     result: text("result"),
     error: text("error"),
+    /** M6 step B: the Slack delivery failed. */
+    deliveryError: text("delivery_error"),
     receivedAt: ts("received_at").notNull(),
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
@@ -1201,6 +1228,8 @@ export const boardTriggers = pgTable(
     skillId: uuid("skill_id"),
     /** The owner's own grouping (a short name), null = none. */
     group: text("group_name"),
+    /** M6 step B (X-08): also post each answer in this Slack channel. */
+    slackChannelId: text("slack_channel_id"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1226,6 +1255,8 @@ export const boardTriggerEvents = pgTable(
     costUsd: money("cost_usd").notNull().default(0),
     result: text("result"),
     error: text("error"),
+    /** M6 step B: the Slack delivery failed. */
+    deliveryError: text("delivery_error"),
     createdAt: createdAt(),
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
@@ -1534,4 +1565,133 @@ export const toolWishes = pgTable(
     closedAt: ts("closed_at"),
   },
   (t) => [index("tool_wishes_status_idx").on(t.status)],
+);
+
+// ------------------------------------------------------------------ milestone 6 step B: the Slack bridge (X-01–X-09)
+
+/** One Slack app per bot (X-02). The tokens are encrypted (lib/crypto) and never returned (G-10). */
+export const slackConnections = pgTable(
+  "slack_connections",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .unique()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    appTokenEnc: text("app_token_enc").notNull(),
+    botTokenEnc: text("bot_token_enc").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    status: text("status").$type<SlackConnectionStatus>().notNull().default("off"),
+    statusReason: text("status_reason"),
+    teamId: text("team_id"),
+    teamName: text("team_name"),
+    /** The app's bot user (unique: one Slack app is connected to one bot). */
+    botUserId: text("bot_user_id").unique(),
+    botUserName: text("bot_user_name"),
+    /** Slack's bot id (B…) of the app, as on messages the app posts. */
+    slackBotId: text("slack_bot_id"),
+    canReadEmail: boolean("can_read_email").notNull().default(false),
+    connectedAt: ts("connected_at"),
+    lastEventAt: ts("last_event_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+);
+
+/** A Slack conversation a bot takes part in, stored as a hub thread of type "slack" (X-09). */
+export const slackThreads = pgTable(
+  "slack_threads",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    channelId: text("channel_id").notNull(),
+    channelName: text("channel_name"),
+    isDm: boolean("is_dm").notNull().default(false),
+    /** For a DM: the Slack user the bot talks with. */
+    dmUserId: text("dm_user_id"),
+    threadTs: text("thread_ts").notNull(),
+    title: text("title").notNull(),
+    /** A message to answer that arrived while a run was active (answered when the run ends). */
+    pendingMessageId: uuid("pending_message_id"),
+    /** The visible loop-guard line was posted since the last person wrote (X-07). */
+    loopStopped: boolean("loop_stopped").notNull().default(false),
+    lastMessageAt: ts("last_message_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("slack_threads_uq").on(t.botId, t.channelId, t.threadTs), index("slack_threads_bot_last_idx").on(t.botId, t.lastMessageAt)],
+);
+
+/** Events and interactions handled once (Slack may deliver an event twice). */
+export const slackEvents = pgTable(
+  "slack_events",
+  {
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.botId, t.key] })],
+);
+
+/** A message the bot posted that it may update later: an approval card or a request card (X-06). */
+export const slackCards = pgTable(
+  "slack_cards",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"approval" | "request" | "waiting">().notNull(),
+    /** The approval or Slack request it shows. */
+    refId: uuid("ref_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    ts: text("ts").notNull(),
+    decided: boolean("decided").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index("slack_cards_ref_idx").on(t.refId)],
+);
+
+/** A colleague's question the bot's ask-access says to ask the owner about first (X-05). */
+export const slackRequests = pgTable(
+  "slack_requests",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    slackThreadId: uuid("slack_thread_id")
+      .notNull()
+      .references(() => slackThreads.id, { onDelete: "cascade" }),
+    /** The stored message that asked. */
+    messageId: uuid("message_id").notNull(),
+    askerKind: text("asker_kind").$type<"person" | "bot">().notNull(),
+    askerUserId: uuid("asker_user_id"),
+    askerBotId: uuid("asker_bot_id"),
+    askerName: text("asker_name").notNull(),
+    askerOwnerName: text("asker_owner_name"),
+    text: text("text").notNull(),
+    status: text("status").$type<SlackRequestStatus>().notNull().default("pending"),
+    runId: uuid("run_id"),
+    decidedAt: ts("decided_at"),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("slack_requests_owner_idx").on(t.ownerId, t.status)],
 );

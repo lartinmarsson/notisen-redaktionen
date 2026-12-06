@@ -14,6 +14,7 @@ import type {
 } from "@redaktionen/shared";
 import type * as s from "../db/schema.js";
 import { iso, isoOrNull } from "../lib/time.js";
+import { vendorOf } from "../lib/vendor.js";
 
 export type UserRow = typeof s.users.$inferSelect;
 export type BotRow = typeof s.bots.$inferSelect;
@@ -108,6 +109,7 @@ export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comm
     boardTriggerId: m.boardTriggerId,
     addressing: m.addressedReason ? { botIds: m.addressedBotIds ?? [], reason: m.addressedReason } : null,
     files: m.files ?? [],
+    slack: m.slack ?? null,
     feedback,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
@@ -124,6 +126,7 @@ export function toRun(r: RunRow): Run {
     status: r.status,
     exchangeId: r.exchangeId,
     boardPostId: r.boardPostId,
+    slackThreadId: r.slackThreadId,
     skillId: r.skillId,
     skillName: r.skillName,
     skillVersion: r.skillVersion,
@@ -164,6 +167,9 @@ export function toRun(r: RunRow): Run {
           reviewerModelName: r.reviewModelName,
           reviewerProviderName: r.reviewProviderName,
           answerProviderName: r.answerProviderName,
+          independence: r.reviewIndependence ?? null,
+          answerVendor: r.answerVendor ?? null,
+          reviewerVendor: r.reviewerVendor ?? null,
           remarks: r.reviewRemarks ?? [],
           corrected: r.reviewCorrected,
           note: r.reviewNote,
@@ -274,6 +280,8 @@ export function toModel(m: ModelRow, providerName: string): Model {
     outputPricePerMTok: m.outputPricePerMTok,
     enabled: m.enabled,
     supportsImages: m.supportsImages,
+    vendor: vendorOf(m),
+    vendorGuessed: !m.vendorSet,
   };
 }
 

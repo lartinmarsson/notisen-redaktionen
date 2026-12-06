@@ -5,6 +5,7 @@ import {
   AutomationSkipReasonSchema,
   RoutineProposalSchema,
   RoutineScheduleSchema,
+  SlackChannelIdSchema,
   SelfCheckStatusSchema,
   TimeOfDaySchema,
 } from "./automation.js";
@@ -417,6 +418,8 @@ export const BoardTriggerSchema = z.object({
   skillId: IdSchema.nullable(),
   /** The owner's own group (GroupNameSchema); null = none. */
   group: z.string().nullable(),
+  /** M6 step B (X-08): each run's answer is also posted in this Slack channel; null = only the bot's thread. */
+  slackChannelId: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -430,6 +433,8 @@ export const CreateBoardTriggerRequestSchema = z.object({
   skillId: IdSchema.nullable().optional(),
   /** The owner's own group; null or "" = none. */
   group: GroupNameSchema.optional(),
+  /** M6 step B (X-08): also post each answer in this Slack channel; null = only the thread. */
+  slackChannelId: SlackChannelIdSchema.nullable().optional(),
 });
 export type CreateBoardTriggerRequest = z.infer<typeof CreateBoardTriggerRequestSchema>;
 export const UpdateBoardTriggerRequestSchema = CreateBoardTriggerRequestSchema.partial();
@@ -448,6 +453,8 @@ export const BoardTriggerEventSchema = z.object({
   costUsd: z.number(),
   result: z.string().nullable(),
   error: z.string().nullable(),
+  /** M6 step B: the Slack delivery failed (Swedish); null when delivered or not delivered to Slack. */
+  deliveryError: z.string().nullable(),
   checkStatus: SelfCheckStatusSchema.nullable(),
   createdAt: TimestampSchema,
   startedAt: TimestampSchema.nullable(),

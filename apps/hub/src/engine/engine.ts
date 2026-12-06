@@ -44,6 +44,7 @@ import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow,
 import { getSettings } from "../services/settings.js";
 import { sleep, within } from "../lib/time.js";
 import { AppError } from "../lib/errors.js";
+import { sameVendor, vendorOf } from "../lib/vendor.js";
 import { buildHistory, withFileNote } from "./history.js";
 import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { buildSystemPrompt } from "./prompt.js";
@@ -1091,7 +1092,14 @@ export class RunEngine implements AgentEngine {
     await this.saveState(rc);
     const writer = rc.model!;
     const pick = await this.pickReviewer(rc.owner, writer);
-    const base = { answerProviderName: writer.providerRow.name, reviewRemarks: [], reviewCorrected: false };
+    const base = {
+      answerProviderName: writer.providerRow.name,
+      answerVendor: vendorOf(writer.model),
+      reviewerVendor: pick.reviewer ? vendorOf(pick.reviewer.model) : null,
+      reviewIndependence: pick.independence,
+      reviewRemarks: [],
+      reviewCorrected: false,
+    };
     if (!pick.reviewer) {
       await this.updateRun(rc, {
         ...base,
@@ -1173,11 +1181,22 @@ export class RunEngine implements AgentEngine {
    * The reviewer's choice: the person's own review model, then the admin's default – the first that
    * is usable and from another provider than the model that wrote the answer.
    */
-  private async pickReviewer(owner: UserRow, writer: ResolvedModel): Promise<{ reviewer: ResolvedModel | null; note: string }> {
+  /**
+   * The reviewer (L-02): the person's review model, else the admin's default, and only one independent of the
+   * model that wrote the answer: another maker (M6 step B). When either maker is unknown, another provider entry
+   * with another address is required instead.
+   */
+  private async pickReviewer(
+    owner: UserRow,
+    writer: ResolvedModel,
+  ): Promise<{ reviewer: ResolvedModel | null; note: string; independence: "vendor" | "provider" | null }> {
     const settings = await getSettings(this.app.db);
     const [u] = await this.app.db.select({ reviewModelId: users.reviewModelId }).from(users).where(eq(users.id, owner.id));
     const ids = [...new Set([u?.reviewModelId ?? null, settings.defaultReviewModelId].filter((x): x is string => !!x))];
-    if (!ids.length) return { reviewer: null, note: "ingen granskningsmodell är vald (varken din egen eller adminens standard)." };
+    if (!ids.length) {
+      return { reviewer: null, independence: null, note: "ingen granskningsmodell är vald (varken din egen eller adminens standard)." };
+    }
+    const writerVendor = vendorOf(writer.model);
     const problems: string[] = [];
     for (const id of ids) {
       const m = await loadUsableModel(this.app, id);
@@ -1185,13 +1204,27 @@ export class RunEngine implements AgentEngine {
         problems.push("en vald granskningsmodell är avstängd eller borttagen");
         continue;
       }
+      const vendor = vendorOf(m.model);
+      if (vendor && writerVendor) {
+        if (sameVendor(vendor, writerVendor)) {
+          problems.push(`${m.model.displayName} kommer från samma tillverkare (${vendor}) som modellen som skrev svaret`);
+          continue;
+        }
+        return { reviewer: m, note: "", independence: "vendor" };
+      }
       if (sameProvider(m.providerRow, writer.providerRow)) {
-        problems.push(`${m.model.displayName} kommer från samma leverantör (${m.providerRow.name}) som modellen som skrev svaret`);
+        problems.push(
+          `${m.model.displayName} har okänd tillverkare eller skrevs av en modell med okänd tillverkare, och kommer från samma leverantör (${m.providerRow.name})`,
+        );
         continue;
       }
-      return { reviewer: m, note: "" };
+      return { reviewer: m, note: "", independence: "provider" };
     }
-    return { reviewer: null, note: `det finns ingen användbar granskningsmodell från en annan leverantör – ${problems.join("; ")}.` };
+    return {
+      reviewer: null,
+      independence: null,
+      note: `det finns ingen användbar granskningsmodell från en annan tillverkare – ${problems.join("; ")}.`,
+    };
   }
 
   /** The task as the person wrote it: their messages in the run; a routine's own task; else the run's first turn. */

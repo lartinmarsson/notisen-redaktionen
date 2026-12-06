@@ -10,7 +10,8 @@
     "db:seed": "tsx src/db/seed-cli.ts",
     "db:generate": "drizzle-kit generate",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "fake-slack": "tsx src/slack/fake/cli.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
