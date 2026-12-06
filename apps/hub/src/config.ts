@@ -186,7 +186,24 @@ export interface Config {
   code: CodeConfig;
   /** M6 step B: the Slack bridge. */
   slack: SlackConfig;
+  /** M7 step B: connector tools loaded on demand (search_tools). */
+  toolSearch: ToolSearchConfig;
 }
+
+/**
+ * M7 step B: when a bot set to toolLoading "auto" searches for its connector tools instead of getting
+ * them all, and how many search_tools returns. Constants, not environment variables.
+ */
+export interface ToolSearchConfig {
+  /** "auto" searches when the bot's offered connector tools are more than this many … */
+  autoThresholdTools: number;
+  /** … or when their schemas are estimated at more than this many tokens. */
+  autoThresholdTokens: number;
+  /** Tools search_tools returns at most. */
+  topK: number;
+}
+
+export const TOOL_SEARCH_DEFAULTS: ToolSearchConfig = { autoThresholdTools: 25, autoThresholdTokens: 8000, topK: 8 };
 
 export interface GoogleAuthConfig {
   clientId: string;
@@ -336,6 +353,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     approvalTtlMs: e.APPROVAL_TTL_HOURS * 3600 * 1000,
     contextHistoryTokens: e.CONTEXT_HISTORY_TOKENS,
     contextToolTraceRuns: e.CONTEXT_TOOL_TRACE_RUNS,
+    toolSearch: { ...TOOL_SEARCH_DEFAULTS },
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,

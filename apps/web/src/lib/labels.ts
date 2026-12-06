@@ -51,6 +51,7 @@ const TOOL_NAMES: Record<string, string> = {
   remember: "Kom ihåg",
   forget: "Glöm",
   get_current_time: "Klockan",
+  search_tools: "Sök bland verktygen",
   web_fetch: "Hämta webbsida",
   list_files: "Lista filer",
   read_file: "Läs fil",
@@ -502,6 +503,21 @@ export function loginRefusalLabel(reason: string): string {
   return LOGIN_REFUSAL_LABELS[reason] ?? "okänd orsak";
 }
 
+/** An activity row's label, made more precise from the payload where that says more (ids and codes only). */
+export function activityLabel(e: { type: string; payload: Record<string, unknown> }): string {
+  if (e.type === "slack.request_decided") {
+    switch (e.payload.decision) {
+      case "allow":
+        return "En förfrågan från Slack: boten fick svara";
+      case "deny":
+        return "En förfrågan från Slack nekades";
+      case "cancelled":
+        return "En förfrågan från Slack stängdes – ägaren stängdes av";
+    }
+  }
+  return eventLabel(e.type);
+}
+
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
   return (
@@ -853,6 +869,8 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   code_memory_limit: "Koden använde för mycket minne och stoppades.",
   reflection_read_only: "Under veckoreflektionen får boten bara läsa.",
   reflection_only: "Förbättringsförslag lämnas bara under veckoreflektionen.",
+  tool_not_loaded: "Verktyget var inte framsökt i det här uppdraget.",
+  tool_search_off: "Boten har alla verktyg laddade i det här uppdraget, så det finns inget att söka fram.",
 };
 
 /**

@@ -11,6 +11,7 @@ import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
 import { proposeImprovementTool } from "./improvement.js";
 import { webFetchTool } from "./web-fetch.js";
 import { proposeSkillTool, useSkillTool } from "./skills.js";
+import { searchToolsTool } from "./tool-search.js";
 import { runCodeTool } from "./code.js";
 import { shareFileTool } from "./share-file.js";
 import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
@@ -43,6 +44,7 @@ export function builtinTools(): RegisteredTool[] {
     teamOverviewTool,
     useSkillTool,
     proposeSkillTool,
+    searchToolsTool,
     ...browserTools(),
   ];
 }

@@ -41,7 +41,7 @@ test("people: list, add, duplicate e-mail, edit, and no self-deactivation", asyn
   await expect(form.getByRole("alert")).toHaveText("Ange en giltig e-postadress.");
   await form.getByLabel("E-post").fill("FREDRIK@redaktionen.local");
   await form.getByTestId("people-add-save").click();
-  await expect(form.getByRole("alert")).toHaveText("Det finns redan en person med den e-postadressen.");
+  await expect(form.getByRole("alert")).toHaveText("En annan person har redan den här e-postadressen.");
   await form.getByLabel("E-post").fill("Selma@Redaktionen.local");
   await form.getByTestId("people-add-save").click();
   await expect(section.getByTestId("people-added")).toHaveText("Selma är tillagd.");
@@ -56,7 +56,8 @@ test("people: list, add, duplicate e-mail, edit, and no self-deactivation", asyn
   await editor.getByLabel("Namn").fill("Selma Sund");
   await editor.getByTestId("person-email").fill("kristoffer@redaktionen.local");
   await editor.getByTestId("person-save").click();
-  await expect(editor.getByRole("alert")).toHaveText("Det finns redan en person med den e-postadressen.");
+  await expect(editor.getByRole("alert")).toHaveText("En annan person har redan den här e-postadressen.");
+  await expect(editor.getByTestId("person-email")).toHaveAttribute("aria-invalid", "true");
   await editor.getByTestId("person-email").fill("selma@redaktionen.local");
   await editor.getByTestId("person-role").selectOption("admin");
   await editor.getByTestId("person-save").click();
@@ -78,6 +79,9 @@ test("people: list, add, duplicate e-mail, edit, and no self-deactivation", asyn
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Logga ut" }).click();
   await expect(page.getByTestId("dev-user-Selma Sund")).toBeVisible();
+  // The hub closes this window's socket on sign-out (4401): that is not "your session ended".
+  await expect(page).toHaveURL(/\/logga-in$/);
+  await expect(page.getByTestId("session-ended")).toHaveCount(0);
 });
 
 test("deactivate: the person is signed out, a parked task stops, nothing is deleted; reactivate", async ({ browser, page }) => {

@@ -1,12 +1,12 @@
 "use client";
 
 import type { AdminUser, Role } from "@redaktionen/shared";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, UserPlus } from "lucide-react";
 import { useState } from "react";
-import { api, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatFull, formatRelative, formatWhen } from "@/lib/format";
-import { qk, useAuthMode } from "@/lib/queries";
+import { qk, storeAdminUser, useAuthMode } from "@/lib/queries";
 import { PersonSlackId } from "../slack/slack-identity";
 import { useShell } from "../shell/shell-context";
 import { Badge } from "../ui/badge";
@@ -25,17 +25,24 @@ function byName(a: AdminUser, b: AdminUser): number {
 }
 
 /** Puts a changed person into the admin list, and refreshes what depends on people. */
-function storeUser(qc: QueryClient, user: AdminUser, meId: string) {
-  qc.setQueryData<{ users: AdminUser[] }>(qk.admin.users, (old) => {
-    if (!old) return { users: [user] };
-    const exists = old.users.some((u) => u.id === user.id);
-    return { users: exists ? old.users.map((u) => (u.id === user.id ? user : u)) : [...old.users, user] };
-  });
-  if (user.id === meId) {
-    qc.setQueryData(qk.me, { user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+/**
+ * The hub's 409s for people (M7 step B) in plain Swedish; a taken e-mail belongs on the e-mail field.
+ * Anything else falls back to the hub's own (Swedish) message.
+ */
+function personError(err: unknown): { email: string | null; form: string | null } {
+  if (err instanceof ApiError) {
+    switch (err.code) {
+      case "user_email_taken":
+        return { email: "En annan person har redan den här e-postadressen.", form: null };
+      case "user_self_deactivate":
+        return { email: null, form: "Du kan inte stänga av dig själv. Be en annan admin göra det." };
+      case "user_self_demote":
+        return { email: null, form: "Du kan inte ta bort din egen admin-behörighet. Be en annan admin göra det." };
+      case "user_last_admin":
+        return { email: null, form: "Det måste finnas minst en aktiv admin. Gör någon annan till admin först." };
+    }
   }
-  void qc.invalidateQueries({ queryKey: qk.users });
-  void qc.invalidateQueries({ queryKey: qk.admin.events });
+  return { email: null, form: errorMessage(err) };
 }
 
 function validate(name: string, email: string): string | null {
@@ -122,24 +129,27 @@ export function PeopleSection() {
 
 function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUser | null) => void }) {
   const qc = useQueryClient();
-  const { me } = useShell();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   const submit = async () => {
     const problem = validate(name, email);
+    setEmailError(null);
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
     try {
       const res = await api.admin.createUser({ name: name.trim(), email: email.trim(), role });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       onDone(res.user);
     } catch (err) {
-      setError(errorMessage(err));
+      const e = personError(err);
+      setError(e.form);
+      setEmailError(e.email);
       setBusy(false);
     }
   };
@@ -163,12 +173,17 @@ function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUs
           label="E-post"
           htmlFor="person-new-email"
           hint={google ? "Den adress personen loggar in med hos Google." : undefined}
+          error={emailError}
         >
           <TextInput
             id="person-new-email"
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setEmailError(null);
+            }}
+            aria-invalid={emailError ? true : undefined}
             autoComplete="off"
             spellCheck={false}
             maxLength={320}
@@ -254,12 +269,12 @@ function PersonRow({ user, isMe, google }: { user: AdminUser; isMe: boolean; goo
 
 function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: boolean; google: boolean; onClose: () => void }) {
   const qc = useQueryClient();
-  const { me } = useShell();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<Role>(user.role);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [confirm, setConfirm] = useState(false);
 
@@ -268,6 +283,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
 
   const save = async () => {
     const problem = validate(name, email);
+    setEmailError(null);
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
@@ -278,13 +294,15 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
         ...(emailChanged ? { email: email.trim() } : {}),
         ...(role !== user.role ? { role } : {}),
       });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       setName(res.user.name);
       setEmail(res.user.email);
       setRole(res.user.role);
       setSaved(true);
     } catch (err) {
-      setError(errorMessage(err));
+      const e = personError(err);
+      setError(e.form);
+      setEmailError(e.email);
     } finally {
       setBusy(false);
     }
@@ -320,12 +338,16 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
           </Field>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Field label="E-post" htmlFor={id("email")}>
+          <Field label="E-post" htmlFor={id("email")} error={emailError}>
             <TextInput
               id={id("email")}
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setEmailError(null);
+              }}
+              aria-invalid={emailError ? true : undefined}
               autoComplete="off"
               spellCheck={false}
               maxLength={320}
@@ -346,7 +368,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
         <PersonSlackId
           userId={user.id}
           current={user.slackMemberId}
-          onSaved={(slackMemberId) => storeUser(qc, { ...user, slackMemberId }, me.id)}
+          onSaved={(slackMemberId) => storeAdminUser(qc, { ...user, slackMemberId })}
         />
         <ErrorText error={error} />
         {saved && !error && !dirty && (
@@ -383,7 +405,6 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
 /** Confirm switching a person off (or on again), saying plainly what happens. */
 function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
-  const { me } = useShell();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const deactivate = user.active;
@@ -393,10 +414,11 @@ function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boo
     setError(null);
     try {
       const res = await api.admin.updateUser(user.id, { active: !deactivate });
-      storeUser(qc, res.user, me.id);
+      storeAdminUser(qc, res.user);
       onOpenChange(false);
     } catch (err) {
-      setError(errorMessage(err));
+      const e = personError(err);
+      setError(e.form ?? e.email);
     } finally {
       setBusy(false);
     }

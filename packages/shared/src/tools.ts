@@ -77,6 +77,11 @@ export const BotToolSchema = z.object({
    * Missing in older hubs: all four.
    */
   allowedRules: z.array(ToolRuleSchema).optional(),
+  /**
+   * M7 step B: a connector tool search_tools can find (offered and reviewed; a tool changed since review
+   * is not found until an admin has reviewed it again). Missing for built-in tools and in older hubs.
+   */
+  searchable: z.boolean().optional(),
 });
 export type BotTool = z.infer<typeof BotToolSchema>;
 

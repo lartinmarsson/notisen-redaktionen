@@ -4,7 +4,9 @@ import type {
   Bot,
   BotConnector,
   BotTool,
+  BotToolLoading,
   BotToolsResponse,
+  ToolLoading,
   ConnectorAccess,
   ToolRule,
   UpdateToolRuleRequest,
@@ -24,7 +26,7 @@ import {
   toolDescription,
   toolName,
 } from "@/lib/labels";
-import { qk, useTools } from "@/lib/queries";
+import { qk, refresh, useTools, useUpdateBot } from "@/lib/queries";
 import { BotBrowserSection } from "../browser/bot-browser-section";
 import { ConnectionStatusBadge } from "../connectors/connection-status";
 import { ConnectorIcon } from "../connectors/connector-icon";
@@ -38,6 +40,7 @@ import { useToast } from "../ui/toast";
 function replaceTool(data: BotToolsResponse, tool: BotTool): BotToolsResponse {
   const swap = (list: BotTool[]) => list.map((t) => (t.name === tool.name ? tool : t));
   return {
+    ...data,
     tools: swap(data.tools),
     connectors: data.connectors.map((c) => ({ ...c, tools: swap(c.tools) })),
   };
@@ -56,6 +59,8 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
     try {
       const res = await api.updateTool(bot.id, tool.name, body);
       qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) => (old ? replaceTool(old, res.tool) : old));
+      // A connector tool switched on or off changes how many tools reach the model (toolLoading).
+      if (tool.connectorId !== null) void refresh(qc, { queryKey: qk.tools(bot.id) });
     } catch (err) {
       toast.error(err);
     }
@@ -174,6 +179,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) =>
         old ? { ...old, connectors: old.connectors.map((c) => (c.connector.id === connector.id ? res.connector : c)) } : old,
       );
+      void refresh(qc, { queryKey: qk.tools(bot.id) });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -305,7 +311,75 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
           Inga appar finns att koppla än. När en admin lägger till en koppling kan du ge boten åtkomst här.
         </p>
       )}
+      {tools.data.toolLoading && tools.data.connectors.length > 0 && <ToolLoadingSection bot={bot} loading={tools.data.toolLoading} />}
     </div>
+  );
+}
+
+const LOADING_OPTIONS: { value: ToolLoading; label: string }[] = [
+  { value: "auto", label: "Automatiskt" },
+  { value: "all", label: "Alla verktyg" },
+  { value: "search", label: "Vid behov (sökning)" },
+];
+
+function countTools(n: number): string {
+  return n === 0 ? "inga verktyg" : n === 1 ? "1 verktyg" : `${n} verktyg`;
+}
+
+/** "Just nu: vid behov – 42 verktyg från kopplingar": what Automatiskt does right now. */
+export function toolLoadingNow(l: BotToolLoading): string {
+  const mode = l.effective === "search" ? "vid behov" : "alla verktyg";
+  return `Just nu: ${mode} – ${countTools(l.connectorToolCount)} från kopplingar`;
+}
+
+/**
+ * How the connector tools reach the model (M7 step B, Bot.toolLoading): every schema in every call, or
+ * found with a search when needed. Only the delivery changes: which tools the bot may use, and what asks
+ * first, stays the same. The hub decides Automatiskt (GET /bots/:id/tools → toolLoading.effective).
+ */
+function ToolLoadingSection({ bot, loading }: { bot: Bot; loading: BotToolLoading }) {
+  const qc = useQueryClient();
+  const update = useUpdateBot(bot.id);
+  const [error, setError] = useState<string | null>(null);
+  const setting = bot.toolLoading ?? loading.setting;
+  const change = (next: ToolLoading) => {
+    setError(null);
+    update.mutate(
+      { toolLoading: next },
+      {
+        onSuccess: () => void refresh(qc, { queryKey: qk.tools(bot.id) }),
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
+  };
+  const detail =
+    setting === "auto"
+      ? `${toolLoadingNow(loading)}. Vid behov när boten har fler än ${loading.autoThresholdTools}.`
+      : setting === "all"
+        ? `Alla ${countTools(loading.connectorToolCount)} från kopplingarna skickas med i varje fråga.`
+        : "Boten söker fram de verktyg den behöver i varje uppdrag.";
+  return (
+    <section className="flex flex-col gap-2 border-t border-line pt-4" aria-labelledby={`tl-${bot.id}`} data-testid="tool-loading">
+      <h3 id={`tl-${bot.id}`} className="text-[14px] font-semibold">
+        Hur verktygen laddas
+      </h3>
+      <Segmented
+        label="Hur verktygen laddas"
+        value={setting}
+        options={LOADING_OPTIONS}
+        onChange={change}
+        disabled={update.isPending}
+        testId="tool-loading-choice"
+        className="flex-wrap self-start"
+      />
+      <p className="text-xs text-text-3">
+        Med många kopplade verktyg laddar boten bara de verktyg den söker fram. Det ger kortare och billigare frågor. Godkännanden gäller som vanligt.
+      </p>
+      <p className="text-xs text-text-2" data-testid="tool-loading-now" data-effective={loading.effective}>
+        {detail}
+      </p>
+      <ErrorText error={error} />
+    </section>
   );
 }
 

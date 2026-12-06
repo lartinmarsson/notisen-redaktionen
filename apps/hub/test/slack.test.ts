@@ -643,6 +643,23 @@ describe("M7 step A2: Slack for the app", () => {
     await say(fredrikS, "En sak till.", { threadTs: ts });
     await ws.waitFor((e) => e.type === "slack_thread.updated" && e.thread.id === thread.id && e.thread.unreadCount === 1);
     expect((await find()).unreadCount).toBe(1);
+
+    // M7 step B: the per-bot total for the sidebar, and its realtime event.
+    const total = async () => ((await martin.get("/me/slack/unread")).body.bots as any[]).find((b) => b.botId === botA.id);
+    const before = await total();
+    expect(before.unreadCount).toBeGreaterThanOrEqual(1);
+    expect(before.unreadThreads).toBeGreaterThanOrEqual(1);
+    const all = (await martin.get(`/bots/${botA.id}/slack/threads?limit=100`)).body.threads as any[];
+    expect(before.unreadCount).toBe(all.reduce((n, x) => n + x.unreadCount, 0));
+    expect(before.unreadThreads).toBe(all.filter((x) => x.unreadCount > 0).length);
+    for (const x of all) if (x.unreadCount > 0) expect((await martin.post(`/slack/threads/${x.id}/read`)).status).toBe(200);
+    expect(await total()).toBeUndefined();
+    await ws.waitFor((e) => e.type === "slack_unread.updated" && e.botId === botA.id && e.unreadCount === 0 && e.unreadThreads === 0);
+    await say(fredrikS, "Och en till.", { threadTs: ts });
+    await ws.waitFor((e) => e.type === "slack_unread.updated" && e.botId === botA.id && e.unreadCount === 1 && e.unreadThreads === 1);
+    expect(await total()).toEqual({ botId: botA.id, unreadCount: 1, unreadThreads: 1 });
+    // Only the owner's own bots.
+    expect(((await fredrik.get("/me/slack/unread")).body.bots as any[]).some((b) => b.botId === botA.id)).toBe(false);
     ws.close();
   });
 

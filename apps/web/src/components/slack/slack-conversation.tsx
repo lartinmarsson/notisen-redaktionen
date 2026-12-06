@@ -60,10 +60,15 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
             {detail?.title || `${bot.name} i Slack`}
           </p>
           <p className="flex items-center gap-1 text-xs text-text-3" data-testid="slack-conversation-place">
-            <Icon className="size-3" aria-hidden />
+            <Icon className="size-3 shrink-0" aria-hidden />
             <span className="truncate">
               {bot.name} i Slack · {place}
-              {people.length > 0 && <span data-testid="slack-participants"> · med {joinNames(people)}</span>}
+              {people.length > 0 && (
+                <span className="hidden sm:inline" data-testid="slack-participants">
+                  {" "}
+                  · med {joinNames(people)}
+                </span>
+              )}
             </span>
           </p>
         </div>
@@ -78,6 +83,12 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
       </header>
       <p className="border-b border-line bg-surface-2 px-4 py-2 text-center text-xs text-text-2" data-testid="slack-copy-note">
         En kopia av ett samtal i Slack. Svar skrivs i Slack.
+        {/* Phones: who took part gets its own line here instead of being cut off in the header. */}
+        {people.length > 0 && (
+          <span className="mt-0.5 block text-text-3 sm:hidden" data-testid="slack-participants-phone">
+            Med {joinNames(people)}
+          </span>
+        )}
       </p>
       <Transcript
         ref={transcript}

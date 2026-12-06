@@ -10,6 +10,8 @@ import type {
   SlackRequest,
   SlackThread,
   SlackThreadsResponse,
+  SlackUnread,
+  SlackUnreadResponse,
 } from "@redaktionen/shared";
 import { api } from "./api";
 import { knownSlackThread, noteSlackThread, qk, refresh, updateInbox } from "./queries";
@@ -105,10 +107,21 @@ export function useSlackThreadInfo(id: string): SlackThread | undefined {
   }).data;
 }
 
-/** Messages after the owner's read marker, over the loaded pages of a bot's conversations. */
+/**
+ * Unread Slack messages for one bot of yours (GET /me/slack/unread, M7 step B): counted by the hub over
+ * all its conversations, kept live by slack_unread.updated. Bots with nothing unread are left out (0).
+ */
 export function useSlackUnread(botId: string, enabled: boolean): number {
-  const threads = useSlackThreads(botId, enabled);
-  return (threads.data?.pages ?? []).reduce((n, p) => n + p.threads.reduce((m, t) => m + t.unreadCount, 0), 0);
+  const q = useQuery({ queryKey: qk.slackUnread, queryFn: api.slackUnread, enabled });
+  return q.data?.bots.find((b) => b.botId === botId)?.unreadCount ?? 0;
+}
+
+export function setSlackUnread(qc: QueryClient, unread: SlackUnread): void {
+  qc.setQueryData<SlackUnreadResponse>(qk.slackUnread, (old) => {
+    if (!old) return old;
+    const rest = old.bots.filter((b) => b.botId !== unread.botId);
+    return { bots: unread.unreadCount > 0 ? [...rest, unread] : rest };
+  });
 }
 
 /** Marks a conversation read (when it is open); the answer and slack_thread.updated set the count to 0. */

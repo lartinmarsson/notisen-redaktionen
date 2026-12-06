@@ -18,6 +18,15 @@ export type ModelTier = z.infer<typeof ModelTierSchema>;
 export const SelfCheckModeSchema = z.enum(["off", "scheduled", "always"]);
 export type SelfCheckMode = z.infer<typeof SelfCheckModeSchema>;
 
+/**
+ * M7 step B: how the bot's connector tools reach the model. "all": every tool's schema in every model
+ * call (as before). "search": the model gets a search_tools tool and a tool it finds becomes callable
+ * for the rest of the run. "auto" (default): "search" once the bot's connector tools exceed the
+ * hub's threshold (see BotToolLoading). UI text for search: "Verktyg laddas vid behov (sökning)".
+ */
+export const ToolLoadingSchema = z.enum(["all", "search", "auto"]);
+export type ToolLoading = z.infer<typeof ToolLoadingSchema>;
+
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Färgen måste anges som #rrggbb");
 
 /** Avatar: either a shape or an initial, always with a colour. No image upload yet. */
@@ -107,6 +116,8 @@ export const BotSchema = z.object({
    * (PATCH /bots/:id { browserEnabled }) — no tool can (L-08). Off: no browser tools are offered.
    */
   browserEnabled: z.boolean(),
+  /** M7 step B: see ToolLoadingSchema; the mode in effect is in GET /bots/:id/tools (toolLoading). */
+  toolLoading: ToolLoadingSchema,
   notifications: z.boolean(),
   dailyBudgetUsd: z.number().nullable(),
   /** Cost so far today (Europe/Stockholm calendar day). */
@@ -159,6 +170,8 @@ export const CreateBotRequestSchema = z.object({
   lockedTier: ModelTierSchema.nullable().optional(),
   lockedModelId: IdSchema.nullable().optional(),
   selfCheck: SelfCheckModeSchema.optional(),
+  /** M7 step B. Default "auto". */
+  toolLoading: ToolLoadingSchema.optional(),
 });
 export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 

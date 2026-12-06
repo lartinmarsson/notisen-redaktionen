@@ -15,6 +15,7 @@ import {
   type SlackThreadDetailResponse,
   type SlackThreadsQuery,
   type SlackThreadsResponse,
+  type SlackUnread,
 } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -899,6 +900,43 @@ export class SlackService {
   private async publishThread(st: SlackThreadRow): Promise<void> {
     const [view] = await this.threadViews([st]);
     this.app.realtime.toUser(st.ownerId, { type: "slack_thread.updated", botId: st.botId, thread: view! });
+    await this.publishUnread(st.ownerId, st.botId);
+  }
+
+  /**
+   * M7 step B: the owner's unread Slack messages per bot (the sum of SlackThread.unreadCount), for the sidebar.
+   * Bots without unread messages are left out.
+   */
+  async unreadByBot(ownerId: string, botId?: string): Promise<SlackUnread[]> {
+    const rows = await this.app.db
+      .select({
+        botId: slackThreads.botId,
+        unreadCount: sql<number>`count(*)::int`,
+        unreadThreads: sql<number>`count(distinct ${slackThreads.id})::int`,
+      })
+      .from(messages)
+      .innerJoin(slackThreads, eq(slackThreads.threadId, messages.threadId))
+      .leftJoin(threadReads, and(eq(threadReads.threadId, messages.threadId), eq(threadReads.userId, slackThreads.ownerId)))
+      .where(
+        and(
+          eq(slackThreads.ownerId, ownerId),
+          botId ? eq(slackThreads.botId, botId) : undefined,
+          or(isNull(messages.senderUserId), ne(messages.senderUserId, ownerId)),
+          sql`${messages.createdAt} > coalesce(${threadReads.lastReadAt}, '-infinity')`,
+        ),
+      )
+      .groupBy(slackThreads.botId);
+    return rows;
+  }
+
+  private async publishUnread(ownerId: string, botId: string): Promise<void> {
+    const [row] = await this.unreadByBot(ownerId, botId);
+    this.app.realtime.toUser(ownerId, {
+      type: "slack_unread.updated",
+      botId,
+      unreadCount: row?.unreadCount ?? 0,
+      unreadThreads: row?.unreadThreads ?? 0,
+    });
   }
 
   /** Posts as the bot in the Slack thread and stores it (from "self"). */
@@ -1707,6 +1745,7 @@ export class SlackService {
     await markThreadRead(this.app.db, st.threadId, user.id);
     const [view] = await this.threadViews([st]);
     this.app.realtime.toUser(st.ownerId, { type: "slack_thread.updated", botId: st.botId, thread: view! });
+    await this.publishUnread(st.ownerId, st.botId);
     return view!;
   }
 

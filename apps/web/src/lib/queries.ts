@@ -11,6 +11,8 @@ import {
 } from "@tanstack/react-query";
 import {
   ACTIVE_RUN_STATUSES,
+  type AdminUser,
+  type MeResponse,
   type Approval,
   type Bot,
   type BotPublic,
@@ -152,6 +154,8 @@ export const qk = {
   slackThread: (id: string) => ["slackThread", id] as const,
   /** The conversation itself (title, place, participants, unread), kept live by slack_thread.updated. */
   slackThreadInfo: (id: string) => ["slackThreadInfo", id] as const,
+  /** Unread Slack messages per bot of yours (GET /me/slack/unread), kept live by slack_unread.updated. */
+  slackUnread: ["slackUnread"] as const,
   mySlack: ["mySlack"] as const,
   admin: {
     users: ["admin", "users"] as const,
@@ -187,6 +191,29 @@ export function useMe() {
 
 export function useDevUsers() {
   return useQuery({ queryKey: qk.devUsers, queryFn: api.devUsers, retry: false, staleTime: Infinity });
+}
+
+/**
+ * A person as an admin sees them (the answer to POST/PATCH /admin/users, or user.changed): into Personer,
+ * into the signed-in person when it is them, and the colleague lists and the account log refetch.
+ */
+export function storeAdminUser(qc: QueryClient, user: AdminUser): void {
+  qc.setQueryData<{ users: AdminUser[] }>(qk.admin.users, (old) => {
+    if (!old) return old;
+    const exists = old.users.some((u) => u.id === user.id);
+    return { users: exists ? old.users.map((u) => (u.id === user.id ? user : u)) : [...old.users, user] };
+  });
+  qc.setQueryData<MeResponse>(qk.me, (old) =>
+    old && old.user.id === user.id ? { user: { id: user.id, name: user.name, email: user.email, role: user.role } } : old,
+  );
+  void qc.invalidateQueries({ queryKey: qk.users });
+  void qc.invalidateQueries({ queryKey: qk.admin.events });
+}
+
+/** colleagues.changed: someone was added, renamed, switched off or on — every picker of people and bots refetches. */
+export function refreshColleagues(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: qk.users });
+  void qc.invalidateQueries({ queryKey: qk.colleagues });
 }
 
 /** Everyone in the company (GET /users). */

@@ -88,7 +88,7 @@ async function shoot(browser: Browser, setupPage: Page, scheme: "light" | "dark"
     await shot("160-slack-samtal-olasta");
 
     await panel.getByTestId("slack-thread-row").filter({ hasText: "dagordning" }).click();
-    await expect(page.getByTestId("slack-participants")).toBeVisible();
+    await expect(page.locator('[data-testid="slack-participants"]:visible, [data-testid="slack-participants-phone"]:visible')).toBeVisible();
     await shot("161-slack-samtal-deltagare");
 
     await page.goto("/vantar");

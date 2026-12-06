@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/queries";
 import { useRealtime } from "@/lib/realtime";
-import { loginHref } from "@/lib/return-to";
+import { isSigningOut, loginHref } from "@/lib/return-to";
 import { CreateBotDialog } from "../dialogs/create-bot-dialog";
 import { DeleteBotDialog } from "../dialogs/delete-bot-dialog";
 import { CreateGroupDialog } from "../groups/create-group-dialog";
@@ -34,7 +34,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // The hub closed the socket with 4401: the session is gone (signed out elsewhere, or the account
   // was deactivated). A full page load to the login page drops every cached query, so nothing
   // signed-in lingers and no reconnect is attempted.
-  const onUnauthorized = useCallback(() => window.location.replace(loginHref("session")), []);
+  // Signing out here closes the socket the same way: the sign-out itself goes to the login page.
+  const onUnauthorized = useCallback(() => {
+    if (!isSigningOut()) window.location.replace(loginHref("session"));
+  }, []);
   const connection = useRealtime(me.data !== undefined, onUnauthorized);
 
   const [createOpen, setCreateOpen] = useState(false);

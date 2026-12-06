@@ -6,11 +6,11 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { excerpt, formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
-import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/labels";
+import { ACTOR_LABELS, displayToolName, activityLabel, OUTCOME_LABELS, partyName, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/labels";
 import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
 import { SlackRunPlace } from "../slack/slack-parts";
 import { ExchangeStatusText } from "../exchanges/exchange-parts";
-import { RunFacts, tierModelText } from "../proactive/run-info";
+import { RunFacts, tierModelText, TOOL_SEARCH_TEXT } from "../proactive/run-info";
 import { ImportantMark, ReviewLine } from "../review/review-parts";
 import { CodeRun } from "../chat/code-run";
 import { useSaveAsSkill } from "../skills/skill-parts";
@@ -130,7 +130,8 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
           </span>
           <span className="tabular mt-0.5 block text-xs text-text-3">
             {tierModelText(run) ?? "Ingen modell"}
-            {run.fallbackFromModelName ? " (reserv)" : ""} · {formatTokens(run.tokensIn)} in / {formatTokens(run.tokensOut)} ut ·{" "}
+            {run.fallbackFromModelName ? " (reserv)" : ""}
+            {run.toolLoading === "search" ? ` · ${TOOL_SEARCH_TEXT}` : ""} · {formatTokens(run.tokensIn)} in / {formatTokens(run.tokensOut)} ut ·{" "}
             {run.costEstimated ? "≈ " : ""}
             {formatUsd(run.costUsd)}
             {run.costEstimated && <span title="Leverantören rapporterade inte förbrukningen"> (uppskattad)</span>}
@@ -165,7 +166,9 @@ function EventLog({ bot }: { bot: Bot }) {
           {all.map((e) => (
             <li key={e.id} data-testid="event-row" className="flex items-baseline gap-3 border-b border-line py-1.5 text-[12.5px] last:border-0">
               <span className="tabular w-24 shrink-0 text-text-3">{formatWhen(e.createdAt)}</span>
-              <span className="min-w-0 flex-1">{eventLabel(e.type)}</span>
+              <span className="min-w-0 flex-1" data-testid="event-label" data-type={e.type}>
+                {activityLabel(e)}
+              </span>
               <span className="shrink-0 text-text-3">{ACTOR_LABELS[e.actorType]}</span>
             </li>
           ))}

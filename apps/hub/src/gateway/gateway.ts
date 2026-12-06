@@ -4,6 +4,8 @@ import {
   type ApprovalReason,
   type BrowserApproval,
   type BotTool,
+  type BotToolLoading,
+  type ToolLoading,
   type ToolCallCode,
   type ToolCallErrorCode,
   type ToolCallOutcome,
@@ -21,7 +23,8 @@ import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToo
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
 import { defaultRule, isForbidden } from "./rules.js";
-import { type RegisteredTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
+import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
+import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
 import { wrapToolResult } from "./wrap.js";
@@ -52,6 +55,29 @@ export interface Invocation {
   skill?: SkillSnapshot | null;
   /** M6 step B: a run answering in Slack; crossOwner (a colleague or their bot asked) gets the colleague-bot rules. */
   slack?: SlackRunContext | null;
+  /** M7 step B: the run loads connector tools on demand (its last model call was offered search_tools). */
+  toolSearch?: boolean;
+  /** M7 step B: connector tools (model names) search_tools has found in this run. */
+  foundTools?: readonly string[];
+}
+
+/** The gateway's filters for a run, from what the engine passes with each call (the same as specsForBot gets). */
+export function specOptsOf(inv: Omit<Invocation, "call">): SpecOpts {
+  return {
+    exchange: !!inv.exchange || inv.slack?.crossOwner === true,
+    memoryBlocked: inv.memoryBlocked === true,
+    handoff: inv.exchange?.kind === "handoff",
+    scan: inv.scan === true,
+    reflection: inv.reflection === true,
+    crossOwner: inv.exchange?.crossOwner === true || inv.slack?.crossOwner === true,
+  };
+}
+
+/** The tool specs for one model call and whether connector tools are loaded on demand. */
+export interface RunTools {
+  specs: ToolSpec[];
+  /** True: connector tools reach the model only through search_tools (and those found so far). */
+  search: boolean;
 }
 
 export type GatewayOutcome =
@@ -71,6 +97,8 @@ export type GatewayOutcome =
       links?: string[];
       /** use_skill: the run uses this skill from now on. */
       attachSkill?: SkillSnapshot;
+      /** search_tools: connector tools the run may call from now on. */
+      foundTools?: string[];
     }
   /** browser_request_login: the run parks until the owner has logged in (Klar), cancels, or it expires. */
   | { kind: "login_pending"; loginId: string; toolCallId: string; statusLine: string }
@@ -151,6 +179,11 @@ export function addressNote(url: string): string {
 export const ADDRESS_IN_SCAN_RESULT =
   "Adressen finns inte i något som en person har skrivit eller i något genomsökningen har läst, och under en genomsökning kan ingen tillfrågas. Den öppnas inte.";
 
+/** M7 step B: a connector tool the run has not found with search_tools. */
+export const TOOL_NOT_LOADED_RESULT =
+  "Verktyget är inte framsökt i det här uppdraget. Sök efter det med search_tools först (också verktyg du har använt tidigare).";
+export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det här uppdraget: alla verktyg finns redan med.";
+
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
 
@@ -178,7 +211,8 @@ export class ToolGateway {
 
   async listForBot(botId: string): Promise<BotTool[]> {
     const out: BotTool[] = [];
-    for (const tool of this.app.tools.all()) out.push(await this.describe(botId, tool));
+    // search_tools follows the bot's toolLoading setting; it has no rule of its own to show.
+    for (const tool of this.app.tools.all()) if (!tool.onlyInToolSearch) out.push(await this.describe(botId, tool));
     return out;
   }
 
@@ -197,6 +231,17 @@ export class ToolGateway {
     }
     const forbidden = isForbidden(tool.categories);
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
+    const offered =
+      canReach &&
+      eff.enabled &&
+      eff.rule !== "block" &&
+      !forbidden &&
+      !tool.onlyInHandoff &&
+      !tool.onlyInScan &&
+      !tool.onlyInReflection &&
+      !tool.onlyInToolSearch &&
+      (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
+      !browserOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -213,17 +258,10 @@ export class ToolGateway {
       reviewed: tool.reviewed ?? true,
       allowedRules: tool.allowedRules ?? [...ALL_RULES],
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
-      offered:
-        canReach &&
-        eff.enabled &&
-        eff.rule !== "block" &&
-        !forbidden &&
-        !tool.onlyInHandoff &&
-        !tool.onlyInScan &&
-        !tool.onlyInReflection &&
-        (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
-        !browserOff,
+      offered,
       unavailableReason: browserOff ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar." : null,
+      // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
+      ...(tool.connector ? { searchable: offered } : {}),
     };
   }
 
@@ -315,23 +353,82 @@ export class ToolGateway {
 
   /**
    * Tool specs offered to the model: enabled, not blocked, never the forbidden categories.
-   * With the owner's id, the connector tools the bot may use are included.
+   * With the owner's id, the connector tools the bot may use are included (all of them; see toolsForRun).
    */
-  async specsForBot(
-    botId: string,
-    ownerId?: string,
-    opts: {
-      exchange?: boolean;
-      memoryBlocked?: boolean;
-      handoff?: boolean;
-      scan?: boolean;
-      reflection?: boolean;
-      noTools?: boolean;
-      crossOwner?: boolean;
-    } = {},
-  ): Promise<ToolSpec[]> {
-    const specs: ToolSpec[] = [];
-    if (opts.noTools) return specs;
+  async specsForBot(botId: string, ownerId?: string, opts: SpecOpts = {}): Promise<ToolSpec[]> {
+    return (await this.offeredTools(botId, ownerId, opts)).filter((t) => !t.onlyInToolSearch).map(specOf);
+  }
+
+  /**
+   * M7 step B: the specs for one model call of a run. With tool search in effect the built-in tools
+   * come as before, plus search_tools, plus only the connector tools the run has found (and that are
+   * still offered and reviewed); otherwise every offered tool except search_tools.
+   */
+  async toolsForRun(botId: string, ownerId: string, opts: SpecOpts & { foundTools?: readonly string[] } = {}): Promise<RunTools> {
+    const offered = await this.offeredTools(botId, ownerId, opts);
+    const connectorTools = offered.filter((t) => t.connector);
+    const loading = await this.loadingFor(botId, connectorTools.map(specOf));
+    if (loading.effective === "all") return { specs: offered.filter((t) => !t.onlyInToolSearch).map(specOf), search: false };
+    const found = new Set(opts.foundTools ?? []);
+    return {
+      specs: offered.filter((t) => (t.connector ? found.has(t.name) : true)).map(specOf),
+      search: true,
+    };
+  }
+
+  /** M7 step B: the bot's setting and the mode an ordinary run of it uses now (GET /bots/:id/tools). */
+  async toolLoadingFor(botId: string, ownerId: string): Promise<BotToolLoading> {
+    const offered = await this.offeredTools(botId, ownerId, {});
+    return this.loadingFor(botId, offered.filter((t) => t.connector).map(specOf));
+  }
+
+  private async loadingFor(botId: string, connectorSpecs: ToolSpec[]): Promise<BotToolLoading> {
+    const [bot] = await this.app.db.select({ toolLoading: bots.toolLoading }).from(bots).where(eq(bots.id, botId));
+    const setting: ToolLoading = bot?.toolLoading ?? "auto";
+    const cfg = this.app.config.toolSearch;
+    const count = connectorSpecs.length;
+    // The same estimate the engine uses for a call's input (JSON characters / 4).
+    const tokens = Math.ceil(connectorSpecs.reduce((n, sp) => n + JSON.stringify(sp).length, 0) / 4);
+    const search =
+      count > 0 && (setting === "search" || (setting === "auto" && (count > cfg.autoThresholdTools || tokens > cfg.autoThresholdTokens)));
+    return {
+      setting,
+      effective: search ? "search" : "all",
+      connectorToolCount: count,
+      connectorToolTokens: tokens,
+      autoThresholdTools: cfg.autoThresholdTools,
+      autoThresholdTokens: cfg.autoThresholdTokens,
+    };
+  }
+
+  /**
+   * M7 step B: search_tools. Ranks exactly the connector tools "all" would offer this run (the same
+   * filters): never a blocked, disabled or forbidden one; unreviewed ones are found and marked, and ask as usual.
+   */
+  async searchCatalog(botId: string, ownerId: string, opts: SpecOpts, query: string, connector: string | null): Promise<SearchHit[]> {
+    return rankTools(await this.catalogFor(botId, ownerId, opts), query, { limit: this.app.config.toolSearch.topK, connector });
+  }
+
+  /** What search_tools searches: the connector tools "all" would offer with these filters, with their review state. */
+  async catalogFor(botId: string, ownerId: string, opts: SpecOpts): Promise<CatalogEntry[]> {
+    const offered = await this.offeredTools(botId, ownerId, opts);
+    return offered
+      .filter((t) => t.connector)
+      .map((t) => ({
+        name: t.name,
+        review: t.reviewed === true ? ("reviewed" as const) : t.changedSinceReview ? ("changed" as const) : ("unreviewed" as const),
+        title: t.title ?? null,
+        description: t.description,
+        connector: t.connector!.name,
+        toolClass: t.toolClass,
+        params: paramNames(jsonSchemaOf(t)),
+      }));
+  }
+
+  /** The tools a run with these filters may be offered (built-in and, with the owner's id, connector tools). */
+  private async offeredTools(botId: string, ownerId: string | undefined, opts: SpecOpts): Promise<RegisteredTool[]> {
+    const out: RegisteredTool[] = [];
+    if (opts.noTools) return out;
     const primary = await this.isPrimary(botId);
     const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
@@ -354,11 +451,9 @@ export class ToolGateway {
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
       if (opts.reflection && !this.reflectionAllows(tool, eff.rule)) continue;
-      // The model sees which connector a tool comes from; the API shows the server's text as is.
-      const description = tool.connector ? `[${tool.connector.name}] ${tool.description}` : tool.description;
-      specs.push({ name: tool.name, description, parameters: modelSchemaOf(tool) });
+      out.push(tool);
     }
-    return specs;
+    return out;
   }
 
   async statusLineFor(call: ModelToolCall): Promise<string> {
@@ -388,6 +483,15 @@ export class ToolGateway {
     if (resolved?.refusal) {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", resolved.refusal, resolved.refusalCode);
       return result(tool.name, `Fel: ${resolved.refusal}`);
+    }
+    // M7 step B: with tool search, a connector tool must have been found in this run (then every rule below applies as in "all").
+    if (tool.onlyInToolSearch && !inv.toolSearch) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", TOOL_SEARCH_OFF_RESULT, "tool_search_off");
+      return result(tool.name, `Fel: ${TOOL_SEARCH_OFF_RESULT}`);
+    }
+    if (inv.toolSearch && tool.connector && !inv.foundTools?.includes(tool.name)) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", TOOL_NOT_LOADED_RESULT, "tool_not_loaded");
+      return result(tool.name, `Fel: ${TOOL_NOT_LOADED_RESULT}`);
     }
     if (resolved?.needsAuth) {
       await this.app.connectors.tellOwnerNeedsAuth(inv, resolved.connector.name);
@@ -538,6 +642,7 @@ export class ToolGateway {
       ...(out.imageIds.length ? { imageIds: out.imageIds } : {}),
       ...(out.links.length ? { links: out.links } : {}),
       ...(out.skill ? { attachSkill: out.skill } : {}),
+      ...(out.foundTools ? { foundTools: out.foundTools } : {}),
     };
   }
 
@@ -939,6 +1044,7 @@ export class ToolGateway {
       tainted: inv.tainted,
       exchange: inv.exchange ?? null,
       skill: inv.skill ?? null,
+      ...(inv.toolSearch ? { specOpts: specOptsOf(inv) } : {}),
     };
   }
 
@@ -952,7 +1058,15 @@ export class ToolGateway {
     args: Record<string, unknown>,
     existing: ToolCallRow | null,
     extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null } = {},
-  ): Promise<{ content: string; external: boolean; ok: boolean; imageIds: string[]; links: string[]; skill?: SkillSnapshot }> {
+  ): Promise<{
+    content: string;
+    external: boolean;
+    ok: boolean;
+    imageIds: string[];
+    links: string[];
+    skill?: SkillSnapshot;
+    foundTools?: string[];
+  }> {
     const { db, realtime } = this.app;
     let row: ToolCallRow | undefined = existing ?? undefined;
     if (!row) {
@@ -991,6 +1105,7 @@ export class ToolGateway {
         content: wrapToolResult(tool.name, text),
         external: tool.returnsExternalContent || out.external === true,
         ...(out.skill ? { skill: out.skill } : {}),
+        ...(out.foundTools ? { foundTools: out.foundTools } : {}),
         ok: true,
         imageIds: out.imageIds,
         links: tool.yieldsLinks || tool.connector ? extractLinks(text) : [],
@@ -1106,4 +1221,10 @@ function safeJson(raw: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function specOf(tool: RegisteredTool): ToolSpec {
+  // The model sees which connector a tool comes from; the API shows the server's text as is.
+  const description = tool.connector ? `[${tool.connector.name}] ${tool.description}` : tool.description;
+  return { name: tool.name, description, parameters: modelSchemaOf(tool) };
 }

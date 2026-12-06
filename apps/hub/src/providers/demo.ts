@@ -26,6 +26,9 @@ export class DemoProvider implements ModelProvider {
     if (firstUser?.role === "user" && firstUser.content.startsWith("[Veckoreflektion ")) {
       // The weekly reflection (L-04): one proposal of each kind, then a summary.
       turn = demoReflection(firstUser.content, req.messages, req.tools);
+    } else if (last?.role === "tool" && afterDemoSearch(req.messages)) {
+      // M7 step B: "använd <verktyg>" in search mode: the search has run, now the tool itself.
+      turn = afterDemoSearch(req.messages)!(req.tools);
     } else if (last?.role === "tool") {
       turn = { text: replyToToolResult(req.messages), toolCalls: [] };
       if (group && turn.text) turn.text = `${group.self} här. ${turn.text}`;
@@ -603,13 +606,34 @@ function respondInGroup(group: GroupInfo, messages: ChatMessage[], tools: ToolSp
   return { text: `${self} här. ${turn.text.replace(/@/g, "")}`, toolCalls: [] };
 }
 
-function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+const USE_TOOL = /^(?:använd|anropa)\s+([^\s{]+)\s*([\s\S]*)$/i;
+
+/**
+ * M7 step B: when the demo's latest call was search_tools for a "använd <verktyg>" message, the
+ * follow-up: call the tool, now among the tools found. Null otherwise (also after the tool itself ran).
+ */
+function afterDemoSearch(messages: ChatMessage[]): ((tools: ToolSpec[]) => { text: string; toolCalls: ModelToolCall[] }) | null {
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const calls = lastAssistant?.role === "assistant" ? (lastAssistant.toolCalls ?? []) : [];
+  if (calls.length !== 1 || calls[0]!.name !== "search_tools") return null;
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const m = lastUser?.role === "user" ? lastUser.content.trim().match(USE_TOOL) : null;
+  if (!m) return null;
+  return (tools) => callNamedTool(m[1]!, m[2]!.trim(), tools, false);
+}
+
+function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[], search = true): { text: string; toolCalls: ModelToolCall[] } {
   const names = tools.map((x) => x.name);
   // The exact model-facing name, or a connector tool's own name when only one tool has it.
   let tool = names.find((n) => n === name);
   if (!tool) {
     const bySuffix = names.filter((n) => n.endsWith(`__${name}`));
     if (bySuffix.length === 1) tool = bySuffix[0];
+  }
+  // M7 step B: connector tools are loaded on demand: search for it first (the next turn calls it).
+  if (!tool && search && names.includes("search_tools")) {
+    const query = name.includes("__") ? name.split("__").slice(1).join(" ") : name;
+    return { text: "", toolCalls: [call("search_tools", { query })] };
   }
   if (!tool) {
     const list = names.length ? names.join(", ") : "inga";

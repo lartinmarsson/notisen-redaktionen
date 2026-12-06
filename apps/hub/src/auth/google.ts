@@ -7,6 +7,7 @@ import { authLoginStates, users } from "../db/schema.js";
 import { sha256 } from "../lib/crypto.js";
 import { RateLimiter } from "../lib/rate-limit.js";
 import { logActivity } from "../services/activity.js";
+import { publishUserChange } from "../services/users.js";
 import { ensureDefaultBot, isUniqueViolation } from "../services/bots.js";
 import type { UserRow } from "../services/serialize.js";
 import { type IdTokenClaims, OidcClient, OidcError, randomUrlToken } from "./oidc.js";
@@ -87,15 +88,20 @@ export function refusalPage(reason: RefusalReason): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(t.title)} – Redaktionen</title>
+<meta name="color-scheme" content="light dark">
 <style>
-body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f6f6f4;color:#1c1c1a;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
-main{background:#fff;border:1px solid #e4e4e0;border-radius:12px;max-width:440px;padding:32px}
+:root{color-scheme:light dark;--bg:#f6f6f4;--fg:#1c1c1a;--card:#fff;--line:#e4e4e0;--btn:#1c1c1a;--btn-fg:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--fg:#ececea;--card:#1f1f1d;--line:#33332f;--btn:#ececea;--btn-fg:#141413}}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);margin:0;display:flex;flex-direction:column;min-height:100vh;align-items:center;justify-content:center;padding:24px;gap:20px}
+.wordmark{font-weight:700;font-size:1.1rem;letter-spacing:-0.01em;color:var(--fg)}
+main{background:var(--card);border:1px solid var(--line);border-radius:12px;max-width:440px;padding:32px}
 h1{font-size:1.25rem;margin:0 0 12px}
 p{line-height:1.5;margin:0 0 20px}
-a{display:inline-block;background:#1c1c1a;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px}
+a{display:inline-block;background:var(--btn);color:var(--btn-fg);text-decoration:none;padding:10px 16px;border-radius:8px}
 </style>
 </head>
 <body>
+<div class="wordmark" aria-label="Redaktionen">Redaktionen</div>
 <main>
 <h1>${escapeHtml(t.title)}</h1>
 <p>${escapeHtml(t.body)}</p>
@@ -272,6 +278,7 @@ async function findOrAdmit(ctx: AppContext, google: GoogleAuthConfig, claims: Id
       ownerId: created!.id,
       payload: { via: "allowed_domain", domain, role: "member" },
     });
+    await publishUserChange(ctx, created!);
     return { user: created!, created: true };
   } catch (err) {
     if (isUniqueViolation(err)) return { refused: "account_mismatch" };

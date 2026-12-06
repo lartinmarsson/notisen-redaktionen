@@ -1,9 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import type { BotToolsResponse, ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   addBoardComment,
   type MessagesData,
   qk,
+  refreshColleagues,
+  storeAdminUser,
   refetchIfFirstLoad,
   refresh,
   removeBoardPost,
@@ -40,7 +42,7 @@ import { addVaultUsage, removeVaultLogin, setBrowserStatus, upsertBrowserLogin, 
 import { setReflectionSettings, setReviewSettings, upsertImprovement, upsertReflection, upsertToolWish } from "./improvement-queries";
 import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
 import { setNotificationSettings } from "./proactive-queries";
-import { setSlackConnection, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
+import { setSlackConnection, setSlackUnread, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -137,9 +139,13 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
         void refresh(qc, { queryKey: qk.tools(event.botId) });
       }
       return;
-    case "bot.updated":
+    case "bot.updated": {
+      // Tool loading changed (here or in another window): the mode in effect comes from GET /bots/:id/tools.
+      const tools = qc.getQueryData<BotToolsResponse>(qk.tools(event.bot.id));
+      if (tools?.toolLoading && tools.toolLoading.setting !== event.bot.toolLoading) void refresh(qc, { queryKey: qk.tools(event.bot.id) });
       upsertBot(qc, event.bot);
       return;
+    }
     case "bot.public_updated":
       upsertColleagueBot(qc, event.bot);
       return;
@@ -365,6 +371,16 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "slack_request.updated":
       upsertSlackRequest(qc, event.request);
+      return;
+    case "slack_unread.updated":
+      setSlackUnread(qc, { botId: event.botId, unreadCount: event.unreadCount, unreadThreads: event.unreadThreads });
+      return;
+    // People (M7 step B): Personer for admins, and the pickers for everyone.
+    case "user.changed":
+      storeAdminUser(qc, event.user);
+      return;
+    case "colleagues.changed":
+      refreshColleagues(qc);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

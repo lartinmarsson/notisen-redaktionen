@@ -61,6 +61,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     isPrimary: b.isPrimary,
     scanEnabled: b.scanEnabled,
     browserEnabled: b.browserEnabled,
+    toolLoading: b.toolLoading,
     notifications: b.notifications,
     dailyBudgetUsd: b.dailyBudgetUsd,
     spentTodayUsd: extra.spentTodayUsd,
@@ -151,6 +152,7 @@ export function toRun(r: RunRow): Run {
     tierReason: r.tierReason,
     tierNote: r.tierNote,
     fallbackFromModelName: r.fallbackFromModelName,
+    toolLoading: r.toolLoading ?? null,
     selfCheck: r.checkStatus
       ? {
           status: r.checkStatus,

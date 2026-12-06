@@ -131,7 +131,13 @@ export function SettingsTab({ bot }: { bot: Bot }) {
       <SettingsGroup
         title="Verktyg och appar"
         icon={<Wrench className={ICON} aria-hidden />}
-        summary={tools.data ? `${builtin} inbyggda · ${connected === 0 ? "inga appar" : connected === 1 ? "1 app" : `${connected} appar`}` : "…"}
+        summary={
+          !tools.data
+            ? "…"
+            : tools.data.toolLoading?.effective === "search"
+              ? `Verktyg laddas vid behov (sökning) · ${connected === 1 ? "1 app" : `${connected} appar`}`
+              : `${builtin} inbyggda · ${connected === 0 ? "inga appar" : connected === 1 ? "1 app" : `${connected} appar`}`
+        }
         testId="group-tools"
       >
         <ToolsTab bot={bot} onOpenBrowser={openBrowser} />

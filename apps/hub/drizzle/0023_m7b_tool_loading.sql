@@ -1,0 +1,1 @@
+ALTER TABLE "bots" ADD COLUMN "tool_loading" text DEFAULT 'auto' NOT NULL;
