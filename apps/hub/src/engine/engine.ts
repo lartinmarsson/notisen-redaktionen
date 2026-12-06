@@ -1,11 +1,11 @@
 import { ACTIVE_RUN_STATUSES, type RunStatus } from "@redaktionen/shared";
-import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, messages, models, providers, runs, toolCalls, users } from "../db/schema.js";
+import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
 import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
-import { isUniqueViolation, privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
+import { isUniqueViolation, privateThreadId, publishBot, recomputeBotStatus, spentTodayUsd } from "../services/bots.js";
 import { activeNotesForBot } from "../services/memory.js";
 import {
   insertMessageRow,
@@ -15,9 +15,14 @@ import {
 } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
+import { within } from "../lib/time.js";
 import { buildHistory } from "./history.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
+import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
+import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
+import { handoffFolder } from "../collab/handoff-files.js";
+import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
 import type { AgentEngine, HandleMessageResult } from "./types.js";
 
@@ -56,6 +61,8 @@ const usd = (n: number) => n.toFixed(2).replace(".", ",");
 export class RunEngine implements AgentEngine {
   private readonly loops = new Map<string, ActiveLoop>();
   private expiryTimer: NodeJS.Timeout | null = null;
+  /** Set by shutdown(): nothing new starts. */
+  private closing = false;
 
   constructor(private readonly app: AppContext) {}
 
@@ -130,6 +137,12 @@ export class RunEngine implements AgentEngine {
 
   /** Continues a parked run after its approval was decided. */
   resume(runId: string, botId: string): void {
+    const loop = this.loops.get(runId);
+    if (loop) {
+      // The loop is still unwinding (it just parked): try again once it has.
+      void loop.done.then(() => this.launch(runId, botId));
+      return;
+    }
     this.launch(runId, botId);
   }
 
@@ -170,6 +183,8 @@ export class RunEngine implements AgentEngine {
    */
   async recover(): Promise<void> {
     const { db } = this.app;
+    await this.app.groups.recover();
+    await this.app.exchanges.recover();
     const mine = [...this.loops.keys()];
     const stale = await db
       .select()
@@ -186,6 +201,12 @@ export class RunEngine implements AgentEngine {
     }
     const parked = await db.select().from(runs).where(eq(runs.status, "waiting_approval"));
     for (const run of parked) {
+      const exchangeId = run.state?.pending?.exchangeId;
+      if (exchangeId) {
+        const ex = await this.app.exchanges.find(exchangeId);
+        if (!ex || !OPEN_EXCHANGE_STATUSES.includes(ex.status)) this.launch(run.id, run.botId);
+        continue;
+      }
       const approvalId = run.state?.pending?.approvalId;
       if (!approvalId) continue;
       const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
@@ -194,13 +215,18 @@ export class RunEngine implements AgentEngine {
       }
     }
     await this.expireApprovals();
+    await this.app.exchanges.expire();
     await this.app.connectors.cleanupOAuthStates();
+    await this.drainAll();
   }
 
   startExpiryTimer(intervalMs = 60_000): void {
     this.expiryTimer = setInterval(() => {
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
+      this.app.exchanges.expire().catch((err) => console.error("expire exchanges failed", err));
       this.app.connectors.cleanupOAuthStates().catch((err) => console.error("cleanupOAuthStates failed", err));
+      // Queued hand-overs and board posts whose bot was paused, over budget or stopped.
+      this.drainAll().catch((err) => console.error("drainAll failed", err));
     }, intervalMs);
     this.expiryTimer.unref();
   }
@@ -244,15 +270,135 @@ export class RunEngine implements AgentEngine {
     }
   }
 
-  /** Aborts all loops in this process (used on shutdown). */
-  async shutdown(): Promise<void> {
+  /**
+   * Shutdown: no new runs start (launch and drain are no-ops from now on), the timer stops, and
+   * every loop in this process is aborted. A run that ends in time is closed as interrupted; a
+   * loop stuck in something that ignores the abort (a tool call) is left after `graceMs` – its
+   * run is still "running" in the database and the next boot marks it as interrupted. Parked
+   * runs and queued work stay in the database and continue after the restart.
+   */
+  async shutdown(graceMs = 3000): Promise<void> {
+    this.closing = true;
     if (this.expiryTimer) clearInterval(this.expiryTimer);
-    await Promise.all([...this.loops.keys()].map((id) => this.stop(id, "shutdown")));
+    this.expiryTimer = null;
+    const ids = [...this.loops.keys()];
+    await within(Promise.all(ids.map((id) => this.stop(id, "shutdown"))), graceMs);
   }
 
   /** Resolves when no loop is running in this process (tests). */
   async idle(): Promise<void> {
     while (this.loops.size > 0) await Promise.all([...this.loops.values()].map((l) => l.done));
+  }
+
+  // ---------------------------------------------------------------- the queue (hand-overs, board posts)
+
+  /**
+   * Starts the oldest queued item (hand-over or board post) in a bot's thread, if the thread
+   * has no active run and the bot may work. Items stay queued (and survive restarts) until then.
+   */
+  async drain(threadId: string): Promise<void> {
+    if (this.closing) return;
+    const { db } = this.app;
+    let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
+    let cancelled: { exchangeId: string | null; reason: BlockReason } | null = null;
+    let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
+    try {
+      const out = await db.transaction(async (tx) => {
+        const [item] = await tx
+          .select()
+          .from(runQueue)
+          .where(and(eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting")))
+          .orderBy(asc(runQueue.createdAt), asc(runQueue.id))
+          .limit(1)
+          .for("update", { skipLocked: true });
+        if (!item) return null;
+        const [active] = await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)));
+        if (active) return null;
+        const [bot] = await tx.select().from(bots).where(eq(bots.id, item.botId));
+        const blocked = bot ? await this.blockReason(tx, bot) : "archived";
+        const [group] = await tx.select({ id: groups.id }).from(groups).where(eq(groups.threadId, threadId));
+        if (group) {
+          // A group turn never waits on a blocked member: it is skipped with a line in the thread.
+          const gone = bot && !(await this.app.groups.isMember(tx, threadId, bot.id));
+          if (blocked || gone || !bot) {
+            await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+            return { skipped: { bot, reason: gone ? ("removed" as const) : (blocked ?? "archived") } };
+          }
+        }
+        if (blocked === "archived" || blocked === "no_model") {
+          // It would never start: give up the item instead of keeping it forever.
+          await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+          return { cancelled: { exchangeId: item.exchangeId, reason: blocked } };
+        }
+        if (blocked || !bot) return null; // paused, emergency stop, budget: waits
+        const modelName = await this.modelDisplayName(tx, bot.modelId!);
+        const [run] = await tx
+          .insert(runs)
+          .values({
+            botId: bot.id,
+            threadId,
+            trigger: item.trigger,
+            triggerMessageId: item.messageId,
+            exchangeId: item.exchangeId,
+            boardPostId: item.boardPostId,
+            groupId: group?.id ?? null,
+            status: "queued",
+            modelId: bot.modelId,
+            modelName,
+          })
+          .returning();
+        const [message] = await tx
+          .update(messages)
+          .set({ runId: run!.id, updatedAt: new Date() })
+          // A group message may start several turns: it keeps the first.
+          .where(and(eq(messages.id, item.messageId), isNull(messages.runId)))
+          .returning();
+        await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() }).where(eq(runQueue.id, item.id));
+        if (item.exchangeId) {
+          await tx.update(exchanges).set({ targetRunId: run!.id, updatedAt: new Date() }).where(eq(exchanges.id, item.exchangeId));
+        }
+        return { started: { run: run!, bot, message } };
+      });
+      started = out?.started ?? null;
+      cancelled = out?.cancelled ?? null;
+      skipped = out?.skipped ?? null;
+    } catch (err) {
+      // A person's message started a run in the thread at the same moment: the item waits for it.
+      if (isUniqueViolation(err)) return;
+      throw err;
+    }
+    if (skipped) {
+      await this.app.groups.turnSkipped(threadId, skipped.bot, skipped.reason);
+      return this.drain(threadId);
+    }
+    if (cancelled) {
+      if (cancelled.exchangeId) await this.app.exchanges.cancelUndelivered(cancelled.exchangeId, cancelled.reason);
+      return this.drain(threadId);
+    }
+    if (!started) return;
+    const { run, bot, message } = started;
+    if (run.groupId) this.app.realtime.registerGroupRun(run.id, run.groupId);
+    if (message) publishMessageCompleted(this.app, bot, message);
+    this.app.realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(run) });
+    if (run.exchangeId) {
+      const ex = await this.app.exchanges.find(run.exchangeId);
+      if (ex) await this.app.exchanges.publish(ex);
+    }
+    this.launch(run.id, bot.id);
+    if (run.groupId) await this.app.groups.publishById(run.groupId);
+  }
+
+  /** drain() for every thread with something queued. */
+  async drainAll(): Promise<void> {
+    if (this.closing) return;
+    const rows = await this.app.db
+      .selectDistinct({ threadId: runQueue.threadId })
+      .from(runQueue)
+      .where(eq(runQueue.status, "waiting"));
+    for (const r of rows) await this.drain(r.threadId);
   }
 
   // ---------------------------------------------------------------- blocking rules
@@ -297,7 +443,7 @@ export class RunEngine implements AgentEngine {
   // ---------------------------------------------------------------- the loop
 
   private launch(runId: string, botId: string): void {
-    if (this.loops.has(runId)) return;
+    if (this.closing || this.loops.has(runId)) return;
     const controller = new AbortController();
     const done = this.drive(runId, controller.signal)
       .catch((err) => console.error(`run ${runId} crashed`, err))
@@ -308,11 +454,16 @@ export class RunEngine implements AgentEngine {
   private async drive(runId: string, signal: AbortSignal): Promise<void> {
     const { db } = this.app;
     // Claim the run: only one place ever drives it.
-    const [claimed] = await db
-      .update(runs)
-      .set({ status: "running", startedAt: sql`coalesce(${runs.startedAt}, now())`, statusLine: "Tänker …" })
-      .where(and(eq(runs.id, runId), inArray(runs.status, ["queued", "waiting_approval"])))
-      .returning();
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(runs)
+        .set({ status: "running", startedAt: sql`coalesce(${runs.startedAt}, now())`, statusLine: "Tänker …" })
+        .where(and(eq(runs.id, runId), inArray(runs.status, ["queued", "waiting_approval"])))
+        .returning();
+      // The bot's status in the same commit (working, or waiting if a card waits elsewhere).
+      if (row) await recomputeBotStatus(tx, row.botId, "working");
+      return row;
+    });
     if (!claimed) return;
     const [bot] = await db.select().from(bots).where(eq(bots.id, claimed.botId));
     const [owner] = bot ? await db.select().from(users).where(eq(users.id, bot.ownerId)) : [];
@@ -321,7 +472,7 @@ export class RunEngine implements AgentEngine {
     const fresh = claimed.state === null;
     const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal };
     this.publishRun(rc);
-    await setBotStatus(this.app, bot.id, "working");
+    await publishBot(this.app, bot.id);
 
     try {
       if (fresh) {
@@ -371,6 +522,10 @@ export class RunEngine implements AgentEngine {
 
   private async initState(rc: RunCtx): Promise<void> {
     const { db, config } = this.app;
+    if (rc.run.groupId) return this.initGroupState(rc);
+    if (rc.run.trigger === "exchange") return this.initExchangeState(rc);
+    if (rc.run.trigger === "handoff") return this.initHandoffState(rc);
+    if (rc.run.trigger === "board_post") return this.initBoardPostState(rc);
     const [trigger] = rc.run.triggerMessageId
       ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId))
       : [];
@@ -380,6 +535,84 @@ export class RunEngine implements AgentEngine {
       trigger?.createdAt ?? rc.run.createdAt,
       config.contextHistoryTokens,
     );
+    await this.saveState(rc);
+  }
+
+  /**
+   * A run answering another bot: no DM history, the question as the only turn, marked as data
+   * (G-07). Tainted from the start, so memory writes need the owner's approval (M-04).
+   */
+  private async initExchangeState(rc: RunCtx): Promise<void> {
+    const found = rc.run.exchangeId ? await this.app.exchanges.runContext(rc.run.exchangeId) : null;
+    if (!found) throw new RunFailure("Frågan som uppdraget skulle svara på finns inte längre.");
+    const { ex, context } = found;
+    rc.state.exchange = context;
+    rc.state.tainted = true;
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: exchangeQuestionTurn(context, ex.question, ex.context) });
+    if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    await this.saveState(rc);
+  }
+
+  /**
+   * A hand-over in the bot's own thread: the thread's history as usual, then the hand-over as a
+   * turn marked as data. Tainted from the start; memory tools are not offered (M-04). With a
+   * colleague's bot, writes are asked as in an exchange (state.exchange.crossOwner).
+   */
+  private async initHandoffState(rc: RunCtx): Promise<void> {
+    const found = rc.run.exchangeId ? await this.app.exchanges.runContext(rc.run.exchangeId) : null;
+    if (!found) throw new RunFailure("Överlämningen som uppdraget gällde finns inte längre.");
+    const { ex, context } = found;
+    rc.state.exchange = context;
+    await this.initFromTrigger(
+      rc,
+      handoffTurn(context, { summary: ex.question, remaining: ex.remaining, folder: handoffFolder(ex.id), files: ex.files }),
+    );
+  }
+
+  /**
+   * A turn in a group chat: the group's conversation (speakers marked), no DM history. Started
+   * by the person's message: memory follows the usual rules with that message as the source.
+   * Started by another bot (group_turn): no person's text, so tainted and no memory tools.
+   */
+  private async initGroupState(rc: RunCtx): Promise<void> {
+    const { turns, userIds } = await this.app.groups.conversation(rc.run, rc.owner.name, this.app.config.contextHistoryTokens);
+    rc.state.history = turns;
+    if (turns.at(-1)?.role !== "user") {
+      rc.state.turns.push({ role: "user", content: "[Din tur i gruppchatten – svara på din del.]" });
+    }
+    rc.state.injectedMessageIds.push(...userIds);
+    if (rc.run.triggerMessageId && !userIds.includes(rc.run.triggerMessageId)) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    if (rc.run.trigger === "group_turn") {
+      rc.state.tainted = true;
+      rc.state.memoryBlocked = true;
+    } else if (rc.run.triggerMessageId && userIds.includes(rc.run.triggerMessageId)) {
+      rc.state.humanSourceMessageId = rc.run.triggerMessageId;
+    }
+    await this.saveState(rc);
+  }
+
+  /** A board post the owner gave the bot: the post as a turn marked as data. */
+  private async initBoardPostState(rc: RunCtx): Promise<void> {
+    const { db } = this.app;
+    const [post] = rc.run.boardPostId ? await db.select().from(boardPosts).where(eq(boardPosts.id, rc.run.boardPostId)) : [];
+    if (!post) throw new RunFailure("Inlägget på anslagstavlan finns inte längre.");
+    const [author] = await db.select({ name: users.name }).from(users).where(eq(users.id, post.authorUserId));
+    const authorName = post.authorBotName ? `${post.authorBotName} (${author?.name ?? "okänd"}s bot)` : (author?.name ?? "okänd");
+    await this.initFromTrigger(
+      rc,
+      boardPostTurn(rc.owner.name, { id: post.id, title: post.title, body: post.body, area: post.area, kind: post.kind, authorName }),
+    );
+  }
+
+  private async initFromTrigger(rc: RunCtx, turn: string): Promise<void> {
+    const { db, config } = this.app;
+    // The row may have waited in the queue: the history runs up to the run's start, without it.
+    rc.state.history = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, rc.run.triggerMessageId);
+    rc.state.turns.push({ role: "user", content: turn });
+    if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    rc.state.tainted = true;
+    rc.state.memoryBlocked = true;
     await this.saveState(rc);
   }
 
@@ -440,9 +673,28 @@ export class RunEngine implements AgentEngine {
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
   private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
     const { db } = this.app;
-    const notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
-    const system = buildSystemPrompt({ bot: rc.bot, owner: rc.owner, notes, now: new Date() });
-    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id);
+    const exchange = rc.state.exchange ?? null;
+    let notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
+    // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
+    // (A hand-over is worked on in the owner's own thread, so they may be there.)
+    if (exchange?.crossOwner && exchange.kind !== "handoff") notes = notes.filter((n) => n.scope === "bot");
+    const directory = await this.app.exchanges.directoryText(rc.bot);
+    const system = buildSystemPrompt({
+      bot: rc.bot,
+      owner: rc.owner,
+      notes,
+      now: new Date(),
+      directory,
+      exchange,
+      boardPost: rc.run.trigger === "board_post",
+      group: rc.run.groupId ? await this.app.groups.promptContext(rc.run.groupId, rc.bot.id) : null,
+      groupBotTurn: rc.run.trigger === "group_turn",
+    });
+    const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
+      exchange: exchange !== null,
+      memoryBlocked: rc.state.memoryBlocked === true,
+      handoff: exchange?.kind === "handoff",
+    });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
     let text = "";
@@ -539,15 +791,20 @@ export class RunEngine implements AgentEngine {
         humanSourceMessageId: rc.state.humanSourceMessageId,
         approvedOnceTools: rc.state.approvedOnceTools,
         tainted: rc.state.tainted,
+        exchange: rc.state.exchange ?? null,
+        memoryBlocked: rc.state.memoryBlocked === true,
       });
+      if (out.kind === "exchange_pending") {
+        await this.parkOnExchange(rc, calls, i, out);
+        return true;
+      }
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
-        await this.updateRun(rc, {
-          status: "waiting_approval",
-          statusLine: "Väntar på ditt godkännande",
-          state: rc.state,
-        });
-        await setBotStatus(this.app, rc.bot.id, "waiting");
+        await this.updateRun(
+          rc,
+          { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state },
+          "waiting",
+        );
         return true;
       }
       rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content });
@@ -556,21 +813,64 @@ export class RunEngine implements AgentEngine {
         rc.state.approvedOnceTools.push(out.approvedOnceTool);
       }
       await this.saveState(rc);
+      if (out.endsRun) return this.endAfterDecline(rc, calls, i);
     }
     return false;
   }
 
-  /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
-  private async resumePending(rc: RunCtx): Promise<boolean> {
+  /**
+   * handoff_decline ends the run: the rest of the batch is skipped and the run completes without
+   * another model turn — unless the owner wrote meanwhile, then the model gets that.
+   * Returns true when the run ended.
+   */
+  private async endAfterDecline(rc: RunCtx, calls: ModelToolCall[], index: number): Promise<boolean> {
+    for (const skipped of calls.slice(index + 1)) {
+      rc.state.turns.push({
+        role: "tool",
+        toolCallId: skipped.id,
+        content: wrapToolResult(skipped.name, "Fel: Hoppades över – överlämningen är avböjd och uppdraget avslutas."),
+      });
+    }
+    await this.saveState(rc);
+    return this.tryComplete(rc);
+  }
+
+  /** ask_bot: park until the other bot's answer (or refusal, expiry …) comes back. */
+  private async parkOnExchange(
+    rc: RunCtx,
+    calls: ModelToolCall[],
+    index: number,
+    out: { exchangeId: string; toolCallId: string; statusLine: string },
+  ): Promise<void> {
+    rc.state.pending = { calls, index, approvalId: null, exchangeId: out.exchangeId, toolCallRowId: out.toolCallId };
+    await this.updateRun(rc, { status: "waiting_approval", statusLine: out.statusLine, state: rc.state });
+    // Only now may the recipient start: its answer must find this run parked.
+    await this.app.exchanges.afterAskerParked(out.exchangeId);
+  }
+
+  /** Feeds the exchange's outcome back as the ask_bot result. True if still waiting (parked again). */
+  private async resumeExchange(rc: RunCtx): Promise<boolean> {
     const pending = rc.state.pending!;
-    const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId));
-    if (!approval || approval.status === "pending") {
-      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" });
-      await setBotStatus(this.app, rc.bot.id, "waiting");
+    const ex = await this.app.exchanges.find(pending.exchangeId!);
+    if (ex && OPEN_EXCHANGE_STATUSES.includes(ex.status)) {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: await this.app.exchanges.waitingLineFor(ex) });
+      // An answer may have arrived while we re-parked.
+      const again = await this.app.exchanges.find(pending.exchangeId!);
+      if (again && !OPEN_EXCHANGE_STATUSES.includes(again.status)) this.resume(rc.run.id, rc.bot.id);
       return true;
     }
     const call = pending.calls[pending.index]!;
-    const out = await this.app.gateway.completeApproval(approval, {
+    const content = await this.app.gateway.completeExchange(ex, pending.toolCallRowId, this.invocationBase(rc));
+    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: content.kind === "result" ? content.content : "" });
+    if (content.kind === "result" && content.externalContent) rc.state.tainted = true;
+    rc.state.pending = null;
+    await this.saveState(rc);
+    if (content.kind === "result" && content.endsRun) return this.endAfterDecline(rc, pending.calls, pending.index);
+    return this.runTools(rc, pending.calls, pending.index + 1);
+  }
+
+  private invocationBase(rc: RunCtx) {
+    return {
       runId: rc.run.id,
       botId: rc.bot.id,
       ownerId: rc.owner.id,
@@ -579,12 +879,33 @@ export class RunEngine implements AgentEngine {
       humanSourceMessageId: rc.state.humanSourceMessageId,
       approvedOnceTools: rc.state.approvedOnceTools,
       tainted: rc.state.tainted,
-    });
+      exchange: rc.state.exchange ?? null,
+      memoryBlocked: rc.state.memoryBlocked === true,
+    };
+  }
+
+  /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
+  private async resumePending(rc: RunCtx): Promise<boolean> {
+    const pending = rc.state.pending!;
+    if (pending.exchangeId) return this.resumeExchange(rc);
+    const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId!));
+    if (!approval || approval.status === "pending") {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" }, "waiting");
+      return true;
+    }
+    const call = pending.calls[pending.index]!;
+    const out = await this.app.gateway.completeApproval(approval, this.invocationBase(rc));
+    if (out.kind === "exchange_pending") {
+      // An approved ask_bot call: now it waits for the other bot.
+      await this.parkOnExchange(rc, pending.calls, pending.index, out);
+      return true;
+    }
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
     await this.saveState(rc);
+    if (out.kind === "result" && out.endsRun) return this.endAfterDecline(rc, pending.calls, pending.index);
     return this.runTools(rc, pending.calls, pending.index + 1);
   }
 
@@ -603,13 +924,23 @@ export class RunEngine implements AgentEngine {
         .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null })
         .where(eq(runs.id, rc.run.id))
         .returning();
+      // The bot's status changes in the same commit as the run's end.
+      await recomputeBotStatus(tx, rc.bot.id, "idle");
       return row!;
     });
     if (!done) return false;
     rc.run = done;
     this.publishRun(rc);
-    await setBotStatus(this.app, rc.bot.id, "idle");
+    await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
+    const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
+    await this.app.exchanges.runEnded(done, {
+      status: "completed",
+      answer: last && typeof last.content === "string" ? last.content : null,
+    });
+    // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.
+    if (done.groupId) await this.app.groups.afterTurn(done);
+    await this.drain(done.threadId);
     return true;
   }
 
@@ -698,34 +1029,49 @@ export class RunEngine implements AgentEngine {
     },
   ): Promise<void> {
     const { db, realtime } = this.app;
-    const [row] = await db
-      .update(runs)
-      .set({ status: end.status, statusLine: end.statusLine, error: end.error, endedAt: new Date(), state: null })
-      .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE)))
-      .returning();
-    if (!row) return; // already ended elsewhere
-    // Close what the run left open: approval cards, tool calls, a half-written message.
-    const cancelled = await db
-      .update(approvals)
-      .set({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut.", decidedAt: new Date() })
-      .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")))
-      .returning();
+    // One commit: the run's end, what it left open, its system message and the bot's status. Whoever
+    // sees the run as ended (GET /runs/:id, run.updated) also sees the rest.
+    const out = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(runs)
+        .set({ status: end.status, statusLine: end.statusLine, error: end.error, endedAt: new Date(), state: null })
+        .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE)))
+        .returning();
+      if (!row) return null; // already ended elsewhere
+      // Close what the run left open: approval cards, tool calls, a half-written message.
+      const cancelled = await tx
+        .update(approvals)
+        .set({ status: "cancelled", resolutionNote: "Uppdraget avslutades innan beslut.", decidedAt: new Date() })
+        .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")))
+        .returning();
+      await tx
+        .update(toolCalls)
+        .set({ outcome: "aborted", error: "Uppdraget avslutades innan verktyget hann bli klart.", finishedAt: new Date() })
+        .where(and(eq(toolCalls.runId, run.id), inArray(toolCalls.outcome, ["running", "pending_approval"])));
+      const streaming = await tx
+        .update(messages)
+        .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
+        .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
+        .returning();
+      const system = end.systemMessage
+        ? await insertMessageRow(tx, { threadId: run.threadId, senderType: "system", text: end.systemMessage, runId: run.id })
+        : null;
+      if (end.botStatus) await recomputeBotStatus(tx, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
+      return { row, cancelled, streaming, system };
+    });
+    if (!out) return;
+    const { row, cancelled, streaming, system } = out;
     for (const a of cancelled) realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
-    await db
-      .update(toolCalls)
-      .set({ outcome: "aborted", error: "Uppdraget avslutades innan verktyget hann bli klart.", finishedAt: new Date() })
-      .where(and(eq(toolCalls.runId, run.id), inArray(toolCalls.outcome, ["running", "pending_approval"])));
-    const streaming = await db
-      .update(messages)
-      .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
-      .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
-      .returning();
     for (const m of streaming) publishMessageCompleted(this.app, bot, m);
-
     realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(row) });
-    if (end.systemMessage) await postSystemMessage(this.app, bot, run.threadId, end.systemMessage, run.id);
-    if (end.botStatus) await setBotStatus(this.app, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
+    if (system) publishMessageCreated(this.app, bot, system);
+    if (end.botStatus) await publishBot(this.app, bot.id);
     await this.logFinished(row, bot, end.status, end.reason);
+    // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
+    await this.app.exchanges.runEnded(row, { status: end.status });
+    // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
+    await this.drain(row.threadId);
+    if (row.groupId) await this.app.groups.publishById(row.groupId);
   }
 
   private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {
@@ -747,6 +1093,13 @@ export class RunEngine implements AgentEngine {
         costEstimated: run.costEstimated,
       },
     });
+  }
+
+  /** Group chat steering: open cards in the thread close as declined and their turn continues. */
+  async interruptApprovals(threadId: string, botId: string): Promise<void> {
+    const [bot] = await this.app.db.select().from(bots).where(eq(bots.id, botId));
+    if (!bot) return;
+    for (const runId of await this.closeOpenApprovals(threadId, bot)) this.resume(runId, botId);
   }
 
   /**
@@ -785,10 +1138,16 @@ export class RunEngine implements AgentEngine {
     await this.app.db.update(runs).set({ state: rc.state }).where(eq(runs.id, rc.run.id));
   }
 
-  private async updateRun(rc: RunCtx, patch: Partial<typeof runs.$inferInsert>): Promise<void> {
-    const [row] = await this.app.db.update(runs).set(patch).where(eq(runs.id, rc.run.id)).returning();
+  /** With `botStatus`, the bot's status is recomputed in the same commit (e.g. parking on a card). */
+  private async updateRun(rc: RunCtx, patch: Partial<typeof runs.$inferInsert>, botStatus?: "waiting"): Promise<void> {
+    const row = await this.app.db.transaction(async (tx) => {
+      const [r] = await tx.update(runs).set(patch).where(eq(runs.id, rc.run.id)).returning();
+      if (botStatus) await recomputeBotStatus(tx, rc.bot.id, botStatus);
+      return r;
+    });
     if (row) rc.run = row;
     this.publishRun(rc);
+    if (botStatus) await publishBot(this.app, rc.bot.id);
   }
 
   private publishRun(rc: RunCtx): void {

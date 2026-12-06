@@ -58,7 +58,38 @@ export const ConnectorActivityEventTypeSchema = z.enum([
   "bot.connector_access",
 ]);
 export type ConnectorActivityEventType = z.infer<typeof ConnectorActivityEventTypeSchema>;
-export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType;
+
+/** Event types added with bot-to-bot questions (milestone 3). Separate for the same reason. */
+export const CollaborationActivityEventTypeSchema = z.enum([
+  /** A bot asked another bot (payload: exchangeId, askerBotId, targetBotId, status). */
+  "exchange.created",
+  /** The recipient's owner allowed or declined a question from a colleague's bot. */
+  "exchange.permission_decided",
+  /** An exchange ended (payload: status, costUsd, durationMs). Logged for both bots. */
+  "exchange.finished",
+  /** The owner changed who may ask the bot. */
+  "bot.ask_access_changed",
+  /** A hand-over (exchange kind handoff) was accepted or declined by the recipient bot. */
+  "exchange.handoff_answered",
+  /** Board (S-10): a post was created, taken, commented, set to done, given to a bot, changed or deleted. */
+  "board.post_created",
+  "board.post_taken",
+  "board.post_commented",
+  "board.post_done",
+  "board.post_assigned",
+  "board.post_status_changed",
+  "board.post_deleted",
+  /** Group chats: created, changed (name, members, archived), deleted; who was chosen to answer and why. */
+  "group.created",
+  "group.updated",
+  "group.deleted",
+  "group.routed",
+  /** A member was skipped (paused, budget, archived …) or bots stopped after GROUP_MAX_BOT_TURNS. */
+  "group.turn_skipped",
+  "group.loop_stopped",
+]);
+export type CollaborationActivityEventType = z.infer<typeof CollaborationActivityEventTypeSchema>;
+export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -69,7 +100,7 @@ export const ActivityEventSchema = z.object({
   createdAt: TimestampSchema,
   actorType: ActorTypeSchema,
   actorId: IdSchema.nullable(),
-  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema]),
+  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema, CollaborationActivityEventTypeSchema]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),
   botId: IdSchema.nullable(),

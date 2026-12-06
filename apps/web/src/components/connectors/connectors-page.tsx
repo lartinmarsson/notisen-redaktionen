@@ -99,11 +99,12 @@ function SecretForm({
         Nyckeln sparas krypterad och visas aldrig igen. Den används bara när dina egna bots använder {connector.name}.
       </p>
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" size="sm" disabled={busy || !secret.trim()}>
+        {/* Big enough to tap on a phone. */}
+        <Button type="submit" variant="primary" className="h-10 sm:h-9" disabled={busy || !secret.trim()}>
           {busy && <Spinner className="size-3" />}
           Spara och koppla
         </Button>
-        <Button size="sm" onClick={onCancel}>
+        <Button className="h-10 sm:h-9" onClick={onCancel}>
           Avbryt
         </Button>
       </div>
@@ -117,6 +118,8 @@ function ConnectorCard({ connector, bots }: { connector: Connector; bots: Bot[] 
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const { status, authMode } = connector;
   const disabled = status === "disabled";
+  // No sign-in, or a key the admin entered once: connected for everyone, nothing to click.
+  const shared = authMode === "none" || authMode === "shared_secret";
 
   const start = () => {
     if (authMode === "user_secret") setAskSecret(true);
@@ -153,6 +156,7 @@ function ConnectorCard({ connector, bots }: { connector: Connector; bots: Bot[] 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
         <span>{connector.toolCount === 1 ? "1 verktyg" : `${connector.toolCount} verktyg`}</span>
         {authMode === "oauth" && <span>Du loggar in hos tjänsten</span>}
+        {shared && <span data-testid="connector-shared">Gemensam koppling – kopplad för alla, inget att logga in på</span>}
         {authMode === "user_secret" && (
           <span className="flex items-center gap-1">
             <KeyRound className="size-3" aria-hidden />
@@ -209,7 +213,8 @@ function ConnectorCard({ connector, bots }: { connector: Connector; bots: Bot[] 
           </Button>
         </div>
       ) : (
-        !disabled && (
+        !disabled &&
+        !shared && (
           <div className="flex flex-wrap gap-2">
             {status === "not_connected" && (
               <Button variant="primary" onClick={start} disabled={busy !== null} data-testid="connect">
@@ -217,7 +222,7 @@ function ConnectorCard({ connector, bots }: { connector: Connector; bots: Bot[] 
                 Koppla
               </Button>
             )}
-            {(status === "needs_auth" || (status === "connected" && authMode !== "none" && authMode !== "shared_secret")) && (
+            {(status === "needs_auth" || status === "connected") && (
               <Button
                 variant={status === "needs_auth" ? "primary" : "secondary"}
                 onClick={start}

@@ -29,6 +29,7 @@ import {
   markThreadRead,
   privateThreadId,
   publishBot,
+  setBotStatus,
   toBotView,
 } from "../services/bots.js";
 import { getSettings } from "../services/settings.js";
@@ -124,7 +125,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     await db.update(bots).set({ paused, updatedAt: new Date() }).where(eq(bots.id, bot.id));
     if (paused) await ctx.engine.stopBotRuns(bot.id, "paused");
     await log(user, bot, paused ? "bot.paused" : "bot.resumed", { byAdmin: bot.ownerId !== user.id });
-    await publishBot(ctx, bot.id);
+    await setBotStatus(ctx, bot.id, "working"); // recomputed: queued turns count only while not paused
     return bot;
   }
 
@@ -157,7 +158,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
       .where(eq(bots.id, bot.id))
       .returning();
     await log(user, bot, archived ? "bot.archived" : "bot.unarchived");
-    await publishBot(ctx, bot.id);
+    await setBotStatus(ctx, bot.id, "working");
     return { bot: await toBotView(db, row!) };
   }
 
@@ -187,7 +188,8 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
         .select({ id: threads.id })
         .from(threadParticipants)
         .innerJoin(threads, eq(threads.id, threadParticipants.threadId))
-        .where(and(eq(threadParticipants.botId, bot.id), eq(threads.type, "private")));
+        // Its DM and the threads of its exchanges with other bots (those exchanges go with the bot).
+        .where(and(eq(threadParticipants.botId, bot.id), inArray(threads.type, ["private", "bot_to_bot"])));
       if (own.length) await tx.delete(threads).where(inArray(threads.id, own.map((t) => t.id)));
       await tx.delete(bots).where(eq(bots.id, bot.id)); // cascades: runs, memory (bot scope), rules, approvals
       await logActivity(tx, {

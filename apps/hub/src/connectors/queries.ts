@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
 import { botConnectors, connectorConnections, connectors } from "../db/schema.js";
 
@@ -18,6 +18,8 @@ export async function connectorsNeedingAuth(db: DbOrTx, botId: string, ownerId: 
         ne(botConnectors.access, "off"),
         eq(connectors.enabled, true),
         eq(connectorConnections.status, "needs_auth"),
+        // Shared credentials (none / shared_secret) never need a person to sign in; old rows are ignored.
+        inArray(connectors.authMode, ["user_secret", "oauth"]),
       ),
     );
   return rows.map((r) => r.id);

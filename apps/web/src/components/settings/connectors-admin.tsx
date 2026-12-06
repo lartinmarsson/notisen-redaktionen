@@ -146,7 +146,11 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
                 kopplingen tas bort. Loggen finns kvar. Det går inte att ångra.
               </p>
               <p className="text-[13px]">
-                <ConnectorUsage connectorId={connector.id} verb="delete" />
+                <ConnectorUsage
+                  connectorId={connector.id}
+                  verb="delete"
+                  shared={connector.auth.mode === "none" || connector.auth.mode === "shared_secret"}
+                />
               </p>
               <div className="flex gap-2">
                 <Button size="sm" variant="danger" onClick={() => void remove()} data-testid="confirm-delete-connector">

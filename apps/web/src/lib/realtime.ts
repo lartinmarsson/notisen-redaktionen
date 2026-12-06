@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { RealtimeEvent } from "@redaktionen/shared";
 import { useEffect, useState } from "react";
+import { refresh } from "./queries";
 import { applyRealtimeEvent } from "./realtime-cache";
 
 export type ConnectionState = "connecting" | "open" | "reconnecting";
@@ -35,7 +36,9 @@ function parseEvent(data: unknown): RealtimeEvent | null {
 
 /**
  * One socket for the whole app. Reconnects with exponential backoff (1 s → 30 s, jittered);
- * after a reconnect every query is invalidated, since events may have been missed.
+ * whenever the hub says hello (the first time too) every query is invalidated: the hub delivers
+ * every event from before "hello" on, but data loaded before the socket opened, or while it was
+ * down, may have missed some.
  */
 export function useRealtime(enabled: boolean, onUnauthorized: () => void): ConnectionState {
   const qc = useQueryClient();
@@ -47,7 +50,6 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
-    let everOpened = false;
 
     const connect = () => {
       if (stopped) return;
@@ -55,12 +57,13 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
       socket.onopen = () => {
         attempt = 0;
         setState("open");
-        if (everOpened) void qc.invalidateQueries();
-        everOpened = true;
       };
       socket.onmessage = (e) => {
         const event = parseEvent(e.data);
-        if (event) applyRealtimeEvent(qc, event);
+        // Nothing is missed from "hello" on; anything loaded earlier (before the first socket, or
+        // during a break) may be stale, so refetch it all.
+        if (event?.type === "hello") void refresh(qc);
+        else if (event) applyRealtimeEvent(qc, event);
       };
       socket.onclose = (e) => {
         socket = null;

@@ -161,6 +161,18 @@ const KIND_OPTIONS: { value: ConnectorKind; label: string }[] = [
 ];
 
 /** Add or edit a connector: a remote MCP server, or (when the hub allows it) a local command. */
+type PrefixChoice = "default" | "none" | "custom";
+
+/** The prefix the hub reports is the one actually sent: map it back to a choice in the form. */
+function prefixChoiceOf(prefix: string | null, headerName: string | null): { choice: PrefixChoice; text: string } {
+  if (prefix === null) return { choice: "default", text: "" };
+  const header = (headerName ?? "Authorization").toLowerCase();
+  const fallback = header === "authorization" ? "Bearer" : "";
+  if (prefix === fallback) return { choice: "default", text: "" };
+  if (prefix === "") return { choice: "none", text: "" };
+  return { choice: "custom", text: prefix };
+}
+
 export function ConnectorForm({
   connector,
   onDone,
@@ -189,7 +201,9 @@ export function ConnectorForm({
   const [headers, setHeaders] = useState<Row[]>([]);
   const [mode, setMode] = useState<ConnectorAuthMode>(connector?.auth.mode ?? "none");
   const [headerName, setHeaderName] = useState(connector?.auth.headerName ?? "");
-  const [prefix, setPrefix] = useState(connector?.auth.prefix ?? "");
+  const initialPrefix = prefixChoiceOf(connector?.auth.prefix ?? null, connector?.auth.headerName ?? null);
+  const [prefixChoice, setPrefixChoice] = useState<PrefixChoice>(initialPrefix.choice);
+  const [prefix, setPrefix] = useState(initialPrefix.text);
   const [secretLabel, setSecretLabel] = useState(connector?.auth.secretLabel ?? "");
   const [secret, setSecret] = useState("");
   const [scope, setScope] = useState(connector?.auth.oauth?.scope ?? "");
@@ -201,7 +215,23 @@ export function ConnectorForm({
   const [error, setError] = useState<string | null>(null);
 
   const icon = { initial: (initial.trim() || name.trim().slice(0, 1) || "?").toUpperCase(), color };
-  const resetsConnections = editing && (url.trim() !== (connector.url ?? "") || mode !== connector.auth.mode);
+  // Only personal connections (own key, OAuth) are dropped; none/shared_secret have none to drop.
+  const resetsConnections =
+    editing &&
+    (connector.auth.mode === "user_secret" || connector.auth.mode === "oauth") &&
+    (url.trim() !== (connector.url ?? "") || mode !== connector.auth.mode);
+  /** The prefix to send: null = the hub's default, "" = no prefix, text = that prefix. */
+  const prefixValue = (): string | null =>
+    prefixChoice === "default" ? null : prefixChoice === "none" ? "" : prefix.trim() || null;
+  const prefixToSend = (): { prefix?: string | null } => {
+    const value = prefixValue();
+    if (!editing) return value === null ? {} : { prefix: value };
+    const initialValue = initialPrefix.choice === "default" ? null : initialPrefix.choice === "none" ? "" : initialPrefix.text;
+    const headerChanged = headerName.trim() !== "" && headerName.trim() !== connector.auth.headerName;
+    // An omitted prefix keeps the stored one, unless the mode or header changes (then the default applies).
+    if (value !== initialValue || ((mode !== connector.auth.mode || headerChanged) && value !== null)) return { prefix: value };
+    return {};
+  };
   const isCommand = kind === "command";
   const argList = () => args.split("\n").map((a) => a.trim()).filter(Boolean);
   const envRecord = (): Record<string, string> | undefined => {
@@ -221,8 +251,8 @@ export function ConnectorForm({
   const authBody = () => {
     const header =
       mode === "shared_secret" || mode === "user_secret"
-        ? // Empty means the hub's default (Authorization / Bearer), so it is left out rather than cleared.
-          { ...(headerName.trim() ? { headerName: headerName.trim() } : {}), ...(prefix.trim() ? { prefix: prefix.trim() } : {}) }
+        ? // An empty header means the hub's default (Authorization), so it is left out rather than cleared.
+          { ...(headerName.trim() ? { headerName: headerName.trim() } : {}), ...prefixToSend() }
         : {};
     return {
       mode,
@@ -255,7 +285,7 @@ export function ConnectorForm({
         const authChanged =
           mode !== a.mode ||
           (headerName.trim() !== "" && headerName.trim() !== a.headerName) ||
-          (prefix.trim() !== "" && prefix.trim() !== a.prefix) ||
+          ((mode === "shared_secret" || mode === "user_secret") && "prefix" in prefixToSend()) ||
           (secretLabel.trim() || null) !== a.secretLabel ||
           secret !== "" ||
           (scope.trim() || null) !== (a.oauth?.scope ?? null) ||
@@ -506,9 +536,23 @@ export function ConnectorForm({
             <Field label="Header för nyckeln" htmlFor={`c-hname-${idp}`} hint="Standard: Authorization">
               <TextInput id={`c-hname-${idp}`} value={headerName} placeholder="Authorization" onChange={(e) => setHeaderName(e.target.value)} />
             </Field>
-            <Field label="Prefix" htmlFor={`c-prefix-${idp}`} hint="Standard: Bearer. Lämna tomt för standard.">
-              <TextInput id={`c-prefix-${idp}`} value={prefix} placeholder="Bearer" onChange={(e) => setPrefix(e.target.value)} />
+            <Field label="Prefix" htmlFor={`c-prefix-${idp}`} hint="Text som skickas före nyckeln.">
+              <Select
+                id={`c-prefix-${idp}`}
+                value={prefixChoice}
+                onChange={(e) => setPrefixChoice(e.target.value as PrefixChoice)}
+                data-testid="prefix-choice"
+              >
+                <option value="default">Standard (Bearer för Authorization, annars inget)</option>
+                <option value="none">Inget prefix – nyckeln skickas som den är</option>
+                <option value="custom">Eget prefix</option>
+              </Select>
             </Field>
+            {prefixChoice === "custom" && (
+              <Field label="Eget prefix" htmlFor={`c-prefixtext-${idp}`} hint="Till exempel Token eller Bearer.">
+                <TextInput id={`c-prefixtext-${idp}`} value={prefix} placeholder="Token" onChange={(e) => setPrefix(e.target.value)} />
+              </Field>
+            )}
           </div>
         )}
         {mode === "shared_secret" && (

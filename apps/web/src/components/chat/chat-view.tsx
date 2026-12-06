@@ -4,12 +4,13 @@ import type { Bot, Message } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { loadAroundMessage, qk, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
+import { loadAroundMessage, qk, refresh, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { Composer, type ComposerHandle } from "./composer";
+import { EmptyThreadHint } from "./empty-thread-hint";
 import { ThreadSearch } from "./thread-search";
 import { Transcript, type TranscriptHandle } from "./transcript";
 import { useTimeline } from "./use-timeline";
@@ -78,7 +79,7 @@ export function ChatView({ bot }: { bot: Bot }) {
         else upsertMessage(qc, bot.id, res.message);
         // Picks up the run this message started (or steered); run.updated may already be
         // ahead of this response, and upsertRun / useRuns keep the newer copy by updatedAt.
-        void qc.invalidateQueries({ queryKey: qk.runs(bot.id) });
+        void refresh(qc, { queryKey: qk.runs(bot.id) });
         return true;
       } catch (err) {
         setSendError(errorMessage(err));
@@ -163,7 +164,9 @@ export function ChatView({ bot }: { bot: Bot }) {
         )}
         <Transcript
           ref={transcript}
-          bot={bot}
+          label={`Samtal med ${bot.name}`}
+          speakerFor={() => bot}
+          empty={<EmptyThreadHint bot={bot} />}
           items={items}
           messages={messages}
           loading={messagesQuery.isPending}
@@ -181,7 +184,8 @@ export function ChatView({ bot }: { bot: Bot }) {
         />
         <Composer
           ref={composer}
-          bot={bot}
+          draftKey={bot.id}
+          targetName={bot.name}
           working={activeRun !== undefined}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

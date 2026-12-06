@@ -1,6 +1,7 @@
 import type { ActionCategory, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
+import type { ExchangeRunContext } from "../engine/state.js";
 
 export interface ToolContext {
   app: AppContext;
@@ -11,6 +12,10 @@ export interface ToolContext {
   /** The latest message a person wrote in this run; null if the run was not started by a person. */
   humanSourceMessageId: string | null;
   signal: AbortSignal;
+  /** Outside content has entered the run (what the tool writes is marked as such). */
+  tainted: boolean;
+  /** Set when the run answers another bot or handles a hand-over. */
+  exchange: ExchangeRunContext | null;
 }
 
 type ArgsSchema = z.ZodType<Record<string, unknown>>;
@@ -62,6 +67,17 @@ export interface RegisteredTool {
   defaultRule?: ToolRule;
   /** The server's display title (connector tools). */
   title?: string | null;
+  /**
+   * ask_bot: the gateway does not call `execute` but starts an exchange with another bot and
+   * parks the run until it ends (see collab/exchanges.ts).
+   */
+  startsExchange?: boolean;
+  /** hand_off: the gateway hands the task to another bot; the run does not park. */
+  startsHandoff?: boolean;
+  /** handoff_accept / handoff_decline: offered and allowed only in a run handling a hand-over. */
+  onlyInHandoff?: boolean;
+  /** handoff_decline: once it succeeds the run ends without another model turn. */
+  endsRun?: boolean;
 }
 
 /** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */

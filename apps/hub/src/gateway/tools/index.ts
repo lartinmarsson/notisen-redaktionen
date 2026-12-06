@@ -1,4 +1,7 @@
 import type { RegisteredTool } from "../types.js";
+import { askBotTool } from "./ask-bot.js";
+import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTakeTool } from "./board.js";
+import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js";
 import { sendEmailTool } from "./email.js";
 import { forgetTool, rememberTool } from "./memory.js";
 import { getCurrentTimeTool } from "./time.js";
@@ -16,5 +19,14 @@ export function builtinTools(): RegisteredTool[] {
     writeFileTool,
     deleteFileTool,
     sendEmailTool,
+    askBotTool,
+    handOffTool,
+    handoffAcceptTool,
+    handoffDeclineTool,
+    boardPostTool,
+    boardReadTool,
+    boardTakeTool,
+    boardCommentTool,
+    boardDoneTool,
   ];
 }

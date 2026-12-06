@@ -10,11 +10,16 @@ test.use(PHONE);
 test("on a phone: Koppla appar from the drawer, connect, approve a connector tool call", async ({ page }) => {
   test.setTimeout(180_000);
   const openai = await startFakeOpenAI();
-  const mcp = await startFakeMcp();
+  // A personal key: none/shared connectors are connected for everyone without a button.
+  const mcp = await startFakeMcp({ auth: "keys", keys: { "mobil-nyckel": "martin" } });
   try {
     await signIn(page, "Martin");
     const name = connectorName("Mobilappen");
-    const { id: connectorId } = await addConnector(page.request, { name, url: mcp.mcpUrl });
+    const { id: connectorId } = await addConnector(page.request, {
+      name,
+      url: mcp.mcpUrl,
+      auth: { mode: "user_secret", secretLabel: "API-nyckel" },
+    });
     const modelId = await addToolModel(page.request, openai.baseUrl);
     const botName = unique("Mobilboten");
     const botId = await createBotOnModel(page.request, botName, modelId);
@@ -28,6 +33,10 @@ test("on a phone: Koppla appar from the drawer, connect, approve a connector too
     const connect = card.getByTestId("connect");
     expect((await connect.boundingBox())!.height).toBeGreaterThanOrEqual(36);
     await connect.tap();
+    await card.getByLabel("API-nyckel").fill("mobil-nyckel");
+    const save = card.getByRole("button", { name: "Spara och koppla" });
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    await save.tap();
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
     // Nothing is wider than the screen.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

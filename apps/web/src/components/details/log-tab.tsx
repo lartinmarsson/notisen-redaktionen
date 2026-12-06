@@ -1,19 +1,23 @@
 "use client";
 
-import type { Bot, Run } from "@redaktionen/shared";
-import { ChevronRight } from "lucide-react";
+import type { Bot, Exchange, ExchangeKind, Run } from "@redaktionen/shared";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { errorMessage } from "@/lib/api";
-import { formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
-import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, RUN_STATUS_LABELS } from "@/lib/labels";
-import { useBotEvents, useRunDetail, useRuns } from "@/lib/queries";
+import { excerpt, formatDuration, formatTokens, formatUsd, formatWhen } from "@/lib/format";
+import { ACTOR_LABELS, displayToolName, eventLabel, OUTCOME_LABELS, partyName, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/labels";
+import { useBotEvents, useBotExchanges, useMeId, useRunDetail, useRuns } from "@/lib/queries";
+import { ExchangeStatusText } from "../exchanges/exchange-parts";
+import { Segmented } from "../ui/segmented";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
-function statusTone(s: Run["status"]) {
+function statusTone(run: Run) {
+  const s = run.status;
   if (s === "failed") return "danger" as const;
-  if (s === "waiting_approval") return "attention" as const;
+  if (s === "waiting_approval") return run.waitingForExchangeId ? ("accent" as const) : ("attention" as const);
   if (s === "running" || s === "queued") return "accent" as const;
   return "neutral" as const;
 }
@@ -45,6 +49,12 @@ function RunToolCalls({ runId }: { runId: string }) {
         </ul>
       )}
       <p className="tabular text-xs text-text-3">{run.steps} steg</p>
+      {run.exchangeId && (
+        <Link href={`/fraga/${run.exchangeId}`} className="inline-flex items-center gap-0.5 text-xs font-medium text-accent-text hover:underline">
+          Öppna frågan uppdraget svarade på
+          <ArrowUpRight className="size-3" aria-hidden />
+        </Link>
+      )}
     </div>
   );
 }
@@ -63,7 +73,10 @@ function RunRow({ run }: { run: Run }) {
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-[13px]">{formatWhen(run.createdAt)}</span>
-            <Badge tone={statusTone(run.status)}>{RUN_STATUS_LABELS[run.status]}</Badge>
+            <Badge tone={statusTone(run)}>
+              {run.waitingForExchangeId ? (run.statusLine ?? "Väntar på en annan bot") : RUN_STATUS_LABELS[run.status]}
+            </Badge>
+            {run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>}
           </span>
           <span className="tabular mt-0.5 block text-xs text-text-3">
             {run.modelName ?? "Ingen modell"} · {formatTokens(run.tokensIn)} in / {formatTokens(run.tokensOut)} ut ·{" "}
@@ -111,6 +124,85 @@ function EventLog({ bot }: { bot: Bot }) {
   );
 }
 
+/** Questions and hand-overs between this bot and others (GET /bots/:id/exchanges), kept apart. */
+function Exchanges({ bot }: { bot: Bot }) {
+  const [kind, setKind] = useState<ExchangeKind>("ask");
+  const [direction, setDirection] = useState<"outgoing" | "incoming">("outgoing");
+  const meId = useMeId();
+  const query = useBotExchanges(bot.id, direction, kind);
+  const list = query.data?.pages.flatMap((p) => p.exchanges) ?? [];
+  const handoff = kind === "handoff";
+  const title = (x: Exchange) =>
+    handoff
+      ? direction === "outgoing"
+        ? `Lämnade över till ${partyName(x.target, meId)}`
+        : `Överlämning från ${partyName(x.asker, meId)}`
+      : direction === "outgoing"
+        ? `Frågade ${partyName(x.target, meId)}`
+        : `Fråga från ${partyName(x.asker, meId)}`;
+  const empty = handoff
+    ? direction === "outgoing"
+      ? `${bot.name} har inte lämnat över något till en annan bot än.`
+      : `Ingen bot har lämnat över något till ${bot.name} än.`
+    : direction === "outgoing"
+      ? `${bot.name} har inte frågat någon annan bot än.`
+      : `Ingen bot har frågat ${bot.name} än.`;
+  return (
+    <section>
+      <h3 className="mb-2 text-[13px] font-semibold">Mellan bots</h3>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          label="Typ"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "ask", label: "Frågor" },
+            { value: "handoff", label: "Överlämningar" },
+          ]}
+          testId="exchange-kind"
+        />
+        <Segmented
+          label="Riktning"
+          value={direction}
+          onChange={setDirection}
+          options={[
+            { value: "outgoing", label: handoff ? "Lämnade över" : "Frågade andra" },
+            { value: "incoming", label: handoff ? "Tog emot" : "Fick frågor" },
+          ]}
+          testId="exchange-direction"
+        />
+      </div>
+      {query.isPending ? (
+        <Spinner className="size-4 text-text-3" label={handoff ? "Laddar överlämningar" : "Laddar frågor"} />
+      ) : query.error ? (
+        <p role="alert" className="text-sm text-danger">{errorMessage(query.error)}</p>
+      ) : list.length === 0 ? (
+        <p className="text-[13px] text-text-3">{empty}</p>
+      ) : (
+        <ul className="divide-y divide-line" data-testid="exchange-log">
+          {list.map((x) => (
+            <li key={x.id} data-testid="exchange-log-row" data-direction={direction} data-kind={x.kind} data-status={x.status}>
+              <Link href={`/fraga/${x.id}`} className="flex flex-col gap-0.5 rounded-md py-2 hover:bg-surface-2">
+                <span className="flex flex-wrap items-center gap-x-2 text-[13px]">
+                  <span className="font-medium">{title(x)}</span>
+                  <ExchangeStatusText status={x.status} kind={x.kind} className="text-xs" />
+                  <span className="ml-auto text-xs text-text-3">{formatWhen(x.createdAt)}</span>
+                </span>
+                <span className="truncate text-xs text-text-3">{excerpt(x.question, 120)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {query.hasNextPage && (
+        <Button size="sm" className="mt-2" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+          {handoff ? "Visa äldre överlämningar" : "Visa äldre frågor"}
+        </Button>
+      )}
+    </section>
+  );
+}
+
 export function LogTab({ bot }: { bot: Bot }) {
   const runs = useRuns(bot.id);
   return (
@@ -131,6 +223,7 @@ export function LogTab({ bot }: { bot: Bot }) {
           </ul>
         )}
       </section>
+      <Exchanges bot={bot} />
       <section>
         <h3 className="mb-1 text-[13px] font-semibold">Händelselogg</h3>
         <EventLog bot={bot} />

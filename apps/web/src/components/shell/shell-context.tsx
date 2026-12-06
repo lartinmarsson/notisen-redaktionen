@@ -8,6 +8,7 @@ export type SettingsSection = "general" | "about" | "admin" | "connectors" | "ou
 export type Shell = {
   me: User;
   openCreateBot: () => void;
+  openCreateGroup: () => void;
   openSettings: (section?: SettingsSection) => void;
   openRename: (bot: Bot) => void;
   openDelete: (bot: Bot) => void;

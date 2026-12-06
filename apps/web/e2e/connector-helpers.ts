@@ -63,6 +63,11 @@ export async function connectNoAuth(request: APIRequestContext, connectorId: str
   await ok(request.post(`/api/connectors/${connectorId}/connect`, { data: {} }));
 }
 
+/** user_secret connectors: the person enters their own key (tried against the server). */
+export async function connectWithKey(request: APIRequestContext, connectorId: string, secret: string): Promise<void> {
+  await ok(request.post(`/api/connectors/${connectorId}/connect`, { data: { secret } }));
+}
+
 export async function setAccess(request: APIRequestContext, botId: string, connectorId: string, access: "off" | "read" | "read_write") {
   await ok(request.put(`/api/bots/${botId}/connectors/${connectorId}`, { data: { access } }));
 }

@@ -5,7 +5,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
 import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
 import type { Config } from "./config.js";
+import { within } from "./lib/time.js";
 import type { AppContext } from "./context.js";
+import { BoardService } from "./collab/board.js";
+import { ExchangeService } from "./collab/exchanges.js";
+import { GroupService } from "./collab/groups.js";
 import { ConnectorService } from "./connectors/service.js";
 import { createDatabase, type Database } from "./db/client.js";
 import { createEmailTransport } from "./email/transport.js";
@@ -20,7 +24,10 @@ import { RealtimeHub } from "./realtime/hub.js";
 import { registerRealtimeRoutes } from "./realtime/routes.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
+import { registerBoardRoutes } from "./routes/board.js";
+import { registerGroupRoutes } from "./routes/groups.js";
 import { registerBotRoutes } from "./routes/bots.js";
+import { registerCollaborationRoutes } from "./routes/collaboration.js";
 import { registerConnectorRoutes } from "./routes/connectors.js";
 import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerMessageRoutes } from "./routes/messages.js";
@@ -56,6 +63,10 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.gateway = new ToolGateway(ctx);
   ctx.connectors = new ConnectorService(ctx);
   ctx.engine = new RunEngine(ctx);
+  ctx.exchanges = new ExchangeService(ctx);
+  ctx.board = new BoardService(ctx);
+  ctx.groups = new GroupService(ctx);
+  ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
     logger: opts.logger ? { level: config.logLevel } : false,
@@ -63,7 +74,26 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   });
   await app.register(cors, { origin: config.webOrigin, credentials: true, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"] });
   await app.register(cookie);
-  await app.register(websocket);
+  await app.register(websocket, {
+    // Shutdown: say goodbye (1001) and cut the socket shortly after. The default waits for every
+    // client's close handshake (up to 30 s), which kept the hub alive when a client did not answer.
+    preClose(done) {
+      const server = (this as unknown as FastifyInstance).websocketServer;
+      for (const client of server.clients) {
+        try {
+          client.close(1001, "Hubben startas om");
+        } catch {
+          // already closing
+        }
+      }
+      const cut = setTimeout(() => {
+        for (const client of server.clients) client.terminate();
+      }, 300);
+      cut.unref();
+      server.close(() => undefined);
+      done();
+    },
+  });
 
   app.decorateRequest("user", null);
   app.addHook("onRequest", async (req) => {
@@ -104,16 +134,23 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerMemoryRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
   registerConnectorRoutes(app, ctx);
+  registerCollaborationRoutes(app, ctx);
+  registerBoardRoutes(app, ctx);
+  registerGroupRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.engine.recover();
     ctx.engine.startExpiryTimer();
   });
-  app.addHook("onClose", async () => {
+  // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
+  // this process (bounded), close MCP sessions (bounded), then the database.
+  app.addHook("preClose", async () => {
     await ctx.engine.shutdown();
+  });
+  app.addHook("onClose", async () => {
     await ctx.connectors.pool.shutdown();
-    await database.close();
+    await within(database.close(), 2000);
   });
 
   return { app, ctx, database };

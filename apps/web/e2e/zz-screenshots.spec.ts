@@ -1,5 +1,14 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { addConnector, addToolModel, connectNoAuth, connectorGroup, createBotOnModel, openConnectorsAdmin, setAccess } from "./connector-helpers";
+import {
+  addConnector,
+  addToolModel,
+  connectNoAuth,
+  connectorGroup,
+  createBotOnModel,
+  openConnectorsAdmin,
+  reviewTool,
+  setAccess,
+} from "./connector-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { createBot, lastBotMessage, openDetails, openSettings, PHONE, send, signIn } from "./helpers";
@@ -212,5 +221,236 @@ test("screenshots: connectors", async ({ page, browser }) => {
     await notes.stop();
     await keyed.stop();
     await openai.close();
+  }
+});
+
+type Person = { name: "Martin" | "Fredrik" };
+
+async function personPage(browser: Browser, who: Person["name"], scheme: "light" | "dark", device: "desktop" | "phone") {
+  const context = await browser.newContext({
+    ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
+    baseURL: "http://localhost:3100",
+    colorScheme: scheme,
+    locale: "sv-SE",
+    timezoneId: "Europe/Stockholm",
+  });
+  const page = await context.newPage();
+  await signIn(page, who);
+  return { context, page };
+}
+
+/** Bot asks bot: Väntar på dig with all three kinds, the inline row, the exchange view, the setting. */
+test("screenshots: ask bot", async ({ browser }) => {
+  const openai = await startFakeOpenAI();
+  const keys: Record<string, string> = { "nyckel-fredrik": "fredrik" };
+  const archive = await startFakeMcp({ auth: "keys", keys });
+  const martin = await personPage(browser, "Martin", "light", "desktop");
+  const fredrik = await personPage(browser, "Fredrik", "light", "desktop");
+  try {
+    const modelId = await addToolModel(martin.page.request, openai.baseUrl);
+    const { id: archiveId } = await addConnector(martin.page.request, {
+      name: "Arkivet",
+      url: archive.mcpUrl,
+      auth: { mode: "user_secret", secretLabel: "API-nyckel till Arkivet" },
+    });
+    const ekonomi = await createBotOnModel(martin.page.request, "Ekonomi", modelId);
+    await martin.page.request.patch(`/api/bots/${ekonomi}`, { data: { label: "Budget och bokslut" } });
+
+    const salj = (
+      (await (await fredrik.page.request.post("/api/bots", { data: { name: "Sälj", label: "Kunder och annonser" } })).json()) as {
+        bot: { id: string };
+      }
+    ).bot.id;
+    const arkiv = await createBotOnModel(fredrik.page.request, "Arkivbot", modelId);
+    expect((await fredrik.page.request.post(`/api/connectors/${archiveId}/connect`, { data: { secret: "nyckel-fredrik" } })).status()).toBe(200);
+    // A per-person key connector lists its tools once someone has connected.
+    await expect.poll(async () => (await (await martin.page.request.get(`/api/admin/connectors/${archiveId}/tools`)).json()).tools.length).toBeGreaterThan(0);
+    await reviewTool(martin.page.request, archiveId, "list_notes", "read");
+    await setAccess(fredrik.page.request, arkiv, archiveId, "read");
+
+    // 1. An approval in Fredrik's own chat.
+    await fredrik.page.goto(`/bot/${salj}`);
+    await send(fredrik.page, "mejla annons@kund.se Hej! Här kommer offerten för helgens annonsplats.");
+    await expect(fredrik.page.getByTestId("approval-card").last()).toHaveAttribute("data-status", "pending");
+    // 2. A connector that needs a new sign-in: the key stops working.
+    delete keys["nyckel-fredrik"];
+    await fredrik.page.goto(`/bot/${arkiv}`);
+    await send(fredrik.page, "anropa list_notes {}");
+    await expect(fredrik.page.getByTestId("chat-needs-sign-in")).toBeVisible({ timeout: 20_000 });
+    // 3. Martin's Ekonomi asks Fredrik's Sälj, with context.
+    await martin.page.goto(`/bot/${ekonomi}`);
+    await send(
+      martin.page,
+      'anropa ask_bot {"recipient":"Sälj","question":"Hur många annonsörer har bokat inför december, och ligger vi över förra året?","context":"Bokslut Q4. Budgeten räknar med 38 annonsörer i december (34 i fjol)."}',
+    );
+    await expect(martin.page.getByTestId("exchange-row").last()).toHaveAttribute("data-status", "awaiting_permission", { timeout: 20_000 });
+    const exchangeId = (await martin.page.getByTestId("exchange-row").last().getAttribute("data-exchange-id"))!;
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const device of ["desktop", "phone"] as const) {
+        const f = await personPage(browser, "Fredrik", scheme, device);
+        await f.page.goto("/vantar");
+        await expect(f.page.getByTestId("ask-permission-card")).toBeVisible();
+        await expect(f.page.getByTestId("inbox-connector-auth")).toBeVisible();
+        await f.page.waitForTimeout(300);
+        await f.page.screenshot({ path: `${dir}/${scheme}-${device}-30-vantar-pa-dig-tre-slag.png`, fullPage: device === "phone" });
+        await f.context.close();
+      }
+    }
+
+    // Fredrik allows always: the answer reaches Ekonomi, and Sälj's list gets an entry.
+    await fredrik.page.goto("/vantar");
+    await fredrik.page.getByTestId("ask-permission-card").getByRole("button", { name: "Tillåt alltid" }).click();
+    await expect(martin.page.getByTestId("exchange-row").last()).toHaveAttribute("data-status", "answered", { timeout: 20_000 });
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const device of ["desktop", "phone"] as const) {
+        const m = await personPage(browser, "Martin", scheme, device);
+        await m.page.goto(`/bot/${ekonomi}`);
+        const row = m.page.getByTestId("exchange-row").last();
+        await row.getByRole("button", { name: /frågade/ }).click();
+        await expect(row.getByTestId("exchange-answer")).toBeVisible();
+        await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await m.page.waitForTimeout(300);
+        await m.page.screenshot({ path: `${dir}/${scheme}-${device}-31-inline-fraga.png` });
+        await m.page.goto(`/fraga/${exchangeId}`);
+        await expect(m.page.getByTestId("exchange-outcome")).toBeVisible();
+        await m.page.waitForTimeout(300);
+        await m.page.screenshot({ path: `${dir}/${scheme}-${device}-32-fraga-fragarens-vy.png`, fullPage: device === "phone" });
+        await m.context.close();
+
+        const f = await personPage(browser, "Fredrik", scheme, device);
+        await f.page.goto(`/fraga/${exchangeId}`);
+        await expect(f.page.getByTestId("exchange-steps")).toBeVisible();
+        await f.page.waitForTimeout(300);
+        await f.page.screenshot({ path: `${dir}/${scheme}-${device}-33-fraga-mottagarens-vy.png`, fullPage: device === "phone" });
+        await f.page.goto(`/bot/${salj}`);
+        const panel = await openDetails(f.page, "Samarbete");
+        await expect(panel.getByTestId("ask-entry")).toHaveCount(1);
+        await f.page.waitForTimeout(300);
+        await f.page.screenshot({ path: `${dir}/${scheme}-${device}-34-samarbete-installning.png` });
+        await f.context.close();
+      }
+    }
+  } finally {
+    await martin.context.close();
+    await fredrik.context.close();
+    await archive.stop();
+    await openai.close();
+  }
+});
+
+/** Milestone 3, the rest: the hand-over row and card, the board and a post, a group with several speakers, a new group. */
+test("screenshots: handoff, board, groups", async ({ browser }) => {
+  const martin = await personPage(browser, "Martin", "light", "desktop");
+  const fredrik = await personPage(browser, "Fredrik", "light", "desktop");
+  const mk = async (page: Page, name: string, label: string) => {
+    const res = await page.request.post("/api/bots", { data: { name, label } });
+    expect(res.status(), await res.text()).toBe(201);
+    return ((await res.json()) as { bot: { id: string } }).bot.id;
+  };
+  try {
+    const kassor = await mk(martin.page, "Kassören", "Budget och fakturor");
+    const saljare = await mk(martin.page, "Säljaren", "Annonser och kunder");
+    const fakta = await mk(martin.page, "Faktakollen", "Källor och siffror");
+
+    // 1. A hand-over between Martin's own bots.
+    await martin.page.goto(`/bot/${kassor}`);
+    await send(
+      martin.page,
+      "lämna över till Säljaren: Offerten till Bygg AB är klar för granskning, priset är 42 000 kr återstår: Skicka den till kunden före fredag",
+    );
+    await expect(martin.page.getByTestId("handoff-row").last()).toHaveAttribute("data-status", "completed", { timeout: 30_000 });
+
+    // 2. The board: a bot's finding, a person's question with comments, one taken and one done.
+    await martin.page.goto(`/bot/${fakta}`);
+    await send(martin.page, "anslå Nya befolkningssiffror för Luleå: SCB har publicerat kvartalets siffror, Luleå växer med 0,8 %.");
+    await expect(martin.page.locator('[data-testid="tool-row"][data-tool="board_post"]').last()).toHaveAttribute("data-outcome", "ok", {
+      timeout: 20_000,
+    });
+    const post = async (page: Page, data: Record<string, string>) =>
+      ((await (await page.request.post("/api/board", { data })).json()) as { post: { id: string } }).post.id;
+    const question = await post(fredrik.page, {
+      title: "Vem har kontakt med tryckeriet i Boden?",
+      body: "Vi behöver flytta tryckningen av helgnumret en timme. Någon som har ett direktnummer?",
+      area: "Produktion",
+      kind: "question",
+    });
+    await fredrik.page.request.post(`/api/board/${question}/comments`, { data: { text: "Jag tror Kristoffer pratade med dem i somras." } });
+    await martin.page.request.post(`/api/board/${question}/comments`, { data: { text: "Jag kollar i min telefon och återkommer." } });
+    const taken = await post(martin.page, { title: "Annonsplats i helgnumret saknar bild", area: "Sälj", kind: "question" });
+    await fredrik.page.request.patch(`/api/board/${taken}`, { data: { status: "taken" } });
+    const done = await post(fredrik.page, { title: "Faktura 1043 dubbelbokad", area: "Ekonomi", kind: "finding" });
+    await fredrik.page.request.patch(`/api/board/${done}`, { data: { status: "done", result: "Krediterad i dag." } });
+
+    // 3. A group with several speakers and a hand-over of the floor.
+    const groupId = (
+      (await (
+        await martin.page.request.post("/api/groups", { data: { botIds: [kassor, saljare, fakta], name: "Morgonmötet" } })
+      ).json()) as { group: { id: string } }
+    ).group.id;
+    await martin.page.goto(`/grupp/${groupId}`);
+    await send(martin.page, "@alla god morgon, vad står på agendan i dag?");
+    await expect(martin.page.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(3, { timeout: 30_000 });
+    await expect(martin.page.getByTestId("stop-button")).toBeHidden({ timeout: 20_000 });
+    await send(martin.page, "@Kassören skicka vidare till Säljaren");
+    await expect(martin.page.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(5, { timeout: 30_000 });
+    await expect(martin.page.getByTestId("stop-button")).toBeHidden({ timeout: 20_000 });
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const device of ["desktop", "phone"] as const) {
+        const m = await personPage(browser, "Martin", scheme, device);
+        const p = m.page;
+        await p.goto(`/bot/${kassor}`);
+        const row = p.getByTestId("handoff-row").last();
+        await row.getByRole("button", { name: /lämnade över/ }).click();
+        await expect(row.getByTestId("handoff-summary")).toBeVisible();
+        await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-40-overlamning-rad.png` });
+
+        await p.goto(`/bot/${saljare}`);
+        await expect(p.getByTestId("handoff-message")).toBeVisible();
+        await p.getByTestId("handoff-message").evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-41-overlamning-kort.png` });
+
+        await p.goto("/anslagstavla");
+        await expect(p.getByTestId("board-post").first()).toBeVisible();
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-42-anslagstavla.png` });
+
+        await p.goto(`/anslagstavla/${question}`);
+        await expect(p.getByTestId("board-comment")).toHaveCount(2);
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-43-inlagg.png`, fullPage: device === "phone" });
+
+        await p.goto(`/grupp/${groupId}`);
+        await expect(p.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(5);
+        await p.waitForTimeout(500);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-44-grupp.png` });
+
+        await p.getByTestId("composer-input").fill("Kan @");
+        await expect(p.getByTestId("mention-list")).toBeVisible();
+        await p.waitForTimeout(200);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-45-grupp-namna.png` });
+        await p.getByTestId("composer-input").fill("");
+
+        if (device === "phone") {
+          await p.getByTestId("open-sidebar").click();
+          await p.getByRole("dialog", { name: "Sidopanel" }).getByTestId("new-group").click();
+        } else {
+          await p.getByTestId("new-group").click();
+        }
+        const form = p.getByTestId("create-group-form");
+        for (const name of ["Kassören", "Faktakollen"]) await form.locator(`[data-testid="group-pick"][data-bot-name="${name}"]`).check();
+        await p.waitForTimeout(300);
+        await p.screenshot({ path: `${dir}/${scheme}-${device}-46-ny-grupp.png` });
+        await m.context.close();
+      }
+    }
+  } finally {
+    await martin.context.close();
+    await fredrik.context.close();
   }
 });

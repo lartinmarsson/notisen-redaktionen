@@ -42,7 +42,9 @@ reconnect after the hub restarts.
 ## Structure
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
-  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar).
+  colleague's bot → public profile), `/vantar` (Väntar på dig), `/kopplingar` (Koppla appar),
+  `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
+  `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat).
   `?installningar=<allmant|om-dig|admin|kopplingar|utkorg>` on any page opens that settings
   section (sections a person may not see fall back to Allmänt).
 - `src/lib/api.ts` — typed client for every hub route; errors become `ApiError` with the hub's
@@ -59,7 +61,13 @@ plus the runs, tool calls and approval cards they refer to, merged by time. Page
 time order and load in both directions (`nextBefore` / `nextAfter`); a search hit is opened with
 `?around=<id>` and paging continues up and down from there ("Till senaste meddelandet" goes back).
 Realtime writes into those pages; a copy of a run with an older `updatedAt` than the one held is
-ignored, whether it comes from an event or a fetch. Markdown images in bot text are never loaded:
+ignored, whether it comes from an event or a fetch (a fetched answer is compared with the cache as
+it is when the answer lands), a fetched message that is still streaming never replaces a copy
+that is further along, and tool calls and cards of the page's runs that the cache already holds
+are kept when the answer lacks them (or has them in an earlier state). Invalidations go through `refresh` (`queries.ts`): TanStack Query does not
+cancel a query's first load when it is invalidated, so such a query is invalidated once more after
+that load lands; an event for a thread or list whose first load is running does the same
+(`refetchIfFirstLoad`). Markdown images in bot text are never loaded:
 they become a plain link with the alt text.
 
 **Connectors (milestone 2).** `components/connectors/` is Koppla appar (status per person, connect,
@@ -76,6 +84,47 @@ row from `ToolCall.errorCode` (sign in again, connect, or turned off by an admin
 arguments that the hub rejects are marked at the field from `error.fields` (JSON pointers).
 `connector.changed` / `connection.updated` events patch or invalidate the connector and tool
 queries. Secrets, headers and environment values are write-only in every form.
+
+**Bot asks bot (milestone 3, step A).** An `ask_bot` call in the asker's thread is an
+`exchanges/exchange-row.tsx` row ("Ekonomi frågade Sälj (Fredriks bot)") with the exchange's status,
+expanding to question, context (underlag) and answer; refusals are explained from the `ask_*` error
+code (`labels.ts` `askReason`). A run parked on another bot (`Run.waitingForExchangeId`) shows its
+status line as work, never as "needs you". `/fraga/[id]` (`exchange-page.tsx`) shows the recipient's
+owner the bot's steps with the chat's own message, tool-row and approval-card components (no
+composer); the asker's owner gets question, context, status, answer and cost only (`detail: null`).
+Approval cards with `exchangeId` live there and in Väntar på dig, never in the bot's DM (the DM shows a
+notice linking to the exchange); `reason: "asked_by_other"` explains why and has no Tillåt alltid.
+Väntar på dig is `GET /inbox` (approvals, colleagues' questions with Tillåt en gång / Tillåt alltid /
+Neka with an optional reason, connectors needing sign-in); the sidebar count follows `inbox.updated`.
+`exchange.updated` patches and refetches the exchange; `approval.*` with an `exchangeId` and
+`exchange.activity` (something happened in the exchange's thread) refetch it. The details panel
+has a Samarbete tab (`details/collaboration-tab.tsx`: who may ask, and the list of colleagues/bots
+with Tillåt or Fråga varje gång); the Logg tab lists questions asked and received.
+
+**Hand-over, board and groups (milestone 3).** A `hand_off` call is an `exchanges/handoff-row.tsx` row
+at the sender ("Ekonomi lämnade över till Sälj", summary, what remains, files, status from
+`exchangeStatusLabel`); the recipient's thread starts with a `kind: "handoff"` message
+(`chat/special-messages.tsx`). A colleague's hand-over waiting for permission uses the ask card with
+hand-over wording, and the Logg tab separates Frågor and Överlämningar. `components/board/` is the
+board: filters (status, type, area, text), 30 per page with "Visa fler",
+live through `board.*` events, "Innehåll utifrån" on tainted posts and comments. Actions on a post are
+shown only where the hub would allow them (`boardRights` in `board-parts.tsx`: take when open;
+release/done/reopen for the author, the taker or an admin; delete for the author or an admin; give to
+a bot). A post given to a bot appears in its thread as a `board_post` card. `components/groups/` is
+group chat: the sidebar lists groups with unread count and who is answering, the new-group dialog
+takes 2–6 bots and an editable suggested name, the thread (`useGroupMessages`, same paging as a DM)
+shows the speaker per message, system rows, who answers and why (`Message.addressing`) and the
+queue; the composer has an @ list (arrow keys, Enter/Tab, Escape) and Stopp empties the queue.
+Runs, tool calls and cards with a `groupId` are routed to the group thread, never to a DM
+(`runThreadKey` in `queries.ts`); group approval cards in Väntar på dig link to the group.
+Settings: rename or back to the suggested name, add/remove members within 2–6, archive, delete.
+Väntar på dig says who a card in an exchange works for (`asker`) and names the group of a group card
+(`group`). `Bot.status` counts cards in every thread, so the DM header only says "Väntar på ditt
+godkännande" for a card in the DM; for a card in a group or an exchange (or a colleague's question
+waiting for permission) it says where, with a line under the header linking there.
+Connectors with auth `none` or `shared_secret` are shared: they are connected for everyone and show
+no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
+(`""`) or Eget prefix.
 
 ## Tests
 
@@ -95,4 +144,15 @@ auth, keys, or OAuth 2.1 with a consent page; `e2e/fake-mcp-stdio.mjs` for the c
 which is why the e2e hub runs with `CONNECTOR_COMMANDS_ENABLED=true`) and drive tool calls through
 the fake provider's `fejk-verktyg` model ("anropa <verktyg> {json}"; a full `<slug>__<tool>` name is
 called even when not offered, to test the hub's refusals); test 24 uses the hub's demo model.
+The bot-asks-bot tests (31–34) use the demo model's "fråga <bot>: <fråga>" and, for context and a
+writing tool inside an exchange, `fejk-verktyg` ("anropa ask_bot {…}", "anropa send_email {…}"),
+with Martin and Fredrik in two browser contexts.
+The tool model takes several steps in one message ("anropa board_read {} sedan anropa board_post
+{…}"), used for tainted board posts and for a hand-over with files. Tests 29 and 32 record the app's
+requests and realtime events (`e2e/diagnose.ts`) and attach them, with the hub's own answer, if
+their check fails.
+Tests 35–37 use the demo model: "lämna över till <bot>: <sammanfattning> återstår: <rest>" (a summary
+containing "avböj" makes the recipient decline), "anslå <rubrik>: <text>", and in a group
+"skicka vidare till <bot>" / "bolla med <bot>" (the loop guard stops after 6 turns) and
+"radera fil <x>" for an approval card.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

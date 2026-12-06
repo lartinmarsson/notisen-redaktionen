@@ -1,19 +1,34 @@
 "use client";
 
-import type { Bot, Message } from "@redaktionen/shared";
+import type { Message } from "@redaktionen/shared";
+import type { ThreadKey } from "@/lib/queries";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
 import { formatDay, sameDay } from "@/lib/format";
 import { Spinner } from "../ui/spinner";
 import { ApprovalCard } from "./approval-card";
-import { EmptyThreadHint } from "./empty-thread-hint";
-import { MessageItem } from "./message-item";
+import { MessageItem, type Speaker } from "./message-item";
 import { ToolRow } from "./tool-row";
+import { ExchangeRow } from "../exchanges/exchange-row";
+import { HandoffRow } from "../exchanges/handoff-row";
 import type { TimelineItem } from "./use-timeline";
+
+/** The wrapper of one transcript item (message, tool row, card) by its item id. */
+function itemNode(scroller: HTMLElement, id: string): HTMLElement | null {
+  return scroller.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(id)}"]`);
+}
 
 export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrollToBottom: () => void };
 
 type Props = {
-  bot: Bot;
+  /** The log's accessible name ("Samtal med Sälj"). */
+  label: string;
+  /** Who wrote a bot message: the DM's bot, or a group member. */
+  speakerFor: (m: Message) => Speaker;
+  /** Shown when the thread is empty. */
+  empty: React.ReactNode;
+  /** Group chats: member names for who got the floor; the thread's cache entry. */
+  groupNames?: Map<string, string>;
+  threadKey?: ThreadKey;
   items: TimelineItem[];
   messages: Message[];
   loading: boolean;
@@ -41,7 +56,11 @@ const NEAR_BOTTOM_PX = 120;
  */
 export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcript(
   {
-    bot,
+    label,
+    speakerFor,
+    empty,
+    groupNames,
+    threadKey,
     items,
     messages,
     loading,
@@ -67,7 +86,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const pinnable = useRef(!hasNewer);
   pinnable.current = !hasNewer;
   const prevFirst = useRef<string | null>(null);
-  const prevHeight = useRef(0);
+  const prevFirstTop = useRef<number | null>(null);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
@@ -93,17 +112,21 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   );
 
   // Before paint: keep position when older items were prepended, else follow the bottom.
+  // The previous first item is the anchor: the view moves by exactly as much as it moved, so
+  // pages appended below in the same render (or a page replaced by a jump, where the anchor is
+  // gone) never shift what is on screen.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const first = items[0]?.id ?? null;
-    if (prevFirst.current && first !== prevFirst.current && el.scrollHeight > prevHeight.current && !atBottom.current) {
-      el.scrollTop += el.scrollHeight - prevHeight.current;
+    const anchor = prevFirst.current && first !== prevFirst.current ? itemNode(el, prevFirst.current) : null;
+    if (anchor && prevFirstTop.current !== null && !atBottom.current) {
+      el.scrollTop += anchor.offsetTop - prevFirstTop.current;
     } else if (atBottom.current && pinnable.current) {
       el.scrollTop = el.scrollHeight;
     }
     prevFirst.current = first;
-    prevHeight.current = el.scrollHeight;
+    prevFirstTop.current = first ? (itemNode(el, first)?.offsetTop ?? null) : null;
   }, [items]);
 
   // Content can also grow without new items (images, markdown reflow, cards expanding).
@@ -113,7 +136,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     if (!el || !content) return;
     const ro = new ResizeObserver(() => {
       if (atBottom.current && pinnable.current) el.scrollTop = el.scrollHeight;
-      prevHeight.current = el.scrollHeight;
+      if (prevFirst.current) prevFirstTop.current = itemNode(el, prevFirst.current)?.offsetTop ?? null;
     });
     ro.observe(content);
     return () => ro.disconnect();
@@ -150,7 +173,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    // After a jump the newest messages may not be loaded: the end of what is loaded is not the
+    // bottom of the thread, so appending the next page must not pull the view down.
+    atBottom.current = pinnable.current && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
   };
 
   return (
@@ -160,7 +185,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
       data-testid="transcript"
       role="log"
-      aria-label={`Samtal med ${bot.name}`}
+      aria-label={label}
       aria-busy={loading}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-6 sm:px-6">
@@ -188,7 +213,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             {error}
           </p>
         )}
-        {!loading && !error && items.length === 0 && <EmptyThreadHint bot={bot} />}
+        {!loading && !error && items.length === 0 && empty}
         {items.map((item, i) => {
           const prev = items[i - 1];
           const newDay = !prev || !sameDay(prev.at, item.at);
@@ -197,9 +222,11 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             item.kind === "message" &&
             item.message.senderType === "bot" &&
             prev?.kind === "message" &&
-            prev.message.senderType === "bot";
+            prev.message.senderType === "bot" &&
+            prev.message.kind === "chat" &&
+            prev.message.senderBotId === item.message.senderBotId;
           return (
-            <div key={item.id} className="flex flex-col gap-3">
+            <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
               {newDay && (
                 <div className="flex items-center gap-3 py-1 text-[11.5px] font-medium text-text-3" role="separator">
                   <span className="h-px flex-1 bg-line" />
@@ -210,7 +237,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
               {item.kind === "message" ? (
                 <MessageItem
                   message={item.message}
-                  bot={bot}
+                  bot={speakerFor(item.message)}
+                  groupNames={groupNames}
+                  threadKey={threadKey}
                   steered={item.steered}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
@@ -220,6 +249,10 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                 />
               ) : item.kind === "tool" ? (
                 <ToolRow toolCall={item.toolCall} />
+              ) : item.kind === "exchange" ? (
+                <ExchangeRow toolCall={item.toolCall} />
+              ) : item.kind === "handoff" ? (
+                <HandoffRow toolCall={item.toolCall} />
               ) : (
                 <div className="sm:pl-9">
                   <ApprovalCard approval={item.approval} toolCall={item.toolCall} />

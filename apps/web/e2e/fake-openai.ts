@@ -14,7 +14,8 @@ export type FakeCall = {
 /**
  * The model that calls tools: a user message "anropa <verktyg> {json}" makes it call the tool
  * whose name is <verktyg> or ends in "__<verktyg>" (connector tools are `<slug>__<tool>`), with
- * those arguments. After the tool's result it answers with what came back.
+ * those arguments. After the tool's result it answers with what came back. Steps joined with
+ * " sedan " ("anropa board_read {} sedan anropa board_post {…}") are called one after the other.
  */
 export const TOOL_MODEL = "fejk-verktyg";
 
@@ -37,13 +38,17 @@ function words(s: string): string[] {
 
 function toolTurn(body: ChatBody): { text: string[]; call: { name: string; arguments: string } | null } {
   const messages = body.messages ?? [];
+  const lastUser = messages.findLastIndex((m) => m.role === "user");
+  const userText = textOf(messages[lastUser]);
+  // "anropa A {…} sedan anropa B {…}": one call per step, in order, then the answer.
+  const steps = userText.split(/\s+sedan\s+(?=anropa\s)/);
+  const done = messages.slice(lastUser + 1).filter((m) => m.role === "tool").length;
   const last = messages.at(-1);
-  if (last?.role === "tool") {
+  if (last?.role === "tool" && done >= steps.length) {
     const result = textOf(last).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
     return { text: words(`Verktyget svarade: ${result}`), call: null };
   }
-  const userText = textOf([...messages].reverse().find((m) => m.role === "user"));
-  const m = /anropa\s+([A-Za-z0-9_-]+)(?:\s+(\{[\s\S]*\}))?/.exec(userText);
+  const m = /anropa\s+([A-Za-z0-9_-]+)(?:\s+(\{[\s\S]*\}))?/.exec(steps[done] ?? "");
   if (!m) return { text: words("Jag är fejkmodellen. Skriv anropa <verktyg> {argument}."), call: null };
   const wanted = m[1]!;
   let tool = (body.tools ?? []).map((t) => t.function.name).find((n) => n === wanted || n.endsWith(`__${wanted}`));

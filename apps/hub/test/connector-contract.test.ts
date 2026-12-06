@@ -258,8 +258,9 @@ describe("GET /admin/connectors/:id/usage (4)", () => {
     );
     for (const b of res.body.bots) expect(Object.keys(b).sort()).toEqual(["access", "botId", "name", "ownerId", "ownerName"]);
 
-    await fredrik.del(`/connectors/${connector.id}/connection`);
-    expect((await martin.get(`/admin/connectors/${connector.id}/usage`)).body.connectedUsers).toBe(2);
+    // Auth "none" is connected for everyone (all three people) and cannot be disconnected.
+    expect((await fredrik.del(`/connectors/${connector.id}/connection`)).status).toBe(400);
+    expect((await martin.get(`/admin/connectors/${connector.id}/usage`)).body.connectedUsers).toBe(3);
     expect((await fredrik.get(`/admin/connectors/${connector.id}/usage`)).status).toBe(403);
     expect((await martin.get(`/admin/connectors/00000000-0000-4000-8000-000000000000/usage`)).status).toBe(404);
   });

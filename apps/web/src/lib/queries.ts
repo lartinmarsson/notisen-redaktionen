@@ -2,6 +2,7 @@
 
 import {
   type InfiniteData,
+  type InvalidateQueryFilters,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -19,6 +20,19 @@ import {
   type Connector,
   type ConnectorsResponse,
   type ColleagueBotsResponse,
+  type AskAccessResponse,
+  type BoardComment,
+  type BoardPost,
+  type BoardPostResponse,
+  type BoardPostsResponse,
+  type Group,
+  type GroupsResponse,
+  type Exchange,
+  type ExchangeKind,
+  type ExchangeResponse,
+  type InboxItem,
+  type InboxResponse,
+  type Message,
   type MessagesResponse,
   type Run,
   type RunDetailResponse,
@@ -26,7 +40,35 @@ import {
   type ToolCall,
   type UpdateBotRequest,
 } from "@redaktionen/shared";
-import { api, type MessagesPageParam } from "./api";
+import { api, ApiError, type BoardFilters, type MessagesPageParam } from "./api";
+
+/**
+ * Marks queries stale and refetches them, like invalidateQueries, but also when a first load
+ * (no data yet) is already running: invalidation does not cancel such a load, it joins it, and
+ * that answer may have been read before the change (it then counts as fresh). Such queries are
+ * invalidated once more after that load has landed.
+ */
+const refetchesAfterFirstLoad = new Set<string>();
+
+export function refetchIfFirstLoad(qc: QueryClient, queryKey: readonly unknown[]): void {
+  // An event for a query whose first load is still running has nowhere to go (no data yet),
+  // and that load may have been read before the event: fetch once more after it lands (once,
+  // however many events arrive meanwhile — deltas come many times a second).
+  if (qc.getQueryData(queryKey) !== undefined || qc.getQueryState(queryKey)?.fetchStatus !== "fetching") return;
+  const hash = JSON.stringify(queryKey);
+  if (refetchesAfterFirstLoad.has(hash)) return;
+  refetchesAfterFirstLoad.add(hash);
+  void refresh(qc, { queryKey, exact: true }).finally(() => refetchesAfterFirstLoad.delete(hash));
+}
+
+export async function refresh(qc: QueryClient, filters: InvalidateQueryFilters = {}): Promise<void> {
+  const firstLoads = qc
+    .getQueryCache()
+    .findAll(filters)
+    .filter((q) => q.state.data === undefined && q.state.fetchStatus === "fetching");
+  await qc.invalidateQueries(filters);
+  await Promise.all(firstLoads.map((q) => refresh(qc, { queryKey: q.queryKey, exact: true })));
+}
 
 /**
  * The single data layer: TanStack Query for every piece of server state. Realtime events
@@ -35,15 +77,28 @@ import { api, type MessagesPageParam } from "./api";
 export const qk = {
   me: ["me"] as const,
   devUsers: ["devUsers"] as const,
+  users: ["users"] as const,
   settings: ["settings"] as const,
   models: ["models"] as const,
   bots: ["bots"] as const,
   colleagues: ["colleagues"] as const,
   publicBot: (id: string) => ["publicBot", id] as const,
   messages: (botId: string) => ["messages", botId] as const,
+  /** A group's thread: never under ["messages"], so no group message can land in a DM. */
+  groupMessages: (groupId: string) => ["groupMessages", groupId] as const,
+  groups: ["groups"] as const,
+  /** Under ["board"]: every list (one per filter) and every post. */
+  boardList: (filters: BoardFilters) => ["board", "list", filters] as const,
+  boardPost: (id: string) => ["board", "post", id] as const,
   runs: (botId: string) => ["runs", botId] as const,
   run: (runId: string) => ["run", runId] as const,
-  pendingApprovals: ["approvals", "pending"] as const,
+  /** GET /inbox: everything waiting for you (Väntar på dig). */
+  inbox: ["inbox"] as const,
+  exchange: (id: string) => ["exchange", id] as const,
+  /** Under ["exchanges", botId], so one invalidation refreshes both directions. */
+  botExchanges: (botId: string, direction: "incoming" | "outgoing", kind: ExchangeKind) =>
+    ["exchanges", botId, direction, kind] as const,
+  askAccess: (botId: string) => ["askAccess", botId] as const,
   tools: (botId: string) => ["tools", botId] as const,
   memory: (botId: string | null) => ["memory", botId ?? "user"] as const,
   events: (botId: string) => ["events", botId] as const,
@@ -79,6 +134,16 @@ export function useMe() {
 
 export function useDevUsers() {
   return useQuery({ queryKey: qk.devUsers, queryFn: api.devUsers, retry: false, staleTime: Infinity });
+}
+
+/** Everyone in the company (GET /users). */
+export function useUsers() {
+  return useQuery({ queryKey: qk.users, queryFn: api.users, select: (d) => d.users, staleTime: 5 * 60_000 });
+}
+
+/** Your own user id, once signed in. */
+export function useMeId(): string | undefined {
+  return useMe().data?.user.id;
 }
 
 export function useSettings() {
@@ -122,12 +187,25 @@ export function usePublicBot(botId: string, enabled: boolean) {
 }
 
 export function useMessages(botId: string) {
+  return useThreadPages(qk.messages(botId), (page) => api.messages(botId, page));
+}
+
+/** A group's thread, in its own cache entry (group.* events write here, never into a DM). */
+export function useGroupMessages(groupId: string) {
+  return useThreadPages(qk.groupMessages(groupId), (page) => api.groupMessages(groupId, page));
+}
+
+function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => Promise<MessagesResponse>) {
   const qc = useQueryClient();
   return useInfiniteQuery({
-    queryKey: qk.messages(botId),
+    queryKey: key,
     // A page fetched while run.updated events arrived must not put older run copies back.
-    queryFn: async ({ pageParam }) =>
-      keepNewerRunsInPage(qc.getQueryData<MessagesData>(qk.messages(botId)), await api.messages(botId, pageParam)),
+    // Compare with the cache as it is when the answer lands (not when the fetch started): a
+    // run.updated that arrived meanwhile is newer than the page.
+    queryFn: async ({ pageParam }) => {
+      const page = await fetchPage(pageParam);
+      return keepNewerRunsInPage(qc.getQueryData<MessagesData>(key), page);
+    },
     initialPageParam: {} as MessagesPageParam,
     getPreviousPageParam: (first): MessagesPageParam | undefined =>
       first.nextBefore ? { before: first.nextBefore } : undefined,
@@ -136,17 +214,29 @@ export function useMessages(botId: string) {
   });
 }
 
+/** A thread loaded page by page: a bot's DM (useMessages) or a group (useGroupMessages). */
+export type ThreadQuery = ReturnType<typeof useMessages>;
+
 /**
  * Shows the page around a message (a search hit). When the message is already loaded this
  * does nothing; otherwise the loaded pages are replaced by one page centred on it, and
  * paging continues from there in both directions.
  */
 export async function loadAroundMessage(qc: QueryClient, botId: string, messageId: string): Promise<void> {
-  const key = qk.messages(botId);
+  return loadAroundIn(qc, qk.messages(botId), messageId, (around) => api.messages(botId, { around }));
+}
+
+export async function loadAroundIn(
+  qc: QueryClient,
+  key: ThreadKey,
+  messageId: string,
+  fetchAround: (messageId: string) => Promise<MessagesResponse>,
+): Promise<void> {
   const data = qc.getQueryData<MessagesData>(key);
   if (data?.pages.some((p) => p.messages.some((m) => m.id === messageId))) return;
   await qc.cancelQueries({ queryKey: key });
-  const page = keepNewerRunsInPage(data, await api.messages(botId, { around: messageId }));
+  const fetched = await fetchAround(messageId);
+  const page = keepNewerRunsInPage(qc.getQueryData<MessagesData>(key), fetched);
   qc.setQueryData<MessagesData>(key, { pages: [page], pageParams: [{ around: messageId }] });
 }
 
@@ -159,16 +249,24 @@ export function useRuns(botId: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qk.runs(botId),
-    // A refetch that started before a run.updated must not put the older copy back.
-    queryFn: async () => keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), await api.runs(botId)),
+    // A refetch that started before a run.updated must not put the older copy back: compare
+    // with the cache as it is when the answer lands, not when the fetch started.
+    queryFn: async () => {
+      const next = await api.runs(botId);
+      return keepNewerRunsInList(qc.getQueryData<RunsResponse>(qk.runs(botId)), next);
+    },
     select: (d) => d.runs,
   });
 }
 
-/** The run that is queued, running or waiting for approval right now, if any. */
+/**
+ * The DM's run that is queued, running or waiting for approval right now, if any. A run that
+ * answers another bot's question (trigger "exchange") lives in the exchange view, and a turn in
+ * a group (groupId) in the group: neither is the DM's.
+ */
 export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
-  return data?.find(isActiveRun);
+  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.groupId === null);
 }
 
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
@@ -185,12 +283,41 @@ export function useRunDetail(runId: string | null) {
   });
 }
 
-export function usePendingApprovals() {
+/** Everything waiting for you: approvals, colleagues' questions, connectors needing sign-in. */
+export function useInbox() {
+  return useQuery({ queryKey: qk.inbox, queryFn: api.inbox });
+}
+
+/**
+ * One exchange (bot asks bot). The recipient's owner also gets `detail` (the steps); the
+ * asker's owner only the summary. Kept live by exchange.updated, exchange.activity (the
+ * recipient's steps) and approval.* events.
+ */
+export function useExchange(id: string | null) {
   return useQuery({
-    queryKey: qk.pendingApprovals,
-    queryFn: () => api.approvals({ status: "pending" }),
-    select: (d) => d.approvals,
+    queryKey: qk.exchange(id ?? "none"),
+    queryFn: () => api.exchange(id!),
+    enabled: id !== null,
+    retry: false,
   });
+}
+
+export function useBotExchanges(botId: string, direction: "incoming" | "outgoing", kind: ExchangeKind) {
+  return useInfiniteQuery({
+    queryKey: qk.botExchanges(botId, direction, kind),
+    queryFn: ({ pageParam }) => api.botExchanges(botId, { direction, kind, before: pageParam ?? undefined }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+/** Who may ask this bot (Frågor från kollegors bots). */
+export function useAskAccess(botId: string) {
+  return useQuery({ queryKey: qk.askAccess(botId), queryFn: () => api.askAccess(botId), select: (d) => d.access });
+}
+
+export function setAskAccess(qc: QueryClient, botId: string, res: AskAccessResponse): void {
+  qc.setQueryData<AskAccessResponse>(qk.askAccess(botId), res);
 }
 
 /** Built-in tools (`tools`) and one group per enabled connector (`connectors`). */
@@ -306,10 +433,49 @@ function keepNewerRunsInList(old: RunsResponse | undefined, next: RunsResponse):
   return { ...next, runs: next.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }) };
 }
 
+/** True when the held copy of a message is further along than the fetched one. */
+function messageAhead(held: Message, fetched: Message): boolean {
+  if (fetched.status !== "streaming") return false;
+  // Finished (message.completed) beats still streaming; while both stream, the copy with more
+  // of the text (deltas already appended) wins.
+  return held.status !== "streaming" || (held.text.length > fetched.text.length && held.text.startsWith(fetched.text));
+}
+
+/**
+ * Merges a fetched page with what the cache holds when the answer lands: the answer may have
+ * been read before events that arrived meanwhile. Newer runs and messages further along are
+ * kept, and tool calls and cards of the page's runs that the answer lacks (they are never
+ * deleted) or that the cache holds in a later state.
+ */
 function keepNewerRunsInPage(old: MessagesData | undefined, page: MessagesResponse): MessagesResponse {
   if (!old) return page;
   const held = newestRuns(old.pages.flatMap((p) => p.runs));
-  return { ...page, runs: page.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }) };
+  const heldMessages = new Map(old.pages.flatMap((p) => p.messages).map((m) => [m.id, m]));
+  // Runs the page's messages refer to but the answer lacks (read before the run was linked).
+  const fetchedRuns = new Set(page.runs.map((r) => r.id));
+  const missingRuns = [...new Set(page.messages.map((m) => m.runId ?? heldMessages.get(m.id)?.runId).filter((id): id is string => !!id && !fetchedRuns.has(id)))]
+    .map((id) => held.get(id))
+    .filter((r): r is Run => r !== undefined);
+  const runIds = new Set([...fetchedRuns, ...missingRuns.map((r) => r.id)]);
+  const heldCalls = old.pages.flatMap((p) => p.toolCalls).filter((t) => runIds.has(t.runId));
+  const heldCards = old.pages.flatMap((p) => p.approvals).filter((a) => runIds.has(a.runId));
+  const calls = new Map(page.toolCalls.map((t) => [t.id, t]));
+  for (const t of heldCalls) {
+    const f = calls.get(t.id);
+    if (!f || (f.finishedAt === null && t.finishedAt !== null)) calls.set(t.id, t);
+  }
+  const cards = new Map(page.approvals.map((a) => [a.id, a]));
+  for (const a of heldCards) {
+    const f = cards.get(a.id);
+    if (!f || (f.status === "pending" && a.status !== "pending")) cards.set(a.id, a);
+  }
+  return {
+    ...page,
+    runs: [...page.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }), ...missingRuns],
+    messages: page.messages.map((m) => { const h = heldMessages.get(m.id); return h && messageAhead(h, m) ? h : m; }),
+    toolCalls: [...calls.values()],
+    approvals: [...cards.values()],
+  };
 }
 
 /**
@@ -318,11 +484,12 @@ function keepNewerRunsInPage(old: MessagesData | undefined, page: MessagesRespon
  */
 function updateRunPages(
   qc: QueryClient,
-  botId: string,
+  key: ThreadKey,
   runId: string,
   update: (page: MessagesResponse) => MessagesResponse,
 ): void {
-  qc.setQueryData<MessagesData>(qk.messages(botId), (old) => {
+  refetchIfFirstLoad(qc, key);
+  qc.setQueryData<MessagesData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
     const holding = old.pages.map((p) => p.runs.some((r) => r.id === runId));
     if (!holding.some(Boolean)) {
@@ -342,24 +509,70 @@ function replaceById<T extends { id: string }>(list: T[], item: T): T[] {
   return out;
 }
 
-export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCall): void {
-  updateRunPages(qc, botId, toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
+/** The cache key of a thread: a bot's DM or a group. */
+export type ThreadKey = ReturnType<typeof qk.messages> | ReturnType<typeof qk.groupMessages>;
+
+/** Where a run's messages live: its group's thread, or the bot's DM. */
+function runThreadKey(run: { botId: string; groupId: string | null }): ThreadKey {
+  return run.groupId ? qk.groupMessages(run.groupId) : qk.messages(run.botId);
+}
+
+/** A tool call in a DM (botId) or in a group (groupId given: group.tool_call.*). */
+export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCall, groupId: string | null = null): void {
+  updateRunPages(qc, runThreadKey({ botId, groupId }), toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
   qc.setQueryData<RunDetailResponse>(qk.run(toolCall.runId), (old) =>
     old ? { ...old, toolCalls: replaceById(old.toolCalls, toolCall) } : old,
   );
 }
 
 export function upsertApproval(qc: QueryClient, approval: Approval): void {
-  updateRunPages(qc, approval.botId, approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
-  qc.setQueryData<{ approvals: Approval[] }>(qk.pendingApprovals, (old) => {
+  if (approval.exchangeId) {
+    // A card in an exchange: it belongs to the exchange view, never to the bot's DM.
+    qc.setQueryData<ExchangeResponse>(qk.exchange(approval.exchangeId), (old) =>
+      old?.detail ? { ...old, detail: { ...old.detail, approvals: replaceById(old.detail.approvals, approval) } } : old,
+    );
+  } else {
+    updateRunPages(qc, runThreadKey(approval), approval.runId, (p) => ({ ...p, approvals: replaceById(p.approvals, approval) }));
+  }
+  updateInbox(qc, (items) => {
+    const rest = items.filter((i) => !(i.kind === "approval" && i.approval.id === approval.id));
+    if (approval.status !== "pending") return rest;
+    // A held item keeps its asker/group; a new one comes with the refetch after inbox.updated
+    // (only the hub knows who asked or which group it is).
+    return items.map((i) => (i.kind === "approval" && i.approval.id === approval.id ? { ...i, approval } : i));
+  });
+  if (approval.status === "pending") void refresh(qc, { queryKey: qk.inbox });
+}
+
+/** Changes the cached inbox's items; the count follows the items. */
+function updateInbox(qc: QueryClient, change: (items: InboxItem[]) => InboxItem[]): void {
+  qc.setQueryData<InboxResponse>(qk.inbox, (old) => {
     if (!old) return old;
-    const rest = old.approvals.filter((a) => a.id !== approval.id);
-    return { approvals: approval.status === "pending" ? [approval, ...rest] : rest };
+    const items = change(old.items);
+    return items === old.items ? old : { items, count: items.length };
+  });
+}
+
+/**
+ * An exchange changed (exchange.updated, or a decision you made): the summary everywhere it is
+ * held, and the inbox card for a colleague's question while it waits for you.
+ */
+export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
+  qc.setQueryData<ExchangeResponse>(qk.exchange(exchange.id), (old) =>
+    // Only where it is loaded: a summary alone must not stand in for the recipient's full view.
+    !old || old.exchange.updatedAt > exchange.updatedAt ? old : { ...old, exchange },
+  );
+  updateInbox(qc, (items) => {
+    const i = items.findIndex((x) => x.kind === "ask_permission" && x.exchange.id === exchange.id);
+    if (i === -1) return items;
+    if (exchange.status !== "awaiting_permission") return items.filter((_, j) => j !== i);
+    return items.map((x, j) => (j === i ? { kind: "ask_permission", exchange } : x));
   });
 }
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
+  refetchIfFirstLoad(qc, qk.runs(run.botId));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
     const i = old.runs.findIndex((r) => r.id === run.id);
@@ -370,7 +583,7 @@ export function upsertRun(qc: QueryClient, run: Run): void {
     return { runs };
   });
   qc.setQueryData<RunDetailResponse>(qk.run(run.id), (old) => (old && !isNewer(old.run, run) ? { ...old, run } : old));
-  updateRunPages(qc, run.botId, run.id, (p) => {
+  updateRunPages(qc, runThreadKey(run), run.id, (p) => {
     const held = p.runs.find((r) => r.id === run.id);
     return held && isNewer(held, run) ? p : { ...p, runs: replaceById(p.runs, run) };
   });
@@ -402,7 +615,87 @@ export function useBotAction() {
           return api.unarchiveBot(botId);
       }
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: qk.bots }),
+    onSettled: () => refresh(qc, { queryKey: qk.bots }),
   });
 }
 
+
+// ---- group chats -----------------------------------------------------------
+
+/** Your groups (archived too), latest activity first. */
+export function useGroups() {
+  return useQuery({ queryKey: qk.groups, queryFn: api.groups, select: (d) => d.groups });
+}
+
+function byActivity(a: Group, b: Group): number {
+  const x = a.lastMessageAt ?? a.createdAt;
+  const y = b.lastMessageAt ?? b.createdAt;
+  return x < y ? 1 : x > y ? -1 : 0;
+}
+
+/** Writes a group into the list (group.updated, or an answer from the hub), newest copy wins. */
+export function upsertGroup(qc: QueryClient, group: Group): void {
+  qc.setQueryData<GroupsResponse>(qk.groups, (old) => {
+    if (!old) return old;
+    const held = old.groups.find((g) => g.id === group.id);
+    if (held && held.updatedAt > group.updatedAt) return old;
+    return { groups: replaceById(old.groups, group).sort(byActivity) };
+  });
+}
+
+export function removeGroup(qc: QueryClient, groupId: string): void {
+  qc.setQueryData<GroupsResponse>(qk.groups, (old) => (old ? { groups: old.groups.filter((g) => g.id !== groupId) } : old));
+  qc.removeQueries({ queryKey: qk.groupMessages(groupId) });
+}
+
+// ---- the board -------------------------------------------------------------
+
+export type BoardData = InfiniteData<BoardPostsResponse, string | undefined>;
+
+export function useBoard(filters: BoardFilters) {
+  return useInfiniteQuery({
+    queryKey: qk.boardList(filters),
+    queryFn: ({ pageParam }) => api.board({ ...filters, ...(pageParam ? { before: pageParam } : {}) }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextBefore ?? undefined,
+  });
+}
+
+export function useBoardPost(id: string | null) {
+  return useQuery({
+    queryKey: qk.boardPost(id ?? "none"),
+    queryFn: () => api.boardPost(id!),
+    enabled: id !== null,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
+  });
+}
+
+/**
+ * A post changed (board.updated or an answer from the hub): replaced wherever it is held.
+ * The lists are refetched too, since the change can move it in or out of a filter.
+ */
+export function upsertBoardPost(qc: QueryClient, post: BoardPost): void {
+  qc.setQueryData<BoardPostResponse>(qk.boardPost(post.id), (old) =>
+    old && old.post.updatedAt <= post.updatedAt ? { ...old, post } : old,
+  );
+  qc.setQueriesData<BoardData>({ queryKey: ["board", "list"] }, (old) =>
+    old ? { ...old, pages: old.pages.map((p) => ({ ...p, posts: p.posts.map((x) => (x.id === post.id && x.updatedAt <= post.updatedAt ? post : x)) })) } : old,
+  );
+  void refresh(qc, { queryKey: ["board", "list"] });
+}
+
+export function removeBoardPost(qc: QueryClient, postId: string): void {
+  qc.setQueriesData<BoardData>({ queryKey: ["board", "list"] }, (old) =>
+    old ? { ...old, pages: old.pages.map((p) => ({ ...p, posts: p.posts.filter((x) => x.id !== postId) })) } : old,
+  );
+  void refresh(qc, { queryKey: qk.boardPost(postId) });
+}
+
+export function addBoardComment(qc: QueryClient, postId: string, comment: BoardComment): void {
+  qc.setQueryData<BoardPostResponse>(qk.boardPost(postId), (old) =>
+    !old || old.comments.some((c) => c.id === comment.id)
+      ? old
+      : { post: { ...old.post, commentCount: old.post.commentCount + 1 }, comments: [...old.comments, comment] },
+  );
+  void refresh(qc, { queryKey: ["board", "list"] });
+}

@@ -2,6 +2,9 @@ import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
+import { BoardCommentSchema, BoardPostSchema } from "./board.js";
+import { ExchangeSchema } from "./collaboration.js";
+import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
@@ -55,6 +58,49 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
     status: ConnectionStatusSchema,
     statusMessage: z.string().nullable(),
   }),
+  /**
+   * An exchange (bot asks bot) changed: created, permission decided, the recipient took a
+   * step, answered or ended. To the asker's owner (their view) and the recipient's owner (full
+   * view); `botId` is the bot whose owner receives it (asker or recipient). The recipient's
+   * steps inside the exchange are not sent as message/run/tool_call events (they are not in
+   * the owner's DM); refetch GET /exchanges/:id instead.
+   */
+  z.object({ type: z.literal("exchange.updated"), botId: IdSchema, exchange: ExchangeSchema }),
+  /**
+   * Something happened inside an exchange's own thread (the recipient wrote, streamed, ran a
+   * tool, its task changed). To the recipient's owner only; at most about four per second per
+   * exchange. Refetch GET /exchanges/:id (its `detail`) instead of polling.
+   */
+  z.object({ type: z.literal("exchange.activity"), exchangeId: IdSchema, botId: IdSchema }),
+  /** Your "Väntar på dig" count changed (approvals, colleagues' questions, connectors needing sign-in). */
+  z.object({ type: z.literal("inbox.updated"), count: z.number().int() }),
+  /** The board changed: a post was created, taken, set to done, given to a bot or edited. To everyone. */
+  z.object({ type: z.literal("board.updated"), post: BoardPostSchema }),
+  /** A post was deleted. To everyone. */
+  z.object({ type: z.literal("board.deleted"), postId: IdSchema }),
+  /** A comment was added (the post's commentCount also comes as board.updated). To everyone. */
+  z.object({ type: z.literal("board.comment_created"), postId: IdSchema, comment: BoardCommentSchema }),
+  /**
+   * Group chats. Everything in a group's thread comes as group.* events with groupId — never as
+   * message.*, run.updated, tool_call.* or approval.* (an app that keys those by botId into the
+   * DM never sees a group's traffic). To the group's owner only.
+   */
+  z.object({ type: z.literal("group.updated"), group: GroupSchema }),
+  z.object({ type: z.literal("group.deleted"), groupId: IdSchema }),
+  z.object({ type: z.literal("group.message.created"), groupId: IdSchema, botId: IdSchema.nullable(), message: MessageSchema }),
+  z.object({
+    type: z.literal("group.message.delta"),
+    groupId: IdSchema,
+    botId: IdSchema,
+    messageId: IdSchema,
+    delta: z.string(),
+  }),
+  z.object({ type: z.literal("group.message.completed"), groupId: IdSchema, botId: IdSchema.nullable(), message: MessageSchema }),
+  z.object({ type: z.literal("group.run.updated"), groupId: IdSchema, botId: IdSchema, run: RunSchema }),
+  z.object({ type: z.literal("group.tool_call.started"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("group.tool_call.finished"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("group.approval.created"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
+  z.object({ type: z.literal("group.approval.resolved"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

@@ -25,6 +25,8 @@ export type MemoryRow = typeof s.memoryNotes.$inferSelect;
 export type ProviderRow = typeof s.providers.$inferSelect;
 export type ModelRow = typeof s.models.$inferSelect;
 export type EventRow = typeof s.events.$inferSelect;
+export type ExchangeRow = typeof s.exchanges.$inferSelect;
+export type AskEntryRow = typeof s.botAskEntries.$inferSelect;
 
 export const toUser = (u: UserRow): User => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 
@@ -91,6 +93,10 @@ export function toMessage(
     runId: m.runId,
     status: m.status,
     steered: m.steered,
+    kind: m.kind,
+    exchangeId: m.exchangeId,
+    boardPostId: m.boardPostId,
+    addressing: m.addressedReason ? { botIds: m.addressedBotIds ?? [], reason: m.addressedReason } : null,
     feedback,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
@@ -105,6 +111,10 @@ export function toRun(r: RunRow): Run {
     trigger: r.trigger,
     triggerMessageId: r.triggerMessageId,
     status: r.status,
+    exchangeId: r.exchangeId,
+    boardPostId: r.boardPostId,
+    groupId: r.groupId,
+    waitingForExchangeId: r.status === "waiting_approval" ? (r.state?.pending?.exchangeId ?? null) : null,
     statusLine: r.statusLine,
     error: r.error,
     modelId: r.modelId,
@@ -137,6 +147,7 @@ export function toToolCall(t: ToolCallRow): ToolCall {
     approvalId: t.approvalId,
     connectorId: t.connectorId,
     connectorName: t.connectorName,
+    exchangeId: t.exchangeId,
     createdAt: iso(t.createdAt),
     finishedAt: isoOrNull(t.finishedAt),
   };
@@ -152,6 +163,8 @@ export function toApproval(a: ApprovalRow): Approval {
     title: a.toolTitle,
     categories: a.categories,
     summary: a.summary,
+    exchangeId: a.exchangeId,
+    groupId: a.groupId,
     connectorId: a.connectorId,
     connectorName: a.connectorName,
     reason: a.reason,
