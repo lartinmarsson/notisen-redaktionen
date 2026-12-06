@@ -134,7 +134,18 @@ export class BoardService {
 
   /** PATCH /board/:id — anyone in the team: taken (by you), open again, or done with a result. */
   async setStatus(user: UserRow, postId: string, status: BoardPostStatus, result?: string | null): Promise<BoardPost> {
-    await this.find(postId);
+    const post = await this.find(postId);
+    // authorUserId / takenByUserId hold the bot's owner when a bot posted or took it.
+    const allowed =
+      user.role === "admin" ||
+      post.authorUserId === user.id ||
+      post.takenByUserId === user.id ||
+      (status === "taken" && post.status === "open");
+    if (!allowed) {
+      throw forbidden(
+        "Bara den som skrev inlägget, den som tog det (eller ägaren till boten som gjorde det) eller en admin kan ändra status. Ett öppet inlägg kan alla ta.",
+      );
+    }
     const now = new Date();
     const patch: Partial<typeof boardPosts.$inferInsert> =
       status === "open"

@@ -1,8 +1,8 @@
 import { ACTIVE_RUN_STATUSES, type RunStatus } from "@redaktionen/shared";
-import { and, asc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, boardPosts, bots, exchanges, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
+import { approvals, boardPosts, bots, exchanges, groups, messages, models, providers, runQueue, runs, toolCalls, users } from "../db/schema.js";
 import { ProviderError, estimateMessagesTokens, estimateTokens, type ChatMessage, type ModelProvider, type ModelToolCall, type ModelTurn } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { isUniqueViolation, privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
@@ -180,6 +180,7 @@ export class RunEngine implements AgentEngine {
    */
   async recover(): Promise<void> {
     const { db } = this.app;
+    await this.app.groups.recover();
     await this.app.exchanges.recover();
     const mine = [...this.loops.keys()];
     const stale = await db
@@ -287,6 +288,7 @@ export class RunEngine implements AgentEngine {
     const { db } = this.app;
     let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
     let cancelled: { exchangeId: string | null; reason: BlockReason } | null = null;
+    let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
     try {
       const out = await db.transaction(async (tx) => {
         const [item] = await tx
@@ -304,6 +306,15 @@ export class RunEngine implements AgentEngine {
         if (active) return null;
         const [bot] = await tx.select().from(bots).where(eq(bots.id, item.botId));
         const blocked = bot ? await this.blockReason(tx, bot) : "archived";
+        const [group] = await tx.select({ id: groups.id }).from(groups).where(eq(groups.threadId, threadId));
+        if (group) {
+          // A group turn never waits on a blocked member: it is skipped with a line in the thread.
+          const gone = bot && !(await this.app.groups.isMember(tx, threadId, bot.id));
+          if (blocked || gone || !bot) {
+            await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+            return { skipped: { bot, reason: gone ? ("removed" as const) : (blocked ?? "archived") } };
+          }
+        }
         if (blocked === "archived" || blocked === "no_model") {
           // It would never start: give up the item instead of keeping it forever.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
@@ -320,6 +331,7 @@ export class RunEngine implements AgentEngine {
             triggerMessageId: item.messageId,
             exchangeId: item.exchangeId,
             boardPostId: item.boardPostId,
+            groupId: group?.id ?? null,
             status: "queued",
             modelId: bot.modelId,
             modelName,
@@ -328,7 +340,8 @@ export class RunEngine implements AgentEngine {
         const [message] = await tx
           .update(messages)
           .set({ runId: run!.id, updatedAt: new Date() })
-          .where(eq(messages.id, item.messageId))
+          // A group message may start several turns: it keeps the first.
+          .where(and(eq(messages.id, item.messageId), isNull(messages.runId)))
           .returning();
         await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() }).where(eq(runQueue.id, item.id));
         if (item.exchangeId) {
@@ -338,10 +351,15 @@ export class RunEngine implements AgentEngine {
       });
       started = out?.started ?? null;
       cancelled = out?.cancelled ?? null;
+      skipped = out?.skipped ?? null;
     } catch (err) {
       // A person's message started a run in the thread at the same moment: the item waits for it.
       if (isUniqueViolation(err)) return;
       throw err;
+    }
+    if (skipped) {
+      await this.app.groups.turnSkipped(threadId, skipped.bot, skipped.reason);
+      return this.drain(threadId);
     }
     if (cancelled) {
       if (cancelled.exchangeId) await this.app.exchanges.cancelUndelivered(cancelled.exchangeId, cancelled.reason);
@@ -349,6 +367,7 @@ export class RunEngine implements AgentEngine {
     }
     if (!started) return;
     const { run, bot, message } = started;
+    if (run.groupId) this.app.realtime.registerGroupRun(run.id, run.groupId);
     if (message) publishMessageCompleted(this.app, bot, message);
     this.app.realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(run) });
     if (run.exchangeId) {
@@ -356,6 +375,7 @@ export class RunEngine implements AgentEngine {
       if (ex) await this.app.exchanges.publish(ex);
     }
     this.launch(run.id, bot.id);
+    if (run.groupId) await this.app.groups.publishById(run.groupId);
   }
 
   /** drain() for every thread with something queued. */
@@ -483,6 +503,7 @@ export class RunEngine implements AgentEngine {
 
   private async initState(rc: RunCtx): Promise<void> {
     const { db, config } = this.app;
+    if (rc.run.groupId) return this.initGroupState(rc);
     if (rc.run.trigger === "exchange") return this.initExchangeState(rc);
     if (rc.run.trigger === "handoff") return this.initHandoffState(rc);
     if (rc.run.trigger === "board_post") return this.initBoardPostState(rc);
@@ -528,6 +549,28 @@ export class RunEngine implements AgentEngine {
       rc,
       handoffTurn(context, { summary: ex.question, remaining: ex.remaining, folder: handoffFolder(ex.id), files: ex.files }),
     );
+  }
+
+  /**
+   * A turn in a group chat: the group's conversation (speakers marked), no DM history. Started
+   * by the person's message: memory follows the usual rules with that message as the source.
+   * Started by another bot (group_turn): no person's text, so tainted and no memory tools.
+   */
+  private async initGroupState(rc: RunCtx): Promise<void> {
+    const { turns, userIds } = await this.app.groups.conversation(rc.run, rc.owner.name, this.app.config.contextHistoryTokens);
+    rc.state.history = turns;
+    if (turns.at(-1)?.role !== "user") {
+      rc.state.turns.push({ role: "user", content: "[Din tur i gruppchatten – svara på din del.]" });
+    }
+    rc.state.injectedMessageIds.push(...userIds);
+    if (rc.run.triggerMessageId && !userIds.includes(rc.run.triggerMessageId)) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    if (rc.run.trigger === "group_turn") {
+      rc.state.tainted = true;
+      rc.state.memoryBlocked = true;
+    } else if (rc.run.triggerMessageId && userIds.includes(rc.run.triggerMessageId)) {
+      rc.state.humanSourceMessageId = rc.run.triggerMessageId;
+    }
+    await this.saveState(rc);
   }
 
   /** A board post the owner gave the bot: the post as a turn marked as data. */
@@ -625,6 +668,8 @@ export class RunEngine implements AgentEngine {
       directory,
       exchange,
       boardPost: rc.run.trigger === "board_post",
+      group: rc.run.groupId ? await this.app.groups.promptContext(rc.run.groupId, rc.bot.id) : null,
+      groupBotTurn: rc.run.trigger === "group_turn",
     });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null,
@@ -874,6 +919,8 @@ export class RunEngine implements AgentEngine {
       status: "completed",
       answer: last && typeof last.content === "string" ? last.content : null,
     });
+    // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.
+    if (done.groupId) await this.app.groups.afterTurn(done);
     await this.drain(done.threadId);
     return true;
   }
@@ -993,8 +1040,9 @@ export class RunEngine implements AgentEngine {
     await this.logFinished(row, bot, end.status, end.reason);
     // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
     await this.app.exchanges.runEnded(row, { status: end.status });
-    // Whatever waited for the thread (a hand-over, a board post) may start now.
+    // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
     await this.drain(row.threadId);
+    if (row.groupId) await this.app.groups.publishById(row.groupId);
   }
 
   private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {
@@ -1016,6 +1064,13 @@ export class RunEngine implements AgentEngine {
         costEstimated: run.costEstimated,
       },
     });
+  }
+
+  /** Group chat steering: open cards in the thread close as declined and their turn continues. */
+  async interruptApprovals(threadId: string, botId: string): Promise<void> {
+    const [bot] = await this.app.db.select().from(bots).where(eq(bots.id, botId));
+    if (!bot) return;
+    for (const runId of await this.closeOpenApprovals(threadId, bot)) this.resume(runId, botId);
   }
 
   /**

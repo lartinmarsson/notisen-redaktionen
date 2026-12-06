@@ -94,8 +94,10 @@ export const BoardCommentResponseSchema = z.object({ comment: BoardCommentSchema
 export type BoardCommentResponse = z.infer<typeof BoardCommentResponseSchema>;
 
 /**
- * PATCH /board/:id — anyone in the team. taken: taken by you; open: no longer taken;
- * done: with an optional short result.
+ * PATCH /board/:id. taken: taken by you; open: no longer taken; done: with an optional short result.
+ * Anyone may take an open post. Every other change: the person who wrote it (or the owner of
+ * the bot that wrote it), whoever took it (or the owner of the bot that took it), or an admin;
+ * others get 403.
  */
 export const UpdateBoardPostRequestSchema = z.object({
   status: BoardPostStatusSchema,

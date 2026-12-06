@@ -4,6 +4,7 @@ import { ApprovalSchema } from "./approvals.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
 import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
+import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
@@ -73,6 +74,27 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("board.deleted"), postId: IdSchema }),
   /** A comment was added (the post's commentCount also comes as board.updated). To everyone. */
   z.object({ type: z.literal("board.comment_created"), postId: IdSchema, comment: BoardCommentSchema }),
+  /**
+   * Group chats. Everything in a group's thread comes as group.* events with groupId — never as
+   * message.*, run.updated, tool_call.* or approval.* (an app that keys those by botId into the
+   * DM never sees a group's traffic). To the group's owner only.
+   */
+  z.object({ type: z.literal("group.updated"), group: GroupSchema }),
+  z.object({ type: z.literal("group.deleted"), groupId: IdSchema }),
+  z.object({ type: z.literal("group.message.created"), groupId: IdSchema, botId: IdSchema.nullable(), message: MessageSchema }),
+  z.object({
+    type: z.literal("group.message.delta"),
+    groupId: IdSchema,
+    botId: IdSchema,
+    messageId: IdSchema,
+    delta: z.string(),
+  }),
+  z.object({ type: z.literal("group.message.completed"), groupId: IdSchema, botId: IdSchema.nullable(), message: MessageSchema }),
+  z.object({ type: z.literal("group.run.updated"), groupId: IdSchema, botId: IdSchema, run: RunSchema }),
+  z.object({ type: z.literal("group.tool_call.started"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("group.tool_call.finished"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
+  z.object({ type: z.literal("group.approval.created"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
+  z.object({ type: z.literal("group.approval.resolved"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

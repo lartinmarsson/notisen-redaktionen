@@ -7,7 +7,12 @@ import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
  * handoff: another bot handed its task over (S-07); runs in this bot's own thread.
  * board_post: the owner gave the bot a post from the board (S-10); runs in its own thread.
  */
-export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post"]);
+/**
+ * message: a person's message (also a turn in a group chat started by the person).
+ * group_turn: a turn in a group chat started by another bot's @Namn (no person's text: no memory writes).
+ * group_routing: the short model call choosing who answers in a group (always completed; only cost).
+ */
+export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum([
@@ -164,6 +169,8 @@ export const RunSchema = z.object({
   exchangeId: IdSchema.nullable(),
   /** trigger "board_post": the board post the owner gave the bot. */
   boardPostId: IdSchema.nullable(),
+  /** Set for runs in a group chat (GET /groups/:id). */
+  groupId: IdSchema.nullable(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").

@@ -40,6 +40,7 @@ import type {
   ExchangeStatus,
   RunTrigger,
   MessageKind,
+  AddressReason,
   BoardPostKind,
   BoardPostStatus,
 } from "@redaktionen/shared";
@@ -199,6 +200,8 @@ export const runs = pgTable(
     exchangeId: uuid("exchange_id"),
     /** trigger "board_post": the post the owner gave the bot. */
     boardPostId: uuid("board_post_id"),
+    /** Runs in a group chat (the group's thread). */
+    groupId: uuid("group_id"),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -247,6 +250,9 @@ export const messages = pgTable(
     kind: text("kind").$type<MessageKind>().notNull().default("chat"),
     exchangeId: uuid("exchange_id"),
     boardPostId: uuid("board_post_id"),
+    /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
+    addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
+    addressedReason: text("addressed_reason").$type<AddressReason>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -317,6 +323,8 @@ export const approvals = pgTable(
     toolTitle: text("tool_title"),
     /** Set when the run answers another bot's question. */
     exchangeId: uuid("exchange_id"),
+    /** Set when the run is a turn in a group chat. */
+    groupId: uuid("group_id"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
@@ -685,7 +693,8 @@ export const runQueue = pgTable(
     threadId: uuid("thread_id")
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
-    trigger: text("trigger").$type<"handoff" | "board_post">().notNull(),
+    /** The run trigger the started run gets: handoff, board_post, message (a person's group message) or group_turn. */
+    trigger: text("trigger").$type<"handoff" | "board_post" | "message" | "group_turn">().notNull(),
     /** The row already shown in the thread (kind handoff / board_post). */
     messageId: uuid("message_id")
       .notNull()
@@ -746,4 +755,29 @@ export const boardComments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("board_comments_post_idx").on(t.postId, t.createdAt)],
+);
+
+/**
+ * A group chat: a thread (threads.type "group") with its person and 2–6 bots. Members are the
+ * thread's participants (bot rows; the person as a user row), so bots of other owners can be
+ * added later without a new table.
+ */
+export const groups = pgTable(
+  "groups",
+  {
+    id: id(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** False: the name is suggested from the members' names and follows them. */
+    nameIsCustom: boolean("name_is_custom").notNull().default(false),
+    archived: boolean("archived").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("groups_thread_uq").on(t.threadId), index("groups_owner_idx").on(t.ownerId)],
 );

@@ -57,6 +57,13 @@
       "when": 1796522397036,
       "tag": "0007_handoff_board",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796523863934,
+      "tag": "0008_group_chat",
+      "breakpoints": true
     }
   ]
 }

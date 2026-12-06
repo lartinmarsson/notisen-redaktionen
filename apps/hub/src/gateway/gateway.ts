@@ -9,7 +9,7 @@ import {
 } from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { approvals, bots, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, bots, runs, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -474,6 +474,8 @@ export class ToolGateway {
         : reason === "asked_by_other" && inv.exchange
           ? `${askedByOtherNote(inv.exchange)}\n\n${tool.summarize(args)}`
           : tool.summarize(args);
+    // A turn in a group chat: the card belongs to the group (the app links it there).
+    const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     const { row, approval } = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(toolCalls)
@@ -506,6 +508,7 @@ export class ToolGateway {
           connectorName: tool.connector?.name ?? null,
           toolTitle: tool.title ?? null,
           exchangeId: inv.exchange?.exchangeId ?? null,
+          groupId: runRow?.groupId ?? null,
           arguments: args,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })

@@ -89,6 +89,7 @@ describe("tool gateway", () => {
         connectorName: null,
         toolTitle: null,
         exchangeId: null,
+        groupId: null,
         reason: "rule",
         arguments: { amount: 5, to: "SE1" },
         editedArguments: null,

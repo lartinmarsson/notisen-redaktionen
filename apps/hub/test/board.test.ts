@@ -163,13 +163,28 @@ describe("people on the board (S-10)", () => {
     expect(c.status).toBe(201);
     expect(c.body.comment as BoardComment).toMatchObject({ text: "Jag kan.", tainted: false, author: { type: "user", userName: "Martin" } });
 
-    const taken = await martin.patch(`/board/${post.id}`, { status: "taken" });
+    const taken = await kristoffer.patch(`/board/${post.id}`, { status: "taken" });
     expect(taken.status).toBe(200);
-    expect(taken.body.post).toMatchObject({ status: "taken", takenBy: { type: "user", userName: "Martin" }, commentCount: 1 });
-    const done = await kristoffer.patch(`/board/${post.id}`, { status: "done", result: "Granskad." });
+    expect(taken.body.post).toMatchObject({ status: "taken", takenBy: { type: "user", userName: "Kristoffer" }, commentCount: 1 });
+    // Status changes: the author, the taker, or an admin. Taking an open post is open to everyone.
+    expect((await martin.patch(`/board/${post.id}`, { status: "open" })).status).toBe(200);
+    expect((await martin.patch(`/board/${post.id}`, { status: "taken" })).status).toBe(200);
+    const notTaker = await kristoffer.patch(`/board/${post.id}`, { status: "done", result: "Granskad." });
+    expect(notTaker.status).toBe(403);
+    expect(notTaker.body.error.code).toBe("forbidden");
+    expect((await kristoffer.patch(`/board/${post.id}`, { status: "taken" })).status).toBe(403);
+    const done = await martin.patch(`/board/${post.id}`, { status: "done", result: "Granskad." });
     expect(done.body.post).toMatchObject({ status: "done", result: "Granskad.", takenBy: { userName: "Martin" } });
     const reopened = await fredrik.patch(`/board/${post.id}`, { status: "open" });
     expect(reopened.body.post).toMatchObject({ status: "open", takenBy: null, result: null, doneAt: null });
+    // A post a bot took: the bot's owner may change it.
+    const kBot = await newBot(kristoffer, "Granskare");
+    t.script.push({ text: "Jag tittar på det." });
+    const assigned = await kristoffer.post(`/board/${post.id}/assign`, { botId: kBot.id });
+    expect(assigned.status).toBe(200);
+    if (assigned.body.runId) await kristoffer.waitForRun(assigned.body.runId);
+    expect((await fredrik.patch(`/board/${post.id}`, { status: "done" })).status).toBe(200);
+    expect((await kristoffer.patch(`/board/${post.id}`, { status: "open" })).status).toBe(200);
 
     // Filters and paging.
     for (let i = 0; i < 3; i++) await martin.post("/board", { title: `Fynd ${i}`, area, kind: "finding" });

@@ -79,6 +79,14 @@ export const CollaborationActivityEventTypeSchema = z.enum([
   "board.post_assigned",
   "board.post_status_changed",
   "board.post_deleted",
+  /** Group chats: created, changed (name, members, archived), deleted; who was chosen to answer and why. */
+  "group.created",
+  "group.updated",
+  "group.deleted",
+  "group.routed",
+  /** A member was skipped (paused, budget, archived …) or bots stopped after GROUP_MAX_BOT_TURNS. */
+  "group.turn_skipped",
+  "group.loop_stopped",
 ]);
 export type CollaborationActivityEventType = z.infer<typeof CollaborationActivityEventTypeSchema>;
 export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType;
