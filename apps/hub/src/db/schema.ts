@@ -20,6 +20,7 @@ import type {
   RunStatus,
   SenderType,
   ToolCallCode,
+  ToolCallSearch,
   ToolCallOutcome,
   ToolClass,
   ToolCallErrorCode,
@@ -47,6 +48,12 @@ import type {
   SelfCheckStatus,
   TierReason,
   BoardTriggerFilter,
+  ConnectorTriggerFilter,
+  ConnectorTriggerKind,
+  ConnectorTriggerMode,
+  ConnectorTriggerPausedReason,
+  ConnectorTriggerPollOutcome,
+  TriggerSourcePaths,
   BriefData,
   BriefKind,
   NotificationKind,
@@ -322,6 +329,9 @@ export const runs = pgTable(
     briefId: uuid("brief_id"),
     boardTriggerId: uuid("board_trigger_id"),
     boardTriggerEventId: uuid("board_trigger_event_id"),
+    /** trigger "connector_trigger" (M7 step C): the trigger and the event. */
+    connectorTriggerId: uuid("connector_trigger_id"),
+    connectorTriggerEventId: uuid("connector_trigger_event_id"),
     /** A scan or brief the owner started with "Kör nu". */
     manual: boolean("manual").notNull().default(false),
     /** The skill the run uses (R-10) and the version used; set at start or by use_skill. */
@@ -431,6 +441,7 @@ export const messages = pgTable(
     suggestionId: uuid("suggestion_id"),
     briefId: uuid("brief_id"),
     boardTriggerId: uuid("board_trigger_id"),
+    connectorTriggerId: uuid("connector_trigger_id"),
     /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
     addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
     addressedReason: text("addressed_reason").$type<AddressReason>(),
@@ -562,6 +573,8 @@ export const toolCalls = pgTable(
     exchangeId: uuid("exchange_id"),
     /** run_code: the structured result (ToolCallCode); owner only. */
     codeResult: jsonb("code_result").$type<ToolCallCode>(),
+    /** M7 step B, search_tools: the hits the model saw (ToolCallSearch). */
+    searchResult: jsonb("search_result").$type<ToolCallSearch>(),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },
@@ -893,7 +906,7 @@ export const runQueue = pgTable(
       .references(() => threads.id, { onDelete: "cascade" }),
     /** The run trigger the started run gets: handoff, board_post, message (a person's group message) or group_turn. */
     trigger: text("trigger")
-      .$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook" | "suggestion" | "brief" | "board_trigger">()
+      .$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook" | "suggestion" | "brief" | "board_trigger" | "connector_trigger">()
       .notNull(),
     /** The row already shown in the thread (kind handoff / board_post). */
     messageId: uuid("message_id")
@@ -909,6 +922,7 @@ export const runQueue = pgTable(
     requestedTier: text("requested_tier").$type<ModelTier>(),
     briefId: uuid("brief_id"),
     boardTriggerEventId: uuid("board_trigger_event_id"),
+    connectorTriggerEventId: uuid("connector_trigger_event_id"),
     status: text("status").$type<"waiting" | "started" | "cancelled">().notNull().default("waiting"),
     runId: uuid("run_id"),
     createdAt: createdAt(),
@@ -1309,6 +1323,174 @@ export const boardTriggerEvents = pgTable(
     uniqueIndex("board_trigger_events_post_uq").on(t.triggerId, t.boardPostId),
     index("board_trigger_events_created_idx").on(t.triggerId, t.createdAt),
   ],
+);
+
+// ------------------------------------------------------------------ M7 step C: connector triggers (R-08, new mail / new file)
+
+/** An item as stored on an event: what the history shows, plus a short snippet and folder for the run (≤300 chars). */
+export interface ConnectorTriggerStoredItem {
+  externalId: string;
+  title: string | null;
+  from: string | null;
+  time: string | null;
+  link: string | null;
+  snippet: string | null;
+  folder: string | null;
+}
+
+/** A connector trigger: the hub polls a read tool with the owner's connection and fires the task for new items. */
+export const connectorTriggers = pgTable(
+  "connector_triggers",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ConnectorTriggerKind>().notNull(),
+    name: text("name").notNull(),
+    task: text("task").notNull(),
+    filter: jsonb("filter").$type<ConnectorTriggerFilter>().notNull(),
+    mode: text("mode").$type<ConnectorTriggerMode>().notNull().default("batch"),
+    intervalMinutes: integer("interval_minutes").notNull().default(15),
+    paused: boolean("paused").notNull().default(false),
+    pausedReason: text("paused_reason").$type<ConnectorTriggerPausedReason>(),
+    pauseNote: text("pause_note"),
+    pausedAt: ts("paused_at"),
+    /** R-05: failed polls and failed runs in a row (a good poll or a completed run resets it). */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    lastPollAt: ts("last_poll_at"),
+    lastPollOutcome: text("last_poll_outcome").$type<ConnectorTriggerPollOutcome>(),
+    lastError: text("last_error"),
+    /** The last poll that read the source (ok or baseline): the watermark `{{since}}` looks back from. */
+    lastOkPollAt: ts("last_ok_poll_at"),
+    nextPollAt: ts("next_poll_at"),
+    /** The next poll records what is there without firing (first poll, owner reactivated, resumed after a long pause). */
+    baselineNeeded: boolean("baseline_needed").notNull().default(true),
+    /** "Bevakar från …": set by each baseline. */
+    watchingSince: ts("watching_since"),
+    lastEventAt: ts("last_event_at"),
+    skillId: uuid("skill_id"),
+    group: text("group_name"),
+    slackChannelId: text("slack_channel_id"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("connector_triggers_bot_idx").on(t.botId),
+    index("connector_triggers_due_idx")
+      .on(t.nextPollAt)
+      .where(sql`${t.paused} = false`),
+  ],
+);
+
+/** One run (batch: a poll's new items; each: one item), or skipped. */
+export const connectorTriggerEvents = pgTable(
+  "connector_trigger_events",
+  {
+    id: id(),
+    triggerId: uuid("trigger_id")
+      .notNull()
+      .references(() => connectorTriggers.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").notNull(),
+    items: jsonb("items").$type<ConnectorTriggerStoredItem[]>().notNull(),
+    status: text("status").$type<AutomationRunStatus>().notNull(),
+    skipReason: text("skip_reason").$type<AutomationSkipReason>(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    costUsd: money("cost_usd").notNull().default(0),
+    result: text("result"),
+    error: text("error"),
+    deliveryError: text("delivery_error"),
+    createdAt: createdAt(),
+    startedAt: ts("started_at"),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [index("connector_trigger_events_created_idx").on(t.triggerId, t.createdAt)],
+);
+
+/**
+ * Every item id a trigger has seen, once (dedupe): baseline (there before "Bevakar från"), fired, or skipped
+ * (filtered, loop, over_limit). Ids only, plus the event a fired item went to.
+ */
+export const connectorTriggerItems = pgTable(
+  "connector_trigger_items",
+  {
+    triggerId: uuid("trigger_id")
+      .notNull()
+      .references(() => connectorTriggers.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    status: text("status").$type<"baseline" | "fired" | "skipped">().notNull(),
+    skipReason: text("skip_reason"),
+    eventId: uuid("event_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.triggerId, t.externalId] }), index("connector_trigger_items_created_idx").on(t.triggerId, t.createdAt)],
+);
+
+/**
+ * The poll log, append-only: counts, the outcome and an error code. Never the tool's arguments or result.
+ * Kept while the trigger exists.
+ */
+export const triggerPolls = pgTable(
+  "trigger_polls",
+  {
+    id: id(),
+    triggerId: uuid("trigger_id")
+      .notNull()
+      .references(() => connectorTriggers.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").notNull(),
+    connectorId: uuid("connector_id").notNull(),
+    tool: text("tool").notNull(),
+    outcome: text("outcome").$type<ConnectorTriggerPollOutcome>().notNull(),
+    manual: boolean("manual").notNull().default(false),
+    seen: integer("seen").notNull().default(0),
+    new: integer("new").notNull().default(0),
+    fired: integer("fired").notNull().default(0),
+    skipped: jsonb("skipped").$type<Record<string, number>>().notNull().default({}),
+    errorCode: text("error_code"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("trigger_polls_trigger_idx").on(t.triggerId, t.createdAt)],
+);
+
+/** How the hub polls a connector for one kind (the admin's generic mapping, or a preset in step 2). */
+export const connectorTriggerSources = pgTable(
+  "connector_trigger_sources",
+  {
+    id: id(),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ConnectorTriggerKind>().notNull(),
+    /** The server's own tool name. */
+    tool: text("tool").notNull(),
+    arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull().default({}),
+    paths: jsonb("paths").$type<TriggerSourcePaths>().notNull(),
+    preset: text("preset"),
+    updatedBy: uuid("updated_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("connector_trigger_sources_uq").on(t.connectorId, t.kind)],
+);
+
+/** Loop guard: ids a successful connector write in one of this trigger's runs returned; such items never fire it. */
+export const connectorTriggerWritten = pgTable(
+  "connector_trigger_written",
+  {
+    triggerId: uuid("trigger_id")
+      .notNull()
+      .references(() => connectorTriggers.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.triggerId, t.externalId] })],
 );
 
 // ------------------------------------------------------------------ milestone 5 step A: browser and vault

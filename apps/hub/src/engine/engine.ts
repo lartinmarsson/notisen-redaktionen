@@ -382,6 +382,7 @@ export class RunEngine implements AgentEngine {
       routineRunId: string | null;
       webhookEventId: string | null;
       boardTriggerEventId: string | null;
+      connectorTriggerEventId: string | null;
       suggestionId: string | null;
       briefId: string | null;
       reason: BlockReason;
@@ -422,6 +423,7 @@ export class RunEngine implements AgentEngine {
               routineRunId: item.routineRunId,
               webhookEventId: item.webhookEventId,
               boardTriggerEventId: item.boardTriggerEventId,
+              connectorTriggerEventId: item.connectorTriggerEventId,
               suggestionId: item.suggestionId,
               briefId: item.briefId,
               reason: blocked,
@@ -436,7 +438,9 @@ export class RunEngine implements AgentEngine {
             ? await this.app.webhooks.runValues(tx, item.webhookEventId)
             : item.boardTriggerEventId
               ? await this.app.boardTriggers.runValues(tx, item.boardTriggerEventId)
-              : item.suggestionId
+              : item.connectorTriggerEventId
+                ? await this.app.connectorTriggers.runValues(tx, item.connectorTriggerEventId)
+                : item.suggestionId
                 ? await this.app.suggestions.runValues(tx, item.suggestionId, item.requestedTier)
                 : item.briefId
                   ? await this.app.briefs.runValues(tx, item.briefId)
@@ -482,6 +486,7 @@ export class RunEngine implements AgentEngine {
         if (item.routineRunId) await this.app.routines.markStarted(tx, item.routineRunId, run!.id);
         if (item.webhookEventId) await this.app.webhooks.markStarted(tx, item.webhookEventId, run!.id);
         if (item.boardTriggerEventId) await this.app.boardTriggers.markStarted(tx, item.boardTriggerEventId, run!.id);
+        if (item.connectorTriggerEventId) await this.app.connectorTriggers.markStarted(tx, item.connectorTriggerEventId, run!.id);
         if (item.suggestionId) await this.app.suggestions.markStarted(tx, item.suggestionId, run!.id);
         if (item.briefId) await this.app.briefs.markStarted(tx, item.briefId, run!.id);
         return { started: { run: run!, bot, message } };
@@ -504,6 +509,7 @@ export class RunEngine implements AgentEngine {
       if (cancelled.routineRunId) await this.app.routines.queueCancelled(cancelled.routineRunId);
       if (cancelled.webhookEventId) await this.app.webhooks.queueCancelled(cancelled.webhookEventId);
       if (cancelled.boardTriggerEventId) await this.app.boardTriggers.queueCancelled(cancelled.boardTriggerEventId);
+      if (cancelled.connectorTriggerEventId) await this.app.connectorTriggers.queueCancelled(cancelled.connectorTriggerEventId);
       if (cancelled.briefId) await this.app.briefs.queueCancelled(cancelled.briefId);
       return this.drain(threadId);
     }
@@ -519,6 +525,7 @@ export class RunEngine implements AgentEngine {
     if (run.routineRunId) await this.app.routines.publishRun(run.routineRunId);
     if (run.webhookEventId) await this.app.webhooks.publishEvent(run.webhookEventId);
     if (run.boardTriggerEventId) await this.app.boardTriggers.publishEvent(run.boardTriggerEventId);
+    if (run.connectorTriggerEventId) await this.app.connectorTriggers.publishEvent(run.connectorTriggerEventId);
     if (run.suggestionId) await this.app.suggestions.publishById(run.suggestionId);
     this.launch(run.id, bot.id);
     if (run.groupId) await this.app.groups.publishById(run.groupId);

@@ -7,6 +7,7 @@ import {
   type BotToolLoading,
   type ToolLoading,
   type ToolCallCode,
+  type ToolCallSearch,
   type ToolCallErrorCode,
   type ToolCallOutcome,
   type ToolRule,
@@ -1099,7 +1100,7 @@ export class ToolGateway {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
-      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult));
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null);
       const text = scrub(out.text);
       return {
         content: wrapToolResult(tool.name, text),
@@ -1150,10 +1151,11 @@ export class ToolGateway {
     inv: { runId: string; botId: string; ownerId: string },
     errorCode: ToolCallErrorCode | null = null,
     codeResult: ToolCallCode | null = null,
+    search: ToolCallSearch | null = null,
   ): Promise<void> {
     const [updated] = await this.app.db
       .update(toolCalls)
-      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date(), ...(codeResult ? { codeResult } : {}) })
+      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date(), ...(codeResult ? { codeResult } : {}), ...(search ? { searchResult: search } : {}) })
       .where(eq(toolCalls.id, row.id))
       .returning();
     await logActivity(this.app.db, {

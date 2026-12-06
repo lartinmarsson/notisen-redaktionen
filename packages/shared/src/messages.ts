@@ -29,6 +29,7 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * suggestion: the accepted suggestion a run starts from (senderType "system", `suggestionId`).
  * brief: the morning brief's row (senderType "system", `briefId`); the main bot's answer follows.
  * board_trigger: the row "Tavla: namn – rubrik" a board trigger's run starts from (`boardTriggerId`, `boardPostId`).
+ * connector_trigger (M7 step C): the row "Nytt mejl: namn – 3 nya" a connector trigger's run starts from (`connectorTriggerId`).
  */
 export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook", "suggestion", "brief", "board_trigger", "connector_trigger"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
@@ -99,6 +100,8 @@ export const MessageSchema = z.object({
   briefId: IdSchema.nullable(),
   /** kind "board_trigger": the board trigger (GET /board-triggers/:id). */
   boardTriggerId: IdSchema.nullable(),
+  /** kind "connector_trigger" (M7 step C): the connector trigger (GET /connector-triggers/:id); null or absent elsewhere. */
+  connectorTriggerId: IdSchema.nullable().optional(),
   /** Group chats only: whom this message addressed and why; null elsewhere (and while routing). */
   addressing: MessageAddressingSchema.nullable(),
   /**

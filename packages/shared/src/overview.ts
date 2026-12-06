@@ -6,7 +6,8 @@ import { AutomationRunStatusSchema } from "./automation.js";
 
 /**
  * routine: a routine (R-01); webhook: a webhook trigger (R-06); board_trigger: a board trigger (R-08);
- * scan: a bot's scan (P-01), one per bot; brief: the person's morning brief (P-08), one per person.
+ * scan: a bot's scan (P-01), one per bot; brief: the person's morning brief (P-08), one per person;
+ * connector_trigger (M7 step C): new mail or a new file through a connector (R-08), polled on a schedule.
  */
 export const AutomationKindSchema = z.enum(["routine", "webhook", "board_trigger", "scan", "brief", "connector_trigger"]);
 export type AutomationKind = z.infer<typeof AutomationKindSchema>;
@@ -19,8 +20,11 @@ export type AutomationKind = z.infer<typeof AutomationKindSchema>;
 export const AutomationStateSchema = z.enum(["active", "paused", "off"]);
 export type AutomationState = z.infer<typeof AutomationStateSchema>;
 
-/** owner: paused by the owner; failures: three failed runs in a row (routines); budget: the bot's proactive budget (scans). */
-export const AutomationPausedReasonSchema = z.enum(["owner", "failures", "budget"]);
+/**
+ * owner: paused by the owner; failures: three failed runs in a row (routines; connector triggers: polls or runs);
+ * budget: the bot's proactive budget (scans); not_pollable (M7 step C): a connector trigger whose tool can no longer be polled.
+ */
+export const AutomationPausedReasonSchema = z.enum(["owner", "failures", "budget", "not_pollable"]);
 export type AutomationPausedReason = z.infer<typeof AutomationPausedReasonSchema>;
 
 /**

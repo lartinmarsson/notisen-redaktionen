@@ -176,6 +176,13 @@
       "when": 1796574004187,
       "tag": "0024_m7b_run_tool_loading",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796577605015,
+      "tag": "0025_m7b_tool_call_search",
+      "breakpoints": true
     }
   ]
 }
