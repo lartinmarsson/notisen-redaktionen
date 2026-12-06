@@ -1256,7 +1256,14 @@ export class RunEngine implements AgentEngine {
   ): Promise<{ reviewer: ResolvedModel | null; note: string; independence: "vendor" | "provider" | null }> {
     const settings = await getSettings(this.app.db);
     const [u] = await this.app.db.select({ reviewModelId: users.reviewModelId }).from(users).where(eq(users.id, owner.id));
-    const ids = [...new Set([u?.reviewModelId ?? null, settings.defaultReviewModelId].filter((x): x is string => !!x))];
+    let def = settings.defaultReviewModelId;
+    // A stored default that is a demo model counts as not chosen for a non-demo answer (as GET /review/settings
+    // shows it as null), so the seeded demo default does not block the automatic pick below.
+    if (def && !isDemoModel(writer)) {
+      const d = await loadUsableModel(this.app, def);
+      if (d && (isDemoReviewModel(d) || isDemoModel(d))) def = null;
+    }
+    const ids = [...new Set([u?.reviewModelId ?? null, def].filter((x): x is string => !!x))];
     const writerVendor = vendorOf(writer.model);
     if (!ids.length) {
       // Step D: nothing chosen – the cheapest enabled model (by input price) from another maker than the answer's.

@@ -1,12 +1,12 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, inArray, notInArray } from "drizzle-orm";
-import { bots, models, providers } from "../src/db/schema.js";
-import { DEMO_REVIEW_MODEL_NAME } from "../src/db/seed.js";
+import { bots, models, providers, settings } from "../src/db/schema.js";
+import { DEMO_REVIEW_MODEL_NAME, seed } from "../src/db/seed.js";
 import { costOf } from "../src/engine/tiers.js";
 import { isOpenRouter, OpenAICompatibleProvider } from "../src/providers/openai-compatible.js";
 import type { ModelRequest } from "../src/providers/types.js";
-import { updateSettings } from "../src/services/settings.js";
+import { getSettings, updateSettings } from "../src/services/settings.js";
 import { startFakeOpenAI } from "./support/fake-openai.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -133,7 +133,8 @@ describe("item 3: the demo reviewer never reviews a non-demo answer", () => {
     const run = await martin.waitForRun(res.body.runId);
     expect(t.script.models).toEqual(["scripted"]);
     expect(run.review).toMatchObject({ status: "not_available", reviewerModelId: null });
-    expect(run.review!.note).toMatch(/Demogranskaren granskar bara demomodellens svar/);
+    // Since the step D follow-up the demo default counts as not chosen here, so the note is the step D one.
+    expect(run.review!.note).toMatch(/ingen granskningsmodell är vald .*ingen modell från en annan tillverkare/);
   });
 
   it("an explicit choice is refused in Swedish while a real model exists, and GET does not present it as the default", async () => {
@@ -499,6 +500,55 @@ describe("step D 3: the independent review", () => {
         .set({ enabled: false })
         .where(inArray(models.id, [writer, google, openai, same]));
       if (before) await updateSettings(db, { defaultReviewModelId: before.id });
+    }
+  });
+});
+
+describe("step D 3, follow-up: the seeded demo default does not block the automatic pick", () => {
+  it("from the settings row exactly as db:seed leaves it: an Anthropic answer is reviewed by the enabled OpenAI model", async () => {
+    const { db } = t.hub.ctx;
+    // The settings row as a fresh db:seed leaves it: defaultReviewModelId = the demo reviewer.
+    await db.delete(settings).where(eq(settings.key, "defaultReviewModelId"));
+    await seed(db, t.hub.ctx.config);
+    const [demo] = await db.select().from(models).where(eq(models.name, DEMO_REVIEW_MODEL_NAME));
+    expect((await getSettings(db)).defaultReviewModelId).toBe(demo!.id);
+    await martin.put("/review/settings", { reviewModelId: null });
+
+    const writer = await t.scriptedModel("scripted-d4-writer", "Skribent D4");
+    const openai = await t.scriptedModel("scripted-d4-openai", "OpenAI D4");
+    await martin.patch(`/admin/models/${writer}`, { vendor: "Anthropic" });
+    await martin.patch(`/admin/models/${openai}`, { vendor: "OpenAI", inputPricePerMTok: 0 });
+    const keep = [writer, openai, t.scriptedModelId];
+    const others = (
+      await db
+        .select({ id: models.id })
+        .from(models)
+        .where(and(eq(models.enabled, true), notInArray(models.id, keep), notInArray(models.id, [demo!.id])))
+    ).map((r) => r.id);
+    if (others.length) await db.update(models).set({ enabled: false }).where(inArray(models.id, others));
+    try {
+      const bot = await martin.createBot(t, { selfCheck: "off", modelId: writer });
+      t.script.push({ text: "Svaret." }, { text: '{"ok": true}' });
+      let res = await martin.post(`/bots/${bot.id}/messages`, { text: "Viktigt", important: true });
+      let run = await martin.waitForRun(res.body.runId);
+      expect(t.script.models).toEqual(["scripted-d4-writer", "scripted-d4-openai"]);
+      expect(run.review).toMatchObject({ status: "approved", reviewerModelId: openai, independence: "vendor", reviewerVendor: "OpenAI" });
+
+      // No model from another maker: not available, with the step D note (not the demo reviewer's).
+      await db.update(models).set({ enabled: false }).where(eq(models.id, openai));
+      t.script.reset();
+      t.script.push({ text: "Svaret igen." });
+      res = await martin.post(`/bots/${bot.id}/messages`, { text: "Viktigt igen", important: true });
+      run = await martin.waitForRun(res.body.runId);
+      expect(t.script.models).toEqual(["scripted-d4-writer"]);
+      expect(run.review).toMatchObject({ status: "not_available", reviewerModelId: null });
+      expect(run.review!.note).toMatch(/ingen modell från en annan tillverkare/);
+    } finally {
+      if (others.length) await db.update(models).set({ enabled: true }).where(inArray(models.id, others));
+      await db
+        .update(models)
+        .set({ enabled: false })
+        .where(inArray(models.id, [writer, openai]));
     }
   });
 });
