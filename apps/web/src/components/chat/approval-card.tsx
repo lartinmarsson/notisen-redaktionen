@@ -128,7 +128,7 @@ export function ApprovalCard({
       if (decision === "allow_always") void qc.invalidateQueries({ queryKey: qk.tools(approval.botId) });
     } catch (err) {
       setError(errorMessage(err));
-      void qc.invalidateQueries({ queryKey: qk.approvals(approval.botId) });
+      void qc.invalidateQueries({ queryKey: qk.messages(approval.botId) });
     } finally {
       setBusy(null);
     }

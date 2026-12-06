@@ -21,6 +21,11 @@ type Props = {
   hasOlder: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
+  /** After a search jump: newer messages exist that are not loaded yet. */
+  hasNewer: boolean;
+  loadingNewer: boolean;
+  onLoadNewer: () => void;
+  onShowLatest: () => void;
   highlightId: string | null;
   onReply: (m: Message) => void;
   onJump: (id: string) => void;
@@ -31,15 +36,36 @@ const NEAR_BOTTOM_PX = 120;
 /**
  * Scroll behaviour: stays pinned to the bottom while you are there (so a streaming reply
  * grows without the view jumping), keeps your place when older pages are prepended, and
- * loads older messages when you reach the top.
+ * loads older messages when you reach the top. After a search jump the newest messages may
+ * not be loaded: then nothing is pinned, and reaching the bottom loads newer ones.
  */
 export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcript(
-  { bot, items, messages, loading, error, hasOlder, loadingOlder, onLoadOlder, highlightId, onReply, onJump },
+  {
+    bot,
+    items,
+    messages,
+    loading,
+    error,
+    hasOlder,
+    loadingOlder,
+    onLoadOlder,
+    hasNewer,
+    loadingNewer,
+    onLoadNewer,
+    onShowLatest,
+    highlightId,
+    onReply,
+    onJump,
+  },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
   const topSentinel = useRef<HTMLDivElement>(null);
+  const bottomSentinel = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // Pinning to the bottom only makes sense when the bottom is the end of the thread.
+  const pinnable = useRef(!hasNewer);
+  pinnable.current = !hasNewer;
   const prevFirst = useRef<string | null>(null);
   const prevHeight = useRef(0);
 
@@ -73,7 +99,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     const first = items[0]?.id ?? null;
     if (prevFirst.current && first !== prevFirst.current && el.scrollHeight > prevHeight.current && !atBottom.current) {
       el.scrollTop += el.scrollHeight - prevHeight.current;
-    } else if (atBottom.current) {
+    } else if (atBottom.current && pinnable.current) {
       el.scrollTop = el.scrollHeight;
     }
     prevFirst.current = first;
@@ -86,7 +112,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     const content = el?.firstElementChild;
     if (!el || !content) return;
     const ro = new ResizeObserver(() => {
-      if (atBottom.current) el.scrollTop = el.scrollHeight;
+      if (atBottom.current && pinnable.current) el.scrollTop = el.scrollHeight;
       prevHeight.current = el.scrollHeight;
     });
     ro.observe(content);
@@ -106,6 +132,20 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     io.observe(sentinel);
     return () => io.disconnect();
   }, [hasOlder, loadingOlder, onLoadOlder]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    const sentinel = bottomSentinel.current;
+    if (!el || !sentinel || !hasNewer) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !loadingNewer) onLoadNewer();
+      },
+      { root: el, rootMargin: "0px 0px 300px 0px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [hasNewer, loadingNewer, onLoadNewer]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -188,6 +228,20 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             </div>
           );
         })}
+        {hasNewer && (
+          <div className="flex items-center justify-center gap-3 text-xs text-text-3">
+            {loadingNewer && <Spinner className="size-3" label="Hämtar nyare meddelanden" />}
+            <button
+              type="button"
+              onClick={onShowLatest}
+              className="rounded-md px-2 py-1 hover:text-text-2"
+              data-testid="show-latest"
+            >
+              Till senaste meddelandet
+            </button>
+          </div>
+        )}
+        <div ref={bottomSentinel} />
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import type { Bot, Message } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
+import { loadAroundMessage, qk, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
 import { useToast } from "../ui/toast";
@@ -45,8 +45,7 @@ function useMarkRead(bot: Bot) {
 export function ChatView({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [steered, setSteered] = useState<ReadonlySet<string>>(new Set());
-  const { items, messages, messagesQuery } = useTimeline(bot.id, steered);
+  const { items, messages, messagesQuery } = useTimeline(bot.id);
   const activeRun = useActiveRun(bot.id);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -58,22 +57,35 @@ export function ChatView({ bot }: { bot: Bot }) {
 
   useMarkRead(bot);
 
+  const {
+    fetchNextPage,
+    fetchPreviousPage,
+    hasNextPage,
+    hasPreviousPage,
+    isFetchingNextPage,
+    isFetchingPreviousPage,
+  } = messagesQuery;
+
   const onSend = useCallback(
     async (text: string) => {
       setSendError(null);
       try {
         const res = await api.sendMessage(bot.id, { text, ...(replyTo ? { replyToId: replyTo.id } : {}) });
-        upsertMessage(qc, bot.id, res.message);
-        if (res.steered) setSteered((s) => new Set(s).add(res.message.id));
         setReplyTo(null);
         transcript.current?.scrollToBottom();
+        // After a search jump the newest messages may not be loaded: go back to them.
+        if (hasNextPage) void resetToLatest(qc, bot.id);
+        else upsertMessage(qc, bot.id, res.message);
+        // Picks up the run this message started (or steered); run.updated may already be
+        // ahead of this response, and upsertRun / useRuns keep the newer copy by updatedAt.
+        void qc.invalidateQueries({ queryKey: qk.runs(bot.id) });
         return true;
       } catch (err) {
         setSendError(errorMessage(err));
         return false;
       }
     },
-    [bot.id, qc, replyTo],
+    [bot.id, qc, replyTo, hasNextPage],
   );
 
   const onStop = useCallback(async () => {
@@ -89,28 +101,42 @@ export function ChatView({ bot }: { bot: Bot }) {
     }
   }, [activeRun, qc, toast]);
 
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = messagesQuery;
   const loadOlder = useCallback(() => {
+    if (hasPreviousPage && !isFetchingPreviousPage) void fetchPreviousPage();
+  }, [fetchPreviousPage, hasPreviousPage, isFetchingPreviousPage]);
+  const loadNewer = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+  const showLatest = useCallback(() => {
+    transcript.current?.scrollToBottom();
+    void resetToLatest(qc, bot.id);
+  }, [qc, bot.id]);
 
-  /** Scrolls to a message, loading older pages until it is there. */
+  /**
+   * Scrolls to a message (a search hit or a replied-to message). If it is not loaded, the
+   * thread is reloaded around it (GET …/messages?around=) and pages on in both directions.
+   */
   const jumpTo = useCallback(
     async (id: string) => {
       setSearchOpen(false);
-      for (let i = 0; i < 40; i++) {
+      try {
+        await loadAroundMessage(qc, bot.id, id);
+      } catch (err) {
+        toast.error(err);
+        return;
+      }
+      // Give React a few frames to render the new page.
+      for (let i = 0; i < 20; i++) {
         if (transcript.current?.scrollToMessage(id)) {
           setHighlightId(id);
           setTimeout(() => setHighlightId((h) => (h === id ? null : h)), 2500);
           return;
         }
-        const res = await fetchNextPage();
         await new Promise((r) => requestAnimationFrame(r));
-        if (!res.hasNextPage && i > 0 && !document.getElementById(`msg-${id}`)) break;
       }
       toast.info("Meddelandet kunde inte visas.");
     },
-    [fetchNextPage, toast],
+    [qc, bot.id, toast],
   );
 
   const onReply = useCallback((m: Message) => {
@@ -142,9 +168,13 @@ export function ChatView({ bot }: { bot: Bot }) {
           messages={messages}
           loading={messagesQuery.isPending}
           error={messagesQuery.error ? errorMessage(messagesQuery.error) : null}
-          hasOlder={hasNextPage}
-          loadingOlder={isFetchingNextPage}
+          hasOlder={hasPreviousPage}
+          loadingOlder={isFetchingPreviousPage}
           onLoadOlder={loadOlder}
+          hasNewer={hasNextPage}
+          loadingNewer={isFetchingNextPage}
+          onLoadNewer={loadNewer}
+          onShowLatest={showLatest}
           highlightId={highlightId}
           onReply={onReply}
           onJump={(id) => void jumpTo(id)}

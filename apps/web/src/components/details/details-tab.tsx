@@ -9,7 +9,6 @@ import { useShell } from "../shell/shell-context";
 import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
-import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
 import { useSyncedDraft } from "./use-synced-draft";
 
@@ -165,7 +164,6 @@ function BudgetForm({ bot }: { bot: Bot }) {
 
 export function DetailsTab({ bot }: { bot: Bot }) {
   const shell = useShell();
-  const update = useUpdateBot(bot.id);
   const action = useBotAction();
   const toast = useToast();
   const act = (a: "pause" | "resume" | "archive" | "unarchive") =>
@@ -182,22 +180,8 @@ export function DetailsTab({ bot }: { bot: Bot }) {
         <ModelPicker bot={bot} />
         <BudgetForm bot={bot} />
       </section>
-      <section className="flex flex-col gap-3">
-        <SectionTitle>Notiser</SectionTitle>
-        <label className="flex items-center justify-between gap-3 text-[13.5px]" htmlFor="bot-notifications">
-          <span>
-            Notiser från {bot.name}
-            <span className="block text-xs text-text-3">Om du vill få notiser när boten skriver eller behöver dig.</span>
-          </span>
-          <Switch
-            id="bot-notifications"
-            label="Notiser"
-            checked={bot.notifications}
-            disabled={update.isPending}
-            onCheckedChange={(v) => update.mutate({ notifications: v }, { onError: (err) => toast.error(err) })}
-          />
-        </label>
-      </section>
+      {/* Notifications are not built yet (no delivery in the hub), so the bot's `notifications`
+          flag has no switch here until they exist. */}
       <section className="flex flex-col gap-3">
         <SectionTitle>Drift</SectionTitle>
         <div className="flex flex-wrap gap-2">

@@ -1,10 +1,10 @@
 import type { NextConfig } from "next";
 
 /**
- * The browser only ever talks to this origin (http://localhost:3000) for REST:
- * `/api/*` is proxied to the hub, so the hub's session cookie is a first-party cookie
- * of localhost. The WebSocket goes straight to the hub on the same hostname (see
- * src/lib/realtime.ts); cookies are per host, not per port, so the cookie goes along.
+ * The browser only ever talks to this origin (http://localhost:3000): `/api/*` is proxied
+ * to the hub, so the hub's session cookie is a first-party cookie of this origin. That
+ * includes the WebSocket: src/lib/realtime.ts connects to `/api/ws` here, and the same
+ * rewrite forwards the upgrade to the hub's `/ws` (in both `next dev` and `next start`).
  */
 const hubUrl = process.env.HUB_URL ?? "http://127.0.0.1:4000";
 

@@ -19,4 +19,12 @@ test("a message sent while the bot works steers the task, and Stopp stops it", a
   await expect(lastBotMessage(page).getByTestId("message-stopped")).toBeVisible();
   await expect(page.getByTestId("stop-button")).toBeHidden();
   await expect(page.getByTestId("status-line")).not.toContainText("Arbetar");
+
+  // The marker is stored with the message (Message.steered): a reload still shows it.
+  await page.reload();
+  const steered = page.getByTestId("user-message").filter({ hasText: "Gör det kortare" }).last();
+  await expect(steered.getByTestId("steered-marker")).toBeVisible();
+  await expect(
+    page.getByTestId("user-message").filter({ hasText: "Läs det här" }).last().getByTestId("steered-marker"),
+  ).toHaveCount(0);
 });

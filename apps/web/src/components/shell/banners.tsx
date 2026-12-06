@@ -26,6 +26,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
   return (
     <div
       role="status"
+      data-testid="connection-banner"
       className="flex shrink-0 items-center justify-center gap-2 border-b border-attention-line/60 bg-attention-soft px-4 py-1.5 text-[13px] text-attention"
     >
       <WifiOff className="size-3.5" aria-hidden />

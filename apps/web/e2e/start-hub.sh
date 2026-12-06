@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Starts a hub for the e2e run against its own, freshly created database
 # (redaktionen_e2e) on port 4100, so the dev database and a running dev hub are untouched.
+# The hub runs under a small supervisor loop: when it exits it is started again with the same
+# environment, so a test can restart it (e2e/hub-control.ts kills the pid in .e2e-hub.pid).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -17,4 +19,22 @@ rm -rf "$DATA_DIR"
 
 pnpm --silent --filter hub db:migrate
 pnpm --silent --filter hub db:seed
-exec pnpm --silent --filter hub start
+
+PIDFILE="$(pwd)/apps/web/.e2e-hub.pid"
+hub_pid=""
+stop() {
+  [ -n "$hub_pid" ] && kill "$hub_pid" 2>/dev/null || true
+  rm -f "$PIDFILE"
+  exit 0
+}
+trap stop TERM INT
+
+cd apps/hub
+while true; do
+  # One node process (tsx as a loader), so its pid is the hub's pid.
+  node --import tsx src/server.ts &
+  hub_pid=$!
+  echo "$hub_pid" > "$PIDFILE"
+  wait "$hub_pid" || true
+  sleep 0.2
+done

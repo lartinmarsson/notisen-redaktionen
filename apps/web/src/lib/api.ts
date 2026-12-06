@@ -48,6 +48,11 @@ import type {
  */
 const BASE = "/api";
 
+export const MESSAGES_PAGE_SIZE = 50;
+
+/** Where a page of the thread starts: the newest messages ({}), or before / after / around an id. */
+export type MessagesPageParam = { before?: string; after?: string; around?: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -136,8 +141,9 @@ export const api = {
     put<BotToolResponse>(`/bots/${id}/tools/${encodeURIComponent(tool)}`, body),
 
   // thread
-  messages: (botId: string, before?: string) =>
-    get<MessagesResponse>(`/bots/${botId}/messages${qs({ before, limit: 50 })}`),
+  /** One page of the thread; at most one of before / after / around (see MessagesPageParam). */
+  messages: (botId: string, page: MessagesPageParam = {}) =>
+    get<MessagesResponse>(`/bots/${botId}/messages${qs({ ...page, limit: MESSAGES_PAGE_SIZE })}`),
   searchMessages: (botId: string, q: string) =>
     get<SearchMessagesResponse>(`/bots/${botId}/messages/search${qs({ q, limit: 30 })}`),
   sendMessage: (botId: string, body: SendMessageRequest) =>
@@ -149,8 +155,8 @@ export const api = {
   runs: (botId: string) => get<RunsResponse>(`/bots/${botId}/runs${qs({ limit: 30 })}`),
   run: (runId: string) => get<RunDetailResponse>(`/runs/${runId}`),
   stopRun: (runId: string) => post<StopRunResponse>(`/runs/${runId}/stop`),
-  botEvents: (botId: string, before?: string) =>
-    get<ActivityResponse>(`/bots/${botId}/events${qs({ before, limit: 50 })}`),
+  botEvents: (botId: string, cursor?: string) =>
+    get<ActivityResponse>(`/bots/${botId}/events${qs({ cursor, limit: 50 })}`),
 
   // approvals
   approvals: (params: { status?: ApprovalStatus; botId?: string }) =>

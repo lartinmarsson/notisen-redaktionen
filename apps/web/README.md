@@ -52,8 +52,13 @@ reconnect after the hub restarts.
   composer), `details/` (the four tabs), `settings/`, `dialogs/`, `approvals/`, `ui/` (primitives on
   Radix).
 
-The transcript merges three sources by time: messages (paged), tool calls (`GET /runs/:id` for the
-runs referenced by loaded messages) and approvals (`GET /approvals?botId=`).
+The transcript is rendered from `GET /bots/:id/messages` alone: each page carries its messages
+plus the runs, tool calls and approval cards they refer to, merged by time. Pages are kept in
+time order and load in both directions (`nextBefore` / `nextAfter`); a search hit is opened with
+`?around=<id>` and paging continues up and down from there ("Till senaste meddelandet" goes back).
+Realtime writes into those pages; a copy of a run with an older `updatedAt` than the one held is
+ignored, whether it comes from an event or a fetch. Markdown images in bot text are never loaded:
+they become a plain link with the alt text.
 
 ## Tests
 
@@ -66,4 +71,6 @@ SHOTS_DIR=/tmp/shots pnpm --filter web exec playwright test zz-screenshots   # d
 Only PostgreSQL must be running. The run starts its own hub on `:4100` against a freshly created
 database `redaktionen_e2e` (`e2e/start-hub.sh`) and a production build of the app on
 `http://localhost:3100` (`e2e/start-web.sh`), so a dev setup on 3000/4000 is not touched.
+The e2e hub runs under a restart loop so the reconnect test can kill it (`e2e/hub-control.ts`);
+the provider test runs its own fake OpenAI-compatible server (`e2e/fake-openai.ts`).
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

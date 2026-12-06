@@ -1,8 +1,20 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Message, RealtimeEvent, RunDetailResponse, Settings, ToolCall } from "@redaktionen/shared";
-import { type MessagesData, qk, upsertApproval, upsertBot, upsertRun } from "./queries";
+import type { Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import {
+  type MessagesData,
+  qk,
+  upsertApproval,
+  upsertBot,
+  upsertColleagueBot,
+  upsertRun,
+  upsertToolCall,
+} from "./queries";
 
-/** Insert or replace a message in the newest page of a thread. */
+/**
+ * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
+ * when that page reaches the end of the thread (after a search jump the newest messages may
+ * not be loaded; paging forward fetches them).
+ */
 export function upsertMessage(qc: QueryClient, botId: string, message: Message): void {
   qc.setQueryData<MessagesData>(qk.messages(botId), (old) => {
     if (!old || old.pages.length === 0) return old;
@@ -18,8 +30,9 @@ export function upsertMessage(qc: QueryClient, botId: string, message: Message):
       return { ...p, messages };
     });
     if (!found) {
-      const first = pages[0]!;
-      pages[0] = { ...first, messages: [...first.messages, message] };
+      const last = pages[pages.length - 1]!;
+      if (last.nextAfter !== null) return old;
+      pages[pages.length - 1] = { ...last, messages: [...last.messages, message] };
     }
     return { ...old, pages };
   });
@@ -41,19 +54,6 @@ function appendDelta(qc: QueryClient, botId: string, messageId: string, delta: s
   });
 }
 
-function upsertToolCall(qc: QueryClient, toolCall: ToolCall): void {
-  const key = qk.run(toolCall.runId);
-  if (!qc.getQueryData(key)) {
-    void qc.invalidateQueries({ queryKey: key });
-    return;
-  }
-  qc.setQueryData<RunDetailResponse>(key, (old) => {
-    if (!old) return old;
-    const rest = old.toolCalls.filter((t) => t.id !== toolCall.id);
-    return { ...old, toolCalls: [...rest, toolCall].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) };
-  });
-}
-
 /** Applies one realtime event to the query cache. */
 export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void {
   switch (event.type) {
@@ -69,7 +69,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "run.updated":
       upsertRun(qc, event.run);
       if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
-        // The run is over: make sure its tool calls and the log are complete.
+        // The run is over: make sure the log tab is complete.
         void qc.invalidateQueries({ queryKey: qk.run(event.run.id) });
         void qc.invalidateQueries({ queryKey: qk.events(event.botId) });
         void qc.invalidateQueries({ queryKey: qk.bots });
@@ -77,7 +77,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "tool_call.started":
     case "tool_call.finished":
-      upsertToolCall(qc, event.toolCall);
+      upsertToolCall(qc, event.botId, event.toolCall);
       return;
     case "approval.created":
     case "approval.resolved":
@@ -90,8 +90,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       upsertBot(qc, event.bot);
       return;
     case "bot.public_updated":
-      void qc.invalidateQueries({ queryKey: qk.colleagues });
-      void qc.invalidateQueries({ queryKey: qk.publicBot(event.bot.id) });
+      upsertColleagueBot(qc, event.bot);
       return;
     case "bot.deleted":
       qc.setQueryData<{ bots: { id: string }[] }>(qk.bots, (old) =>
@@ -104,8 +103,8 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       void qc.invalidateQueries({ queryKey: ["memory"] });
       return;
     case "system.emergency_stop":
-      qc.setQueryData<{ settings: Settings }>(qk.settings, (old) =>
-        old ? { settings: { ...old.settings, emergencyStop: event.active } } : old,
+      qc.setQueryData<SettingsResponse>(qk.settings, (old) =>
+        old ? { ...old, settings: { ...old.settings, emergencyStop: event.active } } : old,
       );
       void qc.invalidateQueries({ queryKey: qk.settings });
       void qc.invalidateQueries({ queryKey: qk.admin.settings });
