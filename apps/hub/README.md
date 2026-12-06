@@ -2532,6 +2532,38 @@ answers 409 with the reason.
   host, every host it has cookies for, and the origins the profile's storage state lists for the site. Storage on
   other subdomains without cookies or listed storage may stay. "Återställ webbläsaren" removes everything.
 
+## Milestone 9 step C: retention of the log tables (G-09)
+
+The activity log and the other pure log tables are kept for `ACTIVITY_RETENTION_MONTHS` months (default `12`;
+`0` keeps everything forever). Once a Stockholm day the proactive scheduler's `retention` step
+(`src/services/retention.ts`) deletes rows created before *now − N months* and appends one summary row to the
+activity log: `retention.pruned`, actor `system`, payload `months`, `cutoff`, `deleted` per table, `total` and
+`summary` ("rensade N poster äldre än ÅÅÅÅ-MM-DD"). A run that finds today's summary row does nothing, and an
+advisory lock keeps several hubs from running it at once.
+
+| Table | What it is |
+| --- | --- |
+| `events` | the activity log |
+| `trigger_polls` | one row per connector-trigger poll |
+| `vault_usage` | one row per vault login filled, denied or refused |
+
+Retention is the only way rows leave these tables. The database enforces it (migrations `0001` and `0030`):
+UPDATE and TRUNCATE are always rejected, and DELETE only inside the job's transaction, which sets
+`redaktionen.retention_before` with `set_config(..., true)` and may then delete rows created before that instant.
+`trigger_polls` and `vault_usage` also follow their foreign keys (a deleted trigger or person takes its rows,
+a deleted bot leaves `vault_usage.bot_id` empty). Not covered, because other rows point at them or they are not
+logs: runs, messages, tool calls, approvals, notifications, webhook/board/connector trigger events, routine runs
+and Slack events.
+
+The guard is against the application and mistakes, not against someone with SQL access to the database: such a
+person can set the same setting or drop the triggers.
+
+### Substitute decisions (G-04 fix)
+
+A substitute's decision no longer depends on the card still being pending: when the owner decided first, the
+substitute is told 409 "already decided", as the owner is in the opposite order. A person who is not (or no
+longer) the substitute still gets 404.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls
