@@ -5,6 +5,7 @@ import {
   type SlackIdentityResponse,
   type SlackRequestResponse,
   type SlackThreadDetailResponse,
+  type SlackThreadResponse,
   SlackThreadsQuerySchema,
   type SlackThreadsResponse,
   UpdateSlackConnectionRequestSchema,
@@ -53,6 +54,12 @@ export function registerSlackRoutes(app: FastifyInstance, ctx: AppContext): void
     return ctx.slack.listThreads(bot, parse(SlackThreadsQuerySchema, req.query));
   });
 
+  /** M7 step A2: marks the Slack conversation read (owner only); slack_thread.updated follows. */
+  app.post("/slack/threads/:id/read", async (req): Promise<SlackThreadResponse> => {
+    const user = requireUser(req);
+    return { thread: await ctx.slack.markRead(user, paramId(req.params, "Slack-tråden")) };
+  });
+
   app.get("/slack/threads/:id", async (req): Promise<SlackThreadDetailResponse> => {
     const user = requireUser(req);
     return ctx.slack.threadDetail(user, paramId(req.params, "Slack-tråden"));
@@ -73,6 +80,12 @@ export function registerSlackRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = requireUser(req);
     const body = parse(UpdateSlackIdentityRequestSchema, req.body);
     return { identity: await ctx.slack.setIdentity(user, user.id, body.slackMemberId) };
+  });
+
+  /** M7 step A2: an admin reads a person's Slack member id (to match the PUT below). */
+  app.get("/admin/users/:id/slack", async (req): Promise<SlackIdentityResponse> => {
+    requireAdmin(req);
+    return { identity: await ctx.slack.identity(paramId(req.params, "Personen")) };
   });
 
   app.put("/admin/users/:id/slack", async (req): Promise<SlackIdentityResponse> => {

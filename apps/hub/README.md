@@ -16,7 +16,10 @@ src/
   app.ts               buildApp(): wires context, plugins, routes, error handling
   config.ts            env → Config (zod-validated)
   context.ts           AppContext passed to routes, engine, gateway and tools
-  auth/                session layer (sessions.ts) + AUTH_MODE=dev sign-in (dev.ts)
+  auth/                session layer (sessions.ts), AUTH_MODE=dev sign-in (dev.ts), Google sign-in
+                       (google.ts, oidc.ts; M7), fake/ = fake OpenID provider for tests
+  security.ts          M7: security headers, Origin check, request log serializer
+  cli/                 M7: `user` (people from the command line), `rotate-secrets`
   db/                  schema.ts (Drizzle), migrate, seed; SQL migrations in ../drizzle
   engine/              the agent loop (engine.ts) behind AgentEngine (types.ts);
                        prompt.ts, history.ts, state.ts (persisted run state), signals.ts
@@ -41,7 +44,8 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 ## Conventions
 
 - JSON in and out. Ids are UUIDs, timestamps ISO 8601 (UTC).
-- Auth: httpOnly cookie `redaktionen_session` set by `POST /auth/dev-login`. Send requests with
+- Auth: httpOnly cookie `redaktionen_session` (behind HTTPS `__Host-redaktionen_session`, Secure; M7)
+  set by `POST /auth/dev-login` or the Google callback. Send requests with
   credentials (`fetch(..., { credentials: "include" })`). CORS allows `WEB_ORIGIN`
   (default `http://localhost:3000`) with credentials.
 - Errors: always `ErrorBodySchema` → `{ "error": { "code": ErrorCode, "message": string } }`,
@@ -67,12 +71,15 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 | Method | Path | Body → Response | Notes |
 |---|---|---|---|
 | GET | `/health` | → `HealthResponse` | No auth. 503 if the DB is down. |
-| GET | `/auth/dev-users` | → `DevUsersResponse` | `AUTH_MODE=dev` only. No auth. |
+| GET | `/auth/config` | → `AuthConfigResponse` | M7. No auth. `{authMode, loginUrl}`: `loginUrl` (google only) is where the login page sends the browser (a full navigation, optional `?returnTo=/path`). |
+| GET | `/auth/google/start` | → 302 | M7, `AUTH_MODE=google` only. See "Milestone 7". |
+| GET | `/auth/google/callback` | → 302 / 403 HTML | M7, `AUTH_MODE=google` only. |
+| GET | `/auth/dev-users` | → `DevUsersResponse` | `AUTH_MODE=dev` only. No auth. Deactivated people are not listed (M7). |
 | POST | `/auth/dev-login` | `DevLoginRequest` → `MeResponse` | Sets the session cookie. First login creates the primary bot "Redaktören". |
 | GET | `/auth/me` | → `MeResponse` | 401 when not logged in. |
 | POST | `/auth/logout` | → `OkResponse` | Clears the cookie and deletes the session. |
 | GET | `/users` | → `UsersResponse` | All users (colleagues). |
-| GET | `/settings` | → `SettingsResponse` | Read-only for everyone: `settings` (emergency stop state, cap, default model) and `authMode` (`"dev"` today), so the app need not probe `/auth/dev-users`. The admin settings routes return `authMode` too. For admins (here and on the admin settings routes) also `connectorCommandsEnabled` and `oauthRedirectUri` (the redirect URL the hub actually uses); absent for others. |
+| GET | `/settings` | → `SettingsResponse` | Read-only for everyone: `settings` (emergency stop state, cap, default model) and `authMode` (`"dev"` or `"google"`), so the app need not probe `/auth/dev-users`. The admin settings routes return `authMode` too. For admins (here and on the admin settings routes) also `connectorCommandsEnabled` and `oauthRedirectUri` (the redirect URL the hub actually uses); absent for others. |
 | GET | `/models` | → `ModelsResponse` | Enabled models on enabled providers, for choosing a bot's model. |
 | GET | `/dev/outbox` | → `OutboxResponse` | `AUTH_MODE=dev` only: mail sent by your bots through the dev-outbox transport. |
 
@@ -1573,6 +1580,18 @@ DM) with all messages (`Message.slack {ts, slackUserId, name, from}`), runs (`tr
 
 - `GET /bots/:id/slack/threads?limit=&before=` → `{threads, nextBefore}`, newest activity first.
 - `GET /slack/threads/:id` → `{thread, messages, runs, toolCalls, approvals}` (a colleague gets 404).
+- M7 step A2: each thread has `participants` (who wrote, not the bot itself, first message first:
+  `{name, kind: owner|person|bot|stranger, known, userId, botId}`, no e-mail), `unreadCount` (messages
+  after the owner's read marker that the owner did not write) and `lastReadAt`.
+  `POST /slack/threads/:id/read` → `{thread}` marks it read (owner only, 404 otherwise) and sends
+  `slack_thread.updated`; every new message sends it too, with the new count.
+- M7 step A2: an approval card from a Slack conversation has `slack: {slackThreadId, channelName, isDm}`
+  (null elsewhere, and on cards made before the step). Admins read a person's member id with
+  `GET /admin/users/:id/slack`.
+- M7 step A2: changes to one bot's connection (PUT, PATCH, DELETE, deactivation, reactivation) run one at a
+  time and send the stored state before the connection starts, so the last `slack_connection.updated` is
+  the final state; `PATCH {enabled: true}` on a running connection changes nothing. A connection stopped
+  while its socket is still opening no longer hangs the request.
 - Realtime: `slack_thread.updated`, `slack_message.created`; the thread's `message.*` events are not sent
   (they are not the DM); `run.updated`, `tool_call.*` and `approval.*` are sent as usual.
 - The activity log has `slack.*` events (ids and metadata only).
@@ -1847,6 +1866,90 @@ deleted, or a skill gets a new version or is deleted; `canUndo` / `undoProblem` 
 so the two cannot disagree; a test checks it for a colleague's Slack question before and after the
 owner's answer.
 
+## Milestone 7 step A: running on a server
+
+### Google sign-in (U-01): `AUTH_MODE=google`
+
+OpenID Connect against Google (authorization code flow, PKCE S256, `state` and `nonce`), behind the
+same session layer as the dev login. Endpoints come from `${GOOGLE_OIDC_ISSUER}/.well-known/openid-configuration`;
+the ID token is verified locally: RS256 signature against the published keys (cached per their
+`Cache-Control`, fetched again for an unknown `kid` at most once a minute), `iss`
+(`https://accounts.google.com` or `accounts.google.com`), `aud` = the client id (`azp` when several),
+`exp`/`iat` with 60 s skew, the `nonce` sent, and `email_verified`.
+
+1. `GET /auth/google/start?returnTo=/path` stores a single-use state row (`auth_login_states`: the
+   state's hash, nonce, PKCE verifier, return path; 10 minutes), sets the httpOnly state cookie
+   (`redaktionen_login` / `__Host-redaktionen_login`) and redirects to Google.
+2. `GET /auth/google/callback` needs the state from the cookie AND an unused, unexpired row (marked used
+   atomically), exchanges the code (`client_secret_post` + `code_verifier`), verifies the token and decides:
+   - a person linked by Google's `sub` → in;
+   - else a person with the verified e-mail (case-insensitive) and no Google link → linked and in;
+     linked to another `sub` → refused (`account_mismatch`);
+   - else, with `AUTH_ALLOWED_DOMAINS`: the e-mail's domain is listed AND Google's `hd` claim is that
+     domain (a consumer account with a matching address is not enough) → created as a member and in;
+   - deactivated → refused.
+   In: session cookie, default bot on first sign-in, `auth.login {method:"google"}`, 302 to the return path
+   (only a path inside the app). Refused: a Swedish HTML page (403, link to `/logga-in`) and an
+   `auth.login_refused` event with `reason` (`state`, `provider_error`, `token`, `email_unverified`,
+   `unknown_person`, `deactivated`, `account_mismatch`, `rate_limited`), `detail` (which check failed)
+   and, when Google verified it, the e-mail. Never a token, code or other claim.
+
+Configuration: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_REDIRECT_URI` (default
+`${WEB_ORIGIN}/api/auth/google/callback`), `AUTH_ALLOWED_DOMAINS`. The hub refuses to start with
+`AUTH_MODE=google` and `DEV_AUTH_ALLOW_REMOTE`, without a client, or with an `http://` `WEB_ORIGIN` that
+is not localhost. The dev routes do not exist in google mode. Fake provider: `pnpm --filter hub fake-oidc`
+(`src/auth/fake/`; `POST /_fake/next` sets who signs in next and what to get wrong).
+
+### People (admin): `/admin/users`
+
+| Method | Path | Body → Response | Notes |
+|---|---|---|---|
+| GET | `/admin/users` | → `AdminUsersResponse` | Everyone, with `active`, `deactivatedAt`, `lastLoginAt`, `googleLinked`, `botCount`, `slackMemberId`. |
+| POST | `/admin/users` | `CreateUserRequest` → `AdminUserResponse` (201) | E-mail stored in lower case; 409 if taken (any case). |
+| PATCH | `/admin/users/:id` | `UpdateUserRequest` → `AdminUserResponse` | `name`, `role`, `email` (unlinks Google), `active`. 409: deactivating or demoting yourself, or removing the last active admin. |
+
+Deactivating (`active: false`) takes effect at once: every session is deleted and the person's sockets
+are closed (4401); sign-in is refused; their bots' running and parked runs stop (`stopKind`
+`owner_deactivated`, line "Stoppad – ägaren stängdes av"; what was done stays done); queued work is
+cancelled; and the bots take no new work: the block reason `owner_inactive` (routine, scan, reflection
+and proactive skip reason `owner_inactive`; `ask_bot`/`hand_off` error `ask_bot_owner_inactive`; Slack and
+system messages in Swedish). Their Slack connections stop and show `off` with a reason (`enabled` is
+kept). Nothing is deleted. Reactivating starts the enabled Slack connections again; routines continue
+at their next time. Events: `user.created`, `user.updated`, `user.deactivated`, `user.reactivated`
+(`AccountActivityEventTypeSchema`). Command line (first admin, or back in when no admin can sign in):
+`pnpm --filter hub user add <e-post> "<Namn>" [--admin]`, `user admin <e-post>`, `user list`.
+
+Step A2 (also at deactivation, at once): questions and hand-overs waiting for the person's permission
+close as `cancelled` with `ask_bot_owner_inactive` ("Ägaren är avstängd och kan inte svara."; the asking bot
+continues with that result, a question being answered by one of their bots ends the same way); any open
+approval card of theirs closes as `cancelled` ("Stängdes utan beslut eftersom ägaren är avstängd."); and
+colleagues' Slack questions waiting for them close as `cancelled` with a line in the Slack thread.
+
+While deactivated the person is hidden from everyone's lists, not from history: `GET /users`,
+`GET /bots/colleagues`, the team directory in bots' instructions, ask-access entries (kept, shown again on
+reactivation; new entries for them: 400) and Slack (they are answered as a stranger). Their names stay in
+messages, exchanges, old activity and a bot's public profile. No notifications or morning brief are made
+for them, and they are not counted as connected to shared connectors (`/admin/connectors/:id/usage`).
+`auth.*` and `user.*` events are only in `/admin/events` (never in `/bots/:id/events`).
+
+### Hardening
+
+- Cookies: `Secure` and the `__Host-` prefix whenever `WEB_ORIGIN` is https (or `COOKIE_SECURE=true`),
+  `HttpOnly`, `SameSite=Lax`, `Path=/`.
+- Origin check: POST/PUT/PATCH/DELETE carrying the session cookie must have `Origin` = `WEB_ORIGIN`
+  (or none, as from scripts) and no cross-site `Sec-Fetch-Site`; else 403. WebSocket: as before.
+- Security headers on every hub response: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
+  same-origin`, a closed CSP, COOP/CORP same-origin.
+- `TRUST_PROXY` (IPs/CIDRs): only these may set `X-Forwarded-For`. Empty: none.
+- Rate limits (in memory, per process): Google start/callback per IP (`LOGIN_RATE_LIMIT_PER_MIN`, 20);
+  the dev login only when `DEV_AUTH_ALLOW_REMOTE`; `POST /hooks/:id` per IP and per hook
+  (`WEBHOOK_RATE_LIMIT_PER_MIN`, 120) before the body is read.
+- Request logs carry the path without the query string.
+- Migrations take `pg_advisory_lock`, so two runners never overlap.
+- `SECRETS_KEY` rotation: `NEW_SECRETS_KEY=… pnpm --filter hub secrets:rotate` (hub stopped) re-encrypts
+  every secret in one transaction; then swap the key. See `docs/drift.md`.
+- Production build: `pnpm --filter hub build` (esbuild → `dist/`, used by `docker/hub.Dockerfile`).
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls
@@ -1882,4 +1985,8 @@ pnpm --filter hub db:seed
 pnpm --filter hub test         # Vitest against redaktionen_test (wiped and migrated each run)
 pnpm --filter hub typecheck
 pnpm --filter hub db:generate  # new migration after editing src/db/schema.ts
+pnpm --filter hub build        # production bundle in dist/ (server, migrate, seed, user, rotate-secrets, fake-oidc)
+pnpm --filter hub user list    # people from the command line (add, admin, list)
+pnpm --filter hub secrets:rotate
+pnpm --filter hub fake-oidc    # fake Google sign-in on :4020
 ```

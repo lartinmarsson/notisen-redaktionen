@@ -1,188 +1,64 @@
 # Redaktionen
 
-Redaktionen är redaktionens interna bot-team. Varje person har egna namngivna AI-bots som
-chattar, minns, använder verktyg och frågar innan de gör något som inte går att ångra.
-Varje bot kan köra på valfri modell från en OpenAI-kompatibel leverantör, och minnet ligger i
-vår egen databas med källa för varje anteckning.
+Redaktionen är Notisens interna bot-team. Varje person har egna namngivna bots som arbetar dygnet
+runt: de chattar, minns, använder verktyg och kopplade appar, samarbetar med varandras bots, kör
+rutiner och förslag på egen hand och frågar alltid innan de gör något som inte går att ångra.
+Varje bot kör på valfri modell från en OpenAI-kompatibel leverantör, och minnet ligger i vår egen
+databas med källa och datum för varje anteckning.
 
-Det här repot innehåller milstolpe 1, backend: `apps/hub` (API, WebSocket, agentmotor,
-verktygsgateway, minne, logg) och `packages/shared` (kontraktet). Webbappen (`apps/web`)
-byggs separat mot hubbens API. Se `CLAUDE.md` för arkitektur och regler och
-`apps/hub/README.md` för alla API-vägar och realtidshändelser.
+## Tre delar
 
-## Förutsättningar
+| Del | Vad | Mer |
+|---|---|---|
+| `apps/hub` | Hubben: API, WebSocket, agentmotor, verktygsgateway, minne, logg, schemaläggning. Fastify, PostgreSQL 16 (Drizzle), Vitest. | `apps/hub/README.md` (alla API-vägar och händelser) |
+| `apps/web` | Appen: Next.js, React, Tailwind. Pratar bara med hubben, via `/api/*`. | `apps/web/README.md` |
+| `packages/shared` | Kontraktet: zod-scheman och typer för API och realtidshändelser. Enda sanningen mellan hubb och app. | |
 
-- Node 22 (≥ 22.12) och pnpm 10
-- PostgreSQL 16 – lokalt installerad, eller via Docker (`docker-compose.yml`)
-- `openssl` för att skapa en krypteringsnyckel
+Arkitektur och regler: `CLAUDE.md`. Drift på en server (Docker, HTTPS, Google-inloggning,
+säkerhetskopior): **`docs/drift.md`**.
 
-Inga API-nycklar eller externa konton behövs: den inbyggda modellen **Demo (utan nyckel)**
-gör att allt går att prova direkt.
+## Köra lokalt
 
-## Starta lokalt
-
-### 1. Databas
-
-**Med Docker:**
+Du behöver Node 22 (≥ 22.12), pnpm 10, PostgreSQL 16 och `openssl`. Inga API-nycklar eller
+externa konton: den inbyggda modellen **Demo (utan nyckel)** gör att allt går att prova direkt.
 
 ```bash
-docker compose up -d
-```
-
-Det startar PostgreSQL 16 på `127.0.0.1:5432` med användaren `redaktionen`/`redaktionen`
-och databaserna `redaktionen` och `redaktionen_test`.
-
-**Utan Docker** (egen PostgreSQL 16):
-
-```bash
-sudo -u postgres psql <<'SQL'
-CREATE ROLE redaktionen LOGIN PASSWORD 'redaktionen' CREATEDB;
-CREATE DATABASE redaktionen OWNER redaktionen;
-CREATE DATABASE redaktionen_test OWNER redaktionen;
-SQL
-```
-
-### 2. Installera och konfigurera
-
-```bash
+docker compose up -d          # PostgreSQL 16 på 127.0.0.1:5432 (redaktionen/redaktionen,
+                              # databaserna redaktionen och redaktionen_test)
 pnpm install
-cp .env.example .env
-# Skapa en egen krypteringsnyckel och lägg in den som SECRETS_KEY i .env:
-openssl rand -base64 32
+cp .env.example .env          # lägg in en egen SECRETS_KEY: openssl rand -base64 32
+pnpm db:migrate               # skapar tabellerna
+pnpm db:seed                  # Martin (admin), Fredrik, Kristoffer + demomodellen
+pnpm dev                      # hubben på http://127.0.0.1:4000 och appen på http://localhost:3000
 ```
 
-### 3. Migrera, seeda och starta
+Öppna **http://localhost:3000** (just `localhost`, eftersom `WEB_ORIGIN` är det) och välj en
+person i listan. Utvecklingsinloggningen (`AUTH_MODE=dev`) låter vem som helst logga in som vem
+som helst, så hubben vägrar starta på en annan adress än loopback om du inte uttryckligen sätter
+`DEV_AUTH_ALLOW_REMOTE=true` – och den går aldrig att ha på tillsammans med `AUTH_MODE=google`.
+
+Egen PostgreSQL i stället för Docker:
 
 ```bash
-pnpm db:migrate   # skapar tabellerna
-pnpm db:seed      # användarna Martin (admin), Fredrik, Kristoffer + demomodellen
-pnpm dev:hub      # hubben på http://127.0.0.1:4000
+sudo -u postgres psql -c "CREATE ROLE redaktionen LOGIN PASSWORD 'redaktionen' CREATEDB" \
+  -c "CREATE DATABASE redaktionen OWNER redaktionen" -c "CREATE DATABASE redaktionen_test OWNER redaktionen"
 ```
 
-Kontrollera: `curl http://127.0.0.1:4000/health`.
+Riktiga modeller: kopiera `providers.example.json` till `providers.local.json` (git-ignorerad),
+fyll i adress, nyckel och modeller och kör `pnpm db:seed` igen – eller lägg in dem som admin i appen.
+Nycklar och tokens lagras krypterade med `SECRETS_KEY` och visas aldrig igen.
 
-**Appen:** `pnpm dev` startar hubben och appen tillsammans (eller `pnpm dev:web` om hubben redan
-kör). Öppna **http://localhost:3000** – just `localhost`, inte `127.0.0.1`, eftersom hubbens
-`WEB_ORIGIN` är `http://localhost:3000`. Se `apps/web/README.md`.
-
-Utvecklingsinloggningen (`AUTH_MODE=dev`) låter vem som helst logga in som vem som helst.
-Därför vägrar hubben starta om `HOST` inte är en loopback-adress (`127.0.0.1`, `::1`,
-`localhost`). Vill du ändå nå den från nätverket måste du uttryckligen sätta
-`DEV_AUTH_ALLOW_REMOTE=true` i `.env`.
-
-### 4. Prova med curl
-
-```bash
-# Välj användare och logga in (cookie sparas i c.txt)
-curl -s http://127.0.0.1:4000/auth/dev-users
-curl -s -c c.txt -H 'content-type: application/json' \
-  -d '{"userId":"<id för Martin>"}' http://127.0.0.1:4000/auth/dev-login
-
-# Första inloggningen skapar boten "Redaktören"
-curl -s -b c.txt http://127.0.0.1:4000/bots
-
-# Skriv till boten
-curl -s -b c.txt -H 'content-type: application/json' \
-  -d '{"text":"mejla test@example.com hej"}' http://127.0.0.1:4000/bots/<botId>/messages
-
-# Se och godkänn väntande åtgärder
-curl -s -b c.txt 'http://127.0.0.1:4000/approvals?status=pending'
-curl -s -b c.txt -H 'content-type: application/json' -d '{"decision":"allow_once"}' \
-  http://127.0.0.1:4000/approvals/<approvalId>/decision
-
-# Mejl som "skickats" i utvecklingsläget
-curl -s -b c.txt http://127.0.0.1:4000/dev/outbox
-```
-
-Demomodellen förstår bland annat: `kom ihåg …`, `glöm …`, `hämta https://…`,
-`mejla namn@exempel.se …`, `skriv fil anteckning.txt …`, `radera fil anteckning.txt`,
-`läs fil …`, `lista filer`, `vad är klockan` och `använd <verktyg> {"nyckel": "värde"}`
-(eller `anropa …`), som anropar vilket verktyg boten har, till exempel en kopplings verktyg.
-
-## Lägga till en riktig modelleverantör
-
-Alla leverantörer med ett OpenAI-kompatibelt API fungerar (CLIProxy, OpenAI, xAI, OpenRouter
-m.fl.). Två sätt:
-
-**Via fil (läses av `pnpm db:seed`).** Kopiera `providers.example.json` till
-`providers.local.json` (git-ignorerad) och fyll i:
-
-```json
-{
-  "providers": [
-    {
-      "name": "CLIProxy",
-      "baseUrl": "http://127.0.0.1:8317/v1",
-      "apiKey": "din-nyckel",
-      "enabled": true,
-      "models": [
-        { "name": "gpt-5", "displayName": "GPT-5", "inputPricePerMTok": 1.25, "outputPricePerMTok": 10 }
-      ]
-    }
-  ]
-}
-```
-
-- `baseUrl` är adressen före `/chat/completions` (oftast slutar den på `/v1`).
-- `apiKey` kan utelämnas eller vara `null` om leverantören inte kräver nyckel.
-- Priserna anges i USD per miljon tokens och används för kostnad och dagsbudget. Priserna i
-  exemplet är bara exempel – kontrollera leverantörens prislista.
-- Kör `pnpm db:seed` igen; leverantörer uppdateras efter namn.
-
-**Via API (som admin):** `POST /admin/providers` med `{name, baseUrl, apiKey}`, sedan
-`POST /admin/providers/<id>/sync-models` som hämtar leverantörens modellista
-(`GET {baseUrl}/models`). Sätt priser med `PATCH /admin/models/<id>`.
-
-API-nycklar krypteras med AES-256-GCM (`SECRETS_KEY`) och returneras aldrig av API:t. Byter
-du `SECRETS_KEY` måste nycklarna anges på nytt.
-
-## Kopplingar
-
-En koppling är en MCP-server (Gmail, Kalender, Slack, Fortnox, en egen intern server …) som
-ger botarna verktyg. En admin lägger in servern en gång; varje person kopplar sitt eget konto,
-och en bot använder alltid sin ägares konto och bara de kopplingar ägaren har gett den
-tillgång till (av, läsa eller läsa och skriva). Allt går via gatewayn som andra verktyg.
-
-- **Lägga in en server (admin):** `POST /admin/connectors` med adress och inloggningssätt
-  (ingen, delad nyckel, personlig nyckel eller OAuth). En publik server måste ha `https://`;
-  `http://` går bara för interna eller lokala adresser. Detaljer och steg för steg:
-  `apps/hub/README.md`, avsnittet *Connectors*.
-- **Adress att registrera hos OAuth-leverantören:** `<WEB_ORIGIN>/api/connectors/oauth/callback`,
-  lokalt `http://localhost:3000/api/connectors/oauth/callback` (ändras med `OAUTH_REDIRECT_URI`).
-  Erbjuder servern automatisk klientregistrering behöver du inte registrera något själv.
-- **Koppla sitt konto (varje person):** `POST /connectors/<id>/connect`. För OAuth öppnar man
-  den inloggningsadress som kommer tillbaka och loggar in hos leverantören (därefter skickas man
-  tillbaka till appens sida Koppla appar, `/kopplingar`; ändras med `CONNECTOR_RETURN_URL`); för personlig nyckel
-  skickar man med nyckeln. Därefter ger ägaren sina bots tillgång med
-  `PUT /bots/<id>/connectors/<kopplings-id>`.
-- **Granskning:** en admin klassar varje verktyg som läsa eller skriva. Verktyg som inte är
-  granskade behandlas som att de skickar något utanför systemet och **frågar alltid** innan de
-  körs. Ändrar servern ett verktygs beskrivning blir det ogranskat igen.
-- Kommandokopplingar (program som hubben startar) är avstängda om inte
-  `CONNECTOR_COMMANDS_ENABLED=true`.
-- Demomodellen kan prova en koppling utan modellnyckel: `använd list_notes` eller
-  `anropa <slug>__<verktyg> {"text": "Hej"}`.
-
-## Tester
-
-```bash
-pnpm test        # Vitest mot redaktionen_test (töms och migreras vid varje körning)
-pnpm typecheck   # TypeScript i alla paket
-```
-
-Testerna kör hubbens riktiga HTTP-API och WebSocket med en skriptad testmodell och en lokal
-falsk OpenAI-server – inga nycklar eller nätverk behövs. Annan testdatabas:
-`TEST_DATABASE_URL=postgres://… pnpm test`.
-
-## Skript i roten
+## Tester och skript
 
 | Skript | Gör |
 |---|---|
-| `pnpm dev` | Hubben och appen tillsammans |
-| `pnpm dev:hub` | Startar hubben med omladdning |
-| `pnpm dev:web` | Startar appen på http://localhost:3000 |
-| `pnpm db:migrate` | Kör migreringarna i `apps/hub/drizzle` |
-| `pnpm db:seed` | Användare, demomodell och `providers.local.json` |
-| `pnpm test` | Alla tester |
+| `pnpm dev` / `pnpm dev:hub` / `pnpm dev:web` | Hubben och appen, eller var för sig |
+| `pnpm db:migrate`, `pnpm db:seed` | Migreringar (`apps/hub/drizzle`), testanvändare och demomodell |
+| `pnpm test` | Hubbens tester (Vitest mot `redaktionen_test`, töms vid varje körning; annan databas med `TEST_DATABASE_URL`) |
 | `pnpm typecheck` | Typkontroll av alla paket |
-| `pnpm test:e2e` | Playwright-tester av appen mot en egen hubb och databas (`redaktionen_e2e`) |
+| `pnpm test:e2e` | Appens Playwright-tester mot en egen hubb och databas (`redaktionen_e2e`) |
+| `pnpm --filter hub user …` | Lägg till personer från kommandoraden (första admin i drift) |
+| `pnpm --filter hub secrets:rotate` | Byt `SECRETS_KEY` och kryptera om alla hemligheter |
+
+Testerna använder en skriptad testmodell och fejkade tjänster (OpenAI, MCP, Slack, Google-inloggning)
+– inga nycklar eller nätverk behövs.

@@ -3,10 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { useUsers } from "@/lib/queries";
 import { setMySlack, useMySlack } from "@/lib/slack-queries";
 import { Button } from "../ui/button";
-import { ErrorText, Select, TextInput } from "../ui/field";
+import { ErrorText, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 
 const MEMBER_ID = /^[UW][A-Z0-9]{2,30}$/;
@@ -100,31 +99,36 @@ export function MySlackIdSection() {
 }
 
 /**
- * Admin → Slack-id för personer: set a colleague's member id when their bots' apps cannot match by
- * e-mail. The hub does not list the ids it has, so this only sets (or clears) one.
+ * Personer → a person's Slack-id (admin): for someone whose bots' Slack apps cannot match them by
+ * e-mail. The value comes with the person (`AdminUser.slackMemberId`); saving answers with the new one.
  */
-export function AdminSlackIds() {
-  const users = useUsers();
-  const [userId, setUserId] = useState("");
-  const [memberId, setMemberId] = useState("");
+export function PersonSlackId({
+  userId,
+  current,
+  onSaved,
+}: {
+  userId: string;
+  current: string | null;
+  onSaved: (slackMemberId: string | null) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const list = users.data ?? [];
-  const save = async (clear: boolean) => {
-    if (!userId) return setError("Välj en person.");
-    const next = clear ? null : memberId.trim();
-    if (!clear && !next) return setError("Ange ett Slack-medlems-id.");
+  const [saved, setSaved] = useState(false);
+  const value = draft ?? current ?? "";
+  const dirty = value.trim() !== (current ?? "");
+  const inputId = `person-${userId}-slack`;
+  const save = async (next: string | null) => {
     const problem = next ? memberIdError(next) : null;
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
-    setDone(null);
+    setSaved(false);
     try {
-      await api.admin.setUserSlack(userId, next);
-      const name = list.find((u) => u.id === userId)?.name ?? "personen";
-      setDone(next ? `Sparat för ${name}.` : `Slack-id borttaget för ${name}.`);
-      setMemberId("");
+      const res = await api.admin.setUserSlack(userId, next);
+      onSaved(res.identity.slackMemberId);
+      setDraft(null);
+      setSaved(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -132,67 +136,47 @@ export function AdminSlackIds() {
     }
   };
   return (
-    <section className="flex flex-col gap-2" data-testid="admin-slack-ids" aria-labelledby="admin-slack-ids-title">
-      <h3 id="admin-slack-ids-title" className="text-[14px] font-semibold">
-        Slack-id för personer
-      </h3>
-      <p className="text-[12.5px] text-text-3">
-        För den vars bots inte kan känna igen hen på e-post. {HOW_TO} Befintliga id visas inte här.
-      </p>
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save(false);
-        }}
-      >
-        <label htmlFor="admin-slack-user" className="sr-only">
-          Person
-        </label>
-        <Select
-          id="admin-slack-user"
-          className="w-auto min-w-52"
-          value={userId}
-          onChange={(e) => {
-            setUserId(e.target.value);
-            setDone(null);
-          }}
-          data-testid="admin-slack-user"
-        >
-          <option value="">Välj person</option>
-          {list.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name} ({u.email})
-            </option>
-          ))}
-        </Select>
-        <label htmlFor="admin-slack-member" className="sr-only">
-          Slack-medlems-id
-        </label>
+    <div className="flex flex-col gap-1.5" data-testid="person-slack">
+      <label htmlFor={inputId} className="text-[13px] font-medium">
+        Slack-id
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
         <TextInput
-          id="admin-slack-member"
-          className="w-40"
-          value={memberId}
-          onChange={(e) => setMemberId(e.target.value.toUpperCase())}
+          id={inputId}
+          className="w-44"
+          value={value}
+          onChange={(e) => {
+            setDraft(e.target.value.toUpperCase());
+            setSaved(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (dirty) void save(value.trim() || null);
+            }
+          }}
           placeholder="U0123ABCD"
           spellCheck={false}
           autoComplete="off"
           maxLength={32}
-          data-testid="admin-slack-member"
+          data-testid="person-slack-input"
         />
-        <Button type="submit" size="sm" disabled={busy} data-testid="admin-slack-save">
-          Spara
+        <Button size="sm" disabled={busy || !dirty} onClick={() => void save(value.trim() || null)} data-testid="person-slack-save">
+          Spara Slack-id
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy || !userId} onClick={() => void save(true)} data-testid="admin-slack-clear">
-          Ta bort id
-        </Button>
-      </form>
-      <ErrorText error={error} />
-      {done && (
-        <p role="status" className="text-xs text-text-3" data-testid="admin-slack-done">
-          {done}
-        </p>
-      )}
-    </section>
+        {current && !dirty && (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(null)} data-testid="person-slack-clear">
+            Ta bort
+          </Button>
+        )}
+        {saved && !error && !dirty && (
+          <span role="status" className="text-xs text-text-3" data-testid="person-slack-saved">
+            Sparat
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-text-3">Behövs bara om personens bots inte känner igen hen på e-post i Slack. {HOW_TO}</p>
+      <ErrorText error={error ?? memberIdError(value)} />
+    </div>
   );
 }

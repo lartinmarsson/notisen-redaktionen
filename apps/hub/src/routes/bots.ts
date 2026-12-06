@@ -11,7 +11,7 @@ import {
   UpdateBotRequestSchema,
   UpdateToolRuleRequestSchema,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import { ruleAllowed } from "../gateway/gateway.js";
@@ -66,7 +66,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
       .select({ bot: bots, ownerName: users.name })
       .from(bots)
       .innerJoin(users, eq(users.id, bots.ownerId))
-      .where(and(ne(bots.ownerId, user.id), eq(bots.archived, false)))
+      .where(and(ne(bots.ownerId, user.id), eq(bots.archived, false), isNull(users.deactivatedAt)))
       .orderBy(asc(users.name), asc(bots.name));
     return { bots: rows.map((r) => toBotPublic(r.bot, r.ownerName)) };
   });

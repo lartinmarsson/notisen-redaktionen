@@ -16,7 +16,7 @@ import type {
   ToolCallErrorCode,
   UpdateConnectorRequest,
 } from "@redaktionen/shared";
-import { and, eq, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import {
@@ -978,13 +978,17 @@ export class ConnectorService {
   /** Who would be affected by deleting or changing a connector: public facts only (U-04). */
   async usage(connectorId: string): Promise<ConnectorUsageResponse> {
     const row = await this.load(connectorId);
-    // Shared credentials: everyone counts as connected.
+    // Shared credentials: every active person counts as connected (M7: a deactivated person is not).
     const [count] = isSharedAuth(row.authMode)
-      ? await this.app.db.select({ n: sql<number>`count(*)::int` }).from(users)
+      ? await this.app.db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(users)
+          .where(isNull(users.deactivatedAt))
       : await this.app.db
           .select({ n: sql<number>`count(*)::int` })
           .from(connectorConnections)
-          .where(eq(connectorConnections.connectorId, row.id));
+          .innerJoin(users, eq(users.id, connectorConnections.userId))
+          .where(and(eq(connectorConnections.connectorId, row.id), isNull(users.deactivatedAt)));
     const botRows = await this.app.db
       .select({ botId: bots.id, name: bots.name, ownerId: users.id, ownerName: users.name, access: botConnectors.access })
       .from(botConnectors)

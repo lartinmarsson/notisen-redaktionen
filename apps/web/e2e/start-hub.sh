@@ -30,6 +30,15 @@ export CODE_TIMEOUT_MS=3000
 # below, driven by the tests through its /_fake/ endpoints), never to slack.com.
 export FAKE_SLACK_PORT=4110
 export SLACK_API_BASE="http://127.0.0.1:${FAKE_SLACK_PORT}/api"
+# Google sign-in (milestone 7): the hub's fake OpenID provider on :4120 stands in for Google. The hub
+# runs in dev mode unless .e2e-hub-mode says "google" when it (re)starts; e2e/hub-control.ts
+# setHubMode() writes the file and restarts the hub, so one spec can try the Google flow and switch back.
+export FAKE_OIDC_PORT=4120
+# Every browser in the suite comes from 127.0.0.1; the screenshots alone sign in through Google about 20
+# times a minute, above the hub's per-IP default of 20.
+export LOGIN_RATE_LIMIT_PER_MIN=1000
+MODEFILE="$(pwd)/apps/web/.e2e-hub-mode"
+rm -f "$MODEFILE"
 rm -rf "$DATA_DIR"
 
 pnpm --silent --filter hub db:migrate
@@ -38,10 +47,12 @@ pnpm --silent --filter hub db:seed
 PIDFILE="$(pwd)/apps/web/.e2e-hub.pid"
 hub_pid=""
 slack_pid=""
+oidc_pid=""
 stop() {
   [ -n "$hub_pid" ] && kill "$hub_pid" 2>/dev/null || true
   [ -n "$slack_pid" ] && kill "$slack_pid" 2>/dev/null || true
-  rm -f "$PIDFILE"
+  [ -n "$oidc_pid" ] && kill "$oidc_pid" 2>/dev/null || true
+  rm -f "$PIDFILE" "$MODEFILE"
   exit 0
 }
 trap stop TERM INT
@@ -50,9 +61,16 @@ cd apps/hub
 # One node process, so its pid is the fake Slack's own.
 node --import tsx src/slack/fake/cli.ts > /dev/null &
 slack_pid=$!
+node --import tsx src/auth/fake/cli.ts > /dev/null &
+oidc_pid=$!
 while true; do
   # One node process (tsx as a loader), so its pid is the hub's pid.
-  node --import tsx src/server.ts &
+  if [ "$(cat "$MODEFILE" 2>/dev/null || true)" = "google" ]; then
+    AUTH_MODE=google GOOGLE_CLIENT_ID=fake-client GOOGLE_CLIENT_SECRET=fake-secret \
+      GOOGLE_OIDC_ISSUER="http://127.0.0.1:${FAKE_OIDC_PORT}" node --import tsx src/server.ts &
+  else
+    node --import tsx src/server.ts &
+  fi
   hub_pid=$!
   echo "$hub_pid" > "$PIDFILE"
   wait "$hub_pid" || true

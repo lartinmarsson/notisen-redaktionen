@@ -1,0 +1,17 @@
+# Bara det appen behöver (gäller docker/web.Dockerfile).
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/shared/**
+!apps/web/**
+apps/web/node_modules
+apps/web/.next
+apps/web/.next-e2e
+apps/web/.e2e-data
+apps/web/test-results
+apps/web/playwright-report
+apps/web/tsconfig.tsbuildinfo
+packages/shared/node_modules
+**/.env
+**/.env.*

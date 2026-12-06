@@ -19,6 +19,7 @@ const SKIP_FOR_BLOCK: Record<BlockReason, ProactiveSkipReason> = {
   emergency: "emergency_stop",
   paused: "bot_paused",
   archived: "bot_archived",
+  owner_inactive: "owner_inactive",
   no_model: "no_model",
   budget: "budget",
 };

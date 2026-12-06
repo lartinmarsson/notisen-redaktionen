@@ -58,6 +58,8 @@ export function ExchangeStatusText({
 export function exchangeReason(ex: Exchange, meId: string | undefined): string | null {
   if (["answered", "running", "awaiting_permission", "accepted", "completed"].includes(ex.status)) return null;
   const handoff = ex.kind === "handoff";
+  if (ex.status === "cancelled" && ex.errorCode === "ask_bot_owner_inactive")
+    return askReason(ex.errorCode, partyName(ex.target, meId), ex.target.ownerName) ?? ex.statusMessage;
   if (ex.status === "cancelled") return "Frågan avbröts eftersom uppdraget som ställde den stoppades.";
   if (ex.status === "stopped")
     return handoff ? `${ex.target.botName}s uppdrag stoppades.` : `${ex.target.botName}s uppdrag stoppades innan det hann svara.`;

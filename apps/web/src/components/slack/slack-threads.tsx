@@ -10,11 +10,14 @@ import { useSlackThreads } from "@/lib/slack-queries";
 import { useShell } from "../shell/shell-context";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { slackConversationHref, slackPlace } from "./slack-parts";
+import { participantNames, slackConversationHref, slackPlace } from "./slack-parts";
+import { joinNames } from "@/lib/labels";
 
 function ThreadRow({ thread, onOpen }: { thread: SlackThread; onOpen: () => void }) {
   const Icon = thread.isDm ? MessageCircle : Hash;
   const when = thread.lastMessageAt ?? thread.createdAt;
+  const unread = thread.unreadCount;
+  const people = participantNames(thread);
   return (
     <li className="border-b border-line last:border-0">
       <button
@@ -23,18 +26,33 @@ function ThreadRow({ thread, onOpen }: { thread: SlackThread; onOpen: () => void
         className="flex w-full items-start gap-2.5 rounded-md px-1 py-2.5 text-left hover:bg-surface-2"
         data-testid="slack-thread-row"
         data-slack-thread-id={thread.id}
+        data-unread={unread}
       >
         <Icon className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium" data-testid="slack-thread-title">
+          <span className={`block truncate text-[13px] ${unread > 0 ? "font-semibold" : "font-medium"}`} data-testid="slack-thread-title">
             {thread.title || "(utan text)"}
           </span>
+          {people.length > 0 && (
+            <span className="mt-0.5 block truncate text-xs text-text-2" data-testid="slack-thread-participants">
+              Med {joinNames(people)}
+            </span>
+          )}
           <span className="mt-0.5 block text-xs text-text-3">
             <span data-testid="slack-thread-place">{thread.isDm ? "Direktmeddelande" : slackPlace(thread)}</span> ·{" "}
             <span title={formatFull(when)}>{formatWhen(when)}</span> · {thread.messageCount}{" "}
             {thread.messageCount === 1 ? "meddelande" : "meddelanden"}
           </span>
         </span>
+        {unread > 0 && (
+          <span
+            className="tabular mt-0.5 min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[11px] leading-5 font-semibold text-on-accent"
+            aria-label={`${unread} olästa`}
+            data-testid="slack-thread-unread"
+          >
+            {unread}
+          </span>
+        )}
       </button>
     </li>
   );

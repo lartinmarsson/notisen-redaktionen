@@ -114,6 +114,11 @@ test("connect: the steps, two tokens with format hints, the hub's errors in word
   await expect(g.getByTestId("slack-token-form")).toBeVisible();
 });
 
+async function userId(page: Page, name: string): Promise<string> {
+  const users = (await (await page.request.get("/api/users")).json()) as { users: { id: string; name: string }[] };
+  return users.users.find((u) => u.name === name)!.id;
+}
+
 test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-samtal; read only with who wrote what; live; the run says Slack · #kanal", async ({ page }) => {
   await signIn(page, "Martin");
   const bot = await apiBot(page.request, "Kanalbot");
@@ -138,6 +143,10 @@ test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-sam
   await panel.getByTestId("activity-switch").getByRole("radio", { name: "Slack-samtal" }).click();
   const row = panel.getByTestId("slack-thread-row").filter({ hasText: question });
   await expect(row.getByTestId("slack-thread-place")).toHaveText(`#${name}`);
+  // Who wrote (the hub's list), and what is unread: the bot's answers and the stranger's line.
+  await expect(row.getByTestId("slack-thread-participants")).toHaveText("Med dig och Okänd Person");
+  await expect(row.getByTestId("slack-thread-unread")).toBeVisible();
+  await expect(panel.getByTestId("slack-unread-total")).toBeVisible();
   await row.click();
 
   const view = page.getByTestId("slack-conversation");
@@ -146,6 +155,13 @@ test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-sam
   await expect(view.getByTestId("slack-copy-note")).toContainText("En kopia av ett samtal i Slack");
   await expect(view.getByTestId("slack-conversation-place")).toContainText(`#${name}`);
   await expect(view.getByTestId("slack-participants")).toContainText("med dig och Okänd Person");
+  // Opened means read.
+  await expect
+    .poll(async () => {
+      const list = (await (await page.request.get(`/api/bots/${bot.id}/slack/threads`)).json()) as { threads: { title: string; unreadCount: number }[] };
+      return list.threads.find((t) => t.title.includes(question))?.unreadCount;
+    })
+    .toBe(0);
   // The owner's words, the stranger's, and the bot's answers; no composer, no reply or thumbs.
   const mine = view.getByTestId("user-message").filter({ hasText: question });
   await expect(mine.getByTestId("slack-from")).toHaveText("Du i Slack");
@@ -349,17 +365,24 @@ test("Ditt Slack-id: how to find it, the format, saved; an admin sets a colleagu
   // Admin: a colleague's id; one taken by someone else is refused with the hub's words.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  const admin = await openSettings(page, "admin");
-  const ids = admin.getByTestId("admin-slack-ids");
-  await ids.getByTestId("admin-slack-user").selectOption({ label: "Fredrik (fredrik@redaktionen.local)" });
-  await ids.getByTestId("admin-slack-member").fill(mine);
-  await ids.getByTestId("admin-slack-save").click();
+  const admin = await openSettings(page, "people");
+  const fredrik = admin.locator('[data-testid="person-row"][data-person-email="fredrik@redaktionen.local"]');
+  await fredrik.getByTestId("person-toggle").click();
+  const ids = fredrik.getByTestId("person-slack");
+  await ids.getByTestId("person-slack-input").fill(mine);
+  await ids.getByTestId("person-slack-save").click();
   await expect(ids.getByRole("alert")).toHaveText("Det Slack-medlems-id:t hör redan till en annan person i Redaktionen.");
   const theirs = memberId();
-  await ids.getByTestId("admin-slack-member").fill(theirs);
-  await ids.getByTestId("admin-slack-save").click();
-  await expect(ids.getByTestId("admin-slack-done")).toHaveText("Sparat för Fredrik.");
+  await ids.getByTestId("person-slack-input").fill(theirs.toLowerCase());
+  await expect(ids.getByTestId("person-slack-input")).toHaveValue(theirs);
+  await ids.getByTestId("person-slack-save").click();
+  await expect(ids.getByTestId("person-slack-saved")).toBeVisible();
+  await expect(fredrik.getByTestId("person-slack-linked")).toHaveText("Slack kopplat");
+  // The hub has it (and gives it back when asked).
+  const read = (await (await page.request.get(`/api/admin/users/${await userId(page, "Fredrik")}/slack`)).json()) as { identity: { slackMemberId: string | null } };
+  expect(read.identity.slackMemberId).toBe(theirs);
   // Clear Fredrik's again, so other tests match him by e-mail.
-  await ids.getByTestId("admin-slack-clear").click();
-  await expect(ids.getByTestId("admin-slack-done")).toHaveText("Slack-id borttaget för Fredrik.");
+  await ids.getByTestId("person-slack-clear").click();
+  await expect(fredrik.getByTestId("person-slack-linked")).toHaveCount(0);
+  await expect(ids.getByTestId("person-slack-input")).toHaveValue("");
 });

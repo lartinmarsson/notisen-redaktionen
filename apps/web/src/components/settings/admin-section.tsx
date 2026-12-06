@@ -13,7 +13,6 @@ import { useSyncedDraft } from "../details/use-synced-draft";
 import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
 import { DefaultReviewModelField } from "./review-settings";
-import { AdminSlackIds } from "../slack/slack-identity";
 import { ToolWishesAdmin } from "./tool-wishes-admin";
 
 function setSettingsCache(qc: ReturnType<typeof useQueryClient>, settings: Settings) {
@@ -166,7 +165,6 @@ export function AdminSection() {
       <ProvidersAdmin />
       <BlockedDomainsAdmin />
       <ToolWishesAdmin />
-      <AdminSlackIds />
     </div>
   );
 }

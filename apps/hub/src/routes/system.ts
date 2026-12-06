@@ -1,5 +1,5 @@
 import type { HealthResponse, ModelsResponse, OutboxResponse, SettingsResponse, UsersResponse } from "@redaktionen/shared";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
@@ -30,7 +30,8 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.get("/users", async (req): Promise<UsersResponse> => {
     requireUser(req);
-    return { users: (await db.select().from(users).orderBy(asc(users.name))).map(toUser) };
+    // M7: deactivated people are not listed (pickers, the team); history keeps their names. Admins: GET /admin/users.
+    return { users: (await db.select().from(users).where(isNull(users.deactivatedAt)).orderBy(asc(users.name))).map(toUser) };
   });
 
   app.get("/models", async (req): Promise<ModelsResponse> => {

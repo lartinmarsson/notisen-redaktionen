@@ -584,3 +584,124 @@ describe("delivery (X-08) and history (X-09)", () => {
     expect((await martin.get(`/bots/${botC.id}/slack`)).body.connection).toBeNull();
   });
 });
+
+describe("M7 step A2: Slack for the app", () => {
+  it("a card from a Slack conversation says where it came from (approval.slack); a card elsewhere has null", async () => {
+    const { db } = t.hub.ctx;
+    t.script.push({ toolCalls: [{ name: "slack_test_write", args: { what: "rubriken" } }] }, { text: "Jag lät bli." });
+    // Fredrik is allowed (an entry from an earlier test); a colleague's write always asks the owner.
+    const ts = await say(fredrikS, `<@${appA.botUserId}> ändra rubriken`);
+    const [st] = await db
+      .select()
+      .from(slackThreads)
+      .where(and(eq(slackThreads.botId, botA.id), eq(slackThreads.threadTs, ts)));
+    const pending = (await martin.get(`/approvals?status=pending&botId=${botA.id}`)).body.approvals as any[];
+    const card = pending.find((a) => a.threadId === st!.threadId);
+    expect(card.slack).toEqual({ slackThreadId: st!.id, channelName: "#redaktion", isDm: false });
+    const inboxItem = (await martin.get("/inbox")).body.items.find((i: any) => i.kind === "approval" && i.approval.id === card.id);
+    expect(inboxItem.approval.slack).toEqual(card.slack);
+    expect((await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" })).status).toBe(200);
+    await settle();
+    expect((await martin.get(`/approvals/${card.id}`)).body.approval.slack).toEqual(card.slack);
+
+    // In the app (not Slack): null.
+    const plain = await martin.createBot(t, { name: `Appbot-${Date.now().toString(36)}` });
+    t.script.push({ toolCalls: [{ name: "send_email", args: { to: "a@example.com", subject: "Hej", body: "Hej" } }] });
+    const { runId } = await martin.send(plain.id, "Mejla a@example.com");
+    await martin.waitForRun(runId!, ["waiting_approval"]);
+    const [own] = (await martin.get(`/approvals?status=pending&botId=${plain.id}`)).body.approvals as any[];
+    expect(own.slack).toBeNull();
+    await martin.post(`/runs/${runId}/stop`);
+  });
+
+  it("threads list who took part (names, known or not, no e-mail) and an unread count the owner marks read", async () => {
+    const ws = await martin.ws();
+    t.script.push({ text: "Hej Martin!" });
+    const ts = await say(martinS, `<@${appA.botUserId}> hej`);
+    await say(fredrikS, "Jag hänger på.", { threadTs: ts });
+    await say(strangerS, "Och jag med.", { threadTs: ts });
+    const find = async () => ((await martin.get(`/bots/${botA.id}/slack/threads?limit=100`)).body.threads as any[]).find((x) => x.threadTs === ts);
+    const thread = await find();
+    expect(thread.participants).toEqual([
+      { name: "Martin", kind: "owner", known: true, userId: martin.user.id, botId: null },
+      { name: "Fredrik", kind: "person", known: true, userId: fredrik.user.id, botId: null },
+      { name: "Främling", kind: "stranger", known: false, userId: null, botId: null },
+    ]);
+    expect(JSON.stringify(thread)).not.toContain("@");
+    // Everything but Martin's own message: the bot's answer, Fredrik and the stranger.
+    expect(thread.unreadCount).toBe(3);
+    expect(thread.lastReadAt).toBeNull();
+
+    expect((await fredrik.post(`/slack/threads/${thread.id}/read`)).status).toBe(404);
+    const read = await martin.post(`/slack/threads/${thread.id}/read`);
+    expect(read.status).toBe(200);
+    expect(read.body.thread).toMatchObject({ id: thread.id, unreadCount: 0 });
+    expect(read.body.thread.lastReadAt).not.toBeNull();
+    await ws.waitFor((e) => e.type === "slack_thread.updated" && e.thread.id === thread.id && e.thread.unreadCount === 0);
+
+    // A new message counts again (and the event that follows it says so).
+    await say(fredrikS, "En sak till.", { threadTs: ts });
+    await ws.waitFor((e) => e.type === "slack_thread.updated" && e.thread.id === thread.id && e.thread.unreadCount === 1);
+    expect((await find()).unreadCount).toBe(1);
+    ws.close();
+  });
+
+  it("admins read a person's Slack member id (GET /admin/users/:id/slack and in the admin list)", async () => {
+    const res = await martin.get(`/admin/users/${martin.user.id}/slack`);
+    expect(res.status).toBe(200);
+    expect(res.body.identity).toEqual({ userId: martin.user.id, slackMemberId: martinS });
+    expect((await fredrik.get(`/admin/users/${martin.user.id}/slack`)).status).toBe(403);
+    expect((await martin.get(`/admin/users/00000000-0000-4000-8000-000000000000/slack`)).status).toBe(404);
+    const list = (await martin.get("/admin/users")).body.users as any[];
+    expect(list.find((u) => u.id === martin.user.id).slackMemberId).toBe(martinS);
+  });
+
+  it("the last slack_connection.updated always matches the stored connection, also after quick on/off changes", async () => {
+    const bot = await martin.createBot(t, { name: `Växlaren-${Date.now().toString(36)}` });
+    const app = await ctl<FakeApp>("POST", "/_fake/apps", { name: "Växlaren" });
+    await connect(martin, bot, app);
+    const ws = await martin.ws();
+    const lastEvent = () =>
+      ws
+        .ofType("slack_connection.updated")
+        .filter((e) => e.botId === bot.id)
+        .at(-1)?.connection ?? null;
+    const settled = async () => {
+      await until(
+        async () => {
+          const c = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
+          return c.status === (c.enabled ? "connected" : "off");
+        },
+        8000,
+        "settled",
+      );
+      // Let any status the transport reports arrive, then compare.
+      await new Promise((r) => setTimeout(r, 250));
+      await t.hub.ctx.slack.idle();
+      const stored = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
+      expect(lastEvent()).toEqual(stored);
+    };
+
+    // On while already connected: nothing restarts and the status stays "connected" (not reset to "connecting").
+    const again = await martin.patch(`/bots/${bot.id}/slack`, { enabled: true });
+    expect(again.body.connection.status).toBe("connected");
+    await settled();
+
+    for (const round of [
+      [false, true],
+      [true, false],
+      [false, true, false, true],
+      [false, false, true, true, false, true],
+    ]) {
+      const results = await Promise.all(round.map((enabled) => martin.patch(`/bots/${bot.id}/slack`, { enabled })));
+      for (const r of results) expect(r.status).toBe(200);
+      await settled();
+    }
+    // One after the other, each followed at once by the next.
+    for (const enabled of [false, true, false, true]) expect((await martin.patch(`/bots/${bot.id}/slack`, { enabled })).status).toBe(200);
+    await settled();
+    expect((await martin.get(`/bots/${bot.id}/slack`)).body.connection).toMatchObject({ enabled: true, status: "connected" });
+    ws.close();
+    expect((await martin.del(`/bots/${bot.id}/slack`)).status).toBe(204);
+  });
+});

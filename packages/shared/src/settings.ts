@@ -14,8 +14,11 @@ export const SettingsSchema = z.object({
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
-/** How people log in. "dev": pick a user from the list at GET /auth/dev-users. */
-export const AuthModeSchema = z.enum(["dev"]);
+/**
+ * How people log in. "dev": pick a user from the list at GET /auth/dev-users (local only).
+ * "google": OpenID Connect with Google (M7, U-01); see GET /auth/config.
+ */
+export const AuthModeSchema = z.enum(["dev", "google"]);
 export type AuthMode = z.infer<typeof AuthModeSchema>;
 
 /** GET /settings (any user), GET/PATCH /admin/settings (admin). */

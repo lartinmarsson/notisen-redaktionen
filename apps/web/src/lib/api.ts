@@ -1,9 +1,15 @@
 import type {
+  AdminUserResponse,
+  AdminUsersResponse,
+  AuthConfigResponse,
+  CreateUserRequest,
+  UpdateUserRequest,
   ConnectSlackRequest,
   SlackConnectionResponse,
   SlackIdentityResponse,
   SlackRequestResponse,
   SlackThreadDetailResponse,
+  SlackThreadResponse,
   SlackThreadsResponse,
   AcceptImprovementRequest,
   BotMetricsResponse,
@@ -243,6 +249,8 @@ function qs(params: Record<string, string | number | undefined>): string {
 
 export const api = {
   // auth & system
+  /** Public: how the login page signs people in (dev picker or Google). */
+  authConfig: () => get<AuthConfigResponse>("/auth/config"),
   devUsers: () => get<DevUsersResponse>("/auth/dev-users"),
   devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
   me: () => get<MeResponse>("/auth/me"),
@@ -460,6 +468,7 @@ export const api = {
   removeSlack: (botId: string) => del<null>(`/bots/${botId}/slack`),
   slackThreads: (botId: string, before?: string) => get<SlackThreadsResponse>(`/bots/${botId}/slack/threads${qs({ limit: 30, before })}`),
   slackThread: (id: string) => get<SlackThreadDetailResponse>(`/slack/threads/${id}`),
+  readSlackThread: (id: string) => post<SlackThreadResponse>(`/slack/threads/${id}/read`),
   decideSlackRequest: (id: string, decision: "allow" | "deny") => post<SlackRequestResponse>(`/slack/requests/${id}/decision`, { decision }),
   mySlack: () => get<SlackIdentityResponse>("/me/slack"),
   setMySlack: (slackMemberId: string | null) => put<SlackIdentityResponse>("/me/slack", { slackMemberId }),
@@ -471,6 +480,10 @@ export const api = {
 
   // admin
   admin: {
+    users: () => get<AdminUsersResponse>("/admin/users"),
+    createUser: (body: CreateUserRequest) => post<AdminUserResponse>("/admin/users", body),
+    updateUser: (id: string, body: UpdateUserRequest) => patch<AdminUserResponse>(`/admin/users/${id}`, body),
+    events: (cursor?: string) => get<ActivityResponse>(`/admin/events${qs({ cursor, limit: 200 })}`),
     settings: () => get<SettingsResponse>("/admin/settings"),
     updateSettings: (body: UpdateSettingsRequest) => patch<SettingsResponse>("/admin/settings", body),
     emergencyStop: (active: boolean) => post<SettingsResponse>("/admin/emergency-stop", { active }),

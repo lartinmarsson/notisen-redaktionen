@@ -200,6 +200,8 @@ export const AutomationSkipReasonSchema = z.enum([
   "emergency_stop",
   "budget",
   "no_model",
+  /** M7: the bot's owner is deactivated. */
+  "owner_inactive",
   "cancelled",
   /** Board triggers: the post came from this trigger's own chain (a run it started posted it), so it would loop (R-08). */
   "loop",

@@ -174,8 +174,12 @@ async function shoot(browser: Browser, scheme: "light" | "dark", device: "deskto
     await page.getByTestId("settings-dialog").getByTestId("my-slack-id").scrollIntoViewIfNeeded();
     await shot("127-ditt-slack-id");
     await page.keyboard.press("Escape");
-    await page.goto("/?installningar=admin");
-    await page.getByTestId("admin-slack-ids").scrollIntoViewIfNeeded();
+    await page.goto("/?installningar=personer");
+    {
+      const fredrik = page.locator('[data-testid="person-row"][data-person-email="fredrik@redaktionen.local"]');
+      await fredrik.getByTestId("person-toggle").click();
+      await fredrik.getByTestId("person-slack").scrollIntoViewIfNeeded();
+    }
     await shot("128-admin-slack-id");
     await page.keyboard.press("Escape");
 

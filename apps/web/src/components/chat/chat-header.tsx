@@ -41,6 +41,7 @@ function useWaitingPlaces(bot: Bot): WaitingPlace[] | undefined {
       } else if (a.groupId) {
         places.push({ where: "group", groupId: a.groupId, groupName: i.group?.name ?? null });
       } else if (
+        a.slack ||
         slackThreadIdOf({ threadId: a.threadId, runId: a.runId }) ||
         runs.data?.some((r) => r.id === a.runId && r.slackThreadId) ||
         (dm !== null && a.threadId !== dm)

@@ -1,7 +1,9 @@
 import type {
+  AccountActivityEventType,
   ImprovementStatus,
   ImprovementActivityEventType,
   SlackActivityEventType,
+  SlackRequestStatus,
   ActionCategory,
   ActivityEventType,
   ApprovalStatus,
@@ -459,10 +461,52 @@ const SLACK_EVENT_LABELS: Record<SlackActivityEventType, string> = {
   "slack.delivery_failed": "Leveransen till Slack misslyckades",
 };
 
+/** A colleague's Slack request once it is no longer waiting (cancelled: the owner was deactivated, M7). */
+export function slackRequestStatusLabel(request: { status: SlackRequestStatus }): string {
+  switch (request.status) {
+    case "pending":
+      return "Väntar på svar";
+    case "allowed":
+      return "Boten fick svara";
+    case "denied":
+      return "Nekad";
+    case "expired":
+      return "Gick ut utan svar";
+    case "cancelled":
+      return "Avbruten – ägaren är avstängd";
+  }
+}
+
+/** Milestone 7: sign-in and the people who may sign in. */
+export const ACCOUNT_EVENT_LABELS: Record<AccountActivityEventType, string> = {
+  "auth.login_refused": "Inloggning nekades",
+  "user.created": "Person lades till",
+  "user.updated": "Person ändrades",
+  "user.deactivated": "Person stängdes av",
+  "user.reactivated": "Person återaktiverades",
+};
+
+/** Why the hub refused a sign-in (`auth.login_refused` payload.reason). Unknown reasons fall back. */
+const LOGIN_REFUSAL_LABELS: Record<string, string> = {
+  state: "inloggningen hade gått ut eller startats i en annan webbläsare",
+  provider_error: "Google slutförde inte inloggningen",
+  token: "svaret från Google gick inte att kontrollera",
+  email_unverified: "e-postadressen är inte bekräftad hos Google",
+  unknown_person: "personen finns inte i Redaktionen",
+  deactivated: "kontot är avstängt",
+  account_mismatch: "adressen är kopplad till ett annat Google-konto",
+  rate_limited: "för många försök från samma adress",
+};
+
+export function loginRefusalLabel(reason: string): string {
+  return LOGIN_REFUSAL_LABELS[reason] ?? "okänd orsak";
+}
+
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
   return (
     (EVENT_LABELS as Record<string, string>)[type] ??
+    (ACCOUNT_EVENT_LABELS as Record<string, string>)[type] ??
     (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
     (COLLABORATION_EVENT_LABELS as Record<string, string>)[type] ??
     (PROACTIVITY_EVENT_LABELS as Record<string, string>)[type] ??
@@ -565,6 +609,8 @@ export function askReason(code: string | null, target: string, owner: string, de
       return `${target} är arkiverad.`;
     case "ask_bot_no_model":
       return `${target} har ingen modell vald.`;
+    case "ask_bot_owner_inactive":
+      return `${owner} är avstängd, så ${target} tar inte emot frågor eller överlämningar.`;
     case "ask_emergency_stop":
       return "Nödstoppet är på.";
     case "ask_budget_exceeded":
@@ -725,6 +771,7 @@ export const SKIP_REASON_LABELS: Record<AutomationSkipReason, string> = {
   emergency_stop: "nödstoppet var på",
   budget: "dagsbudgeten var slut",
   no_model: "boten hade ingen modell",
+  owner_inactive: "botens ägare var avstängd",
   cancelled: "körningen ställdes in",
   loop: "inlägget kom från bevakningens egen kedja – det hade blivit en loop",
 };
@@ -737,6 +784,7 @@ export const PROACTIVE_SKIP_LABELS: Record<ProactiveSkipReason, string> = {
   budget: "Botens dagsbudget är slut.",
   no_model: "Boten har ingen modell.",
   proactive_budget: "Den proaktiva budgeten är slut för i dag.",
+  owner_inactive: "Botens ägare är avstängd.",
 };
 
 export const ROUTINE_RUN_TRIGGER_LABELS: Record<RoutineRunTrigger, string> = {
@@ -793,6 +841,7 @@ export const WEEKDAYS: { day: number; short: string; long: string }[] = [
 
 /** Tool errors with their own Swedish explanation (the rest show the hub's text). */
 export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
+  ask_bot_owner_inactive: "Den andra botens ägare är avstängd, så boten tar inte emot frågor eller överlämningar.",
   scan_read_only: "Under en genomsökning får boten bara läsa.",
   scan_only: "Förslag lämnas bara under en genomsökning.",
   primary_only: "Bara huvudboten har överblicken.",

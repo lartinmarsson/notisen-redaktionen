@@ -3,16 +3,18 @@
 import type { Bot, Message } from "@redaktionen/shared";
 import { ArrowLeft, Hash, MessageCircle } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 import { errorMessage } from "@/lib/api";
 import { joinNames } from "@/lib/labels";
-import { knownSlackThread, qk, useSlackThreadMessages } from "@/lib/queries";
+import { qk, useSlackThreadMessages } from "@/lib/queries";
+import { markSlackThreadRead, useSlackThreadInfo } from "@/lib/slack-queries";
 import { Transcript, type TranscriptHandle } from "../chat/transcript";
 import { useThreadTimeline } from "../chat/use-timeline";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
-import { slackPlace } from "./slack-parts";
+import { participantNames, slackPlace } from "./slack-parts";
 
 const noop = () => {};
 
@@ -25,14 +27,19 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
   const { items, messages } = useThreadTimeline(query);
   const { openDetails } = useShell();
   const transcript = useRef<TranscriptHandle>(null);
-  // Noted when the conversation (or the list) was loaded, and by slack_thread.updated.
-  const detail = query.data ? knownSlackThread(slackThreadId) : undefined;
+  // Filled when the conversation (or the list) was loaded, and kept live by slack_thread.updated.
+  const detail = useSlackThreadInfo(slackThreadId);
+  const qc = useQueryClient();
+  const unread = detail?.unreadCount ?? 0;
+  // Open means read: once now, and again when a message arrives while it is open.
+  useEffect(() => {
+    if (unread > 0) void markSlackThreadRead(qc, slackThreadId).catch(() => undefined);
+  }, [unread, qc, slackThreadId]);
   const jump = useCallback((id: string) => {
     transcript.current?.scrollToMessage(id);
   }, []);
   const Icon = detail?.isDm ? MessageCircle : Hash;
-  // Who took part (the hub's list has no participants; the opened conversation says it).
-  const people = [...new Set(messages.filter((m) => m.slack && m.slack.from !== "self").map((m) => (m.slack!.from === "owner" ? "dig" : m.slack!.name)))];
+  const people = participantNames(detail);
   const place = detail ? (detail.isDm ? "direktmeddelande" : slackPlace(detail)) : "Slack";
 
   return (

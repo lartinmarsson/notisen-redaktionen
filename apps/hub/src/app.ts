@@ -3,7 +3,10 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
-import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
+import { registerAuthConfigRoute, registerGoogleAuthRoutes } from "./auth/google.js";
+import type { OidcClient } from "./auth/oidc.js";
+import { registerSecurityHooks, requestLogSerializers } from "./security.js";
+import { sessionToken, userFromToken } from "./auth/sessions.js";
 import type { Config } from "./config.js";
 import { within } from "./lib/time.js";
 import type { AppContext } from "./context.js";
@@ -66,6 +69,8 @@ export interface BuildOptions {
   logger?: boolean;
   /** The scheduler's and webhook checks' clock (tests control it). */
   clock?: Clock;
+  /** M7: a substitute OpenID client for Google sign-in (tests). */
+  oidcClient?: OidcClient;
 }
 
 export interface Hub {
@@ -109,8 +114,11 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
-    logger: opts.logger ? { level: config.logLevel } : false,
+    // M7: request logs carry the path without the query string (sign-in codes and states never reach a log).
+    logger: opts.logger ? { level: config.logLevel, serializers: requestLogSerializers } : false,
     bodyLimit: 2 * 1024 * 1024,
+    // M7: X-Forwarded-For/-Proto only from the configured proxies (TRUST_PROXY), else the connection's address.
+    trustProxy: config.trustProxy === false ? false : config.trustProxy,
   });
   ctx.browser = new PlaywrightBrowserService(ctx, hubAddressOf(app, config));
   await app.register(cors, { origin: config.webOrigin, credentials: true, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"] });
@@ -136,9 +144,10 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     },
   });
 
+  registerSecurityHooks(app, ctx);
   app.decorateRequest("user", null);
   app.addHook("onRequest", async (req) => {
-    req.user = await userFromToken(ctx, req.cookies[SESSION_COOKIE]);
+    req.user = await userFromToken(ctx, sessionToken(ctx, req));
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -166,7 +175,9 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: { code: "not_found", message: "Sidan eller resursen hittades inte." } }));
 
   registerSystemRoutes(app, ctx);
+  registerAuthConfigRoute(app, ctx);
   if (config.authMode === "dev") registerDevAuthRoutes(app, ctx);
+  if (config.authMode === "google" && config.google) registerGoogleAuthRoutes(app, ctx, config.google, opts.oidcClient);
   registerSessionRoutes(app, ctx);
   registerBotRoutes(app, ctx);
   registerMessageRoutes(app, ctx);

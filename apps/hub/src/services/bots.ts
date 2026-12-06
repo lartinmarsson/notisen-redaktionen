@@ -220,12 +220,20 @@ export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<vo
 }
 
 /** Why a bot may not start a task now. */
-export type BlockReason = "emergency" | "paused" | "archived" | "no_model" | "budget";
+/** owner_inactive (M7): the bot's owner is deactivated – the bot takes no new work. */
+export type BlockReason = "emergency" | "paused" | "archived" | "owner_inactive" | "no_model" | "budget";
+
+/** M7: is the person deactivated? */
+export async function ownerInactive(db: DbOrTx, userId: string): Promise<boolean> {
+  const [row] = await db.select({ deactivatedAt: users.deactivatedAt }).from(users).where(eq(users.id, userId));
+  return !row || row.deactivatedAt !== null;
+}
 
 export async function botBlockReason(db: DbOrTx, bot: BotRow): Promise<BlockReason | null> {
   const settings = await getSettings(db);
   if (settings.emergencyStop) return "emergency";
   if (bot.archived) return "archived";
+  if (await ownerInactive(db, bot.ownerId)) return "owner_inactive";
   if (bot.paused) return "paused";
   if (!bot.modelId) return "no_model";
   if (bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, bot.id)) >= bot.dailyBudgetUsd) return "budget";

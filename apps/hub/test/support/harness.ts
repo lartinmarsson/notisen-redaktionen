@@ -6,7 +6,8 @@ import { buildApp, type Hub } from "../../src/app.js";
 import type { Config } from "../../src/config.js";
 import type { Clock } from "../../src/lib/clock.js";
 import type { ConnectorNet } from "../../src/connectors/net.js";
-import { models, providers } from "../../src/db/schema.js";
+import { models, providers, users as userTable } from "../../src/db/schema.js";
+import { toUser } from "../../src/services/serialize.js";
 import { DEMO_MODEL_NAME, seed } from "../../src/db/seed.js";
 import type { RegisteredTool } from "../../src/gateway/types.js";
 import { updateSettings } from "../../src/services/settings.js";
@@ -186,7 +187,11 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
     config.connectors.oauthRedirectUri = `${baseUrl}/connectors/oauth/callback`;
     config.connectors.returnUrl = "http://app.test/kopplingar";
   }
-  const devUsers = (await (await fetch(`${baseUrl}/auth/dev-users`)).json()) as { users: User[] };
+  // M7: Google mode has no dev routes; its tests sign in through the fake OpenID provider.
+  const devUsers =
+    config.authMode === "dev"
+      ? ((await (await fetch(`${baseUrl}/auth/dev-users`)).json()) as { users: User[] })
+      : { users: (await db.select().from(userTable)).map(toUser) };
   const users = Object.fromEntries(devUsers.users.map((u) => [u.name, u]));
 
   return {
@@ -194,7 +199,8 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
     baseUrl,
     script,
     scriptedModelId: scripted!.id,
-    demoModelId: demo!.id,
+    // Google mode seeds no demo model.
+    demoModelId: demo?.id ?? "",
     users,
     async login(name) {
       const user = users[name]!;

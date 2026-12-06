@@ -6,12 +6,16 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
+    "build": "node scripts/build.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "db:seed": "tsx src/db/seed-cli.ts",
     "db:generate": "drizzle-kit generate",
+    "user": "tsx src/cli/user.ts",
+    "secrets:rotate": "tsx src/cli/rotate-secrets.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "fake-slack": "tsx src/slack/fake/cli.ts"
+    "fake-slack": "tsx src/slack/fake/cli.ts",
+    "fake-oidc": "tsx src/auth/fake/cli.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
@@ -31,6 +35,7 @@
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",
     "vitest": "^5.1.2",

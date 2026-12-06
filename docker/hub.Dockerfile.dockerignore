@@ -1,0 +1,13 @@
+# Bara det hubben behöver (gäller docker/hub.Dockerfile).
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/shared/**
+!apps/hub/**
+apps/hub/node_modules
+apps/hub/dist
+packages/shared/node_modules
+**/.env
+**/.env.*
+**/providers.local.json

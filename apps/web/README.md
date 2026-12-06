@@ -39,6 +39,18 @@ The browser talks to **one origin only**: `http://localhost:3000`.
 Verified in Chromium: sign-in → REST → WebSocket events (every e2e test depends on it), and
 reconnect after the hub restarts.
 
+### Signing in (milestone 7)
+
+`/logga-in` (`components/sign-in.tsx`) works signed out and asks the public `GET /auth/config` how:
+in `google` mode one card with a "Logga in med Google" link to the hub's `loginUrl` plus
+`?returnTo=<path>` (a full-page navigation: the hub answers with a redirect to Google and later back
+to the path, with the session cookie set); in `dev` mode the person picker. Unauthenticated app routes
+go to `/logga-in?returnTo=<path>` (`lib/return-to.ts` keeps it to a path inside the app). The hub's
+refusal page (unknown person, deactivated, …) links to `/logga-in`. A socket closed with 4401 (the
+session ended, for example because an admin deactivated the person) loads `/logga-in?…&orsak=session`
+as a full page, so every cached query is dropped and nothing reconnects; the page says that the
+session ended. Logga ut is in the account menu.
+
 ## Structure
 
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
@@ -261,17 +273,33 @@ has a Slack app (`slack/slack-threads.tsx`): they are history, like the runs, an
 four tabs. Opening one sets `?slack=<id>` on the bot's page, and the main area shows it
 (`slack/slack-conversation.tsx`) with the DM's transcript read only: the owner's words as "Du i
 Slack", colleagues, their bots and unknown people by name and kind, the bot's answers with run info,
-tool rows and cards; who took part is read from the opened messages. `slack_thread.updated` and
-`slack_message.created` keep both live. Väntar på dig has the colleague's request
+tool rows and cards; who took part comes from the hub (`SlackThread.participants`, shown in the header and
+on each row). `slack_thread.updated` and `slack_message.created` keep both live. Unread: each row has the
+hub's `unreadCount` and the Slack-samtal switch the sum over the loaded conversations (the hub has no total
+per bot); an open conversation is marked read (`POST /slack/threads/:id/read`), again when a message
+arrives while it is open. There is no Slack badge in the sidebar. Väntar på dig has the colleague's request
 (`slack/slack-request-card.tsx`, Låt boten svara / Neka) under Behöver ditt beslut, and an approval
-from Slack gets "Från Slack · #kanal" with a link to the conversation (found by the approval's
-thread or run; the approval itself says nothing about Slack). The DM's header points there instead of
+from Slack gets "Från Slack · #kanal" with a link to the conversation, from the card's own `slack`
+(cards from before M7 step A2 have none: only a conversation already in memory is used, nothing is
+fetched). A colleague's request that is no longer waiting says so ("Avbruten – ägaren är avstängd" when
+the owner was deactivated). The DM's header points there instead of
 treating the Slack task as the DM's. Delivery: a routine's Leverans offers "I en Slack-kanal" with the
 channel id once the bot has Slack; webhooks and board watches take an optional channel in the create
 form and in their details (`slack/slack-channel-fact.tsx`); a failed post is shown in words in the
 history. Runs from Slack say "Slack · #kanal" in Aktivitet and run info. Ditt Slack-id is under
-Allmänt and admins set a colleague's under Admin (`slack/slack-identity.tsx`; the hub does not list
-the ids, so that form only sets or clears).
+Allmänt and admins set a colleague's in that person's row under Personer (`slack/slack-identity.tsx`,
+from `AdminUser.slackMemberId`).
+
+Inställningar → Personer (admins, `settings/people-admin.tsx`, milestone 7): everyone from
+`GET /admin/users` – name, e-mail, Admin, last sign-in, Google linked or not, bot count – active people
+by name and the avstängda dimmed under their own heading last. Lägg till person (name, e-mail, role);
+a row opens to edit name, role, e-mail (with the note that a new address unlinks Google) and Slack-id, and to
+Stäng av / Återaktivera behind a dialog that says what happens. Your own row cannot change role or be
+switched off; the hub's 409s (taken e-mail, yourself, the last admin) are shown in its Swedish words.
+Händelser (`settings/account-events.tsx`) lists refused sign-ins (reason and e-mail) and changes to
+people from `/admin/events`, filtered here because the hub has no type filter. A row says "Slack kopplat"
+when the person has a Slack-id. Deactivated people are left out of GET /users and /bots/colleagues by
+the hub, so every picker (ask access, mentions) skips them; history keeps their names.
 
 ## Tests
 
@@ -332,6 +360,13 @@ Test 54 covers Slack against the hub's fake Slack (`apps/hub/src/slack/fake`), w
 creates apps, people and channels there, posts as people (`<@U…>` mentions) and presses buttons.
 Test 55 covers the step E follow-ups (Viktigt in a group, the hidden review rows, the shared
 outside-content note, Ångra at once after Godta).
+Test 56 covers Personer in dev mode (add, edit, refusals, deactivating a person who is signed in in
+another browser with a task waiting, and reactivating). Test 57 covers Google sign-in against the
+hub's fake OpenID provider (`apps/hub/src/auth/fake`), which `e2e/start-hub.sh` starts on `:4120`:
+`setHubMode("google")` in `e2e/hub-control.ts` writes `.e2e-hub-mode` and restarts the hub with
+`AUTH_MODE=google` against it (same database), `nextGoogleIdentity` says who signs in next, and the
+file switches back to dev mode at the end. The e2e hub runs with `LOGIN_RATE_LIMIT_PER_MIN=1000`, since
+every test browser signs in from 127.0.0.1.
 `zz-screenshots-m6` renders the milestone 6 screens from number 100, `zz-screenshots-m6b` the Slack
-round from 120.
+round from 120, `zz-screenshots-m7` sign-in and Personer from 140, `zz-screenshots-m7b` step A2 from 160.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.
