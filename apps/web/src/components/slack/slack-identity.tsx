@@ -140,10 +140,10 @@ export function PersonSlackId({
       <label htmlFor={inputId} className="text-[13px] font-medium">
         Slack-id
       </label>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <TextInput
           id={inputId}
-          className="w-44"
+          className="min-w-0 flex-1 sm:w-44 sm:flex-none"
           value={value}
           onChange={(e) => {
             setDraft(e.target.value.toUpperCase());
@@ -161,16 +161,16 @@ export function PersonSlackId({
           maxLength={32}
           data-testid="person-slack-input"
         />
-        <Button size="sm" disabled={busy || !dirty} onClick={() => void save(value.trim() || null)} data-testid="person-slack-save">
+        <Button size="sm" disabled={busy || !dirty} onClick={() => void save(value.trim() || null)} className="shrink-0" data-testid="person-slack-save">
           Spara Slack-id
         </Button>
         {current && !dirty && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(null)} data-testid="person-slack-clear">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(null)} className="shrink-0" data-testid="person-slack-clear">
             Ta bort
           </Button>
         )}
         {saved && !error && !dirty && (
-          <span role="status" className="text-xs text-text-3" data-testid="person-slack-saved">
+          <span role="status" className="shrink-0 text-xs text-text-3" data-testid="person-slack-saved">
             Sparat
           </span>
         )}

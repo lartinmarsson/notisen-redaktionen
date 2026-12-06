@@ -44,7 +44,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
 
   return (
     <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Slack-samtal med ${bot.name}`} data-testid="slack-conversation" data-slack-thread-id={slackThreadId}>
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
+      <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-line px-2 py-1.5 sm:px-3">
         <MenuButton />
         <Link
           href={`/bot/${bot.id}`}
@@ -59,9 +59,10 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
           <p className="truncate text-[14.5px] font-semibold" data-testid="slack-conversation-title">
             {detail?.title || `${bot.name} i Slack`}
           </p>
-          <p className="flex items-center gap-1 text-xs text-text-3" data-testid="slack-conversation-place">
-            <Icon className="size-3" aria-hidden />
-            <span className="truncate">
+          <p className="flex items-start gap-1 text-xs text-text-3 sm:items-center" data-testid="slack-conversation-place">
+            <Icon className="mt-0.5 size-3 shrink-0 sm:mt-0" aria-hidden />
+            {/* Phones: up to two lines, so who took part is not cut off; wider: one line. */}
+            <span className="line-clamp-2 min-w-0 sm:line-clamp-none sm:truncate">
               {bot.name} i Slack · {place}
               {people.length > 0 && <span data-testid="slack-participants"> · med {joinNames(people)}</span>}
             </span>

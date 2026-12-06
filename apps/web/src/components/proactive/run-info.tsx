@@ -26,6 +26,9 @@ export function skillText(run: Pick<Run, "skillName" | "skillVersion">): string 
   return run.skillName ? `Färdighet: ${run.skillName}${run.skillVersion ? ` (v${run.skillVersion})` : ""}` : null;
 }
 
+/** M7 step B: the run's connector tools were loaded on demand (shown only then; "all" is the ordinary case). */
+export const TOOL_SEARCH_TEXT = "verktyg via sökning";
+
 /** Why the task got its tier: the hub's sentence, else the short reason. */
 export function tierWhy(run: Pick<Run, "tierNote" | "tierReason">): string | null {
   return run.tierNote ?? (run.tierReason ? TIER_REASON_LABELS[run.tierReason] : null);
@@ -71,6 +74,12 @@ export function RunFacts({ run, withoutReview = false }: { run: Run; withoutRevi
       )}
       <dt className="text-text-3">Modell</dt>
       <dd data-testid="run-model">{run.modelName ?? "Ingen modell"}</dd>
+      {run.toolLoading === "search" && (
+        <>
+          <dt className="text-text-3">Verktyg</dt>
+          <dd data-testid="run-tool-loading">Laddades vid behov (sökning) – boten fick bara de verktyg den sökte fram.</dd>
+        </>
+      )}
       {why && (
         <>
           <dt className="text-text-3">Varför</dt>
@@ -134,6 +143,7 @@ export function RunInfo({ run }: { run: Run }) {
         <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         <span className="truncate" data-testid="run-info-text">
           {[text, skill].filter(Boolean).join(" · ")}
+          {run.toolLoading === "search" && <span data-testid="run-info-tool-search"> · {TOOL_SEARCH_TEXT}</span>}
         </span>
         {run.fallbackFromModelName && (
           <span className="inline-flex items-center gap-0.5 text-attention" title="Reservmodellen tog över">

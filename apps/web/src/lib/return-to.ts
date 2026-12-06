@@ -22,3 +22,17 @@ export function loginHref(reason?: LoginReason): string {
   const qs = params.toString();
   return `/logga-in${qs ? `?${qs}` : ""}`;
 }
+
+/**
+ * Set while this window signs out on purpose: the hub then closes this session's socket with 4401
+ * (M7 step B), which must not read as "your session ended" on the login page.
+ */
+let signingOut = false;
+
+export function markSigningOut(on: boolean): void {
+  signingOut = on;
+}
+
+export function isSigningOut(): boolean {
+  return signingOut;
+}

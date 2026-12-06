@@ -67,9 +67,29 @@ export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
   return toolCall.tool === "search_tools" ? <SearchToolsRow toolCall={toolCall} /> : <CallRow toolCall={toolCall} />;
 }
 
+type SearchHit = { name: string; connectorName: string | null; title: string | null };
+
+/**
+ * The hits of a search_tools call, once the hub sends them (planned: ToolCall.search = {hits: [{name,
+ * connectorName, title}]}; not in the contract yet). Read defensively: anything else means "not sent", and
+ * then no count is shown.
+ */
+function searchHits(toolCall: ToolCall): SearchHit[] | null {
+  const search: unknown = (toolCall as ToolCall & { search?: unknown }).search;
+  if (typeof search !== "object" || search === null || !("hits" in search) || !Array.isArray(search.hits)) return null;
+  const hits: SearchHit[] = [];
+  for (const h of search.hits as unknown[]) {
+    if (typeof h !== "object" || h === null || !("name" in h) || typeof h.name !== "string") return null;
+    const connectorName = "connectorName" in h && typeof h.connectorName === "string" ? h.connectorName : null;
+    const title = "title" in h && typeof h.title === "string" ? h.title : null;
+    hits.push({ name: h.name, connectorName, title });
+  }
+  return hits;
+}
+
 /**
  * search_tools (M7 step B): the bot looked for connector tools to load. One quiet line with what it
- * searched for; expands to what that means. The hub does not hand the app the hits, so none are listed.
+ * searched for; expands to what that means, and to the tools found when the hub sends them.
  */
 function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
   const [open, setOpen] = useState(false);
@@ -77,6 +97,7 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
   const connector = typeof toolCall.arguments.connector === "string" ? toolCall.arguments.connector : "";
   const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
   const running = toolCall.outcome === "running";
+  const hits = searchHits(toolCall);
   return (
     <div className="pl-9" data-testid="tool-row" data-tool={toolCall.tool} data-outcome={toolCall.outcome} data-error-code={toolCall.errorCode ?? undefined}>
       <button
@@ -96,6 +117,9 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
             </>
           )}
           {connector && ` i ${connector}`}
+          {hits && !failed && (
+            <span data-testid="tool-search-count"> · {hits.length === 0 ? "inga träffar" : hits.length === 1 ? "1 träff" : `${hits.length} träffar`}</span>
+          )}
         </span>
         {running ? <Spinner className="size-3.5 shrink-0 text-accent" /> : failed && <CircleAlert className="size-3.5 shrink-0 text-danger" aria-hidden />}
       </button>
@@ -105,10 +129,19 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
         </p>
       )}
       {open && (
-        <p className="mt-0.5 mb-1 ml-6 max-w-prose text-xs text-text-3" data-testid="tool-search-detail">
-          Boten laddar kopplingarnas verktyg vid behov. Det den hittar kan den använda resten av uppdraget, med samma regler och
-          godkännanden som vanligt.
-        </p>
+        <div className="mt-0.5 mb-1 ml-6 flex max-w-prose flex-col gap-1 text-xs text-text-3" data-testid="tool-search-detail">
+          {hits && hits.length > 0 && (
+            <ul className="flex flex-col gap-0.5 text-text-2" data-testid="tool-search-hits">
+              {hits.map((h) => (
+                <li key={h.name}>{displayToolName(h.name, h.connectorName, h.title)}</li>
+              ))}
+            </ul>
+          )}
+          <p>
+            Boten laddar kopplingarnas verktyg vid behov. Det den hittar kan den använda resten av uppdraget, med samma regler och
+            godkännanden som vanligt.
+          </p>
+        </div>
       )}
     </div>
   );

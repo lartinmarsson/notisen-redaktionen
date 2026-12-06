@@ -29,11 +29,11 @@ function byName(a: AdminUser, b: AdminUser): number {
  * The hub's 409s for people (M7 step B) in plain Swedish; a taken e-mail belongs on the e-mail field.
  * Anything else falls back to the hub's own (Swedish) message.
  */
-function personError(err: unknown, email: string): { email: string | null; form: string | null } {
+function personError(err: unknown): { email: string | null; form: string | null } {
   if (err instanceof ApiError) {
     switch (err.code) {
       case "user_email_taken":
-        return { email: `${email.trim() || "Adressen"} används redan av en annan person. Varje person behöver en egen adress.`, form: null };
+        return { email: "En annan person har redan den här e-postadressen.", form: null };
       case "user_self_deactivate":
         return { email: null, form: "Du kan inte stänga av dig själv. Be en annan admin göra det." };
       case "user_self_demote":
@@ -147,7 +147,7 @@ function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUs
       storeAdminUser(qc, res.user);
       onDone(res.user);
     } catch (err) {
-      const e = personError(err, email);
+      const e = personError(err);
       setError(e.form);
       setEmailError(e.email);
       setBusy(false);
@@ -300,7 +300,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
       setRole(res.user.role);
       setSaved(true);
     } catch (err) {
-      const e = personError(err, email);
+      const e = personError(err);
       setError(e.form);
       setEmailError(e.email);
     } finally {
@@ -417,7 +417,7 @@ function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boo
       storeAdminUser(qc, res.user);
       onOpenChange(false);
     } catch (err) {
-      const e = personError(err, user.email);
+      const e = personError(err);
       setError(e.form ?? e.email);
     } finally {
       setBusy(false);

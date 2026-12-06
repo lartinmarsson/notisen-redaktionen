@@ -51,6 +51,7 @@ const TOOL_NAMES: Record<string, string> = {
   remember: "Kom ihåg",
   forget: "Glöm",
   get_current_time: "Klockan",
+  search_tools: "Sök bland verktygen",
   web_fetch: "Hämta webbsida",
   list_files: "Lista filer",
   read_file: "Läs fil",
@@ -500,6 +501,21 @@ const LOGIN_REFUSAL_LABELS: Record<string, string> = {
 
 export function loginRefusalLabel(reason: string): string {
   return LOGIN_REFUSAL_LABELS[reason] ?? "okänd orsak";
+}
+
+/** An activity row's label, made more precise from the payload where that says more (ids and codes only). */
+export function activityLabel(e: { type: string; payload: Record<string, unknown> }): string {
+  if (e.type === "slack.request_decided") {
+    switch (e.payload.decision) {
+      case "allow":
+        return "En förfrågan från Slack: boten fick svara";
+      case "deny":
+        return "En förfrågan från Slack nekades";
+      case "cancelled":
+        return "En förfrågan från Slack stängdes – ägaren stängdes av";
+    }
+  }
+  return eventLabel(e.type);
 }
 
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */

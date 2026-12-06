@@ -5,6 +5,7 @@ import { ChevronsUpDown, FolderOpen, LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { api } from "@/lib/api";
+import { markSigningOut } from "@/lib/return-to";
 import { useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 
@@ -18,11 +19,13 @@ export function AccountMenu() {
   const toast = useToast();
 
   const logout = async () => {
+    markSigningOut(true);
     try {
       await api.logout();
       qc.clear();
       router.replace("/logga-in");
     } catch (err) {
+      markSigningOut(false);
       toast.error(err);
     }
   };
