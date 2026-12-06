@@ -1,4 +1,4 @@
-import type { ModelTier } from "@redaktionen/shared";
+import type { MessageFile, ModelTier } from "@redaktionen/shared";
 import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
 import type { StopKind } from "./signals.js";
 
@@ -8,6 +8,10 @@ export interface UserMessageInput {
   replyToId?: string | null;
   tier?: ModelTier;
   modelId?: string;
+  /** V-07: files attached to the message (checked by the route: in the sender's workspace). */
+  files?: MessageFile[];
+  /** R-10: start the run with this skill attached (POST /bots/:id/skills/:id/run); never steers. */
+  skillId?: string;
 }
 
 export interface HandleMessageResult {

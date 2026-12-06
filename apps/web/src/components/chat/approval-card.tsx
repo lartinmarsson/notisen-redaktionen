@@ -2,7 +2,7 @@
 
 import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCheck, MessagesSquare, Pencil, ShieldAlert, X } from "lucide-react";
+import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
@@ -137,6 +137,65 @@ function RoutineProposalView({ lines }: { lines: string[] }) {
   );
 }
 
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** propose_skill: exactly what would be saved – name, when it fits, steps, requirements, tools that always ask. */
+function SkillProposalView({ args, unknownTools }: { args: JsonObject; unknownTools: Set<string> }) {
+  const steps = strList(args.steps);
+  const requirements = strList(args.requirements);
+  const askTools = strList(args.askTools);
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="skill-proposal-card">
+      <div>
+        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Färdighet</p>
+        <p className="font-semibold" data-testid="skill-proposal-name">
+          {typeof args.name === "string" ? args.name : ""}
+        </p>
+        {typeof args.description === "string" && <p className="text-text-2">{args.description}</p>}
+      </div>
+      <div>
+        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Steg</p>
+        <ol className="list-decimal space-y-0.5 pl-5" data-testid="skill-proposal-steps">
+          {steps.map((x, i) => (
+            <li key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {x}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div>
+        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Krav</p>
+        {requirements.length === 0 ? (
+          <p className="text-text-3">Inga krav.</p>
+        ) : (
+          <ul className="list-disc space-y-0.5 pl-5" data-testid="skill-proposal-requirements">
+            {requirements.map((x, i) => (
+              <li key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {x}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Fråga alltid före</p>
+        {askTools.length === 0 ? (
+          <p className="text-text-3">Inga verktyg.</p>
+        ) : (
+          <ul className="flex flex-col gap-0.5" data-testid="skill-proposal-ask">
+            {askTools.map((t) => (
+              <li key={t} className="flex flex-wrap items-center gap-2" data-unknown={unknownTools.has(t) ? "true" : undefined}>
+                <code className="rounded bg-surface px-1">{t}</code>
+                {unknownTools.has(t) && <span className="text-[12.5px] text-attention">Boten har inget sådant verktyg: det sparas men har ingen verkan.</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function outcomeText(toolCall: ToolCall | undefined): { text: string; tone: "ok" | "error" } | null {
   if (!toolCall) return null;
   if (toolCall.outcome === "ok") return { text: "Utfört.", tone: "ok" };
@@ -181,10 +240,19 @@ export function ApprovalCard({
   const browser = approval.browser;
   const bots = useBots();
   const botName = bots.data?.find((b) => b.id === approval.botId)?.name ?? "Boten";
-  const split = askedByOther ? approval.summary.indexOf("\n\n") : -1;
+  const isSkillProposal = approval.tool === "propose_skill";
+  // The leak guard (web_fetch / browser_open after outside content): the full address, prominently.
+  const addressGuard = approval.reason === "external_content" && (approval.tool === "web_fetch" || approval.tool === "browser_open");
+  const guardedUrl = addressGuard && typeof approval.arguments.url === "string" ? approval.arguments.url : null;
+  // A skill in use makes this tool ask every time; "allow always" would only cover this call.
+  const skillAsk = approval.reason === "skill";
+  const noteFirst = askedByOther || skillAsk || approval.reason === "external_content";
+  const noAlways = askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal;
+  const split = noteFirst ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
   const outcome = outcomeText(toolCall);
+  const unknownAsk = new Set(isSkillProposal && tools.data ? strList(approval.arguments.askTools).filter((t) => !findBotTool(tools.data, t)) : []);
 
   const startEdit = () => {
     const d: Record<string, string> = {};
@@ -276,9 +344,36 @@ export function ApprovalCard({
             </span>
           </div>
         )}
+        {skillAsk && (
+          <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2" data-testid="skill-ask-note">
+            <GraduationCap className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
+            <span>{note ?? "Uppdraget använder en färdighet som kräver ditt godkännande för det här verktyget varje gång."}</span>
+          </div>
+        )}
+        {guardedUrl ? (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 py-2.5" data-testid="address-guard">
+            <p className="flex items-start gap-2 text-[13px] text-text">
+              <GlobeLock className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
+              <span>
+                {botName} har själv byggt den här adressen efter att ha läst innehåll utifrån. En adress kan föra ut uppgifter, så boten frågar först.
+              </span>
+            </p>
+            <p className="font-mono text-[13px] break-all text-text select-all" data-testid="address-guard-url">
+              {guardedUrl}
+            </p>
+          </div>
+        ) : (
+          approval.reason === "external_content" &&
+          note && (
+            <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13px] text-text" data-testid="external-content-note">
+              <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
+              <span className="whitespace-pre-wrap">{note}</span>
+            </div>
+          )
+        )}
         <div>
           <p className="text-[15px] leading-snug font-semibold" data-testid="approval-summary">
-            {browser ? browserActionHeadline(browser) : headline}
+            {browser ? browserActionHeadline(browser) : isSkillProposal ? "Boten föreslår en ny färdighet" : headline}
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             <Badge>
@@ -290,7 +385,7 @@ export function ApprovalCard({
               </Badge>
             ))}
           </div>
-          {rest.length > 0 && !isRoutineProposal && !browser && <span className="sr-only">{rest.join(" ")}</span>}
+          {rest.length > 0 && !isRoutineProposal && !isSkillProposal && !browser && <span className="sr-only">{rest.join(" ")}</span>}
         </div>
 
         {editing ? (
@@ -344,6 +439,8 @@ export function ApprovalCard({
           <BrowserApprovalView browser={browser} botName={botName} />
         ) : isRoutineProposal && rest.length > 0 ? (
           <RoutineProposalView lines={rest} />
+        ) : isSkillProposal ? (
+          <SkillProposalView args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
         ) : (
           <ArgumentsView args={pending ? approval.arguments : executedArgs} previous={pending ? null : approval.editedArguments ? approval.arguments : null} />
         )}
@@ -384,7 +481,7 @@ export function ApprovalCard({
               Neka
             </Button>
             {/* No rule is saved when a colleague's bot asked: every such action is asked. */}
-            {!askedByOther && !confirmOnly && (
+            {!noAlways && (
               <Button
                 className={`h-12 sm:h-9 ${browser ? "col-span-2 sm:col-span-1" : ""}`}
                 disabled={busy !== null}
@@ -406,7 +503,13 @@ export function ApprovalCard({
         )}
         {pending && !editing && (
           <p className="text-xs text-text-3" data-testid="approval-hint">
-            {browser?.action === "fill_login"
+            {isSkillProposal
+              ? "Färdigheten sparas först när du tillåter den, och bara så som den står här. Du kan ändra den under Kunskap efteråt."
+              : skillAsk
+                ? "Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”."
+                : addressGuard
+                  ? "Godkänn bara om du känner igen adressen. Ett godkännande gäller bara den här adressen, den här gången."
+                  : browser?.action === "fill_login"
               ? "Inloggningen är inställd på att fråga varje gång, så det finns ingen ”Tillåt alltid”. Du ändrar det under Valv i inställningarna."
               : browser && !confirmOnly && !askedByOther
                 ? `”Tillåt alltid på ${browser.domain}” låter ${botName} klicka, skriva och trycka tangenter på ${browser.domain} utan att fråga igen. Du tar bort sajten under Inställningar → Webbläsare i botens panel.`

@@ -1,10 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { lastBotMessage, PHONE, send, signIn } from "./helpers";
+import { workAllHours } from "./proactive-helpers";
 
 test.use(PHONE);
 
 test("on a phone: sidebar drawer, send, approve with a thumb-sized button", async ({ page }) => {
   await signIn(page, "Kristoffer");
+  // Kristoffer's first test: from here on his notifications are delivered at once, never held
+  // outside working hours (on a weekend run) and released mid-test by the hub's scheduler later
+  // (42 counts his notifications).
+  await workAllHours(page.request);
   await expect(page.getByTestId("own-bots")).toBeHidden();
 
   await page.getByTestId("open-sidebar").click();

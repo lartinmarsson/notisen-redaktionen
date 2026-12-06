@@ -28,6 +28,9 @@ src/
                        classify.ts (untrusted metadata → suggestion), result.ts
   providers/           ModelProvider interface, openai-compatible, demo (mock), registry
   email/               EmailTransport + dev-outbox
+  skills/              milestone 5 step B: SkillService (service.ts), drafts from a run (draft.ts)
+  code/                run_code's sandbox runner (QuickJS in a worker)
+  files/               the workspace seen from the API and from messages
   realtime/            in-process fan-out (hub.ts) + /ws route
   routes/              HTTP routes by area
   services/            data access shared by routes/engine (bots, messages, memory, …)
@@ -44,7 +47,8 @@ test/                  Vitest integration tests (real HTTP + WS against redaktio
 - Errors: always `ErrorBodySchema` → `{ "error": { "code": ErrorCode, "message": string } }`,
   `message` in Swedish, ready to show. Codes: `bad_request`, `validation_error`, `unauthorized`
   (401, not logged in), `forbidden` (403), `not_found` (404), `conflict` (409),
-  `bot_limit_reached` (409), `provider_error` (502), `internal_error` (500). Invalid tool
+  `bot_limit_reached` (409), `provider_error` (502), `internal_error` (500), and since milestone 5
+  step B `skill_name_taken` (409), `skill_disabled` (409), `bot_busy` (409), `file_too_large` (413). Invalid tool
   arguments in an edited approval (400 `validation_error`) also carry
   `error.fields: [{ path, message }]` — `path` a JSON pointer (`"/to"`, `"/items/0/email"`,
   `""` for the whole object), `message` Swedish.
@@ -447,6 +451,10 @@ loop guard). Only the person's text runs commands; another bot's message is data
 | `handoff_accept`, `handoff_decline` | read | – | only offered in a hand-over's run |
 | `board_post`, `board_take`, `board_comment`, `board_done` | write | – | the team board |
 | `board_read` | read | – | returns external content (taints the run) |
+| `share_file` | write | – | `{path, message?}`; posts the workspace file to the owner in the bot's own thread (V-07) |
+| `run_code` | write | – | `{code}`; JavaScript in a sandbox (V-06, see milestone 5 step B); taints the run when it read a file |
+| `use_skill` | read | – | `{name}`; attaches one of the bot's skills to the run (R-10); never in scans |
+| `propose_skill` | write | – | always a `confirm` card; approval saves the skill (R-09); not when working for another owner |
 
 Connector tools (see "Connectors" below) go through the same gateway; they always return
 external content, and their default rule is the usual one from class and categories: an
@@ -671,7 +679,7 @@ Schedules: `weekly {days 1–7 (Mon=1), times ["HH:MM"]}`, `monthly {day 1–31,
 the month's end runs on its last day) and `interval {minutes ≥ 15}`. At most 50 routines per bot
 (409 `routine_limit`).
 
-`POST /bots/:id/routines/parse {text}` reads Swedish ("varje fredag 15.00: sammanställ veckans
+`POST /bots/:id/routines/parse {text}` reads Swedish ("varje fredag 15:00 (or 15.00): sammanställ veckans
 annonsintäkter", "vardagar kl 8: …", "var 30:e minut: …", "den 1:a varje månad kl 9: …") with a
 rule-based parser first, the bot's Lätt model as a fallback (not the demo model), and returns a
 proposal with `name`, `task`, `schedule`, `description` and the next three runs; 422
@@ -680,6 +688,7 @@ proposal with `name`, `task`, `schedule`, `description` and the next three runs;
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
 | POST | `/bots/:id/routines/parse` | `ParseRoutineRequest` → `ParseRoutineResponse` | Owner. |
+| POST | `/bots/:id/routines/preview` | `PreviewRoutineRequest` → `PreviewRoutineResponse` (nothing saved) | Owner. |
 | GET / POST | `/bots/:id/routines` | `CreateRoutineRequest` → `RoutinesResponse` / `RoutineResponse` (201) | Owner. |
 | GET / PATCH / DELETE | `/routines/:id` | `UpdateRoutineRequest` → `RoutineResponse` / `OkResponse` | Owner (404 for anyone else). A new schedule recomputes `nextRunAt`. |
 | POST | `/routines/:id/pause`, `/routines/:id/resume` | → `RoutineResponse` | Owner. Resume resets the failure count. |
@@ -896,7 +905,7 @@ elsewhere with `primary_only`). Its system text tells it to share out work with 
 
 ### Demo commands (no key needed)
 
-With the demo model: `rutin: varje fredag 15.00: <uppgift>` and `föreslå rutin: …` make the bot
+With the demo model: `rutin: varje fredag 15:00: <uppgift>` and `föreslå rutin: …` make the bot
 call `propose_routine` (a confirm card); a routine or webhook run gets a short demo answer; with
 `selfCheck` set to `always`, a message containing `underkänn` makes the review fail and shows
 the correction round. A scan makes one predictable suggestion ("Ta hand om "<rubrik>"" for the
@@ -926,7 +935,10 @@ install` is never run: the binary comes from `BROWSER_EXECUTABLE_PATH`, or, unse
 playwright-core's own lookup (`PLAYWRIGHT_BROWSERS_PATH`). Without a browser the hub starts as
 usual; `GET /browser` says `available: false` with the reason and every browser tool answers
 `browser_unavailable` ("Webbläsaren finns inte på hubben …"). The browser starts on first use
-and closes after `BROWSER_IDLE_MS` (5 min) with no task and no live view.
+and closes after `BROWSER_IDLE_MS` (5 min) with no task and no live view. Chromium's own sandbox
+follows `BROWSER_SANDBOX` (`auto` | `on` | `off`, default `auto` = on unless the hub runs as
+root, where Chromium refuses it). **Run the hub in production as an ordinary user, never as
+root**, so the sandbox is on.
 
 - **One persistent profile per person** (not per bot) under `DATA_DIR/browser-profiles/<userId>`:
   logins and cookies survive runs and restarts; two people never share one.
@@ -954,7 +966,10 @@ and closes after `BROWSER_IDLE_MS` (5 min) with no task and no live view.
   the ref still points at the approved element; otherwise nothing happens
   (`browser_page_changed`). "Tillåt alltid" on such a card means **on this site**: a rule for
   bot + domain (host and port), never a tool rule (`GET /bots/:id/browser/site-rules`,
-  `DELETE …/:ruleId`, event `browser_site_rule.updated`).
+  `DELETE …/:ruleId`, event `browser_site_rule.updated`). Click, type and key cannot be allowed
+  everywhere: `PUT /bots/:id/tools/:tool {rule: "allow" | "ask_once_per_run"}` answers 400 for
+  them, a stored allow from before counts as `ask`, and `BotTool.allowedRules` lists what the
+  owner may choose (`["ask","block"]` for these three; absent = every rule).
 - **Network lock.** Chromium's only way out is a proxy in the hub (its own DNS is turned off), so
   every request — pages, redirects, subresources, fetch/XHR, WebSockets — is checked with the same
   rules as `web_fetch`: only http/https; the host must resolve to public addresses only (no
@@ -977,8 +992,9 @@ the model never fills a password field (refused, `browser_password_field`; only 
 passwords); the bot never attempts BankID (clicks on elements named BankID and BankID addresses
 are refused, `browser_bankid`); every click, typing and key press asks by default; the system text
 forbids moving money, changing passwords or security settings and trading. An owner who allows a
-site ("Tillåt alltid på den här sajten") or sets the tool rule to `allow` lets the bot act there
-without asking — then G-06 rests on the model following its system text.
+site ("Tillåt alltid på den här sajten") lets the bot act there without asking — then G-06 rests
+on the model following its system text. (A tool-wide `allow` is not possible for click, type and
+key.)
 
 ### Live view and taking over (W-03, W-05)
 
@@ -1028,7 +1044,10 @@ later behind the same interface.
   login's title and username; "allow always" counts as once).
 - **A-03:** `browser_fill_login` fills username and password from the hub into the fields; the
   password never passes the model and is never in a thread, log, tool result or event. The login's
-  site must match both the page and the frame holding the fields. Field values are never shown in
+  site must match both the page and the frame holding the fields, and both must be https
+  (origins in `BROWSER_TEST_ALLOW_ORIGINS` excepted, for tests); otherwise nothing is filled, the
+  use is logged as `refused` and the bot gets "Inloggningen fylls bara i på sidor med krypterad
+  anslutning (https) …" (`vault_insecure_page`). Field values are never shown in
   page reads, screenshots for the model mask every text field, and the exact password string is
   scrubbed from every tool result (all tools) for the rest of the process.
 - **A-04:** every use (filled, denied, refused) in `vault_usage` with bot, site and time, and the
@@ -1056,6 +1075,209 @@ Screenshots reach the model as images only for models marked `supportsImages`
 - Playwright's own debug logs (`DEBUG=pw:*`) would show filled values; never set them in production.
 - The development vault is not a password manager: anyone with the database and `SECRETS_KEY` can
   read it.
+- The list of scrubbed strings (filled passwords, text typed in the live view) is in memory and is
+  lost on restart; field values stay masked regardless.
+
+## Milestone 5 step B: review fixes, skills, run_code and files
+
+### Review fixes from step A
+
+- **Vault fill over https only** (see the vault above): `vault_insecure_page`.
+- **No tool-wide allow for click, type and key** (see the browser above): `allowedRules`.
+- **Leak guard.** After outside content (a tainted run), `web_fetch` and `browser_open` ask
+  (reason `external_content`, the card says "… Hela adressen: <url>") unless the exact address
+  appears verbatim in a person's message in the thread, or in content the run has read. "Read"
+  means: links in the results of `web_fetch`, the browser tools and connector tools (relative
+  links in `browser_read`'s outline are resolved against the page address), links in the task
+  the hub gave the run (a routine's task, a webhook's or trigger's turn) and in an attached
+  skill's steps. Not counted: files, board posts and `run_code` output (a bot could write the
+  address there itself), and any address the model itself wrote in an earlier tool call. "Allow
+  always" covers this call only. In a scan nobody can be asked: refused (`address_unverified`).
+  The seen addresses are kept in the run's state (at most 2000) and survive parking and
+  restarts. The live view's `goto` is the owner's own action and is not affected.
+- **`BROWSER_SANDBOX`** (`auto` | `on` | `off`, default `auto` = on unless running as root),
+  passed to Chromium as `chromiumSandbox`. Production should not run as root.
+
+### Skills (R-09, R-10)
+
+A skill is a saved way of doing a task, owned by one bot: `name` (unique per bot, any case),
+`description` (one line: when it fits), ordered `steps`, `requirements` on the result,
+`askTools` (tools that must ask every time while the skill is in use), `enabled`, `version`.
+Every change is a new version in `skill_versions`; nothing is ever overwritten. Owner only
+(U-04): every route below answers 403 to anyone else, exactly like the bot's other private parts.
+
+| Route | Schemas | Notes |
+|---|---|---|
+| `GET /bots/:id/skills` | `SkillsResponse` | not deleted, by name |
+| `POST /bots/:id/skills` | `CreateSkillRequest` → 201 `SkillResponse` | 409 `skill_name_taken` |
+| `GET /bots/:id/skills/:skillId` | `SkillResponse` | |
+| `PATCH /bots/:id/skills/:skillId` | `UpdateSkillRequest` → `SkillResponse` | a new version only when something changed |
+| `DELETE /bots/:id/skills/:skillId` | 204 | soft delete; the name is free again |
+| `GET /bots/:id/skills/:skillId/versions` | `SkillVersionsResponse` | newest first; `change` `created`/`updated`/`restored`, `restoredFrom`, `author` `owner`/`bot` |
+| `POST /bots/:id/skills/:skillId/restore` | `RestoreSkillRequest {version}` → `SkillResponse` | the old version becomes current as a new version; 404 for an unknown version |
+| `POST /bots/:id/skills/:skillId/run` | `RunSkillRequest {input?}` → 201 `RunSkillResponse {messageId, runId}` | a person's message (`input`, or `Kör färdigheten "X".`) in the bot's thread, and a run with the skill attached; 409 `skill_disabled`; 409 `bot_busy` when a run is already active (a skill's run never steers); `runId` null when no run could start (budget, stop …) |
+| `POST /runs/:id/skill-draft` | → `SkillDraftResponse {draft}` | a draft from a finished run, **not saved**: written by the bot's Lätt model (`source: "model"`); the demo model gives a fixed draft (`"demo"`); an unparseable answer gives the hub's own (`"fallback"`). `askTools` always come from the hub: the writing / approval-category tools the run actually ran. The model call's cost is added to that run. 409 while the run is active; 404 for anyone but the owner |
+
+`Skill.askToolsUnknown` lists names in `askTools` that are no tool the bot has: kept, flagged,
+without effect. `Skill.stats {runCount, lastRunAt, lastRunStatus}` counts runs that used the
+skill. `Run.skillId`, `skillName`, `skillVersion` say which skill (and version) a run used.
+
+Rules:
+
+- **Stricter only (L-08).** A skill can make tools ask; it can never allow anything, give a tool
+  or raise a budget.
+- **The owner's instruction.** Skill text is the owner's own (it is written or approved by the
+  owner), so it is an instruction, not outside content.
+- **Using one.** The system text lists the bot's enabled skills (not in scans and briefs). The
+  read tool `use_skill {name}` attaches one (`skill_not_found` for an unknown or disabled name;
+  `skill_in_use` for a second skill in the same run). From then on: a call to a tool in
+  `askTools` parks with reason `skill` ("Uppdraget använder färdigheten "X", som kräver ditt
+  godkännande för <tool> varje gång."; "allow always" covers this call only), and the self-check
+  is on whatever the bot's setting, with the skill's requirements as an extra checklist item.
+  The skill (as it was when attached) is kept in the run's state and survives parking.
+- **Starting with one.** `POST …/run`, and an optional `skillId` on routines
+  (`CreateRoutineRequest` / `UpdateRoutineRequest`, `Routine.skillId`), webhooks
+  (`CreateWebhookRequest`, `Webhook.skillId`) and board triggers (`CreateBoardTriggerRequest`,
+  `BoardTrigger.skillId`); 400 unless it is one of that bot's skills; `null` clears it. The run
+  posts the system line `Använder färdigheten "X" (version n).` A skill deleted or turned off
+  meanwhile makes the run fail with a clear reason instead of running without it.
+- **The bot proposes, never creates.** `propose_skill {name, description, steps, requirements?,
+  askTools?}` always asks (reason `confirm`); the card shows the name, the steps, the requirements
+  and the askTools exactly, and flags unknown tools. A taken name goes straight back to the bot
+  (no card). In a tainted run the card says first that outside content was read (reason
+  `external_content`). Not offered (and refused) when the run answers or works for another
+  owner's bot; never in scans. Approval saves the skill with `author: "bot"`.
+- **Activity:** `skill.created`, `skill.updated`, `skill.restored`, `skill.deleted`,
+  `skill.used` (payload `skillId`, `name`, `version`; used: `runId`, `how` `start`/`use_skill`).
+  **Realtime:** `skill.updated {botId, skill, deleted}` to the owner on every change and when a
+  run using it starts or ends (stats).
+
+### run_code (V-06)
+
+`run_code {code}` runs JavaScript in **QuickJS** (`quickjs-emscripten` 0.32.0, WebAssembly) in
+a fresh worker thread per call. The guest has only:
+
+- `console.log` (and `info`/`warn`/`error`, same output),
+- `files.list(dir?)` → `[{name, path, isDir, size}]`, `files.read(path)` → text,
+  `files.write(path, text)` → the path; the owner's workspace with exactly the workspace tools'
+  path rules (nothing outside `/workspace`, no symlinks out) and limits (read 256 KB, write
+  1 000 000 characters per file),
+- `csv.parse(text, {header?, separator?})` and `csv.stringify(rows, {separator?, columns?})`.
+
+No network, no `require`/`import`, no `process`, no Node and no binary buffers (`ArrayBuffer`
+and the typed arrays are removed: QuickJS does not count them against its memory limit).
+
+Limits (config): `CODE_TIMEOUT_MS` (10 000; QuickJS's interrupt handler stops the script, and the
+worker is terminated 3 s later if it has not answered), `CODE_MEMORY_MB` (64; QuickJS's limit,
+plus a check of the WebAssembly heap as the script runs), `CODE_MAX_SOURCE_BYTES` (100 KB),
+`CODE_MAX_OUTPUT_BYTES` (256 KB; output and value beyond it are cut with a note).
+
+The result has the output, the last expression's value (strings as is, other values as JSON),
+the files written and, on error, the message and line. Error codes: `code_failed`,
+`code_timeout`, `code_memory_limit`. Class `write` without categories, so it has `write_file`'s
+default rule (allow) and the scan lock refuses it. A script that read a file makes its result
+outside content (the run is tainted), as `read_file` does.
+
+### Files (V-07)
+
+Before this step files existed only as the bots' workspace (`list_files`, `read_file`,
+`write_file`, `delete_file`; per person under `DATA_DIR/workspaces/<userId>`, shared by their
+bots) and as file copies in hand-overs (`hand_off {files}`). Nobody could upload, download or
+attach a file. Added:
+
+| Route | Schemas | Notes |
+|---|---|---|
+| `GET /workspace?path=` | `WorkspaceQuery` → `WorkspaceResponse {path, entries}` | the requester's own workspace; folders first |
+| `PUT /workspace/file?path=` | raw bytes, `Content-Type: application/octet-stream` → 201 `WorkspaceFileResponse {file}` | creates folders; overwrites; 413 `file_too_large` over `WORKSPACE_UPLOAD_MAX_BYTES` (10 MB), 413 `workspace_full` over `WORKSPACE_MAX_TOTAL_BYTES` (1 GB) |
+| `GET /workspace/file?path=&inline=1` | the file | `attachment` unless `inline=1` and a safe type (png, jpg, gif, webp, pdf, txt, csv, md, json; text served as `text/plain`); never HTML or SVG inline; `nosniff`, CSP `sandbox`, `no-store` |
+
+Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; outside → 400.
+`WorkspaceEntry {path, name, isDir, size, updatedAt}`.
+
+- **Files on messages.** `SendMessageRequest.files` (up to 10 workspace paths) on
+  `POST /bots/:id/messages`; each must be an existing file (400 otherwise). `Message.files`
+  `[{path, name, size}]` (always present, usually empty). The bot is told the paths ("Bifogade
+  filer i arbetsytan: …"), not the content; it reads them with `read_file` (which taints the
+  run). In groups files are refused (400): the others cannot open the sender's workspace.
+- **`share_file {path, message?}`** posts a bot message with the file attached, only in the bot's
+  own thread with its owner (refused when answering another bot). Class write: never in scans.
+- The app downloads a message's file with `GET /workspace/file?path=<file.path>` — always the
+  requester's own workspace, which in a private thread is the bot owner's.
+
+### Demo commands
+
+`kör kod: <javascript>`, `dela fil <sökväg>`, `föreslå färdighet <namn>: steg 1; steg 2
+[krav: a; b] [fråga först: verktyg, verktyg]`, `använd färdigheten <namn>`.
+
+### What cannot be guaranteed (step B)
+
+- Skills make a run stricter only where the gateway can enforce it (`askTools`, the self-check).
+  The steps themselves are instructions the model may follow badly.
+- The self-check of a skill's requirements is a model reviewing a model.
+- The leak guard sees addresses, not meaning: a page can still be told something through an
+  address the page itself linked to (a link with a query string written by the page), and data
+  can leave through tools that are not address tools (a connector's write, a mail – those ask by
+  their own rules).
+- `run_code`: QuickJS is a separate interpreter in WebAssembly in a worker, not an OS sandbox. A
+  bug in QuickJS or in the WebAssembly engine could escape it; it shares the hub's process.
+
+## Milestone 5 step C: flaky tests, groups, the automation overview and small additions
+
+### Two sporadic failures, fixed at the cause
+
+- `stop()` on a run whose loop was just unwinding after parking (an `ask_bot` waiting for its answer):
+  the loop exited without seeing the abort and the run stayed `waiting_approval`. `stop()` now closes
+  such a run like any parked run once the loop has ended (not on shutdown, where parked runs stay
+  parked).
+- A routine's run could be seen as ended before its failure count and the pause after three failures
+  were saved (and the scheduler's `SKIP LOCKED` skipped a routine still locked by that update). The
+  run's history row, the failure count, the pause and its system message are now one transaction;
+  events and the notification go out after it.
+
+### Groups
+
+Optional `group` on routines, webhooks, board triggers and skills: a short name (at most 60
+characters, trimmed; `null` or `""` = none) in create and update and in the responses. No group
+table: the app groups by the name. Changing only a skill's group adds no version.
+
+### Everything automatic: `GET /automations?days=7`
+
+`days` 1–14 (default 7). Owner only: the logged-in person's own bots (not archived) and their
+morning brief. One `AutomationItem` per routine, webhook, board trigger, per bot's scan and the brief:
+kind, id, bot, name, group, `scheduled`, `description` (schedule, or what starts it), `state`
+(active / paused / off) and `pausedReason` (owner / failures / budget), `attention`
+(`paused_after_failures`, `last_run_failed`), `lastRun` (time, outcome, run; skipped runs do not
+count), `nextRunAt`, and `runTimes` from now to the end of the window (at most 100 per item,
+`runTimesCapped` when there were more). Webhooks and board triggers have no times.
+
+### Schedule preview
+
+`POST /bots/:id/routines/preview {schedule}` → `{schedule, description, nextRuns}` (five times; an
+interval counts from now). Validated exactly as on create (400 `validation_error`), nothing saved.
+
+### Small additions
+
+- Times of day are written `kl. 15:00` everywhere (descriptions, the parser's messages); the parser
+  still reads both `15.00` and `15:00`.
+- A scan's run is sent as `run.updated` (marked `run.trigger === "scan"`, its own `threadId`); its
+  messages, tool calls and approvals are still not sent.
+- `notification_settings.updated {settings}` reaches all the person's sessions when their own or a
+  bot's notification settings change.
+- `Run.answerTier`: the tier that produced the delivered answer (the correction round's when the
+  self-check corrected it).
+- Snoozing a suggestion keeps `deliveredAt` (new on `Suggestion`); a snooze is `status: "snoozed"`
+  with `snoozedUntil`.
+- "Gör till rutin" on a suggestion that says nothing about when: 422 `suggestion_no_schedule`.
+
+### Workspace limit
+
+`WORKSPACE_MAX_TOTAL_BYTES` (default 1 GB): the most one person's workspace may hold, all their bots
+together. Checked before `write_file`, `run_code`'s `files.write` (a run that hit the limit fails with
+`workspace_full`, also if the code caught the error), `PUT /workspace/file` (413 `workspace_full`)
+and a hand-over's files (refused at `hand_off` with `workspace_full`; if they no longer fit at
+delivery, the task is delivered without them and says so). The message is Swedish and names the use
+and the limit. Two writes at the same moment can each pass the check alone: the limit can be passed
+by at most about one write.
 
 ## Model providers
 

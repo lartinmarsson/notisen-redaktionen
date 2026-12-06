@@ -130,6 +130,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
               {tools.length > 0 && (
                 <div className="flex flex-col gap-1">
                   <h4 className="text-[13px] font-semibold">Regler per åtgärd</h4>
+                  <p className="text-xs text-text-3">Klicka, skriva och trycka tangenter kan bara tillåtas per sajt, under Tillåtna sajter ovan.</p>
                   <ul className="divide-y divide-line" aria-label="Webbläsarens verktyg">
                     {tools.map(renderTool)}
                   </ul>

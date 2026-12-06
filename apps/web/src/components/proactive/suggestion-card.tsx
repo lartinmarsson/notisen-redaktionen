@@ -185,9 +185,9 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
         setRoutineNote(null);
       } catch (err) {
         // No time in the action: the person picks the schedule (the hub's explanation is shown).
-        if (!(err instanceof ApiError && err.code === "routine_unparseable")) throw err;
+        if (!(err instanceof ApiError && err.code === "suggestion_no_schedule")) throw err;
         setRoutineDraft(manualDraft(suggestion.title, suggestion.action));
-        setRoutineNote(`${err.message} Välj schemat här nedan.`);
+        setRoutineNote("Förslaget säger inget om när det ska göras. Välj schemat här nedan.");
       }
       setPanel("routine");
     });

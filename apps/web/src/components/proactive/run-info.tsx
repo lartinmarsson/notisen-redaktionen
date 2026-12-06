@@ -4,12 +4,24 @@ import type { Run } from "@redaktionen/shared";
 import { ChevronRight, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { formatUsd } from "@/lib/format";
+import { openSkill } from "../skills/skill-parts";
 import { SELF_CHECK_STATUS_LABELS, TIER_LABELS, TIER_REASON_LABELS } from "@/lib/labels";
 
-/** "Standard · gpt-4.1": the tier (if any) and the model the task ran on. */
-export function tierModelText(run: Pick<Run, "tier" | "modelName">): string | null {
-  const parts = [run.tier ? TIER_LABELS[run.tier] : null, run.modelName].filter((p): p is string => !!p);
+/**
+ * "Standard · gpt-4.1": the tier and model that produced the delivered answer. When the
+ * self-check corrected it, that is the correction round's (Run.answerTier), not the start tier.
+ */
+export function tierModelText(run: Pick<Run, "tier" | "modelName" | "answerTier" | "selfCheck">): string | null {
+  const corrected = run.selfCheck?.status === "corrected";
+  const tier = run.answerTier ?? run.tier;
+  const model = corrected && run.selfCheck?.escalatedModelName ? run.selfCheck.escalatedModelName : run.modelName;
+  const parts = [tier ? TIER_LABELS[tier] : null, model].filter((p): p is string => !!p);
   return parts.length ? parts.join(" · ") : null;
+}
+
+/** "Färdighet: Veckorapport (v2)" when the run used a skill. */
+export function skillText(run: Pick<Run, "skillName" | "skillVersion">): string | null {
+  return run.skillName ? `Färdighet: ${run.skillName}${run.skillVersion ? ` (v${run.skillVersion})` : ""}` : null;
 }
 
 /** Why the task got its tier: the hub's sentence, else the short reason. */
@@ -26,7 +38,25 @@ export function RunFacts({ run }: { run: Run }) {
       {run.tier && (
         <>
           <dt className="text-text-3">Nivå</dt>
-          <dd data-testid="run-tier">{TIER_LABELS[run.tier]}</dd>
+          <dd data-testid="run-tier">
+            {TIER_LABELS[run.tier]}
+            {run.answerTier && run.answerTier !== run.tier ? ` – svaret kom från ${TIER_LABELS[run.answerTier]}` : ""}
+          </dd>
+        </>
+      )}
+      {run.skillName && (
+        <>
+          <dt className="text-text-3">Färdighet</dt>
+          <dd data-testid="run-skill">
+            {run.skillId ? (
+              <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => openSkill(run.botId, run.skillId!)}>
+                {run.skillName}
+              </button>
+            ) : (
+              run.skillName
+            )}
+            {run.skillVersion ? `, version ${run.skillVersion}` : ""}
+          </dd>
         </>
       )}
       <dt className="text-text-3">Modell</dt>
@@ -71,10 +101,11 @@ export function RunFacts({ run }: { run: Run }) {
 export function RunInfo({ run }: { run: Run }) {
   const [open, setOpen] = useState(false);
   const text = tierModelText(run);
-  if (!text) return null;
+  const skill = skillText(run);
+  if (!text && !skill) return null;
   const check = run.selfCheck;
   return (
-    <div className="mt-0.5" data-testid="run-info" data-run-id={run.id} data-tier={run.tier ?? undefined}>
+    <div className="mt-0.5" data-testid="run-info" data-run-id={run.id} data-tier={run.answerTier ?? run.tier ?? undefined}>
       <button
         type="button"
         aria-expanded={open}
@@ -83,7 +114,9 @@ export function RunInfo({ run }: { run: Run }) {
         data-testid="run-info-toggle"
       >
         <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        <span className="truncate">{text}</span>
+        <span className="truncate" data-testid="run-info-text">
+          {[text, skill].filter(Boolean).join(" · ")}
+        </span>
         {run.fallbackFromModelName && (
           <span className="inline-flex items-center gap-0.5 text-attention" title="Reservmodellen tog över">
             <RefreshCw className="size-3" aria-hidden />

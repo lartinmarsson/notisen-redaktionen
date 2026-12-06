@@ -26,6 +26,9 @@ export async function listOwnApprovals(
   return ctx.db.select().from(approvals).where(and(...conds)).orderBy(desc(approvals.createdAt)).limit(200);
 }
 
+/** Tools with the leak guard for addresses (their external_content cards are about the address). */
+const ADDRESS_TOOLS = new Set(["web_fetch", "browser_open"]);
+
 export async function decideApproval(
   ctx: AppContext,
   user: UserRow,
@@ -76,7 +79,15 @@ export async function decideApproval(
               resolutionNote:
                 approval.reason === "asked_by_other"
                   ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
-                  : "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid.",
+                  : approval.reason === "external_content" && ADDRESS_TOOLS.has(approval.tool)
+                    ? "Gällde bara den här gången: en adress som inte finns i något du skrivit eller i något uppdraget läst frågar alltid efter innehåll utifrån."
+                    : approval.reason === "external_content" && approval.tool === "propose_skill"
+                      ? "Gällde bara den här gången: ett förslag på färdighet sparas bara med ditt ja, varje gång."
+                      : approval.reason === "external_content"
+                        ? "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid."
+                        : approval.reason === "skill"
+                          ? "Gällde bara den här gången: färdigheten som används frågar alltid för det här verktyget."
+                          : "Gällde bara den här gången.",
             }
           : {}),
       })

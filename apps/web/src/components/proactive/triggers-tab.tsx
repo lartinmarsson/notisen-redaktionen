@@ -18,6 +18,8 @@ import { useOpenRun } from "../details/use-open-run";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
+import { GroupField, useGroupOptions } from "../ui/group-field";
+import { SkillSelect } from "../skills/skill-parts";
 import { Spinner } from "../ui/spinner";
 import { CopyField, HistoryStatus } from "./parts";
 
@@ -69,6 +71,9 @@ export function NewWebhook({
   const [name, setName] = useState("");
   const [task, setTask] = useState("");
   const [perHour, setPerHour] = useState("");
+  const [group, setGroup] = useState("");
+  const [skillId, setSkillId] = useState<string | null>(null);
+  const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!open) {
@@ -86,7 +91,13 @@ export function NewWebhook({
     setBusy(true);
     setError(null);
     try {
-      const res = await api.createWebhook(bot.id, { name: name.trim(), task: task.trim(), ...(max ? { maxPerHour: max } : {}) });
+      const res = await api.createWebhook(bot.id, {
+        name: name.trim(),
+        task: task.trim(),
+        group: group.trim() || null,
+        skillId,
+        ...(max ? { maxPerHour: max } : {}),
+      });
       upsertWebhook(qc, res.webhook);
       onCreated(res);
       setOpen(false);
@@ -110,6 +121,8 @@ export function NewWebhook({
       <Field label="Högst antal event per timme" htmlFor={`wh-max-${bot.id}`} hint="Tomt = 60. Fler event än så får svaret 429.">
         <TextInput id={`wh-max-${bot.id}`} inputMode="numeric" className="w-28" value={perHour} onChange={(e) => setPerHour(e.target.value)} placeholder="60" />
       </Field>
+      <SkillSelect id={`wh-skill-${bot.id}`} botId={bot.id} value={skillId} onChange={setSkillId} />
+      <GroupField id={`wh-group-${bot.id}`} value={group} onChange={setGroup} options={groups} />
       <ErrorText error={error} />
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={busy || !name.trim() || !task.trim()} data-testid="webhook-create">
@@ -177,6 +190,9 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
   const [area, setArea] = useState("");
   const [kind, setKind] = useState<BoardPostKind | "">("");
   const [words, setWords] = useState("");
+  const [group, setGroup] = useState("");
+  const [skillId, setSkillId] = useState<string | null>(null);
+  const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!open) {
@@ -195,6 +211,8 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
       const res = await api.createBoardTrigger(bot.id, {
         name: name.trim(),
         task: task.trim(),
+        group: group.trim() || null,
+        skillId,
         filter: {
           area: area.trim() || null,
           kind: kind || null,
@@ -240,6 +258,8 @@ export function NewBoardTrigger({ bot, startOpen = false, onDone }: { bot: Bot; 
       <Field label="Ord" htmlFor={`bt-words-${bot.id}`} hint="Något av orden i rubriken eller texten, med komma emellan. Tomt = alla inlägg.">
         <TextInput id={`bt-words-${bot.id}`} value={words} onChange={(e) => setWords(e.target.value)} placeholder="annons, kampanj" data-testid="board-trigger-words" />
       </Field>
+      <SkillSelect id={`bt-skill-${bot.id}`} botId={bot.id} value={skillId} onChange={setSkillId} />
+      <GroupField id={`bt-group-${bot.id}`} value={group} onChange={setGroup} options={groups} />
       <ErrorText error={error} />
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={busy || !name.trim() || !task.trim()} data-testid="board-trigger-create">

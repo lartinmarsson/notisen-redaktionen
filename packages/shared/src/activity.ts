@@ -151,6 +151,12 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "vault.access_changed",
   /** A-04: a bot used a login (payload: loginId, domain, outcome, runId). */
   "vault.login_used",
+  /** R-09/R-10: skills (payload: skillId, name, version; used: runId, how). */
+  "skill.created",
+  "skill.updated",
+  "skill.restored",
+  "skill.deleted",
+  "skill.used",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
 export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;

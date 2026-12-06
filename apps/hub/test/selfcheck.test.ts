@@ -41,6 +41,7 @@ describe("self-check before delivery (L-01, B-06)", () => {
     t.script.push({ text: "Intäkterna var 120 000 kr." }, { text: '{"ok": true}' });
     const r = await run(bot.id, "Hur mycket drog vi in?");
     expect(r).toMatchObject({ status: "completed", selfCheck: { status: "passed", note: null, escalatedTier: null } });
+    expect(r.answerTier).toBe(r.tier);
     expect(r.selfCheck!.costUsd).toBeGreaterThanOrEqual(0);
     // The review is a separate request without tools, with the draft as data.
     expect(t.script.offered[1]).toEqual([]);
@@ -71,6 +72,8 @@ describe("self-check before delivery (L-01, B-06)", () => {
       tier: "light",
       modelName: "Skriptad testmodell",
       selfCheck: { status: "corrected", note: "100 + 250 är 350, inte 300.", escalatedTier: "standard", escalatedModelName: "Skriptad testmodell" },
+      // The delivered answer came from the correction round (M5 step C).
+      answerTier: "standard",
     });
     // The correction turn names the problems.
     expect(JSON.stringify(t.script.requests[2]!.at(-1))).toContain("100 + 250 är 350, inte 300.");

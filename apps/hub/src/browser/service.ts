@@ -189,6 +189,16 @@ export class PlaywrightBrowserService implements BrowserService {
     this.profile(ownerId).secrets.add(secret);
   }
 
+  /** Vault fills only over https; the tests' own loopback origins (BROWSER_TEST_ALLOW_ORIGINS) are the exception. */
+  secureForSecrets(url: string): boolean {
+    try {
+      const u = new URL(url);
+      return u.protocol === "https:" || this.app.config.browser.testAllowOrigins.includes(u.origin);
+    } catch {
+      return false;
+    }
+  }
+
   async refreshBlockedDomains(): Promise<void> {
     const rows = await this.app.db.select({ domain: browserBlockedDomains.domain }).from(browserBlockedDomains);
     this.blockedDomains = new Set(rows.map((r) => r.domain.toLowerCase()));
@@ -315,6 +325,7 @@ export class PlaywrightBrowserService implements BrowserService {
       const context = await chromium.launchPersistentContext(dir, {
         executablePath: this.executablePath()!,
         headless: true,
+        chromiumSandbox: this.app.config.browser.sandbox,
         viewport: VIEWPORT,
         locale: "sv-SE",
         timezoneId: "Europe/Stockholm",
@@ -837,9 +848,18 @@ export class BrowserSession {
    * fields, never through the model. The fields must be in a frame on the login's site, and the
    * page itself must be on it too. Returns which fields were filled.
    */
-  async fillLogin(site: string, username: string, password: string, signal: AbortSignal): Promise<{ username: boolean; password: boolean }> {
+  async fillLogin(
+    site: string,
+    username: string,
+    password: string,
+    signal: AbortSignal,
+  ): Promise<{ username: boolean; password: boolean; insecure: boolean }> {
     const page = await this.page(signal);
-    if (!siteMatches(page.url(), site)) return { username: false, password: false };
+    const none = { username: false, password: false, insecure: false };
+    if (!siteMatches(page.url(), site)) return none;
+    // Only over an encrypted connection (page and frame), except the tests' own origins.
+    if (!this.service.secureForSecrets(page.url())) return { ...none, insecure: true };
+    let insecure = false;
     for (const frame of page.frames()) {
       if (!siteMatches(frame.url(), site)) continue;
       const pw = frame.locator('input[type="password" i]').filter({ visible: true }).first();
@@ -850,13 +870,17 @@ export class BrowserSession {
       const hasPw = (await pw.count()) > 0;
       const hasUser = (await user.count()) > 0;
       if (!hasPw && !hasUser) continue;
+      if (!this.service.secureForSecrets(frame.url())) {
+        insecure = true;
+        continue;
+      }
       // Remember first: from now on the exact password is scrubbed from every text.
       this.service.rememberSecret(this.p.ownerId, password);
       if (hasUser) await user.fill(username, { timeout: 5000 });
       if (hasPw) await pw.fill(password, { timeout: 5000 });
-      return { username: hasUser, password: hasPw };
+      return { username: hasUser, password: hasPw, insecure: false };
     }
-    return { username: false, password: false };
+    return { ...none, insecure };
   }
 
   domain(): string {

@@ -10,7 +10,7 @@ import type {
   UpdateToolRuleRequest,
 } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Lock, Plug } from "lucide-react";
+import { CircleAlert, Info, Lock, Plug } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -43,9 +43,15 @@ function replaceTool(data: BotToolsResponse, tool: BotTool): BotToolsResponse {
   };
 }
 
+/**
+ * One tool, one row: name, Läs/Skriv, the rule as a compact choice and on/off. What it does is
+ * behind the info mark. The rule choice offers only what the hub allows (BotTool.allowedRules):
+ * click, type and key have no "Tillåt" for the whole tool, only per site.
+ */
 export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const [info, setInfo] = useState(false);
   const save = async (body: UpdateToolRuleRequest) => {
     try {
       const res = await api.updateTool(bot.id, tool.name, body);
@@ -56,76 +62,85 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   };
   const fromConnector = tool.connectorId !== null;
   const name = fromConnector ? (tool.title ?? connectorToolName(tool.name)) : toolName(tool.name);
-  const selectId = `rule-${tool.name}`;
+  const description = fromConnector ? tool.description : toolDescription(tool.name, tool.description);
+  const selectId = `rule-${bot.id}-${tool.name}`;
+  const infoId = `${selectId}-info`;
+  const rules = RULE_ORDER.filter((r) => !tool.allowedRules || tool.allowedRules.includes(r) || r === tool.rule);
+  const perSiteOnly = !!tool.allowedRules && !tool.allowedRules.includes("allow");
   return (
-    <li className="flex flex-col gap-2 py-3.5" data-testid="tool-item" data-tool={tool.name}>
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`text-[13.5px] font-semibold ${fromConnector ? "[overflow-wrap:anywhere]" : ""}`}>{name}</span>
-            {fromConnector && tool.title && <code className="text-xs text-text-3">{connectorToolName(tool.name)}</code>}
-            <Badge tone={tool.toolClass === "read" ? "neutral" : "accent"}>{tool.toolClass === "read" ? "Läs" : "Skriv"}</Badge>
-            {!tool.reviewed && (
-              <Badge tone="attention">
-                Inte granskad
-              </Badge>
-            )}
-            {tool.forbidden && (
-              <Badge tone="danger">
-                <Lock className="size-2.5" aria-hidden />
-                Spärrad
-              </Badge>
-            )}
-          </div>
-          <p className="mt-0.5 text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]">
-            {fromConnector ? tool.description : toolDescription(tool.name, tool.description)}
-          </p>
-          {tool.categories.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {tool.categories.map((c) => (
-                <Badge key={c} tone="attention">
-                  {CATEGORY_LABELS[c]}
-                </Badge>
-              ))}
-            </div>
-          )}
-          {!tool.reviewed && !tool.forbidden && (
-            <p className="mt-1.5 text-xs text-attention" data-testid="unreviewed-note">
-              Inte granskad av admin – frågar alltid.
-            </p>
-          )}
-        </div>
-        <Switch
-          label={`${name} på`}
-          checked={tool.enabled && !tool.forbidden}
-          disabled={tool.forbidden}
-          onCheckedChange={(v) => void save({ enabled: v })}
-        />
-      </div>
-      {tool.forbidden ? (
-        <p className="text-xs text-text-3">Utförs aldrig, oavsett regel eller godkännande.</p>
-      ) : (
-        <div className="flex items-center gap-2">
-          <label htmlFor={selectId} className="text-xs text-text-3">
-            Regel
-          </label>
-          <Select
-            id={selectId}
-            className="h-8 max-w-[230px] text-[13px]"
-            value={tool.rule}
-            disabled={!tool.enabled}
-            onChange={(e) => void save({ rule: e.target.value as ToolRule })}
-            data-testid="tool-rule"
+    <li className="flex flex-col py-2" data-testid="tool-item" data-tool={tool.name}>
+      <div className="flex min-h-9 items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
+          <span className={`min-w-0 break-words text-[13.5px] font-medium ${tool.enabled ? "" : "text-text-3"}`}>
+            {name}
+          </span>
+          <span className="shrink-0 text-[11.5px] text-text-3" data-testid="tool-class">
+            {tool.toolClass === "read" ? "Läs" : "Skriv"}
+          </span>
+          {tool.forbidden && <Lock className="size-3 shrink-0 text-text-3" aria-label="Spärrad" role="img" />}
+          <button
+            type="button"
+            aria-expanded={info}
+            aria-controls={infoId}
+            aria-label={`Om ${name}`}
+            onClick={() => setInfo(!info)}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-text-3 hover:bg-surface-2 hover:text-text"
+            data-testid="tool-info"
           >
-            {RULE_ORDER.map((r) => (
-              <option key={r} value={r}>
-                {RULE_LABELS[r]}
-              </option>
-            ))}
-          </Select>
-          {tool.isDefaultRule && <span className="text-xs text-text-3">standard</span>}
+            <Info className="size-3.5" aria-hidden />
+          </button>
         </div>
+        {tool.forbidden ? (
+          <span className="shrink-0 text-[12px] text-text-3">Spärrad</span>
+        ) : (
+          <>
+            <label htmlFor={selectId} className="sr-only">
+              Regel för {name}
+            </label>
+            <Select
+              id={selectId}
+              className="h-8 w-auto shrink-0 pr-7 text-[12.5px] [field-sizing:content]"
+              value={tool.rule}
+              disabled={!tool.enabled}
+              onChange={(e) => void save({ rule: e.target.value as ToolRule })}
+              data-testid="tool-rule"
+              title={tool.isDefaultRule ? `${RULE_LABELS[tool.rule]} (standard)` : RULE_LABELS[tool.rule]}
+            >
+              {rules.map((r) => (
+                <option key={r} value={r}>
+                  {RULE_LABELS[r]}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
+        <Switch label={`${name} på`} checked={tool.enabled && !tool.forbidden} disabled={tool.forbidden} onCheckedChange={(v) => void save({ enabled: v })} />
+      </div>
+      {!tool.reviewed && !tool.forbidden && (
+        <p className="text-xs text-attention" data-testid="unreviewed-note">
+          Inte granskad av admin – frågar alltid.
+        </p>
       )}
+      {perSiteOnly && !tool.forbidden && (
+        <p className="text-xs text-text-3" data-testid="tool-per-site">
+          Tillåts per sajt, aldrig för alla sajter.
+        </p>
+      )}
+      <div id={infoId} className={info ? "mt-1 flex flex-col gap-1.5 rounded-lg bg-surface-2 px-3 py-2" : "sr-only"} data-testid="tool-description">
+        <p className="text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]">{description}</p>
+        {fromConnector && tool.title && <code className="text-xs text-text-3">{connectorToolName(tool.name)}</code>}
+        {tool.categories.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {tool.categories.map((c) => (
+              <Badge key={c} tone="attention">
+                {CATEGORY_LABELS[c]}
+              </Badge>
+            ))}
+          </div>
+        )}
+        {tool.forbidden && <p className="text-xs text-text-3">Utförs aldrig, oavsett regel eller godkännande.</p>}
+        {!tool.forbidden && tool.isDefaultRule && <p className="text-xs text-text-3">Regeln är standard för verktyget.</p>}
+      </div>
     </li>
   );
 }

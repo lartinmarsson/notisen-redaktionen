@@ -1,4 +1,16 @@
 import type {
+  AutomationsResponse,
+  CreateSkillRequest,
+  PreviewRoutineResponse,
+  RoutineSchedule,
+  RunSkillResponse,
+  SkillDraftResponse,
+  SkillResponse,
+  SkillsResponse,
+  SkillVersionsResponse,
+  UpdateSkillRequest,
+  WorkspaceFileResponse,
+  WorkspaceResponse,
   BlockedDomainResponse,
   BlockedDomainsResponse,
   BrowserLoginResponse,
@@ -308,6 +320,23 @@ export const api = {
   setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess) =>
     put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access }),
 
+  // everything automatic, own groups and the schedule preview (M5 step C)
+  automations: (days = 7) => get<AutomationsResponse>(`/automations${qs({ days })}`),
+  previewRoutine: (botId: string, schedule: RoutineSchedule) => post<PreviewRoutineResponse>(`/bots/${botId}/routines/preview`, { schedule }),
+
+  // skills (R-09, R-10)
+  skills: (botId: string) => get<SkillsResponse>(`/bots/${botId}/skills`),
+  createSkill: (botId: string, body: CreateSkillRequest) => post<SkillResponse>(`/bots/${botId}/skills`, body),
+  updateSkill: (botId: string, id: string, body: UpdateSkillRequest) => patch<SkillResponse>(`/bots/${botId}/skills/${id}`, body),
+  deleteSkill: (botId: string, id: string) => del<null>(`/bots/${botId}/skills/${id}`),
+  skillVersions: (botId: string, id: string) => get<SkillVersionsResponse>(`/bots/${botId}/skills/${id}/versions`),
+  restoreSkill: (botId: string, id: string, version: number) => post<SkillResponse>(`/bots/${botId}/skills/${id}/restore`, { version }),
+  runSkill: (botId: string, id: string, input?: string) => post<RunSkillResponse>(`/bots/${botId}/skills/${id}/run`, input ? { input } : {}),
+  skillDraft: (runId: string) => post<SkillDraftResponse>(`/runs/${runId}/skill-draft`),
+
+  // the workspace (V-07)
+  workspace: (path?: string) => get<WorkspaceResponse>(`/workspace${qs({ path })}`),
+
   // routines (R-01–R-05)
   parseRoutine: (botId: string, text: string) => post<ParseRoutineResponse>(`/bots/${botId}/routines/parse`, { text }),
   routines: (botId: string) => get<RoutinesResponse>(`/bots/${botId}/routines`),
@@ -423,4 +452,51 @@ export const api = {
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   return "Något gick fel. Försök igen.";
+}
+
+/** A workspace file's address (always the requester's own workspace): inline for the viewer, else a download. */
+export function workspaceFileUrl(path: string, inline = false): string {
+  return `${BASE}/workspace/file${qs({ path, inline: inline ? "1" : undefined })}`;
+}
+
+/**
+ * Uploads a file to the workspace as raw bytes (PUT /workspace/file), with progress (0–1). The hub
+ * answers 413 file_too_large / workspace_full in Swedish; those become an ApiError like any call.
+ */
+/**
+ * The hub's upload limit (WORKSPACE_UPLOAD_MAX_BYTES, default 10 MB). The hub does not publish it,
+ * and it closes the connection as soon as it sees a larger body, which reaches the browser through
+ * the /api proxy as a broken request; so a larger file is refused here with the hub's own words.
+ */
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
+export function uploadWorkspaceFile(path: string, file: Blob, onProgress?: (share: number) => void, signal?: AbortSignal): Promise<WorkspaceFileResponse> {
+  if (file.size > UPLOAD_MAX_BYTES) {
+    return Promise.reject(new ApiError(413, "file_too_large", `Filen är för stor. Största tillåtna storlek är ${UPLOAD_MAX_BYTES / 1024 / 1024} MB.`));
+  }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `${BASE}/workspace/file${qs({ path })}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onerror = () => reject(new ApiError(0, "network", "Kunde inte nå Hubben. Kontrollera nätverket och att Hubben är igång."));
+    xhr.onabort = () => reject(new ApiError(0, "aborted", "Uppladdningen avbröts."));
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data as WorkspaceFileResponse);
+      if (isErrorBody(data)) return reject(new ApiError(xhr.status, data.error.code, data.error.message));
+      if (xhr.status === 413) return reject(new ApiError(413, "file_too_large", "Filen är för stor."));
+      reject(new ApiError(xhr.status, "unknown", `Något gick fel (HTTP ${xhr.status}).`));
+    };
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
 }

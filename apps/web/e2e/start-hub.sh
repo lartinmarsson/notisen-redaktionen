@@ -21,6 +21,11 @@ export CONNECTOR_COMMANDS_ENABLED=true
 # downloaded), and its network lock lets through only the fake site from e2e/fake-site.ts.
 export BROWSER_EXECUTABLE_PATH="${PW_CHROMIUM_PATH:-/opt/pw-browsers/chromium}"
 export BROWSER_TEST_ALLOW_ORIGINS="http://localhost:4190"
+# The files test fills one person's workspace (Kristoffer's) to see workspace_full: 25 MB instead of
+# 1 GB. Nobody else comes near it (uploads in the suite are a few kB; 10 MB per file stays as is).
+export WORKSPACE_MAX_TOTAL_BYTES=26214400
+# run_code's time limit: 3 s instead of 10 s, so the time-out test does not wait for long.
+export CODE_TIMEOUT_MS=3000
 rm -rf "$DATA_DIR"
 
 pnpm --silent --filter hub db:migrate

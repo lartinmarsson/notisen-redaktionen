@@ -12,6 +12,7 @@ import { CreateGroupDialog } from "../groups/create-group-dialog";
 import { ProviderNotice } from "../dialogs/provider-notice";
 import { RenameBotDialog } from "../dialogs/rename-bot-dialog";
 import { SettingsDialog } from "../settings/settings-dialog";
+import { SkillSheetHost } from "../skills/skill-sheet";
 import { Sidebar } from "../sidebar/sidebar";
 import { Sheet } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
@@ -158,6 +159,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CreateBotDialog open={createOpen} onOpenChange={setCreateOpen} />
       <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
       <SettingsDialog section={settings} onSectionChange={setSettings} />
+      <SkillSheetHost />
       {renameBot && <RenameBotDialog bot={renameBot} onClose={() => setRenameBot(null)} />}
       {deleteBot && <DeleteBotDialog bot={deleteBot} onClose={() => setDeleteBot(null)} />}
       <ProviderNotice userId={shell.me.id} />

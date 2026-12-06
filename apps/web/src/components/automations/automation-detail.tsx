@@ -21,8 +21,17 @@ import { OpenRunDone } from "../details/use-open-run";
 import { statusOf } from "./automation-row";
 import { useAutomationActions } from "./use-automation-actions";
 import { BriefDetail } from "./brief-detail";
+import { useNotificationSettings } from "@/lib/proactive-queries";
+
+function BriefDetailLoaded() {
+  const { data } = useNotificationSettings();
+  return data ? <BriefDetail settings={data} /> : null;
+}
 import { api } from "@/lib/api";
-import { upsertWebhook } from "@/lib/proactive-queries";
+import { upsertBoardTrigger, upsertWebhook } from "@/lib/proactive-queries";
+import { useSkills } from "@/lib/skills-queries";
+import { GroupDialog } from "../ui/group-field";
+import { openSkill, SkillSelect } from "../skills/skill-parts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "../ui/toast";
 
@@ -32,6 +41,18 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
       <dt className="text-text-3">{label}</dt>
       <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </>
+  );
+}
+
+/** The routine's skill by name, opening it; "Ingen" without. */
+function SkillName({ botId, skillId }: { botId: string; skillId: string | null }) {
+  const skills = useSkills(botId);
+  if (!skillId) return <span data-testid="detail-skill">Ingen</span>;
+  const skill = skills.data?.find((x) => x.id === skillId);
+  return (
+    <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => openSkill(botId, skillId)} data-testid="detail-skill">
+      {skill?.name ?? "Färdighet"}
+    </button>
   );
 }
 
@@ -138,7 +159,38 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           </>
         )}
         {s.kind === "webhook" && <Fact label="Gräns">{s.webhook.maxPerHour} event per timme</Fact>}
+        {actions.saveGroup && (
+          <Fact label="Egen grupp">
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span data-testid="detail-group">{a.group ?? "Ingen"}</span>
+              <button type="button" className="text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => actions.setGroupOpen(true)} data-testid="detail-group-change">
+                {a.group ? "Ändra" : "Välj grupp"}
+              </button>
+            </span>
+          </Fact>
+        )}
+        {s.kind === "routine" && (
+          <Fact label="Färdighet">
+            <SkillName botId={a.botId} skillId={a.skillId} />
+          </Fact>
+        )}
       </dl>
+      {(s.kind === "webhook" || s.kind === "board") && (
+        <SkillSelect
+          id="detail-skill"
+          botId={a.botId}
+          value={a.skillId}
+          onChange={(skillId) =>
+            void (s.kind === "webhook"
+              ? api.updateWebhook(s.webhook.id, { skillId }).then((r) => upsertWebhook(qc, r.webhook))
+              : api.updateBoardTrigger(s.trigger.id, { skillId }).then((r) => upsertBoardTrigger(qc, r.trigger))
+            ).catch((err: unknown) => toast.error(err))
+          }
+        />
+      )}
+      {actions.saveGroup && actions.groupOpen && (
+        <GroupDialog open onOpenChange={actions.setGroupOpen} name={a.name} current={a.group} onSave={actions.saveGroup} />
+      )}
 
       {a.task && s.kind !== "scan" && s.kind !== "brief" && (
         <div>
@@ -161,7 +213,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
 
       {bot && s.kind === "scan" && <ScanSettingsForm bot={bot} scan={s.scan} />}
       {bot && s.kind === "scan" && <Rules bot={bot} />}
-      {s.kind === "brief" && <BriefDetail settings={s.settings} />}
+      {s.kind === "brief" && <BriefDetailLoaded />}
 
       {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board") && (
         <section className="flex flex-col gap-1.5">

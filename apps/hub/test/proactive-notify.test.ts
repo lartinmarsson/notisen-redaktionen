@@ -168,6 +168,28 @@ describe("notifications (N-01, N-02)", () => {
     }
   });
 
+  it("a change to the notification settings reaches the person's other sessions, and nobody else", async () => {
+    const other = await t.login("Martin"); // a second session (another device)
+    const ws = await other.ws();
+    const theirs = await kristoffer.ws();
+    try {
+      const a = await newBot();
+      await martin.patch("/notifications/settings", { kinds: { brief: false } });
+      await martin.put(`/notifications/settings/bots/${a.id}`, { kinds: { suggestion: false } });
+      await new Promise((r) => setTimeout(r, 100));
+      const events = ws.ofType("notification_settings.updated");
+      expect(events).toHaveLength(2);
+      expect(events[0]!.settings.kinds.brief).toBe(false);
+      expect(events[1]!.settings.bots.find((x) => x.botId === a.id)!.kinds).toEqual({ suggestion: false });
+      expect(events[1]!.settings).toEqual((await other.get("/notifications/settings")).body.settings);
+      expect(theirs.ofType("notification_settings.updated")).toHaveLength(0);
+      await martin.patch("/notifications/settings", { kinds: { brief: true } });
+    } finally {
+      ws.close();
+      theirs.close();
+    }
+  });
+
   it("each person chooses what notifies, also per bot; approvals and errors cannot be turned off", async () => {
     const settings = (await martin.get("/notifications/settings")).body.settings as NotificationSettings;
     expect(settings.workHours).toEqual({ days: [1, 2, 3, 4, 5], from: "07:00", to: "19:00" });

@@ -154,6 +154,8 @@ export const webFetchTool = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  addressArg: "url",
+  yieldsLinks: true,
   statusLine: (a) => {
     try {
       return `Hämtar sidan ${new URL(a.url).host} …`;

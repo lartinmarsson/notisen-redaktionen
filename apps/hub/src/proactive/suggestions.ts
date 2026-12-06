@@ -104,6 +104,7 @@ export class SuggestionService {
       status: r.status,
       featured: r.featured,
       delivered: r.deliveredAt !== null,
+      deliveredAt: isoOrNull(r.deliveredAt),
       snoozedUntil: isoOrNull(r.snoozedUntil),
       decidedAt: isoOrNull(r.decidedAt),
       runId: r.runId,
@@ -394,7 +395,11 @@ export class SuggestionService {
     return { suggestion: await this.view(updated), rule: rule ? this.toRule(rule) : null };
   }
 
-  /** Senare: back at `until` (default the owner's next working morning). */
+  /**
+   * Senare: back at `until` (default the owner's next working morning). The snooze is status "snoozed" +
+   * snoozedUntil; deliveredAt is kept (M5 step C). When it comes back it is delivered again (deliveredAt = then),
+   * or held until working hours like any new suggestion.
+   */
   async snooze(row: SuggestionRow, user: UserRow, until?: string): Promise<Suggestion> {
     this.assertOpen(row);
     const now = this.now();
@@ -402,7 +407,7 @@ export class SuggestionService {
     if (at.getTime() <= now.getTime()) throw badRequest("Tiden måste ligga i framtiden.");
     const [updated] = await this.app.db
       .update(suggestions)
-      .set({ status: "snoozed", snoozedUntil: at, deliveredAt: null, updatedAt: new Date() })
+      .set({ status: "snoozed", snoozedUntil: at, updatedAt: new Date() })
       .where(and(eq(suggestions.id, row.id), inArray(suggestions.status, ["open", "snoozed"])))
       .returning();
     if (!updated) throw conflict("Förslaget är redan avgjort.");
@@ -416,7 +421,7 @@ export class SuggestionService {
     this.assertOpen(row);
     const bot = await findBot(this.app.db, row.botId);
     if (!bot) throw notFound("Boten");
-    const proposal = await this.app.routines.propose(bot, row.action);
+    const proposal = await this.app.routines.propose(bot, row.action, { fromSuggestion: true });
     return { suggestion: await this.view(row), proposal };
   }
 

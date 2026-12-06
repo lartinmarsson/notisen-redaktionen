@@ -9,6 +9,9 @@ import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
 import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
 import { webFetchTool } from "./web-fetch.js";
+import { proposeSkillTool, useSkillTool } from "./skills.js";
+import { runCodeTool } from "./code.js";
+import { shareFileTool } from "./share-file.js";
 import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
 
 export function builtinTools(): RegisteredTool[] {
@@ -21,6 +24,8 @@ export function builtinTools(): RegisteredTool[] {
     readFileTool,
     writeFileTool,
     deleteFileTool,
+    shareFileTool,
+    runCodeTool,
     sendEmailTool,
     askBotTool,
     handOffTool,
@@ -34,6 +39,8 @@ export function builtinTools(): RegisteredTool[] {
     proposeRoutineTool,
     createSuggestionTool,
     teamOverviewTool,
+    useSkillTool,
+    proposeSkillTool,
     ...browserTools(),
   ];
 }

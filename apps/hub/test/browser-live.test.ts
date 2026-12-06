@@ -235,7 +235,8 @@ describe("browser: 'Logga in åt mig' survives a restart, and so does the profil
       { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/set-cookie` } }] },
       { toolCalls: [{ name: "browser_request_login", args: { reason: "Sidan vill ha kod" } }] },
     );
-    const runId = (await martin1.send(bot.id, "Logga in")).runId!;
+    // The person names the page the bot opens after the login (the leak guard lets it through).
+    const runId = (await martin1.send(bot.id, `Logga in och titta sedan på ${site.origin}/cookie`)).runId!;
     await martin1.waitForRun(runId, ["waiting_approval"], 20000);
     const login = (await martin1.get("/browser/logins?status=pending")).body.logins[0];
     await first.close();

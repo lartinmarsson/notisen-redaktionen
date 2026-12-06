@@ -1,4 +1,5 @@
 import type { ChatMessage, ModelToolCall } from "../providers/types.js";
+import type { SkillSnapshot } from "../skills/service.js";
 
 /** A tool batch from one model turn that is parked on an approval or on another bot's answer. */
 export interface PendingToolBatch {
@@ -63,6 +64,16 @@ export interface RunState {
   memoryBlocked?: boolean;
   /** The self-check (L-01) has run for this run; it runs at most once, and so does its correction. */
   checked?: boolean;
+  /**
+   * Leak guard: addresses the run has read (web pages, connector results, the task the hub gave it).
+   * In a tainted run web_fetch / browser_open ask unless the address is here or in a person's message.
+   */
+  seenUrls?: string[];
+  /**
+   * R-10: the skill the run uses (from the start, or once use_skill loaded it). Its askTools ask in
+   * the gateway; its requirements join the self-check, which is on for the run.
+   */
+  skill?: SkillSnapshot | null;
 }
 
 export function emptyRunState(): RunState {

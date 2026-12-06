@@ -1,4 +1,4 @@
-import type { BrowserApproval } from "@redaktionen/shared";
+import type { BrowserApproval, ToolRule } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { ALLOWED_KEYS, BANKID, domainOf, siteMatches } from "../../browser/page.js";
@@ -121,8 +121,10 @@ export const browserOpenTool = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   statusLine: (a) => `Öppnar ${domainOf(a.url) || "sidan"} i webbläsaren …`,
+  addressArg: "url",
   summarize: (a) => `Öppna ${a.url} i webbläsaren`,
   async execute(args, ctx) {
     if (BANKID.test(domainOf(args.url))) bankIdGuard("bankid");
@@ -140,6 +142,7 @@ export const browserReadTool = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   statusLine: () => "Läser sidan …",
   summarize: () => "Läs sidan i webbläsaren",
@@ -162,6 +165,9 @@ export const browserReadTool = defineTool({
   },
 });
 
+/** The rules an owner may store for browser click/type/key. */
+const SITE_ONLY_RULES: ToolRule[] = ["ask", "block"];
+
 export const browserClickTool = defineTool({
   name: "browser_click",
   description: "Klicka på ett element på sidan (ref från browser_read). Ägaren godkänner klicket om inte sajten är tillåten.",
@@ -169,8 +175,11 @@ export const browserClickTool = defineTool({
   toolClass: "write",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   defaultRule: "ask",
+  // W-07: allowing is only per site (a site rule); no blanket allow, no allow for the rest of the run.
+  allowedRules: SITE_ONLY_RULES,
   statusLine: () => "Klickar …",
   summarize: (a) => `Klicka på ${a.ref} i webbläsaren`,
   async approvalPolicy(args, ctx) {
@@ -208,8 +217,11 @@ export const browserTypeTool = defineTool({
   toolClass: "write",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   defaultRule: "ask",
+  // W-07: allowing is only per site (a site rule); no blanket allow, no allow for the rest of the run.
+  allowedRules: SITE_ONLY_RULES,
   statusLine: () => "Skriver …",
   summarize: (a) => `Skriv "${a.text}" i ${a.ref}${a.submit ? " och tryck Enter" : ""}`,
   async approvalPolicy(args, ctx) {
@@ -249,8 +261,11 @@ export const browserKeyTool = defineTool({
   toolClass: "write",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   defaultRule: "ask",
+  // W-07: allowing is only per site (a site rule); no blanket allow, no allow for the rest of the run.
+  allowedRules: SITE_ONLY_RULES,
   statusLine: (a) => `Trycker ${a.key} …`,
   summarize: (a) => `Tryck ${a.key} i webbläsaren`,
   async approvalPolicy(_args, ctx) {
@@ -275,6 +290,7 @@ export const browserBackTool = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   statusLine: () => "Går tillbaka …",
   summarize: () => "Gå tillbaka i webbläsaren",
@@ -291,6 +307,7 @@ export const browserScreenshotTool = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   browser: true,
   statusLine: () => "Tar en skärmbild …",
   summarize: () => "Ta en skärmbild av sidan",
@@ -416,6 +433,13 @@ export const browserFillLoginTool = defineTool({
     const filled = await s.fillLogin(login.site, secret.username, secret.password, ctx.signal);
     const domain = s.domain();
     const base = { ownerId: ctx.ownerId, botId: ctx.botId, runId: ctx.runId, loginId: login.id, loginTitle: login.title, domain };
+    if (filled.insecure) {
+      await ctx.app.vault.logUse({ ...base, outcome: "refused" });
+      throw new ToolRefusal(
+        "Inloggningen fylls bara i på sidor med krypterad anslutning (https). Sidan, eller ramen med inloggningsfälten, använder inte https, så inget fylldes i.",
+        "vault_insecure_page",
+      );
+    }
     if (!filled.username && !filled.password) {
       await ctx.app.vault.logUse({ ...base, outcome: "refused" });
       throw new ToolError("Sidan har inga inloggningsfält på inloggningens sajt. Inget fylldes i.", { code: "vault_no_fields" });

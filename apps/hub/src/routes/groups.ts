@@ -16,6 +16,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
+import { badRequest } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { listMessages, searchMessages } from "../services/messages.js";
 import { toMessage } from "../services/serialize.js";
@@ -89,6 +90,8 @@ export function registerGroupRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/groups/:id/messages", async (req, reply): Promise<SendGroupMessageResponse> => {
     const user = requireUser(req);
     const input = parse(SendMessageRequestSchema, req.body);
+    // V-07: a file path means the sender's own workspace, which the others in a group cannot open.
+    if (input.files?.length) throw badRequest("Filer kan bara bifogas i din egen tråd med en bot, inte i en grupp.");
     const out = await ctx.groups.send(user, paramId(req.params, "Gruppen"), input);
     reply.code(201);
     return { message: toMessage(out.message), runId: out.runId, steered: out.steered, group: out.group };

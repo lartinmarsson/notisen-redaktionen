@@ -102,6 +102,7 @@ export function ChatView({ bot }: { bot: Bot }) {
   const [stopping, setStopping] = useState(false);
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
+  const [dragging, setDragging] = useState(false);
 
   useMarkRead(bot);
   useTabFromLink(bot.id);
@@ -116,11 +117,12 @@ export function ChatView({ bot }: { bot: Bot }) {
   } = messagesQuery;
 
   const onSend = useCallback(
-    async (text: string, tier: ModelTier | null) => {
+    async (text: string, tier: ModelTier | null, files: string[]) => {
       setSendError(null);
       try {
         const res = await api.sendMessage(bot.id, {
           text,
+          ...(files.length ? { files } : {}),
           ...(replyTo ? { replyToId: replyTo.id } : {}),
           ...(tier ? { tier } : {}),
         });
@@ -199,7 +201,39 @@ export function ChatView({ bot }: { bot: Bot }) {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={`Chatt med ${bot.name}`}>
+      <section
+        className="relative flex min-w-0 flex-1 flex-col"
+        aria-label={`Chatt med ${bot.name}`}
+        onDragEnter={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setDragging(false);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(false);
+          composer.current?.addFiles(Array.from(e.dataTransfer.files));
+        }}
+        data-testid="chat-drop-zone"
+      >
+        {dragging && (
+          <div
+            className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft/70 text-[15px] font-medium text-accent-text"
+            data-testid="drop-overlay"
+          >
+            Släpp filerna för att bifoga dem till {bot.name}
+          </div>
+        )}
         <ChatHeader
           bot={bot}
           activeRun={activeRun}
@@ -239,6 +273,7 @@ export function ChatView({ bot }: { bot: Bot }) {
           draftKey={bot.id}
           targetName={bot.name}
           tierChoice
+          attachments
           working={activeRun !== undefined}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

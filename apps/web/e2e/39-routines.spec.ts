@@ -34,13 +34,15 @@ test("routine: text → proposal → adjusted and saved; Kör nu with history an
   await expect(proposal).toBeVisible();
   await expect(proposal.getByTestId("routine-description")).toHaveText(/^Varje fredag kl\. 15[.:]00$/);
   await expect(proposal.getByTestId("routine-task")).toHaveValue(/sammanställ veckans annonsintäkter/i);
-  await expect(proposal.getByTestId("routine-next-runs")).toContainText("Nästa körningar:");
-  expect((await proposal.getByTestId("routine-next-runs").textContent())!.split("·")).toHaveLength(3);
+  await expect(proposal.getByTestId("routine-next-run")).toHaveCount(3);
 
   // Adjust: Mondays too, the Tung tier.
   await proposal.locator('[data-testid="schedule-day"][data-day="1"]').click();
   await expect(proposal.getByTestId("routine-description")).toHaveText("Måndagar och fredagar kl. 15:00");
-  await expect(proposal).toContainText("Nästa körningar räknas ut när du sparar.");
+  // The schedule preview: the hub's description and the next five runs while editing.
+  await expect(proposal.getByTestId("routine-when")).toHaveAttribute("data-state", "ready");
+  await expect(proposal.getByTestId("routine-next-run")).toHaveCount(5);
+  await expect(proposal.getByTestId("routine-next-run").first()).toContainText(/15[.:]00/);
   await proposal.getByTestId("routine-tier").selectOption("heavy");
   const name = unique("Annonsintäkter");
   await proposal.getByTestId("routine-name").fill(name);

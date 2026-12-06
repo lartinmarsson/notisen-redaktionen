@@ -26,6 +26,7 @@ import {
   withFeedback,
 } from "../services/messages.js";
 import { toMessage } from "../services/serialize.js";
+import { attachments } from "../files/workspace.js";
 
 export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -58,7 +59,8 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
     }
     // Writing in the thread means the owner has seen everything in it so far.
     await markThreadRead(db, await privateThreadId(db, bot.id), user.id);
-    const result = await ctx.engine.handleUserMessage(user, bot, input);
+    const files = await attachments(ctx.config.dataDir, user.id, input.files ?? []);
+    const result = await ctx.engine.handleUserMessage(user, bot, { ...input, files });
     await publishBot(ctx, bot.id);
     reply.code(201);
     return { message: toMessage(result.message), runId: result.runId, steered: result.steered };

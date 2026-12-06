@@ -11,7 +11,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, browserLogins, runs, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, bots, browserLogins, messages, runs, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -21,6 +21,8 @@ import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf } from "./registry.js";
 import { defaultRule, isForbidden } from "./rules.js";
 import { type RegisteredTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
+import type { SkillSnapshot } from "../skills/service.js";
+import { extractLinks } from "./links.js";
 import { wrapToolResult } from "./wrap.js";
 
 export interface Invocation {
@@ -41,6 +43,10 @@ export interface Invocation {
   memoryBlocked?: boolean;
   /** A scan (P-02): read-only — only read tools (that need no approval) and create_suggestion. */
   scan?: boolean;
+  /** Addresses the run has read (leak guard: web_fetch / browser_open in a tainted run). */
+  seenUrls?: readonly string[];
+  /** R-10: the skill the run uses; its askTools always ask. */
+  skill?: SkillSnapshot | null;
 }
 
 export type GatewayOutcome =
@@ -56,6 +62,10 @@ export type GatewayOutcome =
       endsRun?: boolean;
       /** browser_screenshot: stored screenshots the model sees as images (if it can). */
       imageIds?: string[];
+      /** Addresses in the result of a tool whose links count as read (web pages, connectors). */
+      links?: string[];
+      /** use_skill: the run uses this skill from now on. */
+      attachSkill?: SkillSnapshot;
     }
   /** browser_request_login: the run parks until the owner has logged in (Klar), cancels, or it expires. */
   | { kind: "login_pending"; loginId: string; toolCallId: string; statusLine: string }
@@ -100,6 +110,18 @@ export const SCAN_READ_ONLY_RESULT =
   "En genomsökning har bara läsrättigheter: verktyg som ändrar något (eller kräver ägarens godkännande) används inte här. Föreslå åtgärden med create_suggestion i stället.";
 export const SCAN_ONLY_RESULT = "Förslag kan bara göras under en genomsökning.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
+export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
+
+/** The leak guard's card (web_fetch / browser_open with an address the run has not seen). */
+export function addressNote(url: string): string {
+  return (
+    "Uppdraget har läst innehåll utifrån, och boten vill nu öppna en adress som inte finns i något du har skrivit eller i något uppdraget har läst. " +
+    "En adress kan bära med sig data ut (till exempel i frågedelen efter ?), så jag frågar först – oavsett regel.\n" +
+    `Hela adressen: ${url}`
+  );
+}
+export const ADDRESS_IN_SCAN_RESULT =
+  "Adressen finns inte i något som en person har skrivit eller i något genomsökningen har läst, och under en genomsökning kan ingen tillfrågas. Den öppnas inte.";
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -117,10 +139,12 @@ export class ToolGateway {
       .from(toolRules)
       .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
     const fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
+    // A stored rule the tool no longer allows (allow on browser_click …) counts as the default.
+    const stored = row?.rule && ruleAllowed(tool, row.rule) ? row.rule : null;
     return {
       enabled: row?.enabled ?? true,
-      rule: row?.rule ?? fallback,
-      isDefault: !row?.rule,
+      rule: stored ?? fallback,
+      isDefault: !stored,
     };
   }
 
@@ -158,6 +182,7 @@ export class ToolGateway {
       connectorId: tool.connector?.id ?? null,
       connectorName: tool.connector?.name ?? null,
       reviewed: tool.reviewed ?? true,
+      allowedRules: tool.allowedRules ?? [...ALL_RULES],
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
       offered:
         canReach &&
@@ -206,9 +231,24 @@ export class ToolGateway {
   /** A scan's view of a tool (P-02): read tools that need no approval, and create_suggestion. */
   private scanAllows(tool: RegisteredTool, rule: ToolRule): boolean {
     if (tool.onlyInScan) return true;
-    if (tool.browser) return false;
+    if (tool.browser || tool.notInScan) return false;
     if (tool.toolClass !== "read" || tool.startsExchange || tool.startsHandoff || tool.writesMemory || tool.alwaysAsk) return false;
     return rule === "allow";
+  }
+
+  /**
+   * The address appears verbatim in a person's message in the thread, or in content the run has
+   * read (state.seenUrls, kept in the run's state so it survives parking).
+   */
+  private async addressSeen(inv: Invocation, url: string): Promise<boolean> {
+    if (!url) return false;
+    if (inv.seenUrls?.includes(url)) return true;
+    const [hit] = await this.app.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.threadId, inv.threadId), eq(messages.senderType, "user"), sql`strpos(${messages.text}, ${url}) > 0`))
+      .limit(1);
+    return !!hit;
   }
 
   /** A tool by its model-facing name (built-in or connector), with no access checks. */
@@ -237,7 +277,7 @@ export class ToolGateway {
   async specsForBot(
     botId: string,
     ownerId?: string,
-    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean; scan?: boolean; noTools?: boolean } = {},
+    opts: { exchange?: boolean; memoryBlocked?: boolean; handoff?: boolean; scan?: boolean; noTools?: boolean; crossOwner?: boolean } = {},
   ): Promise<ToolSpec[]> {
     const specs: ToolSpec[] = [];
     if (opts.noTools) return specs;
@@ -253,6 +293,8 @@ export class ToolGateway {
       // create_suggestion only in a scan; team_overview only for the main bot.
       if (tool.onlyInScan && !opts.scan) continue;
       if (tool.onlyPrimary && !primary) continue;
+      // propose_skill: never while working for another owner's bot.
+      if (tool.notForOtherOwners && opts.crossOwner) continue;
       // W-02: browser tools only when the owner has turned the browser on for the bot.
       if (tool.browser && !browserOn) continue;
       const eff = await this.effectiveRule(botId, tool);
@@ -345,6 +387,10 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", SCAN_ONLY_RESULT, "scan_only");
       return result(tool.name, `Fel: ${SCAN_ONLY_RESULT}`);
     }
+    if (tool.notForOtherOwners && inv.exchange?.crossOwner) {
+      await this.recordImmediate(inv, tool, args, "refused", OTHER_OWNER_RESULT, "refused");
+      return result(tool.name, `Fel: ${OTHER_OWNER_RESULT}`);
+    }
     if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) {
       await this.recordImmediate(inv, tool, args, "refused", PRIMARY_ONLY_RESULT, "primary_only");
       return result(tool.name, `Fel: ${PRIMARY_ONLY_RESULT}`);
@@ -362,6 +408,18 @@ export class ToolGateway {
       return this.park(inv, tool, args, "asked_by_other");
     }
 
+    // Leak guard: after outside content, an address the bot built itself asks (a scan refuses).
+    if (tool.addressArg && inv.tainted) {
+      const url = String(args[tool.addressArg] ?? "");
+      if (!(await this.addressSeen(inv, url))) {
+        if (inv.scan) {
+          await this.recordImmediate(inv, tool, args, "refused", ADDRESS_IN_SCAN_RESULT, "address_unverified");
+          return result(tool.name, `Fel: ${ADDRESS_IN_SCAN_RESULT}`);
+        }
+        return this.park(inv, tool, args, "external_content", addressNote(url));
+      }
+    }
+
     if (tool.precheck) {
       const problem = await tool.precheck(args, this.toolContext(inv));
       if (problem) {
@@ -370,7 +428,19 @@ export class ToolGateway {
       }
     }
     // A tool that only proposes (propose_routine): always the owner's yes, never a stored rule.
-    if (tool.alwaysAsk) return this.park(inv, tool, args, "confirm");
+    // After outside content the card says so first (propose_skill: like memory writes).
+    if (tool.alwaysAsk)
+      return inv.tainted && tool.taintNote ? this.park(inv, tool, args, "external_content", tool.taintNote) : this.park(inv, tool, args, "confirm");
+    // R-10: the skill in use makes these tools ask every call, whatever the rule or a site rule.
+    if (inv.skill?.askTools.includes(tool.name)) {
+      return this.park(
+        inv,
+        tool,
+        args,
+        "skill",
+        `Uppdraget använder färdigheten "${inv.skill.name}", som kräver ditt godkännande för ${tool.name} varje gång.`,
+      );
+    }
 
     // Browser / vault: a site rule may allow (W-07), a login may always ask (A-02).
     let siteRuleDomain: string | null = null;
@@ -400,6 +470,8 @@ export class ToolGateway {
       ...(out.external ? { externalContent: true } : {}),
       ...(out.ok && tool.endsRun ? { endsRun: true } : {}),
       ...(out.imageIds.length ? { imageIds: out.imageIds } : {}),
+      ...(out.links.length ? { links: out.links } : {}),
+      ...(out.skill ? { attachSkill: out.skill } : {}),
     };
   }
 
@@ -452,6 +524,8 @@ export class ToolGateway {
         ...(out.external ? { externalContent: true } : {}),
         ...(out.ok && tool.endsRun ? { endsRun: true } : {}),
         ...(out.imageIds.length ? { imageIds: out.imageIds } : {}),
+        ...(out.links.length ? { links: out.links } : {}),
+        ...(out.skill ? { attachSkill: out.skill } : {}),
       };
     }
     // A-04: a vault use the owner said no to is logged too.
@@ -673,7 +747,13 @@ export class ToolGateway {
     return result("browser_request_login", out.text);
   }
 
-  private async park(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>, reason: ApprovalReason): Promise<GatewayOutcome> {
+  private async park(
+    inv: Invocation,
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    reason: ApprovalReason,
+    note?: string,
+  ): Promise<GatewayOutcome> {
     const { db, config, realtime } = this.app;
     // Browser / vault cards: the page, the target and a screenshot, looked up now.
     let prepared: { summary: string; browser: BrowserApproval } | null = null;
@@ -686,12 +766,14 @@ export class ToolGateway {
     }
     const summary =
       reason === "external_content"
-        ? `${EXTERNAL_CONTENT_NOTE}\n\n${prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv)))}`
+        ? `${note ?? EXTERNAL_CONTENT_NOTE}\n\n${prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv)))}`
         : reason === "confirm"
           ? (prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv))))
           : reason === "asked_by_other" && inv.exchange
             ? `${askedByOtherNote(inv.exchange)}\n\n${prepared?.summary ?? tool.summarize(args)}`
-            : (prepared?.summary ?? tool.summarize(args));
+            : note
+              ? `${note}\n\n${prepared?.summary ?? tool.summarize(args)}`
+              : (prepared?.summary ?? tool.summarize(args));
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     const { row, approval } = await db.transaction(async (tx) => {
@@ -778,6 +860,7 @@ export class ToolGateway {
       signal: inv.signal,
       tainted: inv.tainted,
       exchange: inv.exchange ?? null,
+      skill: inv.skill ?? null,
     };
   }
 
@@ -791,7 +874,7 @@ export class ToolGateway {
     args: Record<string, unknown>,
     existing: ToolCallRow | null,
     extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null } = {},
-  ): Promise<{ content: string; external: boolean; ok: boolean; imageIds: string[] }> {
+  ): Promise<{ content: string; external: boolean; ok: boolean; imageIds: string[]; links: string[]; skill?: SkillSnapshot }> {
     const { db, realtime } = this.app;
     let row: ToolCallRow | undefined = existing ?? undefined;
     if (!row) {
@@ -821,9 +904,17 @@ export class ToolGateway {
     try {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
-      const out = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
+      const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
       await this.finish(row!, "ok", null, Date.now() - started, inv);
-      return { content: wrapToolResult(tool.name, scrub(out.text)), external: tool.returnsExternalContent, ok: true, imageIds: out.imageIds };
+      const text = scrub(out.text);
+      return {
+        content: wrapToolResult(tool.name, text),
+        external: tool.returnsExternalContent || out.external === true,
+        ...(out.skill ? { skill: out.skill } : {}),
+        ok: true,
+        imageIds: out.imageIds,
+        links: tool.yieldsLinks || tool.connector ? extractLinks(text) : [],
+      };
     } catch (err) {
       const duration = Date.now() - started;
       if (inv.signal.aborted) {
@@ -833,7 +924,7 @@ export class ToolGateway {
       if (err instanceof ToolRefusal) {
         const message = scrub(err.message);
         await this.finish(row!, "refused", message, duration, inv, err.code);
-        return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false, ok: false, imageIds: [] };
+        return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false, ok: false, imageIds: [], links: [] };
       }
       const message = scrub(err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`);
       await this.finish(row!, "error", message.slice(0, 2000), duration, inv, err instanceof ToolError ? err.code : "tool_failed");
@@ -843,6 +934,7 @@ export class ToolGateway {
         external: err instanceof ToolError && err.external,
         ok: false,
         imageIds: [],
+        links: [],
       };
     }
   }
@@ -904,6 +996,13 @@ export class ToolGateway {
     this.app.realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });
     await this.finish(row!, outcome, error, 0, inv, errorCode);
   }
+}
+
+const ALL_RULES: readonly ToolRule[] = ["allow", "ask", "ask_once_per_run", "block"];
+
+/** Whether the owner may store this rule for the tool (browser click/type/key: only ask and block). */
+export function ruleAllowed(tool: RegisteredTool, rule: ToolRule): boolean {
+  return (tool.allowedRules ?? ALL_RULES).includes(rule);
 }
 
 function result(tool: string, text: string): GatewayOutcome {

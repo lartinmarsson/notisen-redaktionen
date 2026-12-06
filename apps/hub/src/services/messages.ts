@@ -2,6 +2,7 @@ import type {
   AddressReason,
   FeedbackRating,
   Message,
+  MessageFile,
   MessageKind,
   MessagesQuery,
   MessagesResponse,
@@ -38,6 +39,8 @@ export interface NewMessage {
   boardTriggerId?: string | null;
   addressedBotIds?: string[] | null;
   addressedReason?: AddressReason | null;
+  /** V-07: attached files (paths in the bot owner's workspace). */
+  files?: MessageFile[];
 }
 
 export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<MessageRow> {
@@ -63,6 +66,7 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       boardTriggerId: m.boardTriggerId ?? null,
       addressedBotIds: m.addressedBotIds ?? null,
       addressedReason: m.addressedReason ?? null,
+      files: m.files ?? [],
     })
     .returning();
   return row!;

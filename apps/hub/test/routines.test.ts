@@ -19,10 +19,12 @@ const clock = {
 
 let t: TestHub;
 let martin: Client;
+let fredrik: Client;
 
 beforeAll(async () => {
   t = await startHub({ clock });
   martin = await t.login("Martin");
+  fredrik = await t.login("Fredrik");
 });
 afterAll(() => t.close());
 beforeEach(() => {
@@ -97,10 +99,10 @@ describe("the Swedish parser (R-01)", () => {
       expect(r.task, text).toBe(task);
     }
     expect(ok("varje fredag 15.00: sammanställ veckans annonsintäkter").name).toBe("Sammanställ veckans annonsintäkter");
-    expect(describeSchedule(ok("varje fredag 15.00: x").schedule)).toBe("Varje fredag kl. 15.00");
-    expect(describeSchedule(ok("vardagar kl 8 och 16: x").schedule)).toBe("Vardagar kl. 08.00 och kl. 16.00");
+    expect(describeSchedule(ok("varje fredag 15.00: x").schedule)).toBe("Varje fredag kl. 15:00");
+    expect(describeSchedule(ok("vardagar kl 8 och 16: x").schedule)).toBe("Vardagar kl. 08:00 och kl. 16:00");
     expect(describeSchedule(ok("var 30:e minut: x").schedule)).toBe("Var 30:e minut");
-    expect(describeSchedule(ok("den 1:a varje månad kl 9: x").schedule)).toBe("Den 1:a varje månad kl. 09.00");
+    expect(describeSchedule(ok("den 1:a varje månad kl 9: x").schedule)).toBe("Den 1:a varje månad kl. 09:00");
   });
 
   it("refuses intervals under 15 minutes and explains unparseable text", () => {
@@ -152,7 +154,7 @@ describe("routines (R-01–R-05)", () => {
       name: "Sammanställ veckans annonsintäkter",
       task: "sammanställ veckans annonsintäkter",
       schedule: weekly([5], ["15:00"]),
-      description: "Varje fredag kl. 15.00",
+      description: "Varje fredag kl. 15:00",
       nextRuns: ["2026-03-27T14:00:00.000Z", "2026-04-03T13:00:00.000Z", "2026-04-10T13:00:00.000Z"],
       source: "parser",
     });
@@ -167,7 +169,7 @@ describe("routines (R-01–R-05)", () => {
     const bad = await martin.post(`/bots/${bot.id}/routines/parse`, { text: "när andan faller på: gör något" });
     expect(bad.status).toBe(422);
     expect(bad.body.error.code).toBe("routine_unparseable");
-    expect(bad.body.error.message).toMatch(/varje fredag 15.00/);
+    expect(bad.body.error.message).toMatch(/varje fredag 15:00/);
 
     const tooOften = await martin.post(`/bots/${bot.id}/routines/parse`, { text: "var 5:e minut: x" });
     expect(tooOften.status).toBe(422);
@@ -176,13 +178,36 @@ describe("routines (R-01–R-05)", () => {
     expect((await martin.post(`/bots/${bot.id}/routines`, { name: "x", task: "x", schedule: { kind: "interval", minutes: 10 } })).status).toBe(400);
   });
 
+  it("previews a schedule: description and the next five times, the same validation as create, nothing saved", async () => {
+    const bot = await martin.createBot(t);
+    const res = await martin.post(`/bots/${bot.id}/routines/preview`, { schedule: weekly([5, 1, 5], ["15:00", "09:30"]) });
+    expect(res.status).toBe(200);
+    expect(res.body.schedule).toEqual(weekly([1, 5], ["09:30", "15:00"]));
+    expect(res.body.description).toBe("Måndagar och fredagar kl. 09:30 och kl. 15:00");
+    expect(res.body.nextRuns).toHaveLength(5);
+    expect(res.body.nextRuns).toEqual(nextRuns(res.body.schedule, clock.now(), clock.now(), 5).map((d) => d.toISOString()));
+    const interval = await martin.post(`/bots/${bot.id}/routines/preview`, { schedule: { kind: "interval", minutes: 45 } });
+    expect(interval.body.description).toBe("Var 45:e minut");
+    expect(new Date(interval.body.nextRuns[0]).getTime() - clock.now().getTime()).toBe(45 * 60_000);
+    // Invalid exactly as on create.
+    const bad = { kind: "interval", minutes: 10 };
+    const preview = await martin.post(`/bots/${bot.id}/routines/preview`, { schedule: bad });
+    const create = await martin.post(`/bots/${bot.id}/routines`, { name: "x", task: "x", schedule: bad });
+    expect(preview.status).toBe(400);
+    expect(preview.body.error).toEqual(create.body.error);
+    expect((await martin.post(`/bots/${bot.id}/routines/preview`, { schedule: { kind: "weekly", days: [], times: ["25:00"] } })).status).toBe(400);
+    // Nothing saved; owner only.
+    expect((await martin.get(`/bots/${bot.id}/routines`)).body.routines).toHaveLength(0);
+    expect((await fredrik.post(`/bots/${bot.id}/routines/preview`, { schedule: weekly([1], ["09:00"]) })).status).toBe(403);
+  });
+
   it("runs once when due, in the bot's thread with its own row, and keeps history", async () => {
     const bot = await martin.createBot(t);
     const routine = await create(bot.id, { name: "Annonsintäkter", task: "Sammanställ veckans annonsintäkter", schedule: weekly([1], ["10:00"]) });
     expect(routine).toMatchObject({
       status: "active",
       nextRunAt: "2026-03-23T09:00:00.000Z",
-      description: "Varje måndag kl. 10.00",
+      description: "Varje måndag kl. 10:00",
       delivery: "thread",
     });
     expect(routine.nextRuns).toEqual(["2026-03-23T09:00:00.000Z", "2026-03-30T08:00:00.000Z", "2026-04-06T08:00:00.000Z"]);
@@ -348,7 +373,7 @@ describe("routines (R-01–R-05)", () => {
 
     const edited = (await martin.patch(`/routines/${routine.id}`, { schedule: { kind: "monthly", day: 1, times: ["09:00"] }, name: "Ny" })).body
       .routine;
-    expect(edited).toMatchObject({ name: "Ny", description: "Den 1:a varje månad kl. 09.00", nextRunAt: "2026-04-01T07:00:00.000Z" });
+    expect(edited).toMatchObject({ name: "Ny", description: "Den 1:a varje månad kl. 09:00", nextRunAt: "2026-04-01T07:00:00.000Z" });
     const paused = (await martin.post(`/routines/${routine.id}/pause`)).body.routine;
     expect(paused).toMatchObject({ status: "paused", pausedReason: "owner", nextRunAt: null });
     expect((await martin.get(`/bots/${bot.id}/routines`)).body.routines).toHaveLength(1);
@@ -374,7 +399,7 @@ describe("routines (R-01–R-05)", () => {
     await martin.waitForRun(runId!, ["waiting_approval"]);
     const [approval] = (await martin.get("/approvals")).body.approvals;
     expect(approval).toMatchObject({ tool: "propose_routine", reason: "confirm" });
-    expect(approval.summary).toMatch(/Ny rutin: Läs nyhetsflödet och sammanfatta\nNär: Vardagar kl\. 08\.00/);
+    expect(approval.summary).toMatch(/Ny rutin: Läs nyhetsflödet och sammanfatta\nNär: Vardagar kl\. 08:00/);
     expect(approval.summary).toMatch(/Nästa körningar:/);
     expect((await martin.get(`/bots/${bot.id}/routines`)).body.routines).toEqual([]);
 

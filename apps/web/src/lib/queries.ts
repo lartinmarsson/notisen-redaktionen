@@ -121,6 +121,12 @@ export const qk = {
   unreadCount: ["notifications", "unread"] as const,
   notificationSettings: ["notificationSettings"] as const,
   briefs: ["briefs"] as const,
+  // Everything automatic (M5 step C): one list for all own bots, with run times for the week.
+  automations: ["automations"] as const,
+  // Skills and files (milestone 5): see src/lib/skills-queries.ts.
+  skills: (botId: string) => ["skills", botId] as const,
+  skillVersions: (skillId: string) => ["skillVersions", skillId] as const,
+  workspace: (path: string) => ["workspace", path] as const,
   // Browser and vault (milestone 5): see src/lib/browser-queries.ts.
   browser: ["browser"] as const,
   /** Every "Logga in åt mig" request of yours, newest first. */
