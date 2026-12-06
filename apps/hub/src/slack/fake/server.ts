@@ -35,6 +35,24 @@ export interface FakeUser {
   email: string | null;
   isBot: boolean;
   botId: string | null;
+  /** Step D: the user's workspace (default the fake's own), and Slack's flags for who is a full member. */
+  teamId: string;
+  deleted: boolean;
+  /** A guest: multi-channel (is_restricted) or single-channel (is_ultra_restricted). */
+  restricted: boolean;
+  ultraRestricted: boolean;
+  /** Someone from another organisation in a shared channel (Slack Connect). */
+  stranger: boolean;
+}
+
+export interface FakeUserInput {
+  name: string;
+  email?: string | null;
+  teamId?: string;
+  deleted?: boolean;
+  restricted?: boolean;
+  ultraRestricted?: boolean;
+  stranger?: boolean;
 }
 
 export interface FakeChannel {
@@ -70,6 +88,21 @@ interface Socket {
 }
 
 const TEAM = { id: "T0FAKE01", name: "Fejk-Slack" };
+
+/** A user as Slack's users.info / users.lookupByEmail give it (without the profile). */
+function userJson(u: FakeUser): Record<string, unknown> {
+  return {
+    id: u.id,
+    team_id: u.teamId,
+    name: u.name.toLowerCase().replace(/\s+/g, "."),
+    real_name: u.name,
+    is_bot: u.isBot,
+    deleted: u.deleted,
+    is_restricted: u.restricted,
+    is_ultra_restricted: u.ultraRestricted,
+    ...(u.stranger ? { is_stranger: true } : {}),
+  };
+}
 const DEFAULT_SCOPES = [
   "app_mentions:read",
   "channels:history",
@@ -136,12 +169,34 @@ export class FakeSlackState {
       revoked: false,
     };
     this.apps.set(appId, app);
-    this.users.set(botUserId, { id: botUserId, name: input.name, email: null, isBot: true, botId: app.botId });
+    this.users.set(botUserId, {
+      id: botUserId,
+      name: input.name,
+      email: null,
+      isBot: true,
+      botId: app.botId,
+      teamId: TEAM.id,
+      deleted: false,
+      restricted: false,
+      ultraRestricted: false,
+      stranger: false,
+    });
     return app;
   }
 
-  createUser(input: { name: string; email?: string | null }): FakeUser {
-    const u: FakeUser = { id: id("U"), name: input.name, email: input.email ?? null, isBot: false, botId: null };
+  createUser(input: FakeUserInput): FakeUser {
+    const u: FakeUser = {
+      id: id("U"),
+      name: input.name,
+      email: input.email ?? null,
+      isBot: false,
+      botId: null,
+      teamId: input.teamId ?? TEAM.id,
+      deleted: input.deleted ?? false,
+      restricted: input.restricted ?? false,
+      ultraRestricted: input.ultraRestricted ?? false,
+      stranger: input.stranger ?? false,
+    };
     this.users.set(u.id, u);
     return u;
   }
@@ -458,23 +513,14 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         const u = state.users.get(args.user ?? "");
         if (!u) return { ok: false, error: "user_not_found" };
         const email = app.scopes.includes("users:read.email") ? u.email : null;
-        return {
-          ok: true,
-          user: {
-            id: u.id,
-            name: u.name.toLowerCase().replace(/\s+/g, "."),
-            real_name: u.name,
-            is_bot: u.isBot,
-            profile: { display_name: u.name, email: email ?? undefined, bot_id: u.botId ?? undefined },
-          },
-        };
+        return { ok: true, user: { ...userJson(u), profile: { display_name: u.name, email: email ?? undefined, bot_id: u.botId ?? undefined } } };
       }
       case "users.lookupByEmail": {
         if (!app.scopes.includes("users:read.email")) return { ok: false, error: "missing_scope" };
         const want = (args.email ?? "").toLowerCase();
         const u = [...state.users.values()].find((x) => x.email && x.email.toLowerCase() === want);
         if (!u) return { ok: false, error: "users_not_found" };
-        return { ok: true, user: { id: u.id, name: u.name, real_name: u.name, is_bot: u.isBot, profile: { display_name: u.name, email: u.email } } };
+        return { ok: true, user: { ...userJson(u), profile: { display_name: u.name, email: u.email } } };
       }
       default:
         return { ok: false, error: "unknown_method" };
@@ -496,7 +542,7 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     state.disconnect(app.appId);
     return { ok: true };
   });
-  server.post<{ Body: { name: string; email?: string | null } }>("/_fake/users", async (req) => ({ ok: true, ...state.createUser(req.body) }));
+  server.post<{ Body: FakeUserInput }>("/_fake/users", async (req) => ({ ok: true, ...state.createUser(req.body) }));
   server.post<{ Body: { name: string; members?: string[]; private?: boolean } }>("/_fake/channels", async (req) => {
     const ch = state.createChannel(req.body);
     return { ok: true, id: ch.id, name: ch.name };

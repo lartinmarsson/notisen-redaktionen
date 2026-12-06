@@ -378,6 +378,47 @@ describe("colleagues (X-05, X-06)", () => {
     expect(JSON.stringify(dmCard.blocks)).toContain("Martin nekade.");
   });
 
+  it("e-mail matching only for full members of the workspace: a guest and a user from another workspace are strangers", async () => {
+    const { db } = t.hub.ctx;
+    // A guest with Fredrik's address, and someone from another workspace (a shared channel) with the owner's.
+    const guest = (await ctl<{ id: string }>("POST", "/_fake/users", { name: "Gästen", email: fredrik.user.email, restricted: true })).id;
+    const outsider = (
+      await ctl<{ id: string }>("POST", "/_fake/users", { name: "Utomstående", email: martin.user.email, teamId: "T0OTHER9", stranger: true })
+    ).id;
+    await ctl("POST", `/_fake/channels/${channel}/members`, { userId: guest });
+    await ctl("POST", `/_fake/channels/${channel}/members`, { userId: outsider });
+
+    for (const who of [guest, outsider]) {
+      const ts = await say(who, `<@${appA.botUserId}> vad står i budgeten?`);
+      expect(t.script.requests.length).toBe(0);
+      expect((await posts({ channel, threadTs: ts })).filter((m) => m.user === appA.botUserId).map((m) => m.text)).toEqual([SLACK_STRANGER_LINE]);
+    }
+    const strangerRuns = await db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.botId, botA.id), eq(runs.status, "running")));
+    expect(strangerRuns).toHaveLength(0);
+
+    // A card for Martin (Fredrik is allowed and his write asks): the outsider's press changes nothing.
+    t.script.push({ toolCalls: [{ name: "slack_test_write", args: { what: "prislistan" } }] }, { text: "Lät bli." });
+    await say(fredrikS, `<@${appA.botUserId}> ändra prislistan`);
+    const [card] = await db
+      .select()
+      .from(approvals)
+      .where(and(eq(approvals.botId, botA.id), eq(approvals.status, "pending")));
+    const dm = (await ctl<{ channel: string }>("POST", "/_fake/dm", { userId: martinS, appId: appA.appId })).channel;
+    const dmCard = (await posts({ channel: dm })).filter((m) => m.user === appA.botUserId).at(-1)!;
+    await ctl("POST", "/_fake/press", { user: outsider, channel: dm, ts: dmCard.ts, actionId: "redaktionen_allow_once", value: card!.id });
+    await new Promise((r) => setTimeout(r, 80));
+    await settle();
+    expect((await db.select().from(approvals).where(eq(approvals.id, card!.id)))[0]!.status).toBe("pending");
+    expect((await ctl<{ ephemerals: any[] }>("GET", `/_fake/ephemerals?user=${outsider}`)).ephemerals.at(-1).text).toBe(
+      "Bara Martin kan bestämma det här.",
+    );
+    await martin.post(`/approvals/${card!.id}/decision`, { decision: "deny" });
+    await settle();
+  });
+
   it("ask-access none: the bot does not take a colleague's question", async () => {
     await t.hub.ctx.db.update(bots).set({ askPolicy: "none" }).where(eq(bots.id, botA.id));
     const ts = await say(fredrikS, `<@${appA.botUserId}> hallå?`);
@@ -480,6 +521,50 @@ describe("delivery (X-08) and history (X-09)", () => {
     expect(dup.status).toBe(409);
     expect((await fredrik.put(`/admin/users/${fredrik.user.id}/slack`, { slackMemberId: fredrikS })).status).toBe(403);
     expect((await martin.get("/me/slack")).body.identity.slackMemberId).toBe(martinS);
+  });
+
+  it("status writes keep their order: a 'connecting' write that is slow to commit does not overwrite a later 'error'", async () => {
+    // Found under load: the reconnect's "connecting" was issued just before "error" but committed after it,
+    // and the stopped connection stayed "connecting". Here the hub's own "Ansluter igen" write is held back
+    // 300 ms at the database call, which makes that ordering certain.
+    const bot = await martin.createBot(t, { name: "Ordning" });
+    const app = await ctl<FakeApp>("POST", "/_fake/apps", { name: "Ordning" });
+    await connect(martin, bot, app);
+    const db = t.hub.ctx.db as any;
+    const update = db.update;
+    db.update = (table: unknown) => {
+      const builder = update.call(db, table);
+      if (table !== slackConnections) return builder;
+      const set = builder.set.bind(builder);
+      builder.set = (values: { status?: string; statusReason?: string | null }) => {
+        const q = set(values);
+        if (values.status !== "connecting" || values.statusReason !== "Ansluter igen") return q;
+        const where = q.where.bind(q);
+        q.where = (cond: unknown) => {
+          const w = where(cond);
+          const returning = w.returning.bind(w);
+          w.returning = (...args: unknown[]) => {
+            const query = returning(...args);
+            return { then: (ok: any, fail: any) => new Promise((r) => setTimeout(r, 300)).then(() => query).then(ok, fail) };
+          };
+          return w;
+        };
+        return q;
+      };
+      return builder;
+    };
+    try {
+      await ctl("POST", "/_fake/apps/revoke", { appId: app.appId });
+      await until(async () => (await martin.get(`/bots/${bot.id}/slack`)).body.connection.status === "error", 4000, "error status");
+      // Nothing written after the error (the slow "connecting" landed before it).
+      await new Promise((r) => setTimeout(r, 500));
+      const conn = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
+      expect(conn.status).toBe("error");
+      expect(conn.statusReason).toContain("invalid_auth");
+    } finally {
+      db.update = update;
+      await martin.del(`/bots/${bot.id}/slack`);
+    }
   });
 
   it("a rejected token puts the connection in error with the reason; removing it deletes the tokens", async () => {

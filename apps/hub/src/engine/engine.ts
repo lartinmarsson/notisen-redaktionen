@@ -1009,7 +1009,7 @@ export class RunEngine implements AgentEngine {
       draft,
       rc.state.skill ? { name: rc.state.skill.name, requirements: rc.state.skill.requirements } : null,
       {
-        notes: (await this.promptNotes(rc)).map((n) => n.text),
+        ...(await this.checkNotes(rc)),
         skillText: rc.state.skill ? skillText(rc.state.skill) : null,
         toolsUsed: calls.map(
           (c) =>
@@ -1039,7 +1039,7 @@ export class RunEngine implements AgentEngine {
         costUsd: rc.run.costUsd + cost,
         costEstimated: rc.run.costEstimated || turn.usage === null,
       });
-      verdict = parseReview(turn.text);
+      verdict = parseReview(turn.text, draft);
       if (!verdict) failure = "Granskningen gav inget användbart svar, så svaret levereras ogranskat.";
     } catch (err) {
       if (rc.signal.aborted) throw err;
@@ -1050,14 +1050,16 @@ export class RunEngine implements AgentEngine {
     if (!verdict || verdict.ok) {
       await this.updateRun(rc, { checkStatus: verdict ? "passed" : "error", checkNote: failure, checkCostUsd: cost });
     } else {
-      const next = await this.escalation(rc);
-      const note = verdict.problems.join(" ");
+      // Step D (narrows B-06): a tier up only for a problem with the facts; form problems are corrected where the answer was written.
+      const facts = verdict.problems.some((p) => p.kind === "fact");
+      const next = facts ? await this.escalation(rc) : { tier: null, model: rc.model! };
+      const note = verdict.problems.map((p) => p.text).join(" ");
       await this.updateRun(rc, {
         checkStatus: "corrected",
         checkNote: note,
         checkCostUsd: cost,
         escalatedTier: next.tier,
-        escalatedModelName: next.model.model.displayName,
+        escalatedModelName: facts ? next.model.model.displayName : null,
         modelId: next.model.model.id,
         modelName: next.model.model.displayName,
       });
@@ -1230,17 +1232,49 @@ export class RunEngine implements AgentEngine {
    * model that wrote the answer: another maker (M6 step B). When either maker is unknown, another provider entry
    * with another address is required instead.
    */
+  /** The cheapest usable model whose maker is known and differs from the answer's (never a demo model). */
+  private async cheapestOtherMaker(writer: ResolvedModel, writerVendor: string): Promise<ResolvedModel | null> {
+    const rows = await this.app.db
+      .select({ model: models })
+      .from(models)
+      .innerJoin(providers, eq(providers.id, models.providerId))
+      .where(and(eq(models.enabled, true), eq(providers.enabled, true)))
+      .orderBy(asc(models.inputPricePerMTok), asc(models.outputPricePerMTok), asc(models.displayName));
+    for (const { model } of rows) {
+      if (model.id === writer.model.id) continue;
+      const vendor = vendorOf(model);
+      if (!vendor || sameVendor(vendor, writerVendor)) continue;
+      const m = await loadUsableModel(this.app, model.id);
+      if (m && !isDemoReviewModel(m) && !isDemoModel(m)) return m;
+    }
+    return null;
+  }
+
   private async pickReviewer(
     owner: UserRow,
     writer: ResolvedModel,
   ): Promise<{ reviewer: ResolvedModel | null; note: string; independence: "vendor" | "provider" | null }> {
     const settings = await getSettings(this.app.db);
     const [u] = await this.app.db.select({ reviewModelId: users.reviewModelId }).from(users).where(eq(users.id, owner.id));
-    const ids = [...new Set([u?.reviewModelId ?? null, settings.defaultReviewModelId].filter((x): x is string => !!x))];
-    if (!ids.length) {
-      return { reviewer: null, independence: null, note: "ingen granskningsmodell är vald (varken din egen eller adminens standard)." };
+    let def = settings.defaultReviewModelId;
+    // A stored default that is a demo model counts as not chosen for a non-demo answer (as GET /review/settings
+    // shows it as null), so the seeded demo default does not block the automatic pick below.
+    if (def && !isDemoModel(writer)) {
+      const d = await loadUsableModel(this.app, def);
+      if (d && (isDemoReviewModel(d) || isDemoModel(d))) def = null;
     }
+    const ids = [...new Set([u?.reviewModelId ?? null, def].filter((x): x is string => !!x))];
     const writerVendor = vendorOf(writer.model);
+    if (!ids.length) {
+      // Step D: nothing chosen – the cheapest enabled model (by input price) from another maker than the answer's.
+      const cheapest = writerVendor ? await this.cheapestOtherMaker(writer, writerVendor) : null;
+      if (cheapest) return { reviewer: cheapest, note: "", independence: "vendor" };
+      return {
+        reviewer: null,
+        independence: null,
+        note: "ingen granskningsmodell är vald (varken din egen eller adminens standard), och ingen modell från en annan tillverkare än svarets är inlagd.",
+      };
+    }
     const problems: string[] = [];
     for (const id of ids) {
       const m = await loadUsableModel(this.app, id);
@@ -1366,6 +1400,18 @@ export class RunEngine implements AgentEngine {
       payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind },
     });
     return fb;
+  }
+
+  /** Step D: the prompt's notes for the self-check, the owner's and the bot's apart (owner's null when not shown). */
+  private async checkNotes(rc: RunCtx): Promise<{ ownerNotes: string[] | null; botNotes: string[] }> {
+    const notes = await this.promptNotes(rc);
+    const exchange = rc.state.exchange ?? null;
+    const slack = rc.state.slack ?? null;
+    const ownerHidden = (exchange?.crossOwner && exchange.kind !== "handoff") || (slack && !slack.ownerDm);
+    return {
+      ownerNotes: ownerHidden ? null : notes.filter((n) => n.scope === "user").map((n) => n.text),
+      botNotes: notes.filter((n) => n.scope === "bot").map((n) => n.text),
+    };
   }
 
   /** The memory notes the run's system prompt carries. */

@@ -29,10 +29,23 @@ const messagesOf = async (botId: string) =>
 
 describe("self-check before delivery (L-01, B-06)", () => {
   it("parses the review's answer", () => {
-    expect(parseReview('{"ok": true}')).toEqual({ ok: true });
-    expect(parseReview('Svar: {"ok": false, "problems": ["Summan är fel"]}')).toEqual({ ok: false, problems: ["Summan är fel"] });
-    expect(parseReview('{"ok": false}')).toMatchObject({ ok: false, problems: [expect.any(String)] });
-    expect(parseReview("Jag vet inte")).toBeNull();
+    const draft = "Summan är 300 kr.\nTack för frågan.";
+    expect(parseReview('{"ok": true}', draft)).toEqual({ ok: true });
+    // Step D: each problem quotes the draft exactly and has a kind.
+    expect(
+      parseReview('Svar: {"ok": false, "problems": [{"quote": "Summan är 300 kr.", "kind": "fact", "problem": "Summan är fel"}]}', draft),
+    ).toEqual({ ok: false, problems: [{ quote: "Summan är 300 kr.", kind: "fact", text: "Summan är fel" }] });
+    // A problem without a quote that occurs in the draft is dropped; none left = passed.
+    expect(parseReview('{"ok": false, "problems": ["Summan är fel"]}', draft)).toEqual({ ok: true });
+    expect(parseReview('{"ok": false, "problems": [{"quote": "Summan är 400 kr.", "kind": "fact", "problem": "x"}]}', draft)).toEqual({ ok: true });
+    expect(parseReview('{"ok": false}', draft)).toEqual({ ok: true });
+    expect(
+      parseReview(
+        '{"ok": false, "problems": [{"quote": "Tack  för frågan.", "kind": "form", "problem": "Onödig artighet"}, {"problem": "y"}]}',
+        draft,
+      ),
+    ).toEqual({ ok: false, problems: [{ quote: "Tack  för frågan.", kind: "form", text: "Onödig artighet" }] });
+    expect(parseReview("Jag vet inte", draft)).toBeNull();
   });
 
   it("a passing review delivers the draft and records the outcome and cost", async () => {
@@ -62,7 +75,7 @@ describe("self-check before delivery (L-01, B-06)", () => {
     const bot = await martin.createBot(t, { selfCheck: "always", lightModelId: light, heavyModelId: heavy, lockedTier: "light" });
     t.script.push(
       { text: "Summan är 300 kr." },
-      { text: '{"ok": false, "problems": ["100 + 250 är 350, inte 300."]}' },
+      { text: '{"ok": false, "problems": [{"quote": "Summan är 300 kr.", "kind": "fact", "problem": "100 + 250 är 350, inte 300."}]}' },
       { text: "Summan är 350 kr." },
     );
     const r = await run(bot.id, "Vad är 100 + 250 kr?");
@@ -93,7 +106,11 @@ describe("self-check before delivery (L-01, B-06)", () => {
 
   it("Tung corrects on Tung, and the check runs at most once", async () => {
     const bot = await martin.createBot(t, { selfCheck: "always", heavyModelId: heavy, lockedTier: "heavy" });
-    t.script.push({ text: "Utkast." }, { text: '{"ok": false, "problems": ["Saknar slutsats."]}' }, { text: "Rättat svar med slutsats." });
+    t.script.push(
+      { text: "Utkast." },
+      { text: '{"ok": false, "problems": [{"quote": "Utkast.", "kind": "fact", "problem": "Saknar slutsats."}]}' },
+      { text: "Rättat svar med slutsats." },
+    );
     const r = await run(bot.id, "Analysera läget");
     expect(t.script.models).toEqual(["scripted-heavy-c", "scripted-heavy-c", "scripted-heavy-c"]);
     expect(r.selfCheck).toMatchObject({ status: "corrected", escalatedTier: "heavy", escalatedModelName: "Tung granskare" });

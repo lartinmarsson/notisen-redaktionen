@@ -76,6 +76,7 @@ export function independentReviewMessages(task: string, answer: string, sources:
         "1. Svarar svaret på uppgiften så som personen skrev den? Saknas något som uppgiften bad om?",
         "2. Stämmer det svaret påstår med källorna det hänvisar till? Inget får vara påhittat.",
         "3. Är siffror, datum och namn rätt?",
+        "Flagga inte ett påstående bara för att det saknar en källa: svaret kan bygga på verktyg, minne och samtal som du inte ser.",
         'Svara bara med JSON: {"ok": true} om svaret håller, annars {"ok": false, "remarks": ["kort anmärkning på svenska", …]}.',
       ].join("\n"),
     },

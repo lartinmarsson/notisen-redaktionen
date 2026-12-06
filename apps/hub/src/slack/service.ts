@@ -44,7 +44,7 @@ import { logActivity } from "../services/activity.js";
 import { botBlockReason, type BlockReason, findBot, isUniqueViolation } from "../services/bots.js";
 import { decideApproval } from "../services/approvals.js";
 import { type BotRow, type MessageRow, type RunRow, type UserRow, toApproval, toMessage, toRun, toToolCall } from "../services/serialize.js";
-import { AUTH_ERRORS, SlackApi, SlackApiError } from "./api.js";
+import { AUTH_ERRORS, SlackApi, SlackApiError, fullMemberOf } from "./api.js";
 import { markdownToMrkdwn, mentionedIds, slackToPlain, titleOf } from "./format.js";
 import { SocketModeTransport, type SlackEnvelope, type SlackTransport } from "./transport.js";
 
@@ -67,6 +67,11 @@ interface Live {
   names: Map<string, string>;
   /** Slack user id → hub user id (null: not matched), for a few minutes. */
   people: Map<string, { userId: string | null; at: number }>;
+  /**
+   * The transport's status writes, one after another. Issued concurrently they could commit out of order
+   * (a "connecting" written just before "error" landing after it), leaving a stopped connection "connecting".
+   */
+  statusChain: Promise<void>;
 }
 
 /** Answers for the owner's decision buttons (X-06): allow once and deny; "allow always" is only in the app. */
@@ -159,9 +164,13 @@ export class SlackService {
       api: this.apiFor(conn),
       names: new Map(),
       people: new Map(),
+      statusChain: Promise.resolve(),
       transport: new SocketModeTransport(this.app.config.slack, appToken, {
         onEnvelope: (env) => this.onEnvelope(conn.botId, env),
-        onStatus: (status, reason) => void this.track(this.setStatus(conn.botId, status, reason)).catch(() => undefined),
+        onStatus: (status, reason) => {
+          live.statusChain = live.statusChain.then(() => this.setStatus(live, status, reason)).catch(() => undefined);
+          void this.track(live.statusChain);
+        },
       }),
     };
     this.live.set(conn.botId, live);
@@ -173,10 +182,14 @@ export class SlackService {
     if (!live) return;
     this.live.delete(botId);
     await live.transport.stop();
+    // A status write already under way lands before whatever the caller writes next; later ones are skipped.
+    await live.statusChain;
   }
 
-  private async setStatus(botId: string, status: SlackConnectionStatus, reason: string | null): Promise<void> {
-    if (!this.live.has(botId)) return; // stopped meanwhile
+  /** Runs in the connection's status chain (one write at a time, in the order the transport reported them). */
+  private async setStatus(live: Live, status: SlackConnectionStatus, reason: string | null): Promise<void> {
+    const botId = live.conn.botId;
+    if (this.live.get(botId) !== live) return; // stopped or replaced meanwhile
     const now = new Date();
     const [row] = await this.app.db
       .update(slackConnections)
@@ -189,8 +202,7 @@ export class SlackService {
       .where(eq(slackConnections.botId, botId))
       .returning();
     if (!row) return;
-    const live = this.live.get(botId);
-    if (live) live.conn = row;
+    live.conn = row;
     if (status === "connected" || status === "error") {
       await logActivity(this.app.db, {
         actorType: "system",
@@ -203,8 +215,10 @@ export class SlackService {
       });
     }
     if (status === "error") {
-      // A rejected token: no more retries until the owner enters new tokens.
-      await this.stop(botId);
+      // A rejected token: no more retries until the owner enters new tokens. (Not this.stop: it waits for
+      // this very chain.) The transport has already returned after reporting the error.
+      if (this.live.get(botId) === live) this.live.delete(botId);
+      await live.transport.stop();
     }
     this.publishConnection(row);
   }
@@ -305,6 +319,8 @@ export class SlackService {
   }
 
   async setEnabled(user: UserRow, bot: BotRow, enabled: boolean): Promise<SlackConnection> {
+    // Off: stop first, so no status write from the running connection can land after "off".
+    if (!enabled) await this.stop(bot.id);
     const [row] = await this.app.db
       .update(slackConnections)
       .set({ enabled, status: enabled ? "connecting" : "off", statusReason: null, updatedAt: new Date() })
@@ -312,7 +328,6 @@ export class SlackService {
       .returning();
     if (!row) throw notFound("Slack-kopplingen");
     if (enabled) this.start(row);
-    else await this.stop(bot.id);
     await logActivity(this.app.db, {
       actorType: "user",
       actorId: user.id,
@@ -372,7 +387,11 @@ export class SlackService {
     return this.identity(userId);
   }
 
-  /** The hub person with this Slack id: by the stored member id, else by e-mail when the app may read it. */
+  /**
+   * The hub person with this Slack id: by the stored member id, else by e-mail when the app may read it –
+   * and then only for a full member of the connection's own workspace (step D): a guest, a deleted user,
+   * a bot or someone from another workspace (shared channel) is never matched by e-mail.
+   */
   private async personFor(live: Live, slackUserId: string): Promise<UserRow | null> {
     const { db } = this.app;
     const [byId] = await db.select().from(users).where(eq(users.slackMemberId, slackUserId));
@@ -388,7 +407,7 @@ export class SlackService {
     try {
       const info = await live.api.userInfo(slackUserId);
       live.names.set(slackUserId, info.name);
-      if (info.email && !info.isBot) {
+      if (info.email && live.conn.teamId && fullMemberOf(info, live.conn.teamId)) {
         const [u] = await db
           .select()
           .from(users)
@@ -453,14 +472,18 @@ export class SlackService {
     return { from: "stranger", name: await this.nameOf(live, slackUserId), slackUserId };
   }
 
-  /** The Slack member id to DM the owner: the stored one, else by e-mail when the app may look it up. */
+  /**
+   * The Slack member id to DM the owner: the stored one, else by e-mail when the app may look it up –
+   * only if that e-mail belongs to a full member of the connection's own workspace (step D).
+   */
   private async ownerSlackId(live: Live): Promise<string | null> {
     const [owner] = await this.app.db.select().from(users).where(eq(users.id, live.conn.ownerId));
     if (!owner) return null;
     if (owner.slackMemberId) return owner.slackMemberId;
     if (!live.conn.canReadEmail) return null;
     try {
-      return await live.api.lookupByEmail(owner.email);
+      const found = await live.api.lookupByEmail(owner.email);
+      return found && live.conn.teamId && fullMemberOf(found, live.conn.teamId) ? found.id : null;
     } catch {
       return null;
     }
@@ -1061,7 +1084,14 @@ export class SlackService {
   private async offlineLive(botId: string): Promise<Live | null> {
     const [conn] = await this.app.db.select().from(slackConnections).where(eq(slackConnections.botId, botId));
     if (!conn) return null;
-    return { conn, api: this.apiFor(conn), transport: { start() {}, async stop() {} }, names: new Map(), people: new Map() };
+    return {
+      conn,
+      api: this.apiFor(conn),
+      transport: { start() {}, async stop() {} },
+      names: new Map(),
+      people: new Map(),
+      statusChain: Promise.resolve(),
+    };
   }
 
   // ------------------------------------------------------------------ approvals in Slack (X-06)
