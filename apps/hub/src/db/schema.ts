@@ -18,6 +18,7 @@ import type {
   Role,
   RunStatus,
   SenderType,
+  ToolCallCode,
   ToolCallOutcome,
   ToolClass,
   ToolCallErrorCode,
@@ -494,6 +495,8 @@ export const toolCalls = pgTable(
     connectorName: text("connector_name"),
     /** ask_bot calls: the exchange. */
     exchangeId: uuid("exchange_id"),
+    /** run_code: the structured result (ToolCallCode); owner only. */
+    codeResult: jsonb("code_result").$type<ToolCallCode>(),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },

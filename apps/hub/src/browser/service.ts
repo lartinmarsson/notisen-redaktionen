@@ -91,6 +91,10 @@ class Profile {
   blocked: { host: string; reason: string; at: number }[] = [];
   secrets = new Set<string>();
   idleTimer: NodeJS.Timeout | null = null;
+  /** The live view's last focus message, and when focus was last checked. */
+  focus: { editable: boolean; password: boolean } | null = null;
+  focusCheckedAt = 0;
+  focusChecking = false;
   constructor(readonly ownerId: string) {}
 }
 
@@ -467,6 +471,8 @@ export class PlaywrightBrowserService implements BrowserService {
           if (url && !(await this.checkUrl(url))) await p.page.goto(url, { timeout: 15_000 }).catch(() => undefined);
         }
         await this.restartScreencast(p);
+        if (p.focus) safeSend(viewer, { type: "focus", ...p.focus });
+        await this.checkFocus(p);
       } catch (err) {
         safeSend(viewer, { type: "error", message: err instanceof Error ? err.message : "Webbläsaren kunde inte starta." });
       }
@@ -500,6 +506,7 @@ export class PlaywrightBrowserService implements BrowserService {
         } catch {
           safeSend(viewer, { type: "error", message: "Det gick inte att utföra." });
         }
+        await this.checkFocus(p);
       },
       close: () => {
         if (closed) return;
@@ -542,10 +549,32 @@ export class PlaywrightBrowserService implements BrowserService {
         url: page.url(),
       };
       for (const v of p.viewers.values()) safeSend(v, msg);
+      // A page's own script can move focus (autofocus, a dialog): checked at most every 300 ms while frames come.
+      if (Date.now() - p.focusCheckedAt >= 300) void this.checkFocus(p);
     });
     await cdp
       .send("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 })
       .catch(() => undefined);
+  }
+
+  /**
+   * The live view's focus message (W-03): whether the focused element is editable and a password
+   * field. Sent to every viewer when it changes; nothing about the field's content.
+   */
+  private async checkFocus(p: Profile): Promise<void> {
+    const page = p.page;
+    if (p.focusChecking || !page || page.isClosed() || p.viewers.size === 0) return;
+    p.focusChecking = true;
+    p.focusCheckedAt = Date.now();
+    try {
+      const now = await within(focusedField(page), 2000).catch(() => undefined);
+      if (!now) return;
+      if (p.focus && p.focus.editable === now.editable && p.focus.password === now.password) return;
+      p.focus = now;
+      for (const v of p.viewers.values()) safeSend(v, { type: "focus", ...now });
+    } finally {
+      p.focusChecking = false;
+    }
   }
 
   /** For BrowserSession. */
@@ -605,6 +634,40 @@ async function liveInput(
       return;
   }
 }
+
+/**
+ * Whether the page's focused element is editable / a password field. Follows shadow roots and, when
+ * an iframe has focus, the frame that holds it. Reads only the element's kind, never its value.
+ */
+async function focusedField(page: Page): Promise<{ editable: boolean; password: boolean }> {
+  type Probe = { kind: "none" | "frame" } | { kind: "field"; editable: boolean; password: boolean };
+  const top = (await page.mainFrame().evaluate(FOCUS_PROBE)) as Probe;
+  if (top.kind === "field") return { editable: top.editable, password: top.password };
+  if (top.kind === "frame") {
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame()) continue;
+      const r = (await frame.evaluate(FOCUS_PROBE).catch(() => null)) as Probe | null;
+      if (r?.kind === "field" && r.editable) return { editable: true, password: r.password };
+    }
+  }
+  return { editable: false, password: false };
+}
+
+/** Runs in the page (as a string: the hub has no DOM types). Returns only the focused element's kind. */
+const FOCUS_PROBE = `(() => {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el) return { kind: "none" };
+  if (el.tagName === "IFRAME" || el.tagName === "FRAME") return { kind: "frame" };
+  const NOT_TEXT = ["button", "checkbox", "radio", "submit", "reset", "image", "file", "range", "color", "hidden"];
+  if (el.tagName === "INPUT") {
+    const type = (el.getAttribute("type") || "text").toLowerCase();
+    const editable = !NOT_TEXT.includes(type) && !el.disabled && !el.readOnly;
+    return { kind: "field", editable, password: editable && type === "password" };
+  }
+  if (el.tagName === "TEXTAREA") return { kind: "field", editable: !el.disabled && !el.readOnly, password: false };
+  return { kind: "field", editable: el.isContentEditable === true, password: false };
+})()`;
 
 function safeSend(v: LiveViewer, msg: BrowserLiveServerMessage): void {
   try {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
 import { ModelTierSchema } from "./bots.js";
+import { MessageFileSchema } from "./files.js";
 
 /**
  * The self-check before delivery (L-01, B-06): passed; corrected (problems found, one correction
@@ -275,6 +276,33 @@ export const ToolCallErrorCodeSchema = z.enum([
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
+/**
+ * run_code's structured result (V-06), on its tool call. Set once the code has run, whether it
+ * succeeded or failed (error, time limit, memory limit, workspace full); null for every other tool
+ * and for a run_code call that never ran (refused, denied, waiting for approval, stopped first).
+ * The output can carry content from files the code read: like the rest of the tool call it is only
+ * ever sent to the bot's owner.
+ */
+export const ToolCallCodeSchema = z.object({
+  /** What the code printed with console.log (newline-terminated lines; "" when nothing). */
+  output: z.string(),
+  /** True when output or value was cut at the output limit. */
+  truncated: z.boolean(),
+  /** The last expression's value as text (strings as they are, everything else as JSON); null when undefined or on failure. */
+  value: z.string().nullable(),
+  /** Files the code wrote in the workspace that still exist, with their size after the run. */
+  files: z.array(MessageFileSchema),
+  /** The error as one line (Swedish, as the bot got it); null when the code ran fine. */
+  error: z.string().nullable(),
+  /** The code's line the error was on, when known. */
+  errorLine: z.number().int().nullable(),
+  /** "error", "timeout", "memory" or "workspace_full" when error is set; null otherwise. */
+  errorKind: z.enum(["error", "timeout", "memory", "workspace_full"]).nullable(),
+  /** Time the code ran, in ms (the tool call's durationMs also counts setup). */
+  ms: z.number().int(),
+});
+export type ToolCallCode = z.infer<typeof ToolCallCodeSchema>;
+
 export const ToolCallSchema = z.object({
   id: IdSchema,
   runId: IdSchema,
@@ -296,6 +324,8 @@ export const ToolCallSchema = z.object({
   connectorName: z.string().nullable(),
   /** ask_bot and hand_off calls: the exchange (GET /exchanges/:id); null for every other tool. */
   exchangeId: IdSchema.nullable(),
+  /** run_code: the structured result (see ToolCallCodeSchema); null for every other tool. */
+  code: ToolCallCodeSchema.nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
 });

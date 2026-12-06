@@ -4,6 +4,7 @@ import {
   type ApprovalReason,
   type BrowserApproval,
   type BotTool,
+  type ToolCallCode,
   type ToolCallErrorCode,
   type ToolCallOutcome,
   type ToolRule,
@@ -939,11 +940,13 @@ export class ToolGateway {
     const started = Date.now();
     // A-03: a password the vault filled never appears in any tool result, whatever the tool.
     const scrub = (text: string) => this.app.browser.scrub(inv.ownerId, text);
+    const scrubCode = (c: ToolCallCode | undefined): ToolCallCode | null =>
+      c ? { ...c, output: scrub(c.output), value: c.value === null ? null : scrub(c.value), error: c.error === null ? null : scrub(c.error) } : null;
     try {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
-      await this.finish(row!, "ok", null, Date.now() - started, inv);
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult));
       const text = scrub(out.text);
       return {
         content: wrapToolResult(tool.name, text),
@@ -965,7 +968,15 @@ export class ToolGateway {
         return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: false, ok: false, imageIds: [], links: [] };
       }
       const message = scrub(err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`);
-      await this.finish(row!, "error", message.slice(0, 2000), duration, inv, err instanceof ToolError ? err.code : "tool_failed");
+      await this.finish(
+        row!,
+        "error",
+        message.slice(0, 2000),
+        duration,
+        inv,
+        err instanceof ToolError ? err.code : "tool_failed",
+        err instanceof ToolError ? scrubCode(err.codeResult) : null,
+      );
       // An error text written by an outside server is outside content too.
       return {
         content: wrapToolResult(tool.name, `Fel: ${message}`),
@@ -984,10 +995,11 @@ export class ToolGateway {
     durationMs: number | null,
     inv: { runId: string; botId: string; ownerId: string },
     errorCode: ToolCallErrorCode | null = null,
+    codeResult: ToolCallCode | null = null,
   ): Promise<void> {
     const [updated] = await this.app.db
       .update(toolCalls)
-      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date() })
+      .set({ outcome, error, errorCode, durationMs, finishedAt: new Date(), ...(codeResult ? { codeResult } : {}) })
       .where(eq(toolCalls.id, row.id))
       .returning();
     await logActivity(this.app.db, {

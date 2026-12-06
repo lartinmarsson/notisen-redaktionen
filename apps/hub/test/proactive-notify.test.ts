@@ -1,7 +1,7 @@
 import type { Brief, Notification, NotificationSettings, Suggestion } from "@redaktionen/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { approvals, bots, briefs, connectors, routines, users } from "../src/db/schema.js";
+import { approvals, bots, briefs, connectors, notifications, routines, users } from "../src/db/schema.js";
 import { ProviderError } from "../src/providers/types.js";
 import { addConnector, enable, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -32,6 +32,9 @@ beforeAll(async () => {
   kristoffer = await t.login("Kristoffer");
   await t.login("Fredrik");
   for (const b of await t.hub.ctx.db.select().from(bots).where(eq(bots.isPrimary, true))) primaries.set(b.ownerId, b.id);
+  // The test database is shared by all files: notifications other files left (at real time, newer than this
+  // file's fake clock) would push this file's off the list's first page. This file tests the list itself.
+  await t.hub.ctx.db.delete(notifications);
   // Only the people a test is about get a morning brief from the scheduler here.
   await t.hub.ctx.db.update(users).set({ briefEnabled: false });
 });

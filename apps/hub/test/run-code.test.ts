@@ -69,6 +69,37 @@ describe("run_code (V-06)", () => {
     await martin.waitForRun(runId);
   });
 
+  it("puts a structured result on the tool call: output, value, written files, error and time (owner only)", async () => {
+    const ok = await runOne("console.log('hej');\nfiles.write('struktur/ut.txt', 'abc');\n({ summa: 3 })");
+    expect(ok.call.code).toEqual({
+      output: "hej\n",
+      truncated: false,
+      value: JSON.stringify({ summa: 3 }, null, 2),
+      files: [{ path: "/workspace/struktur/ut.txt", name: "ut.txt", size: 3 }],
+      error: null,
+      errorLine: null,
+      errorKind: null,
+      ms: expect.any(Number),
+    });
+    const failed = await runOne("console.log('före');\nnull.x");
+    expect(failed.call.outcome).toBe("error");
+    expect(failed.call.code).toMatchObject({ output: "före\n", value: null, files: [], errorLine: 2, errorKind: "error" });
+    expect(failed.call.code.error).toMatch(/^Koden gav ett fel på rad 2: .*TypeError/);
+    const capped = await runOne("for (let i = 0; i < 200; i++) console.log('rad ' + i);");
+    expect(capped.call.code).toMatchObject({ truncated: true, value: null, error: null });
+    const slow = await runOne("while (true) {}");
+    expect(slow.call.code).toMatchObject({ errorKind: "timeout", errorLine: null, value: null });
+    // Never ran: no structured result. Other tools have none either.
+    const big = await runOne(`// ${"x".repeat(3000)}\n1`);
+    expect(big.call.code).toBeNull();
+    // Over realtime too, to the owner.
+    const events = await martin.ws();
+    await runOne("1 + 1");
+    const done = await events.waitFor((e: any) => e.type === "tool_call.finished" && e.toolCall.tool === "run_code");
+    expect((done as any).toolCall.code).toMatchObject({ value: "2", error: null });
+    events.close();
+  });
+
   it("a script that only computes does not taint the run", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     t.script.push(code("1 + 1"), remember, { text: "Klart." });

@@ -1,4 +1,4 @@
-import type { ActionCategory, BrowserApproval, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
+import type { ActionCategory, BrowserApproval, ToolCallCode, ToolCallErrorCode, ToolClass, ToolRule } from "@redaktionen/shared";
 import type { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
@@ -33,6 +33,8 @@ export interface ToolOutput {
   skill?: SkillSnapshot;
   /** The result carries outside content although the tool does not always (run_code that read a file). */
   external?: boolean;
+  /** run_code: the structured result, stored on the tool call (owner only). */
+  codeResult?: ToolCallCode;
 }
 
 /** approvalPolicy's answer: allow (a site rule covers it), ask (always a card), rule (the bot's rule decides). */
@@ -202,11 +204,14 @@ export class ToolError extends Error {
   readonly external: boolean;
   /** Machine-readable reason (recorded on the tool call); "tool_failed" when not given. */
   readonly code: ToolCallErrorCode;
-  constructor(message: string, opts: { external?: boolean; code?: ToolCallErrorCode } = {}) {
+  /** run_code: the structured result of code that ran and failed, stored on the tool call. */
+  readonly codeResult?: ToolCallCode;
+  constructor(message: string, opts: { external?: boolean; code?: ToolCallErrorCode; codeResult?: ToolCallCode } = {}) {
     super(message);
     this.name = "ToolError";
     this.external = opts.external ?? false;
     this.code = opts.code ?? "tool_failed";
+    if (opts.codeResult) this.codeResult = opts.codeResult;
   }
 }
 

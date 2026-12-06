@@ -183,7 +183,8 @@ export function toRun(r: RunRow): Run {
   };
 }
 
-export function toToolCall(t: ToolCallRow): ToolCall {
+/** `withCode: false` leaves out run_code's structured result (a viewer who is not the bot's owner). */
+export function toToolCall(t: ToolCallRow, withCode = true): ToolCall {
   return {
     id: t.id,
     runId: t.runId,
@@ -200,6 +201,7 @@ export function toToolCall(t: ToolCallRow): ToolCall {
     connectorId: t.connectorId,
     connectorName: t.connectorName,
     exchangeId: t.exchangeId,
+    code: withCode ? (t.codeResult ?? null) : null,
     createdAt: iso(t.createdAt),
     finishedAt: isoOrNull(t.finishedAt),
   };

@@ -1417,6 +1417,28 @@ A share is `null` when there is nothing to divide by. How a run was stopped is t
   plus "Hänvisa alltid till dina källor med länk."), missing tool ("Kalender"), then the summary
   "Demo: jag gick igenom veckans N uppdrag och lämnade M förbättringsförslag …".
 
+### Four additions for the app (with step A)
+
+- **run_code's result on the tool call.** `ToolCall.code` (`ToolCallCode`): `output` (what
+  console.log printed), `truncated`, `value` (the last expression as text, or null), `files` (the
+  files it wrote that still exist, as `MessageFile`), `error` (the one-line Swedish error) with
+  `errorLine` and `errorKind` (`error`/`timeout`/`memory`/`workspace_full`), and `ms`. Set on
+  success and on failure once the code ran; null for other tools and for a call that never ran.
+  Scrubbed for vault passwords like every tool result. Sent only where the tool call already goes
+  (the owner's `GET /runs/:id`, the thread's timeline, `tool_call.*` events to the owner); a
+  group's timeline leaves it out for any bot the viewer does not own.
+- **Distinct colours.** A bot created without an avatar, or with an avatar without `color`
+  (`AvatarInputSchema`, create only), gets the first palette colour none of the owner's other
+  active bots uses, else the least used one. The primary bot made at first login goes the same way.
+  Existing bots keep theirs. An update still takes a whole avatar.
+- **The vault in realtime**, to the owner's sessions only: `vault_login.updated {login, change:
+  created|updated|access_changed}`, `vault_login.deleted {loginId}`, `vault_login.used {usage}`
+  (the GET /vault/usage row: filled, denied or refused). Never the password.
+- **Focus in the live view.** `GET /browser/live` sends `{type: "focus", editable, password}` when
+  the page opens and whenever it changes: checked after every input and, while frames come, at
+  most every 300 ms (focus moved by the page's own script). Follows shadow roots and focused
+  frames; only the kind of element, never its content.
+
 ### What cannot be guaranteed (step A)
 
 - "Another provider" is decided from the configured entries: two entries with different addresses

@@ -1,0 +1,1 @@
+ALTER TABLE "tool_calls" ADD COLUMN "code_result" jsonb;

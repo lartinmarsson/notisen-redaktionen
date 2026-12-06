@@ -14,14 +14,42 @@ export const DEFAULT_BOT_NAME = "Redaktören";
 
 const PALETTE = ["#2563eb", "#16a34a", "#db2777", "#ea580c", "#7c3aed", "#0891b2", "#ca8a04", "#dc2626"];
 
-export function defaultAvatar(name: string): Avatar {
+export function defaultAvatar(name: string, color?: string): Avatar {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
   return {
     kind: "initial",
     initial: name.trim().charAt(0).toUpperCase() || "?",
-    color: PALETTE[hash % PALETTE.length]!,
+    color: color ?? PALETTE[hash % PALETTE.length]!,
   };
+}
+
+/**
+ * The colour for a new bot of `ownerId` when none was chosen: the first palette colour none of the
+ * owner's other active bots uses, else the least used one (the first of those in palette order).
+ * Called in the creating transaction after the owner's row is locked, so two bots created at once
+ * do not both take the same free colour.
+ */
+export async function freeAvatarColor(db: DbOrTx, ownerId: string): Promise<string> {
+  const rows = await db
+    .select({ avatar: bots.avatar })
+    .from(bots)
+    .where(and(eq(bots.ownerId, ownerId), eq(bots.archived, false)));
+  const used = new Map<string, number>();
+  for (const r of rows) {
+    const c = (r.avatar as Avatar | null)?.color?.toLowerCase();
+    if (c) used.set(c, (used.get(c) ?? 0) + 1);
+  }
+  let best = PALETTE[0]!;
+  let bestN = Infinity;
+  for (const c of PALETTE) {
+    const n = used.get(c) ?? 0;
+    if (n < bestN) {
+      best = c;
+      bestN = n;
+    }
+  }
+  return best;
 }
 
 /** Cost of the bot's runs started today (calendar day in Europe/Stockholm). */
@@ -275,6 +303,13 @@ export async function createBot(
 
   try {
     const bot = await ctx.db.transaction(async (tx) => {
+      let avatar: Avatar;
+      if (input.avatar?.color) avatar = input.avatar as Avatar;
+      else {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, owner.id)).for("update");
+        const color = await freeAvatarColor(tx, owner.id);
+        avatar = input.avatar ? ({ ...input.avatar, color } as Avatar) : defaultAvatar(name, color);
+      }
       if (input.isPrimary) {
         await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, owner.id));
       }
@@ -286,7 +321,7 @@ export async function createBot(
           label: input.label ?? null,
           area: input.area ?? null,
           instructions: input.instructions ?? null,
-          avatar: input.avatar ?? defaultAvatar(name),
+          avatar,
           modelId,
           isPrimary: input.isPrimary ?? false,
           pinned: input.pinned ?? false,

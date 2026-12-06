@@ -164,24 +164,31 @@ export class VaultService {
   async create(user: UserRow, input: CreateVaultLoginRequest): Promise<VaultLogin> {
     const info = await this.writable().create(user.id, input);
     await this.log(user, "vault.login_created", info.id, { site: info.site });
-    if (input.access) await this.setAccess(user, info.id, input.access, false);
-    return this.getView(user, info.id);
+    if (input.access) await this.setAccess(user, info.id, input.access, false, false);
+    return this.publish(user, await this.getView(user, info.id), "created");
   }
 
   async update(user: UserRow, id: string, patch: UpdateVaultLoginRequest): Promise<VaultLogin> {
     const info = await this.writable().update(user.id, id, patch);
     if (!info) throw notFound("Inloggningen");
     await this.log(user, "vault.login_updated", id, { fields: Object.keys(patch) });
-    return this.getView(user, id);
+    return this.publish(user, await this.getView(user, id), "updated");
   }
 
   async remove(user: UserRow, id: string): Promise<void> {
     if (!(await this.writable().delete(user.id, id))) throw notFound("Inloggningen");
     await this.app.db.delete(vaultAccess).where(and(eq(vaultAccess.ownerId, user.id), eq(vaultAccess.loginId, id)));
     await this.log(user, "vault.login_deleted", id, {});
+    this.app.realtime.toUser(user.id, { type: "vault_login.deleted", loginId: id });
   }
 
-  async setAccess(user: UserRow, id: string, access: VaultAccess[], check = true): Promise<VaultLogin> {
+  /** Realtime to the owner's sessions only. A VaultLogin never carries the password. */
+  private publish(user: UserRow, login: VaultLogin, change: "created" | "updated" | "access_changed"): VaultLogin {
+    this.app.realtime.toUser(user.id, { type: "vault_login.updated", login, change });
+    return login;
+  }
+
+  async setAccess(user: UserRow, id: string, access: VaultAccess[], check = true, publish = true): Promise<VaultLogin> {
     if (check && !(await this.provider.get(user.id, id))) throw notFound("Inloggningen");
     const ids = [...new Set(access.map((a) => a.botId))];
     if (ids.length) {
@@ -201,7 +208,8 @@ export class VaultService {
       }
     });
     await this.log(user, "vault.access_changed", id, { bots: access.length });
-    return this.getView(user, id);
+    const view = await this.getView(user, id);
+    return publish ? this.publish(user, view, "access_changed") : view;
   }
 
   /** Logins this bot may use on the page's site, with whether each use is asked. */
@@ -239,7 +247,7 @@ export class VaultService {
     domain: string;
     outcome: "filled" | "denied" | "refused";
   }): Promise<void> {
-    await this.app.db.insert(vaultUsage).values(input);
+    const [row] = await this.app.db.insert(vaultUsage).values(input).returning();
     await logActivity(this.app.db, {
       actorType: "bot",
       actorId: input.botId,
@@ -249,6 +257,20 @@ export class VaultService {
       ownerId: input.ownerId,
       payload: { loginId: input.loginId, domain: input.domain, outcome: input.outcome, runId: input.runId },
     });
+    if (row) this.app.realtime.toUser(input.ownerId, { type: "vault_login.used", usage: this.usageView(row) });
+  }
+
+  private usageView(r: typeof vaultUsage.$inferSelect): VaultUsage {
+    return {
+      id: r.id,
+      loginId: r.loginId,
+      loginTitle: r.loginTitle,
+      botId: r.botId,
+      runId: r.runId,
+      domain: r.domain,
+      outcome: r.outcome,
+      createdAt: r.createdAt.toISOString(),
+    };
   }
 
   async usage(user: UserRow, loginId?: string): Promise<VaultUsage[]> {
@@ -258,16 +280,7 @@ export class VaultService {
       .where(and(eq(vaultUsage.ownerId, user.id), loginId ? eq(vaultUsage.loginId, loginId) : undefined))
       .orderBy(desc(vaultUsage.createdAt))
       .limit(200);
-    return rows.map((r) => ({
-      id: r.id,
-      loginId: r.loginId,
-      loginTitle: r.loginTitle,
-      botId: r.botId,
-      runId: r.runId,
-      domain: r.domain,
-      outcome: r.outcome,
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return rows.map((r) => this.usageView(r));
   }
 
   private async log(

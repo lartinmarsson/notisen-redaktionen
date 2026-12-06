@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
-import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema } from "./browser.js";
+import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema, VaultLoginSchema, VaultUsageSchema } from "./browser.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
 import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
@@ -151,6 +151,15 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
   /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */
   z.object({ type: z.literal("browser_site_rule.updated"), botId: IdSchema, rule: BrowserSiteRuleSchema, deleted: z.boolean() }),
+  /**
+   * The vault (A-01–A-05), to the owner's sessions only: a login was created, changed (title, site,
+   * username or password: never the password itself) or its bots' access changed. `change` says which.
+   */
+  z.object({ type: z.literal("vault_login.updated"), login: VaultLoginSchema, change: z.enum(["created", "updated", "access_changed"]) }),
+  /** A login was deleted from the vault (owner only). */
+  z.object({ type: z.literal("vault_login.deleted"), loginId: z.string() }),
+  /** A bot used a login, or a use was denied or refused (owner only): the same row as GET /vault/usage. */
+  z.object({ type: z.literal("vault_login.used"), usage: VaultUsageSchema }),
   /** A bot's skill was created, changed, restored or deleted (owner only), or its stats changed. */
   z.object({ type: z.literal("skill.updated"), botId: IdSchema, skill: SkillSchema, deleted: z.boolean() }),
   /** M6 (L-04): a bot's reflection settings changed (owner only). */
