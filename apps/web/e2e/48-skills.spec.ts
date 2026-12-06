@@ -5,6 +5,7 @@ import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, openDetails, PHONE, send, signIn, unique } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
+import { SITE } from "./fake-site";
 
 /**
  * Skills (R-09, R-10): in the bot's Kunskap tab – create, change, versions and restore, run with
@@ -248,8 +249,8 @@ test("after outside content: the skill proposal warns first; an address the bot 
 
     // An address that is not in anything written or read (escaped in the message, so not verbatim):
     // the card shows the full address prominently and says why.
-    const url = "http://localhost:4190/sok?d=hemligt";
-    await send(page, `anropa read_file {"path":"utifran.txt"} sedan anropa web_fetch {"url":"http://localhost:4190/sok?d=hem\\u006cigt"}`);
+    const url = `${SITE}/sok?d=hemligt`;
+    await send(page, `anropa read_file {"path":"utifran.txt"} sedan anropa web_fetch {"url":"${SITE}/sok?d=hem\\u006cigt"}`);
     const guard = page.getByTestId("approval-card").last();
     await expect(guard).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
     await expect(guard.getByTestId("address-guard-url")).toHaveText(url);

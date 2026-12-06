@@ -4,6 +4,7 @@ import { signIn } from "./helpers";
 import { runReflection } from "./m6-helpers";
 import { sendAndWait } from "./proactive-helpers";
 import { connectSlack, fakeApp, fakeChannel, fakePostMessage, fakeUser, setMySlackId, waitForSlackMessage } from "./slack-helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 6, round 2 (from 120) for design review: Slack under
@@ -99,7 +100,7 @@ async function setUp(page: Page) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

@@ -4,6 +4,7 @@ import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
 import { openBotSettings, send, signIn } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 5 steps B and C in the app (from 80) – own
@@ -102,7 +103,7 @@ async function setUp(page: Page) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

@@ -3,6 +3,7 @@ import { apiBoardTrigger, apiRoutine, apiWebhook, daily, openBotTab, setArea } f
 import { browserCard, enableBrowser, openInBrowser, readPage } from "./browser-helpers";
 import { FakeSite, SITE, SITE_DOMAIN } from "./fake-site";
 import { openBotSettings, send, signIn } from "./helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 5 and the restructuring (from 61) for design
@@ -81,7 +82,7 @@ async function setUp(page: Page) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

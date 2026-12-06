@@ -46,6 +46,7 @@ import { addVaultUsage, removeVaultLogin, setBrowserStatus, upsertBrowserLogin, 
 import { setReflectionSettings, setReviewSettings, upsertImprovement, upsertReflection, upsertToolWish } from "./improvement-queries";
 import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
 import { setNotificationSettings } from "./proactive-queries";
+import { applyBotTransferred, applySubstituteApproval, removeSubstitute, storeAdminBot, storeSubstitute } from "./team-queries";
 import { setSlackConnection, setSlackUnread, upsertSlackRequest, upsertSlackThread } from "./slack-queries";
 
 /**
@@ -401,6 +402,22 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "colleagues.changed":
       refreshColleagues(qc);
+      return;
+    // Team management and substitutes (M8 step A).
+    case "bot.transferred":
+      applyBotTransferred(qc, event);
+      return;
+    case "admin_bot.updated":
+      storeAdminBot(qc, event.bot);
+      return;
+    case "substitute.updated":
+      storeSubstitute(qc, event.substitute);
+      return;
+    case "substitute.deleted":
+      removeSubstitute(qc, event.substituteId);
+      return;
+    case "substitute_approval.updated":
+      applySubstituteApproval(qc, event.item);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

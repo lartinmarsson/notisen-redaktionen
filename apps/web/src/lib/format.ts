@@ -163,3 +163,8 @@ export function addDaysToKey(key: string, n: number): string {
   const [y, m, d] = key.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
+
+/** Swedish genitive: "Fredriks", but "Jonas", "Max" (a name ending in s, x or z takes no extra s). */
+export function genitive(name: string): string {
+  return /[sxz]$/i.test(name) ? name : `${name}s`;
+}

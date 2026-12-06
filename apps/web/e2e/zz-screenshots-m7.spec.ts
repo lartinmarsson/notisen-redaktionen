@@ -1,6 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { signIn } from "./helpers";
 import { nextGoogleIdentity, setHubMode } from "./hub-control";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 7 (from 140) for design review: the dev picker, the
@@ -14,7 +15,7 @@ test.skip(!dir, "SHOTS_DIR is not set");
 test.setTimeout(600_000);
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
-const BASE = "http://localhost:3100";
+const BASE = APP_URL;
 
 const PEOPLE = [
   { name: "Hedda Holm", email: "hedda@redaktionen.local", role: "member" },

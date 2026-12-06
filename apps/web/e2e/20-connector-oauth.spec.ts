@@ -13,6 +13,7 @@ import {
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, newSignedInPage, openBotSettings, send, signIn, unique } from "./helpers";
+import { APP_URL } from "./env";
 
 /** On the fake provider's consent page: sign in as `account` and approve. */
 async function consent(page: Page, mcpBase: string, account: string) {
@@ -38,7 +39,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await form.getByLabel("Namn", { exact: true }).fill(name);
     await form.getByLabel("Serverns adress (MCP)").fill(mcp.mcpUrl);
     await form.getByTestId("auth-mode").selectOption("oauth");
-    await expect(form.getByTestId("redirect-url")).toContainText("http://localhost:3100/api/connectors/oauth/callback");
+    await expect(form.getByTestId("redirect-url")).toContainText(`${APP_URL}/api/connectors/oauth/callback`);
     await form.getByLabel("Behörigheter (scope, valfritt)").fill("notes");
     await form.getByRole("button", { name: "Lägg till koppling" }).click();
     await expect(settings.getByTestId("connector-created")).toContainText("Koppla ditt eget konto under Koppla appar");

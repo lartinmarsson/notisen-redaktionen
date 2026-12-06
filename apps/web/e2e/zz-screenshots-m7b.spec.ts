@@ -2,6 +2,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { setArea } from "./automation-helpers";
 import { openDetails, signIn } from "./helpers";
 import { connectSlack, fakeApp, fakeChannel, fakePostMessage, fakeUser, setMySlackId, waitForSlackMessage } from "./slack-helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 7 step A2 (from 160) for design review: Slack-samtal with
@@ -67,7 +68,7 @@ async function unreadAgain(page: Page) {
 async function shoot(browser: Browser, setupPage: Page, scheme: "light" | "dark", device: "desktop" | "phone") {
   await unreadAgain(setupPage);
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

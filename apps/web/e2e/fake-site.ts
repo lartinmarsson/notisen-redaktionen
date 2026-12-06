@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { SITE_PORT } from "./env";
 
 /**
  * A small web site for the browser tests, on a fixed loopback origin that the e2e hub lets its
@@ -7,7 +8,7 @@ import type { Socket } from "node:net";
  * contact form, and a login page. It records what was posted, so a test can see exactly what was
  * typed or filled in.
  */
-export const SITE_PORT = 4190;
+export { SITE_PORT };
 export const SITE_HOST = "localhost";
 export const SITE = `http://${SITE_HOST}:${SITE_PORT}`;
 /** As the hub names a site: host and port. */

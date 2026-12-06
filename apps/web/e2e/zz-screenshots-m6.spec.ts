@@ -3,6 +3,7 @@ import { openBotTab, setArea } from "./automation-helpers";
 import { signIn } from "./helpers";
 import { proposalsOf, runReflection, setInstructions } from "./m6-helpers";
 import { sendAndWait } from "./proactive-helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 6 (from 100) for design review: the independent
@@ -67,7 +68,7 @@ async function setUp(page: Page) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

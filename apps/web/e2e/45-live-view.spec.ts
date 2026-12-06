@@ -4,6 +4,7 @@ import { apiBot } from "./collab-helpers";
 import { FakeSite, SITE } from "./fake-site";
 import { lastBotMessage, openBot, send, signIn } from "./helpers";
 import { workAllHours } from "./proactive-helpers";
+import { HUB_URL } from "./env";
 
 /**
  * The live view (W-03, W-05) and "Logga in åt mig" (W-04): watch, take over (the bot waits),
@@ -93,7 +94,7 @@ test("take over: the bot waits, typed text goes as text, nothing is kept; hand b
   await live.getByTestId("live-back").click();
   await expect(live.getByTestId("live-address")).toHaveValue(`${SITE}/kontakt`);
   // The hub's own refusal, shown as it says it.
-  await live.getByTestId("live-address").fill("http://127.0.0.1:4100/health");
+  await live.getByTestId("live-address").fill(`${HUB_URL}/health`);
   await live.getByTestId("live-address").press("Enter");
   await expect(live.getByTestId("live-error")).toContainText("hubben");
 

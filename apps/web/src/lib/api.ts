@@ -1,4 +1,17 @@
 import type {
+  AdminBotActionRequest,
+  AdminBotResponse,
+  AdminBotsActionRequest,
+  AdminBotsResponse,
+  AdminUserBotsResponse,
+  BotNameConflict,
+  BotStatus,
+  SetSubstituteRequest,
+  SubstituteApprovalsResponse,
+  SubstituteResponse,
+  SubstitutesResponse,
+  TransferBotsRequest,
+  TransferBotsResponse,
   AdminUserResponse,
   AdminUsersResponse,
   AuthConfigResponse,
@@ -196,6 +209,9 @@ export const BOARD_PAGE_SIZE = 30;
 /** Filters on the board's list (GET /board). */
 export type BoardFilters = { status?: BoardPostStatus; kind?: BoardPostKind; area?: string; q?: string };
 
+/** Filters on the admin's list of bots (GET /admin/bots); the booleans go as "true"/"false". */
+export type AdminBotFilters = { q?: string; ownerId?: string; status?: BotStatus; archived?: boolean; paused?: boolean; ownerActive?: boolean };
+
 /** Where a page of the thread starts: the newest messages ({}), or before / after / around an id. */
 export type MessagesPageParam = { before?: string; after?: string; around?: string };
 
@@ -206,6 +222,8 @@ export class ApiError extends Error {
     message: string,
     /** Validation errors on tool arguments: JSON pointer per problem ("/message/subject"). */
     readonly fields: { path: string; message: string }[] = [],
+    /** M8 step A, 409 `bot_name_taken`: the bots whose names the receiver already uses, each with a free name. */
+    readonly nameConflicts: BotNameConflict[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -240,7 +258,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   }
   if (!res.ok) {
-    if (isErrorBody(data)) throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields ?? []);
+    if (isErrorBody(data)) {
+      throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields ?? [], data.error.nameConflicts ?? []);
+    }
     if (res.status >= 500) {
       throw new ApiError(res.status, "unreachable", "Hubben svarar inte just nu. Försök igen om en stund.");
     }
@@ -506,8 +526,34 @@ export const api = {
   updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
   deleteMemory: (id: string) => del<OkResponse>(`/memory/${id}`),
 
+  // substitutes (M8 step A, G-04): for everyone
+  substitutes: () => get<SubstitutesResponse>("/substitutes"),
+  setSubstitute: (body: SetSubstituteRequest) => put<SubstituteResponse>("/substitutes", body),
+  deleteSubstitute: (id: string) => del<OkResponse>(`/substitutes/${id}`),
+  substituteApprovals: (status: "pending" | "decided") => get<SubstituteApprovalsResponse>(`/substitutes/approvals${qs({ status })}`),
+
   // admin
   admin: {
+    // Bots (M8 step A, U-07/U-08): every bot's public facts, and moving or archiving a person's bots.
+    bots: (filters: AdminBotFilters, cursor?: string, limit = 50) =>
+      get<AdminBotsResponse>(
+        `/admin/bots${qs({
+          q: filters.q,
+          ownerId: filters.ownerId,
+          status: filters.status,
+          archived: filters.archived === undefined ? undefined : String(filters.archived),
+          paused: filters.paused === undefined ? undefined : String(filters.paused),
+          ownerActive: filters.ownerActive === undefined ? undefined : String(filters.ownerActive),
+          cursor,
+          limit,
+        })}`,
+      ),
+    botAction: (id: string, action: "pause" | "resume" | "archive" | "unarchive", body: AdminBotActionRequest = {}) =>
+      post<AdminBotResponse>(`/admin/bots/${id}/${action}`, body),
+    userBots: (userId: string) => get<AdminUserBotsResponse>(`/admin/users/${userId}/bots`),
+    transferBots: (userId: string, body: TransferBotsRequest) => post<TransferBotsResponse>(`/admin/users/${userId}/bots/transfer`, body),
+    userBotsAction: (userId: string, action: "archive" | "unarchive", body: AdminBotsActionRequest) =>
+      post<AdminUserBotsResponse>(`/admin/users/${userId}/bots/${action}`, body),
     users: () => get<AdminUsersResponse>("/admin/users"),
     createUser: (body: CreateUserRequest) => post<AdminUserResponse>("/admin/users", body),
     updateUser: (id: string, body: UpdateUserRequest) => patch<AdminUserResponse>(`/admin/users/${id}`, body),

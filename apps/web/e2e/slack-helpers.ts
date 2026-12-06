@@ -1,11 +1,12 @@
 import { type APIRequestContext, expect } from "@playwright/test";
+import { FAKE_SLACK_URL } from "./env";
 
 /**
  * The Slack tests (milestone 6 step B) drive the hub's fake Slack, started by e2e/start-hub.sh on
  * :4110: they create a Slack app, people and channels there, post as people and press buttons. The
  * app itself is only used through its UI (and the hub's API for setup).
  */
-export const FAKE_SLACK = "http://127.0.0.1:4110";
+export const FAKE_SLACK = FAKE_SLACK_URL;
 
 export type FakeApp = { appId: string; appToken: string; botToken: string; botUserId: string; botId: string };
 export type FakeMessage = { channel: string; ts: string; thread_ts?: string; user: string; bot_id?: string; text: string; blocks?: unknown[]; edited?: boolean };

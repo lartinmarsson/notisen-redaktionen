@@ -60,6 +60,9 @@ export function exchangeReason(ex: Exchange, meId: string | undefined): string |
   const handoff = ex.kind === "handoff";
   if (ex.status === "cancelled" && ex.errorCode === "ask_bot_owner_inactive")
     return askReason(ex.errorCode, partyName(ex.target, meId), ex.target.ownerName) ?? ex.statusMessage;
+  // M8 step A: a bot in it moved to a new owner. The hub names the bot that moved (asker or target).
+  if (ex.errorCode === "ask_bot_transferred")
+    return ex.statusMessage ?? "En av botarna fick en ny ägare, så frågan eller överlämningen avslutades.";
   if (ex.status === "cancelled") return "Frågan avbröts eftersom uppdraget som ställde den stoppades.";
   if (ex.status === "stopped")
     return handoff ? `${ex.target.botName}s uppdrag stoppades.` : `${ex.target.botName}s uppdrag stoppades innan det hann svara.`;

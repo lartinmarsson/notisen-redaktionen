@@ -1,11 +1,11 @@
 "use client";
 
-import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktionen/shared";
+import type { Approval, ApprovalDecision, JsonObject, SubstituteFor, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
+import { formatWhen, genitive } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
 import { findBotTool, qk, refresh, upsertApproval, upsertGroup, useBots, useRunDetail, useTools } from "@/lib/queries";
 import { upsertMessageIn } from "@/lib/realtime-cache";
@@ -297,14 +297,21 @@ export function ApprovalCard({
   approval,
   toolCall,
   context,
+  substituteFor = null,
 }: {
   approval: Approval;
   toolCall?: ToolCall | undefined;
   /** Shown above the card in lists outside the chat (bot name, link). */
   context?: React.ReactNode;
+  /**
+   * M8 step A (G-04): you see a colleague's card as their substitute. You may allow once (also with changes) or
+   * deny, never "Tillåt alltid" (rules stay the owner's), and the bot itself is not yours to open.
+   */
+  substituteFor?: SubstituteFor | null;
 }) {
   const qc = useQueryClient();
-  const tools = useTools(approval.botId);
+  const asSubstitute = substituteFor !== null;
+  const tools = useTools(approval.botId, !asSubstitute);
   const parameters = findBotTool(tools.data, approval.tool)?.parameters;
   const name = displayToolName(approval.tool, approval.connectorName, approval.title);
   const [editing, setEditing] = useState(false);
@@ -324,7 +331,7 @@ export function ApprovalCard({
   // this site (a site rule), and a vault fill asks every time (A-02).
   const browser = approval.browser;
   const bots = useBots();
-  const botName = bots.data?.find((b) => b.id === approval.botId)?.name ?? "Boten";
+  const botName = substituteFor?.botName ?? bots.data?.find((b) => b.id === approval.botId)?.name ?? "Boten";
   const isSkillProposal = approval.tool === "propose_skill";
   // The leak guard (web_fetch / browser_open after outside content): the full address, prominently.
   const addressGuard = approval.reason === "external_content" && (approval.tool === "web_fetch" || approval.tool === "browser_open");
@@ -332,13 +339,13 @@ export function ApprovalCard({
   // A skill in use makes this tool ask every time; "allow always" would only cover this call.
   const skillAsk = approval.reason === "skill";
   const noteFirst = askedByOther || skillAsk || approval.reason === "external_content";
-  const noAlways = askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal;
+  const noAlways = asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal;
   const split = noteFirst ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
   const outcome = outcomeText(toolCall);
   // The skill's name comes with the run (the note is written here, with the tool's title).
-  const skillRun = useRunDetail(skillAsk ? approval.runId : null);
+  const skillRun = useRunDetail(skillAsk && !asSubstitute ? approval.runId : null);
   const skillName = skillRun.data?.run.skillName ?? null;
   const unknownAsk = new Set(isSkillProposal && tools.data ? strList(approval.arguments.askTools).filter((t) => !findBotTool(tools.data, t)) : []);
 
@@ -418,7 +425,9 @@ export function ApprovalCard({
           {pending
             ? browser
               ? `${botName} vill göra något i webbläsaren`
-              : "Boten vill göra något som kräver ditt godkännande"
+              : asSubstitute
+                ? `${botName} vill göra något som kräver ${genitive(substituteFor.ownerName)} godkännande`
+                : "Boten vill göra något som kräver ditt godkännande"
             : `Godkännande · ${name}`}
         </h3>
         <StatusBadge approval={approval} />
@@ -545,8 +554,16 @@ export function ApprovalCard({
           <div className="flex flex-col gap-0.5 text-[12.5px] text-text-2">
             {approval.decidedAt && (
               <span>
-                {APPROVAL_STATUS_LABELS[approval.status]} {formatWhen(approval.decidedAt)}
-                {approval.editedArguments ? " · du ändrade uppgifterna innan du tillät" : ""}
+                {APPROVAL_STATUS_LABELS[approval.status]}
+                {approval.decidedAsSubstitute && approval.decidedByName ? (
+                  <span data-testid="approval-decided-by"> av {approval.decidedByName} (ersättare)</span>
+                ) : null}{" "}
+                {formatWhen(approval.decidedAt)}
+                {approval.editedArguments
+                  ? approval.decidedAsSubstitute
+                    ? " · uppgifterna ändrades innan det tilläts"
+                    : " · du ändrade uppgifterna innan du tillät"
+                  : ""}
               </span>
             )}
             {approval.resolutionNote && <span>{approval.resolutionNote}</span>}
@@ -590,7 +607,7 @@ export function ApprovalCard({
             )}
             {/* A browser card is approved exactly as shown (page, element, text): nothing to edit. */}
             {!browser && (
-              <Button className="h-12 sm:h-9" variant="ghost" disabled={busy !== null} onClick={startEdit}>
+              <Button className={`h-12 sm:h-9 ${noAlways ? "col-span-2 sm:col-span-1" : ""}`} variant="ghost" disabled={busy !== null} onClick={startEdit}>
                 <Pencil className="size-4" aria-hidden />
                 Ändra
               </Button>
@@ -599,7 +616,9 @@ export function ApprovalCard({
         )}
         {pending && !editing && (
           <p className="text-xs text-text-3" data-testid="approval-hint">
-            {isSkillProposal
+            {asSubstitute
+              ? `Du beslutar som ersättare för ${substituteFor.ownerName}. Du kan tillåta en gång eller neka, men inte ”Tillåt alltid”: sådana regler bestämmer ${substituteFor.ownerName} själv.`
+              : isSkillProposal
               ? "Färdigheten sparas först när du tillåter den, och bara så som den står här. Du kan ändra den under Kunskap efteråt."
               : skillAsk
                 ? "Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”."

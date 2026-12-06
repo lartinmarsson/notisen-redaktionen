@@ -6,6 +6,8 @@ import { useDevMode } from "@/lib/queries";
 import { type SettingsSection, useShell } from "../shell/shell-context";
 import { AboutYouSection } from "./about-you-section";
 import { AdminSection } from "./admin-section";
+import { BotsAdminSection } from "./bots-admin";
+import { SubstitutesSection } from "./substitutes-section";
 import { ConnectorsAdmin } from "./connectors-admin";
 import { GeneralSection } from "./general-section";
 import { NotificationsSection } from "./notifications-section";
@@ -17,8 +19,10 @@ const TITLES: Record<SettingsSection, string> = {
   general: "Allmänt",
   about: "Om dig",
   notifications: "Notiser och brief",
+  substitutes: "Ersättare",
   vault: "Valv",
   people: "Personer",
+  bots: "Botar",
   admin: "Admin",
   connectors: "Kopplingar",
   outbox: "Utkorg (utvecklingsläge)",
@@ -33,8 +37,8 @@ export function SettingsDialog({
 }) {
   const { me } = useShell();
   const devMode = useDevMode();
-  const sections: SettingsSection[] = ["general", "about", "notifications", "vault"];
-  if (me.role === "admin") sections.push("people", "admin", "connectors");
+  const sections: SettingsSection[] = ["general", "about", "notifications", "substitutes", "vault"];
+  if (me.role === "admin") sections.push("people", "bots", "admin", "connectors");
   if (devMode) sections.push("outbox");
   const current = section && sections.includes(section) ? section : "general";
 
@@ -79,7 +83,9 @@ export function SettingsDialog({
               {current === "about" && <AboutYouSection />}
               {current === "notifications" && <NotificationsSection />}
               {current === "vault" && <VaultSection />}
+              {current === "substitutes" && <SubstitutesSection />}
               {current === "people" && <PeopleSection />}
+              {current === "bots" && <BotsAdminSection />}
               {current === "admin" && <AdminSection />}
               {current === "connectors" && <ConnectorsAdmin />}
               {current === "outbox" && <OutboxSection />}

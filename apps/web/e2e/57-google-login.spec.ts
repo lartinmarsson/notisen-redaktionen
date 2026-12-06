@@ -1,6 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { nextGoogleIdentity, setHubMode } from "./hub-control";
 import { openSettings, PHONE } from "./helpers";
+import { APP_URL } from "./env";
 
 /**
  * Milestone 7: sign-in with Google, end to end against the hub's fake OpenID provider (:4120). The
@@ -8,7 +9,7 @@ import { openSettings, PHONE } from "./helpers";
  * People are prepared in dev mode first: Gustav (may sign in) and Disa (deactivated).
  */
 
-const BASE = "http://localhost:3100";
+const BASE = APP_URL;
 
 async function prepare(browser: Browser) {
   const context = await browser.newContext({ baseURL: BASE });

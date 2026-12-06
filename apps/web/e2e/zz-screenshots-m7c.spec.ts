@@ -4,6 +4,7 @@ import { type FakeMcp, startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { openBotSettings, openDetails, send, signIn } from "./helpers";
 import { connectSlack, fakeApp, fakeChannel, fakePostMessage, fakeUser, setMySlackId, waitForSlackMessage } from "./slack-helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 7 step B (from 170) for design review: how a bot's
@@ -61,7 +62,7 @@ async function setUp(page: Page, mcp: FakeMcp, openaiUrl: string) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

@@ -152,12 +152,12 @@ test("another person sees nothing of Martin's browser, vault or login requests",
     const logins = (await (await other.request.get("/api/browser/logins")).json()) as { logins: unknown[] };
     expect(logins.logins).toEqual([]);
     const status = (await (await other.request.get("/api/browser")).json()) as { browser: { url: string | null; holder: unknown } };
-    expect(status.browser.url ?? "").not.toContain("localhost:4190");
+    expect(status.browser.url ?? "").not.toContain(SITE_DOMAIN);
 
     // His own live view: his own browser, never Martin's page.
     await other.goto("/webblasare");
     await expect(other.getByTestId("live-takeover")).toBeEnabled();
-    await expect(other.getByTestId("live-address")).not.toHaveValue(/localhost:4190/);
+    await expect(other.getByTestId("live-address")).not.toHaveValue(new RegExp(SITE_DOMAIN));
   } finally {
     await context.close();
   }

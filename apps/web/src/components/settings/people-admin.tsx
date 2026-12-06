@@ -3,7 +3,7 @@
 import type { AdminUser, Role } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, UserPlus } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatFull, formatRelative, formatWhen } from "@/lib/format";
 import { qk, storeAdminUser, useAuthMode } from "@/lib/queries";
@@ -15,6 +15,7 @@ import { Dialog } from "../ui/dialog";
 import { ErrorText, Field, Select, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { AccountEvents } from "./account-events";
+import { AfterDeactivate, PersonBots, TransferBots } from "./person-bots";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -58,6 +59,24 @@ export function PeopleSection() {
   const users = useQuery({ queryKey: qk.admin.users, queryFn: api.admin.users });
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
+  const [offerFor, setOfferFor] = useState<AdminUser | null>(null);
+  const [transferFor, setTransferFor] = useState<AdminUser | null>(null);
+  const actions = useMemo<TeamActions>(
+    () => ({
+      openIds,
+      setOpen: (id, o) =>
+        setOpenIds((old) => {
+          const next = new Set(old);
+          if (o) next.add(id);
+          else next.delete(id);
+          return next;
+        }),
+      offer: (u) => setOfferFor(u),
+      transfer: (u) => setTransferFor(u),
+    }),
+    [openIds],
+  );
 
   if (users.isPending) return <Spinner className="size-4 text-text-3" label="Laddar" />;
   if (users.error) return <ErrorText error={errorMessage(users.error)} />;
@@ -67,64 +86,93 @@ export function PeopleSection() {
   const google = authMode.data === "google";
 
   return (
-    <div className="flex flex-col gap-8" data-testid="people-section">
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-lg text-[13px] text-text-2" data-testid="people-intro">
-            De som får logga in i Redaktionen.{" "}
-            {authMode.data === "google"
-              ? "Var och en loggar in med Google på sin e-postadress."
-              : authMode.data === "dev"
-                ? "I utvecklingsläget (bara lokalt) loggar man in genom att välja sig själv i en lista. E-postadressen används när Google-inloggningen är på."
-                : null}
-          </p>
-          {!adding && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setAdding(true);
-                setAdded(null);
-              }}
-              data-testid="people-add"
-            >
-              <UserPlus className="size-3.5" aria-hidden />
-              Lägg till person
-            </Button>
-          )}
-        </div>
-        {adding && (
-          <AddPerson
-            google={google}
-            onDone={(user) => {
-              setAdding(false);
-              if (user) setAdded(google ? `${user.name} är tillagd och kan logga in med Google på ${user.email}.` : `${user.name} är tillagd.`);
-            }}
-          />
-        )}
-        {added && (
-          <p role="status" className="text-[13px] text-text-2" data-testid="people-added">
-            {added}
-          </p>
-        )}
-        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line" data-testid="people-list">
-          {active.map((u) => (
-            <PersonRow key={u.id} user={u} isMe={u.id === me.id} google={google} />
-          ))}
-        </ul>
-        {inactive.length > 0 && (
-          <div className="flex flex-col gap-2" data-testid="people-inactive">
-            <h3 className="text-[12.5px] font-medium text-text-3">Avstängda ({inactive.length})</h3>
-            <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-              {inactive.map((u) => (
-                <PersonRow key={u.id} user={u} isMe={false} google={google} />
-              ))}
-            </ul>
+    <TeamActionsContext.Provider value={actions}>
+      <div className="flex flex-col gap-8" data-testid="people-section">
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="max-w-lg text-[13px] text-text-2" data-testid="people-intro">
+              De som får logga in i Redaktionen.{" "}
+              {authMode.data === "google"
+                ? "Var och en loggar in med Google på sin e-postadress."
+                : authMode.data === "dev"
+                  ? "I utvecklingsläget (bara lokalt) loggar man in genom att välja sig själv i en lista. E-postadressen används när Google-inloggningen är på."
+                  : null}
+            </p>
+            {!adding && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAdding(true);
+                  setAdded(null);
+                }}
+                data-testid="people-add"
+              >
+                <UserPlus className="size-3.5" aria-hidden />
+                Lägg till person
+              </Button>
+            )}
           </div>
-        )}
-      </section>
-      <AccountEvents people={users.data.users} />
-    </div>
+          {adding && (
+            <AddPerson
+              google={google}
+              onDone={(user) => {
+                setAdding(false);
+                if (user) setAdded(google ? `${user.name} är tillagd och kan logga in med Google på ${user.email}.` : `${user.name} är tillagd.`);
+              }}
+            />
+          )}
+          {added && (
+            <p role="status" className="text-[13px] text-text-2" data-testid="people-added">
+              {added}
+            </p>
+          )}
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line" data-testid="people-list">
+            {active.map((u) => (
+              <PersonRow key={u.id} user={u} isMe={u.id === me.id} google={google} />
+            ))}
+          </ul>
+          {inactive.length > 0 && (
+            <div className="flex flex-col gap-2" data-testid="people-inactive">
+              <h3 className="text-[12.5px] font-medium text-text-3">Avstängda ({inactive.length})</h3>
+              <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+                {inactive.map((u) => (
+                  <PersonRow key={u.id} user={u} isMe={false} google={google} />
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+        <AccountEvents people={users.data.users} />
+        <Dialog open={offerFor !== null} onOpenChange={(o) => !o && setOfferFor(null)} title={offerFor ? `${offerFor.name} är avstängd` : ""}>
+          {offerFor && (
+            <AfterDeactivate
+              user={offerFor}
+              onMove={() => {
+                setTransferFor(offerFor);
+                setOfferFor(null);
+              }}
+              onClose={() => setOfferFor(null)}
+            />
+          )}
+        </Dialog>
+        {transferFor && <TransferBots from={transferFor} onClose={() => setTransferFor(null)} />}
+      </div>
+    </TeamActionsContext.Provider>
   );
+}
+
+/** Opening people, and the bot dialogs (move, the offer after deactivating), live in the section. */
+type TeamActions = {
+  openIds: ReadonlySet<string>;
+  setOpen: (id: string, open: boolean) => void;
+  offer: (user: AdminUser) => void;
+  transfer: (user: AdminUser) => void;
+};
+const TeamActionsContext = createContext<TeamActions | null>(null);
+function useTeamActions(): TeamActions {
+  const ctx = useContext(TeamActionsContext);
+  if (!ctx) throw new Error("useTeamActions outside PeopleSection");
+  return ctx;
 }
 
 function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUser | null) => void }) {
@@ -213,7 +261,10 @@ function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUs
 }
 
 function PersonRow({ user, isMe, google }: { user: AdminUser; isMe: boolean; google: boolean }) {
-  const [open, setOpen] = useState(false);
+  // Kept in the section: a person moves between the lists when switched off or on, and stays open.
+  const team = useTeamActions();
+  const open = team.openIds.has(user.id);
+  const setOpen = (o: boolean) => team.setOpen(user.id, o);
   const lastLogin = user.lastLoginAt ? `Senast inloggad ${formatRelative(user.lastLoginAt)}` : "Har inte loggat in";
   return (
     <li className={user.active ? "" : "bg-surface-2/40"} data-testid="person-row" data-person-email={user.email} data-active={user.active}>
@@ -269,6 +320,7 @@ function PersonRow({ user, isMe, google }: { user: AdminUser; isMe: boolean; goo
 
 function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: boolean; google: boolean; onClose: () => void }) {
   const qc = useQueryClient();
+  const team = useTeamActions();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<Role>(user.role);
@@ -397,13 +449,24 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
           )}
         </div>
       </form>
-      <ActiveDialog user={user} open={confirm} onOpenChange={setConfirm} />
+      <PersonBots user={user} onTransfer={() => team.transfer(user)} />
+      <ActiveDialog user={user} open={confirm} onOpenChange={setConfirm} onDeactivatedWithBots={team.offer} />
     </div>
   );
 }
 
 /** Confirm switching a person off (or on again), saying plainly what happens. */
-function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boolean; onOpenChange: (open: boolean) => void }) {
+function ActiveDialog({
+  user,
+  open,
+  onOpenChange,
+  onDeactivatedWithBots,
+}: {
+  user: AdminUser;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeactivatedWithBots: (user: AdminUser) => void;
+}) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -416,6 +479,7 @@ function ActiveDialog({ user, open, onOpenChange }: { user: AdminUser; open: boo
       const res = await api.admin.updateUser(user.id, { active: !deactivate });
       storeAdminUser(qc, res.user);
       onOpenChange(false);
+      if (deactivate && res.user.botCount > 0) onDeactivatedWithBots(res.user);
     } catch (err) {
       const e = personError(err);
       setError(e.form ?? e.email);

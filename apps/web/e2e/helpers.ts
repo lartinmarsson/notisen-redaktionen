@@ -1,4 +1,5 @@
 import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
+import { APP_URL } from "./env";
 
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 
@@ -17,7 +18,7 @@ export async function signIn(page: Page, name: string, opts: { expectNotice?: bo
 }
 
 export async function newSignedInPage(browser: Browser, name: string, options = {}): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext({ baseURL: "http://localhost:3100", locale: "sv-SE", timezoneId: "Europe/Stockholm", ...options });
+  const context = await browser.newContext({ baseURL: APP_URL, locale: "sv-SE", timezoneId: "Europe/Stockholm", ...options });
   const page = await context.newPage();
   await signIn(page, name);
   return { context, page };
@@ -98,7 +99,7 @@ export async function openProfile(page: Page) {
   return panel;
 }
 
-export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "vault" | "people" | "admin" | "outbox") {
+export async function openSettings(page: Page, section: "general" | "about" | "notifications" | "substitutes" | "vault" | "people" | "bots" | "admin" | "outbox") {
   await page.getByTestId("account-menu").click();
   await page.getByRole("menuitem", { name: "Inställningar" }).click();
   const dialog = page.getByTestId("settings-dialog");

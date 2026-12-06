@@ -2,7 +2,7 @@
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarX, Check, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UsersRound, Wrench, X } from "lucide-react";
+import { ArrowUpRight, CalendarX, Check, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UserRoundCheck, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -267,7 +267,8 @@ function sectionOf(item: InboxItem): Section {
 function botOf(item: InboxItem): string | null {
   switch (item.kind) {
     case "approval":
-      return item.approval.botId;
+      // A colleague's card you decide as their substitute is not one of your bots'.
+      return item.substituteFor ? null : item.approval.botId;
     case "ask_permission":
       return item.exchange.target.botId;
     case "browser_login":
@@ -350,6 +351,24 @@ function sharedOutsideNotes(items: InboxItem[]): SharedNotes {
 
 function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: SharedNotes }) {
   const key = itemKey(item);
+  if (item.kind === "approval" && item.substituteFor) {
+    const sf = item.substituteFor;
+    return (
+      <ApprovalCard
+        key={key}
+        approval={item.approval}
+        substituteFor={sf}
+        context={
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13px]" data-testid="inbox-substitute-for">
+            <UserRoundCheck className="size-3.5 text-text-3" aria-hidden />
+            <span className="font-medium">{sf.botName}</span>
+            <span className="text-text-2">som ersättare för {sf.ownerName}</span>
+            <span className="text-text-3">· {formatWhen(item.approval.createdAt)}</span>
+          </p>
+        }
+      />
+    );
+  }
   if (item.kind === "approval") {
     return <ApprovalCard key={key} approval={item.approval} context={<ApprovalContext item={item} bot={own.find((b) => b.id === item.approval.botId)} />} />;
   }

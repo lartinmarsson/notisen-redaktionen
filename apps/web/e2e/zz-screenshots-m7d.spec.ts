@@ -3,6 +3,7 @@ import { addConnector, addToolModel, connectNoAuth, createBotOnModel, reviewTool
 import { type FakeMail, type FakeMcp, startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { openBotSettings, openDetails, send, signIn } from "./helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots of milestone 7 step C (from 180) for design review: "Nytt mejl" / "Ny fil"
@@ -107,7 +108,7 @@ async function setUp(page: Page, mcp: FakeMcp, openaiUrl: string) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
     colorScheme: scheme,
     locale: "sv-SE",

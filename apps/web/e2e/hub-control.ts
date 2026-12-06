@@ -2,9 +2,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
+import { FAKE_OIDC_URL, HUB_URL } from "./env";
 
 const PIDFILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".e2e-hub.pid");
-const HUB = "http://127.0.0.1:4100";
+const HUB = HUB_URL;
 
 function hubPid(): number {
   return Number(readFileSync(PIDFILE, "utf8").trim());
@@ -66,7 +67,7 @@ export async function setHubMode(mode: "dev" | "google"): Promise<void> {
 
 /** Who the fake Google signs in next (once). */
 export async function nextGoogleIdentity(identity: { sub: string; email: string; name?: string }): Promise<void> {
-  const res = await fetch("http://127.0.0.1:4120/_fake/next", {
+  const res = await fetch(`${FAKE_OIDC_URL}/_fake/next`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ identity: { email_verified: true, ...identity } }),

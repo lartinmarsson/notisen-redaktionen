@@ -13,6 +13,7 @@ import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { sendAndWait } from "./proactive-helpers";
 import { createBot, lastBotMessage, openBotSettings, openDetails, openProfile, openSettings, PHONE, send, signIn } from "./helpers";
+import { APP_URL } from "./env";
 
 /**
  * Not a test: renders the screenshots used for design review. Runs only with
@@ -57,7 +58,7 @@ async function setUp(page: Page) {
 
 async function shoot(browser: Browser, scheme: "light" | "dark") {
   const context = await browser.newContext({
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     colorScheme: scheme,
@@ -102,7 +103,7 @@ async function shoot(browser: Browser, scheme: "light" | "dark") {
   await page.screenshot({ path: p("10-vantar-pa-dig") });
   await context.close();
 
-  const phone = await browser.newContext({ ...PHONE, baseURL: "http://localhost:3100", colorScheme: scheme, locale: "sv-SE", timezoneId: "Europe/Stockholm" });
+  const phone = await browser.newContext({ ...PHONE, baseURL: APP_URL, colorScheme: scheme, locale: "sv-SE", timezoneId: "Europe/Stockholm" });
   const mp = await phone.newPage();
   await signIn(mp, "Martin");
   await mp.getByTestId("open-sidebar").click();
@@ -129,7 +130,7 @@ async function shootConnectors(browser: Browser, scheme: "light" | "dark", botId
   for (const device of ["desktop", "phone"] as const) {
     const context = await browser.newContext({
       ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
-      baseURL: "http://localhost:3100",
+      baseURL: APP_URL,
       colorScheme: scheme,
       locale: "sv-SE",
       timezoneId: "Europe/Stockholm",
@@ -230,7 +231,7 @@ type Person = { name: "Martin" | "Fredrik" };
 async function personPage(browser: Browser, who: Person["name"], scheme: "light" | "dark", device: "desktop" | "phone") {
   const context = await browser.newContext({
     ...(device === "phone" ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }),
-    baseURL: "http://localhost:3100",
+    baseURL: APP_URL,
     colorScheme: scheme,
     locale: "sv-SE",
     timezoneId: "Europe/Stockholm",

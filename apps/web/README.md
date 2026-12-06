@@ -337,6 +337,31 @@ closest to the row (by title in each-mode). Admins set the source per connector 
 placeholders explained inline, the JSON paths, Spara/Ta bort, and Testa (five items as a table, the counts,
 or the hub's Swedish error).
 
+Team management and substitutes (M8 step A, U-07/U-08/G-04; `lib/team-queries.ts`, `settings/bots-admin.tsx`,
+`settings/person-bots.tsx`, `settings/substitutes-section.tsx`). In Personer an opened person shows their bots
+(`GET /admin/users/:id/bots`, archived included) with Pausa/Återuppta and Arkivera/Återställ (unarchiving over
+the cap offers "Tillåt ändå", `overrideCap`), and "Flytta bots…": pick bots (or all) and an active receiver; the
+dialog says what follows the bot (thread, its own memory, skills, routines, triggers, thread files copied, model
+and rules) and what does not (the old owner's personal notes, vault logins, browser sign-ins), and that open
+cards and questions close, the bot leaves the old owner's groups and uses the receiver's own apps from now on.
+409 `bot_name_taken` shows `error.nameConflicts` as editable names (sent as `renames`), `bot_limit_reached`
+offers "Tillåt ändå"; done lists renames and copied/skipped files. Switching off someone with bots is followed by
+"Vill du flytta eller arkivera hens bots?" (Flytta bots… / Arkivera alla / Inte nu). Both dialogs live in the
+section, since a person moves between the active and Avstängda lists. Botar (admins) is `GET /admin/bots` with
+name, owner (Avstängd marked), status, model, last activity, 30-day cost, paused/blocked reason, filters (name,
+owner, status, Visa: aktiva/arkiverade/pausade/ägaren avstängd) and "Visa fler" (cursor); never a link into a
+chat. Ersättare (everyone): your substitutes (all bots or one, always or between two Stockholm days, "Gäller
+nu"/"Gäller inte nu"/"Perioden är slut", Ändra, Ta bort), who you stand in for, and the cards you decided as a
+substitute (`GET /substitutes/approvals?status=decided`). A card you may decide as a substitute is in Väntar på
+dig marked "som ersättare för X" (`InboxItem.substituteFor`), never grouped under your bots, without "Tillåt
+alltid" and without links to the bot; it does not load the bot's tools or run (not yours to read). A card decided
+by a substitute says "Tillåten en gång av Y (ersättare)" (`decidedByName`, `decidedAsSubstitute`). Realtime:
+`bot.transferred` drops the bot from the old owner's sidebar (an open chat says "Boten har flyttats…" and goes
+home) and refetches the new owner's; `admin_bot.updated` updates the admin lists; `substitute.updated|deleted`
+and `substitute_approval.updated` keep Ersättare and the inbox current. The thread's system line ("Boten
+flyttades från …") is an ordinary system message. Labels: notification kind `bot_transferred`, tool error
+`ask_bot_transferred` (an exchange closed by a move shows the hub's message), and the team activity types.
+
 ## Tests
 
 ```bash
@@ -348,6 +373,11 @@ SHOTS_DIR=/tmp/shots pnpm --filter web exec playwright test zz-screenshots   # d
 Only PostgreSQL must be running. The run starts its own hub on `:4100` against a freshly created
 database `redaktionen_e2e` (`e2e/start-hub.sh`) and a production build of the app on
 `http://localhost:3100` (`e2e/start-web.sh`), so a dev setup on 3000/4000 is not touched.
+`E2E_PORT_BASE` (default 4100) and `E2E_DB` (default `redaktionen_e2e`) move a whole run, so two can run side
+by side: hub = base, app = base − 1000, fake Slack = base + 10, fake OpenID = base + 20, fake site = base + 90
+(`e2e/env.ts`; the start scripts use the same formula). Pick a base whose app port (base − 1000) is not another
+run's hub: with the default run on 4100, 6100 is safe and 5100 is not. `E2E_DIST_DIR` (default `.next-e2e`)
+moves the app's build.
 The e2e hub runs under a restart loop so the reconnect test can kill it (`e2e/hub-control.ts`);
 the provider test runs its own fake OpenAI-compatible server (`e2e/fake-openai.ts`). The connector
 tests (19–30) run fake MCP servers built on `@modelcontextprotocol/sdk` (`e2e/fake-mcp.ts`: no
@@ -416,4 +446,8 @@ README's worked example): the no-source message, the admin's source with a faili
 owner's form, the hub's baseline poll, Kör nu firing one new invoice into the thread, the poll log, pause and
 resume, three failures (paused, in Väntar på dig, resumed there) and a removed source (not pollable).
 `zz-screenshots-m7d` renders step C from 180.
+Test 61 covers M8 step A: moving a bot with a name clash renamed (the old owner's open chat goes home, the new
+owner's sidebar gains it with the system line), the admin's Botar list (filters, an owner switched off with the
+offer to move, pause, archive), a substitute allowing a card once without "Tillåt alltid" (and the hub's 403
+`substitute_owner_only`), and a substitute period that is over. `zz-screenshots-m8a` renders step A from 200.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

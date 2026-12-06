@@ -2,6 +2,7 @@ import type {
   ConnectorTriggerPausedReason,
   ConnectorTriggerPollOutcome,
   AccountActivityEventType,
+  TeamActivityEventType,
   ImprovementStatus,
   ImprovementActivityEventType,
   SlackActivityEventType,
@@ -499,6 +500,14 @@ export const ACCOUNT_EVENT_LABELS: Record<AccountActivityEventType, string> = {
   "user.reactivated": "Person återaktiverades",
 };
 
+/** Milestone 8 step A: moving bots between people, and substitutes for approval cards. */
+export const TEAM_EVENT_LABELS: Record<TeamActivityEventType, string> = {
+  "bot.transferred": "Boten flyttades till en annan person",
+  "substitute.set": "Ersättare valdes",
+  "substitute.removed": "Ersättare togs bort",
+  "substitute.ended": "Ersättare upphörde",
+};
+
 /** Why the hub refused a sign-in (`auth.login_refused` payload.reason). Unknown reasons fall back. */
 const LOGIN_REFUSAL_LABELS: Record<string, string> = {
   state: "inloggningen hade gått ut eller startats i en annan webbläsare",
@@ -535,6 +544,7 @@ export function eventLabel(type: string): string {
   return (
     (EVENT_LABELS as Record<string, string>)[type] ??
     (ACCOUNT_EVENT_LABELS as Record<string, string>)[type] ??
+    (TEAM_EVENT_LABELS as Record<string, string>)[type] ??
     (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
     (COLLABORATION_EVENT_LABELS as Record<string, string>)[type] ??
     (PROACTIVITY_EVENT_LABELS as Record<string, string>)[type] ??
@@ -639,6 +649,8 @@ export function askReason(code: string | null, target: string, owner: string, de
       return `${target} har ingen modell vald.`;
     case "ask_bot_owner_inactive":
       return `${owner} är avstängd, så ${target} tar inte emot frågor eller överlämningar.`;
+    case "ask_bot_transferred":
+      return `${target} fick en ny ägare, så frågan eller överlämningen avslutades.`;
     case "ask_emergency_stop":
       return "Nödstoppet är på.";
     case "ask_budget_exceeded":
@@ -893,6 +905,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   browser_login: "En bot ber dig logga in",
   improvement: "Förbättringsförslag från veckoreflektionen",
   trigger_paused: "Mejl- och filbevakningar som pausats",
+  bot_transferred: "En bot har flyttats till dig",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
@@ -924,6 +937,7 @@ export const WEEKDAYS: { day: number; short: string; long: string }[] = [
 /** Tool errors with their own Swedish explanation (the rest show the hub's text). */
 export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   ask_bot_owner_inactive: "Den andra botens ägare är avstängd, så boten tar inte emot frågor eller överlämningar.",
+  ask_bot_transferred: "Den andra boten fick en ny ägare, så frågan eller överlämningen stängdes.",
   scan_read_only: "Under en genomsökning får boten bara läsa.",
   scan_only: "Förslag lämnas bara under en genomsökning.",
   primary_only: "Bara huvudboten har överblicken.",
