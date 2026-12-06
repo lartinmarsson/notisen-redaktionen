@@ -37,6 +37,8 @@ import {
   upsertWebhookEvent,
 } from "./proactive-queries";
 import { setBrowserStatus, upsertBrowserLogin, upsertSiteRule } from "./browser-queries";
+import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
+import { setNotificationSettings } from "./proactive-queries";
 
 /**
  * Replaces a message wherever it is loaded; a new one is appended to the last page, but only
@@ -101,8 +103,19 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       appendDelta(qc, qk.messages(event.botId), event.messageId, event.delta);
       return;
     case "run.updated":
+      // A scan's run (M5 step C) has its own hidden thread: never into the DM's caches.
+      if (event.run.trigger === "scan") {
+        if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+          void refresh(qc, { queryKey: qk.scans(event.botId) });
+          refreshAutomations(qc);
+        }
+        return;
+      }
       upsertRun(qc, event.run);
       if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+        // Its last-run outcome, and files it may have written.
+        if (["routine", "webhook", "board_trigger", "brief"].includes(event.run.trigger)) refreshAutomations(qc);
+        refreshWorkspace(qc);
         // The run is over: make sure the log tab is complete.
         void refresh(qc, { queryKey: qk.run(event.run.id) });
         void refresh(qc, { queryKey: qk.events(event.botId) });
@@ -231,34 +244,44 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     // Proactivity (milestone 4): routines, triggers, scans, suggestions, notifications, briefs.
     case "routine.updated":
       upsertRoutine(qc, event.routine);
+      refreshAutomations(qc);
       return;
     case "routine.deleted":
       removeRoutine(qc, event.botId, event.routineId);
+      refreshAutomations(qc);
       return;
     case "routine.run.updated":
       upsertRoutineRun(qc, event.run);
+      refreshAutomations(qc);
       return;
     case "webhook.updated":
       upsertWebhook(qc, event.webhook);
+      refreshAutomations(qc);
       return;
     case "webhook.deleted":
       removeWebhook(qc, event.botId, event.webhookId);
+      refreshAutomations(qc);
       return;
     case "webhook.event.updated":
       upsertWebhookEvent(qc, event.event);
+      refreshAutomations(qc);
       return;
     case "board_trigger.updated":
       upsertBoardTrigger(qc, event.trigger);
+      refreshAutomations(qc);
       return;
     case "board_trigger.deleted":
       removeBoardTrigger(qc, event.botId, event.triggerId);
+      refreshAutomations(qc);
       return;
     case "board_trigger.event.updated":
       upsertBoardTriggerEvent(qc, event.event);
+      refreshAutomations(qc);
       return;
     case "scan.updated":
       // Also sent when a scan ends (its run has no events of its own: it runs in a hidden thread).
       setScan(qc, event.scan);
+      refreshAutomations(qc);
       void refresh(qc, { queryKey: qk.scans(event.botId) });
       void refresh(qc, { queryKey: qk.runs(event.botId) });
       return;
@@ -279,6 +302,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "brief.updated":
       upsertBrief(qc, event.brief);
+      refreshAutomations(qc);
       return;
     // The browser (milestone 5): the profile's status, login requests and site rules.
     case "browser.updated":
@@ -289,6 +313,14 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "browser_site_rule.updated":
       upsertSiteRule(qc, event.rule, event.deleted);
+      return;
+    case "notification_settings.updated":
+      // The brief's time and days live here too.
+      setNotificationSettings(qc, event.settings);
+      refreshAutomations(qc);
+      return;
+    case "skill.updated":
+      upsertSkill(qc, event.skill, event.deleted);
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

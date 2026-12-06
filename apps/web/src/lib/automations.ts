@@ -2,27 +2,36 @@
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type {
+  AutomationItem,
   BoardTrigger,
   Bot,
-  NotificationSettings,
   Routine,
   RoutineSchedule,
   ScanSettings,
   Webhook,
 } from "@redaktionen/shared";
-import { describeDraft } from "@/components/proactive/schedule-editor";
-import { addDaysToKey, dayKeyOf, fromLocalInput, weekdayOfKey } from "./format";
+import { addDaysToKey, dayKeyOf, weekdayOfKey } from "./format";
 import { BOARD_KIND_LABELS } from "./labels";
 import { boardTriggersQuery, routinesQuery, scanQuery, useNotificationSettings, webhooksQuery } from "./proactive-queries";
+import { useAutomationOverview } from "./skills-queries";
 
 /**
  * Everything that runs by itself (Automationer): routines, webhooks, board watches, scans and the
- * morning brief, as one list across bots. Built from the per-bot lists the hub has today (one
- * call per bot and kind); the next runs for a week are computed here from each schedule.
+ * morning brief, as one list across bots. The list, its state, what needs attention, the last
+ * run's outcome, the next run and the run times of the week come from GET /automations. The
+ * overview has no task, schedule or skill, so each bot's own lists are read too: for search on
+ * the task, the Rytm grouping and the editors.
  */
 
 export type AutomationKind = "routine" | "webhook" | "board" | "scan" | "brief";
-export type Rhythm = "daily" | "weekly" | "monthly" | "event";
+export type Rhythm = "daily" | "weekly" | "monthly" | "event" | "other";
+
+export type AutomationSource =
+  | { kind: "routine"; routine: Routine }
+  | { kind: "webhook"; webhook: Webhook }
+  | { kind: "board"; trigger: BoardTrigger }
+  | { kind: "scan"; scan: ScanSettings }
+  | { kind: "brief" };
 
 export type Automation = {
   /** Unique across kinds: `${kind}-${id}`. */
@@ -33,27 +42,42 @@ export type Automation = {
   name: string;
   /** The task in the owner's words (empty for the brief). */
   task: string;
-  /** When, in words ("Varje fredag kl. 15:00", "Vid nytt inlägg …"). */
+  /** When, in words ("Varje fredag kl. 15:00", "När en händelse kommer till webhooken"). */
   when: string;
   status: "active" | "paused";
+  /** A scan or brief that is turned off (status is then "paused"). */
+  off: boolean;
   /** Starts on an event (webhook, board watch), not on a clock. */
   event: boolean;
   nextRunAt: string | null;
+  /** Scheduled runs in the overview's window, earliest first. */
+  runTimes: string[];
+  /** There were more runs in the window than listed. */
+  runTimesCapped: boolean;
   lastAt: string | null;
   /** How the last run ended, when known. */
-  last: "ok" | "failed" | null;
+  last: "ok" | "failed" | "running" | null;
+  /** The last run, to open it. */
+  lastRunId: string | null;
   /** Needs the owner: why, in one sentence. */
   attention: string | null;
+  attentionKind: "paused_after_failures" | "last_run_failed" | "budget" | null;
   schedule: RoutineSchedule | null;
   rhythm: Rhythm;
-  /** An own group (Egen grupp). The hub has no such field yet: always null until it does. */
+  /** The owner's own group (Egen grupp); null = none. Scans and the brief have none. */
   group: string | null;
-  source:
-    | { kind: "routine"; routine: Routine }
-    | { kind: "webhook"; webhook: Webhook }
-    | { kind: "board"; trigger: BoardTrigger }
-    | { kind: "scan"; scan: ScanSettings }
-    | { kind: "brief"; settings: NotificationSettings };
+  /** The skill each run uses (routines, webhooks, board watches). */
+  skillId: string | null;
+  /** The full object, once the bot's own list has come (null for the brief). */
+  source: AutomationSource;
+};
+
+const KIND: Record<AutomationItem["kind"], AutomationKind> = {
+  routine: "routine",
+  webhook: "webhook",
+  board_trigger: "board",
+  scan: "scan",
+  brief: "brief",
 };
 
 function rhythmOf(s: RoutineSchedule): Rhythm {
@@ -62,66 +86,9 @@ function rhythmOf(s: RoutineSchedule): Rhythm {
   return s.days.length >= 5 ? "daily" : "weekly";
 }
 
-/** An own group name, once the hub sends one on a routine (D: not in the contract yet). */
-function groupOf(r: Routine): string | null {
-  const g = (r as Routine & { group?: unknown }).group;
-  return typeof g === "string" && g.trim() ? g.trim() : null;
-}
-
-/** True when the hub sends own groups on routines (the "Egen grupp" mode is shown only then). */
-export function hubHasGroups(items: Automation[]): boolean {
-  return items.some((a) => a.source.kind === "routine" && "group" in a.source.routine);
-}
-
-export function fromRoutine(r: Routine): Automation {
-  const failedPaused = r.status === "paused" && r.pausedReason === "failures";
-  return {
-    key: `routine-${r.id}`,
-    kind: "routine",
-    id: r.id,
-    botId: r.botId,
-    name: r.name,
-    task: r.task,
-    when: r.description,
-    status: r.status,
-    event: false,
-    nextRunAt: r.nextRunAt,
-    lastAt: r.lastRunAt,
-    last: r.consecutiveFailures > 0 ? "failed" : r.lastRunAt ? "ok" : null,
-    attention: failedPaused
-      ? "Pausad efter tre misslyckade körningar i rad."
-      : r.consecutiveFailures > 0
-        ? r.consecutiveFailures === 1
-          ? "Senaste körningen misslyckades."
-          : `De senaste ${r.consecutiveFailures} körningarna misslyckades.`
-        : null,
-    schedule: r.schedule,
-    rhythm: rhythmOf(r.schedule),
-    group: groupOf(r),
-    source: { kind: "routine", routine: r },
-  };
-}
-
-export function fromWebhook(w: Webhook): Automation {
-  return {
-    key: `webhook-${w.id}`,
-    kind: "webhook",
-    id: w.id,
-    botId: w.botId,
-    name: w.name,
-    task: w.task,
-    when: "När ett annat system skickar ett event",
-    status: w.paused ? "paused" : "active",
-    event: true,
-    nextRunAt: null,
-    lastAt: w.lastEventAt,
-    last: null,
-    attention: null,
-    schedule: null,
-    rhythm: "event",
-    group: null,
-    source: { kind: "webhook", webhook: w },
-  };
+/** Kinds that can have an own group. */
+export function canGroup(a: Automation): boolean {
+  return a.kind === "routine" || a.kind === "webhook" || a.kind === "board";
 }
 
 export function boardFilterText(t: BoardTrigger): string {
@@ -132,146 +99,118 @@ export function boardFilterText(t: BoardTrigger): string {
   return parts.length ? `Nytt inlägg med ${parts.join(", ")}` : "Varje nytt inlägg på tavlan";
 }
 
-export function fromBoardTrigger(t: BoardTrigger): Automation {
-  return {
-    key: `board-${t.id}`,
-    kind: "board",
-    id: t.id,
-    botId: t.botId,
-    name: t.name,
-    task: t.task,
-    when: boardFilterText(t),
-    status: t.paused ? "paused" : "active",
-    event: true,
-    nextRunAt: null,
-    lastAt: t.lastEventAt,
-    last: null,
-    attention: null,
-    schedule: null,
-    rhythm: "event",
-    group: null,
-    source: { kind: "board", trigger: t },
-  };
-}
+const SCAN_TASK = "Söker igenom sitt område och lämnar förslag i Väntar på dig.";
+const BRIEF_TASK = "En sammanfattning av vad dina bots har gjort och vad som väntar.";
 
-export function fromScan(s: ScanSettings): Automation {
-  return {
-    key: `scan-${s.botId}`,
-    kind: "scan",
-    id: s.botId,
-    botId: s.botId,
-    name: "Genomsökning",
-    task: "Söker igenom sitt område och lämnar förslag i Väntar på dig.",
-    when: s.description.charAt(0).toUpperCase() + s.description.slice(1),
-    status: s.enabled ? "active" : "paused",
-    event: false,
-    nextRunAt: s.enabled ? s.nextScanAt : null,
-    lastAt: s.lastScanAt,
-    last: s.lastScanAt ? "ok" : null,
-    attention: s.enabled && s.pausedUntil ? "Budgeten för eget initiativ är slut i dag. Genomsökningen fortsätter i morgon." : null,
-    schedule: s.schedule,
-    rhythm: rhythmOf(s.schedule),
-    group: null,
-    source: { kind: "scan", scan: s },
-  };
-}
+/** The source's copy is the newest after a change made here; the overview catches up later. */
+const clean = (g: string | null | undefined): string | null => (g?.trim() ? g.trim() : null);
 
-export function fromBrief(settings: NotificationSettings, botId: string): Automation {
-  const schedule: RoutineSchedule = { kind: "weekly", days: settings.workHours.days, times: [settings.brief.time] };
+function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: string): Automation {
+  const kind = KIND[it.kind];
+  const attentionKind = it.attention ?? (it.pausedReason === "budget" ? "budget" : null);
+  const outcome = it.lastRun?.outcome;
+  let task = "";
+  let schedule: RoutineSchedule | null = null;
+  let skillId: string | null = null;
+  let when = it.description;
+  if (source.kind === "routine") ({ task, schedule, skillId } = { task: source.routine.task, schedule: source.routine.schedule, skillId: source.routine.skillId });
+  if (source.kind === "webhook") ({ task, skillId } = { task: source.webhook.task, skillId: source.webhook.skillId });
+  if (source.kind === "board") {
+    ({ task, skillId } = { task: source.trigger.task, skillId: source.trigger.skillId });
+    when = boardFilterText(source.trigger);
+  }
+  if (source.kind === "scan") ({ task, schedule } = { task: SCAN_TASK, schedule: source.scan.schedule });
+  if (kind === "brief") task = BRIEF_TASK;
   return {
-    key: "brief",
-    kind: "brief",
-    id: "brief",
-    botId,
-    name: "Morgonbrief",
-    task: "En sammanfattning av vad dina bots har gjort och vad som väntar.",
-    when: describeDraft(schedule),
-    status: settings.brief.enabled ? "active" : "paused",
-    event: false,
-    nextRunAt: settings.brief.enabled ? settings.brief.nextBriefAt : null,
-    lastAt: null,
-    last: null,
-    attention: null,
+    key: kind === "brief" ? "brief" : `${kind}-${it.id}`,
+    kind,
+    id: kind === "brief" ? "brief" : it.id,
+    botId: it.botId ?? fallbackBotId,
+    name: it.name,
+    task,
+    when: when.charAt(0).toUpperCase() + when.slice(1),
+    status: it.state === "active" ? "active" : "paused",
+    off: it.state === "off",
+    event: !it.scheduled,
+    nextRunAt: it.nextRunAt,
+    runTimes: it.runTimes,
+    runTimesCapped: it.runTimesCapped,
+    lastAt: it.lastRun?.at ?? null,
+    last: outcome === "completed" ? "ok" : outcome === "failed" ? "failed" : outcome === "running" || outcome === "queued" || outcome === "waiting" ? "running" : null,
+    lastRunId: it.lastRun?.runId ?? null,
+    attention:
+      attentionKind === "paused_after_failures"
+        ? "Pausad efter tre misslyckade körningar i rad."
+        : attentionKind === "last_run_failed"
+          ? "Senaste körningen misslyckades."
+          : attentionKind === "budget"
+            ? "Budgeten för eget initiativ är slut i dag. Genomsökningen fortsätter i morgon."
+            : null,
+    attentionKind,
     schedule,
-    rhythm: rhythmOf(schedule),
-    group: null,
-    source: { kind: "brief", settings },
+    rhythm: !it.scheduled ? "event" : schedule ? rhythmOf(schedule) : kind === "brief" ? "daily" : "other",
+    group: clean(source.kind === "routine" ? source.routine.group : source.kind === "webhook" ? source.webhook.group : source.kind === "board" ? source.trigger.group : it.group),
+    skillId,
+    source,
   };
 }
 
 /**
- * Every automation of these bots (own bots), plus the morning brief on the main bot. `loading`
- * until each list has come once; `errors` names what could not be loaded.
- */
-/**
- * Every automation of the given bots. `allScans`: include a scan that was never turned on (in a
- * bot's Automatik, where its settings live); the page shows only scans that run or have run.
+ * Every automation of the given bots (own bots), plus the morning brief when the main bot is
+ * among them. `allScans`: include a scan that was never turned on (in a bot's Automatik, where its
+ * settings live); the page shows only scans that run or have run.
  */
 export function useAutomations(bots: Bot[], { allScans = false }: { allScans?: boolean } = {}): { items: Automation[]; loading: boolean; error: string | null } {
   const qc = useQueryClient();
+  const overview = useAutomationOverview();
   const routines = useQueries({ queries: bots.map((b) => routinesQuery(qc, b.id)) });
   const webhooks = useQueries({ queries: bots.map((b) => webhooksQuery(qc, b.id)) });
   const boards = useQueries({ queries: bots.map((b) => boardTriggersQuery(qc, b.id)) });
   const scans = useQueries({ queries: bots.map((b) => scanQuery(b.id)) });
+  // The brief's own settings (time, on/off) are edited from its detail.
   const settings = useNotificationSettings();
-  const all = [...routines, ...webhooks, ...boards, ...scans];
-  const items: Automation[] = [];
-  for (const q of routines) for (const r of q.data?.routines ?? []) items.push(fromRoutine(r));
-  for (const q of webhooks) for (const w of q.data?.webhooks ?? []) items.push(fromWebhook(w));
-  for (const q of boards) for (const t of q.data?.triggers ?? []) items.push(fromBoardTrigger(t));
-  for (const q of scans) {
-    const s = q.data?.scan;
-    // A scan that was never turned on is not something that runs: it is offered under the bot.
-    if (s && (allScans || s.enabled || s.lastScanAt)) items.push(fromScan(s));
-  }
+  const ids = new Set(bots.map((b) => b.id));
   const primary = bots.find((b) => b.isPrimary && !b.archived);
-  if (settings.data && primary) items.push(fromBrief(settings.data, primary.id));
-  const failed = all.find((q) => q.error);
+  const byId = new Map<string, AutomationSource>();
+  for (const q of routines) for (const r of q.data?.routines ?? []) byId.set(`routine-${r.id}`, { kind: "routine", routine: r });
+  for (const q of webhooks) for (const w of q.data?.webhooks ?? []) byId.set(`webhook-${w.id}`, { kind: "webhook", webhook: w });
+  for (const q of boards) for (const t of q.data?.triggers ?? []) byId.set(`board_trigger-${t.id}`, { kind: "board", trigger: t });
+  for (const q of scans) if (q.data?.scan) byId.set(`scan-${q.data.scan.botId}`, { kind: "scan", scan: q.data.scan });
+
+  const items: Automation[] = [];
+  for (const it of overview.data?.items ?? []) {
+    if (it.kind === "brief") {
+      if (primary && (it.botId === null || it.botId === primary.id)) items.push(fromItem(it, { kind: "brief" }, primary.id));
+      continue;
+    }
+    if (!it.botId || !ids.has(it.botId)) continue;
+    const source = byId.get(`${it.kind}-${it.id}`);
+    // Not in the bot's own list (yet): it comes with the next answer.
+    if (!source) continue;
+    if (it.kind === "scan" && !allScans && it.state === "off" && !it.lastRun) continue;
+    items.push(fromItem(it, source, it.botId));
+  }
+  const all = [overview, ...routines, ...webhooks, ...boards, ...scans];
   return {
     items,
     loading: all.some((q) => q.isPending) || settings.isPending,
-    error: failed?.error ? "Allt kunde inte laddas. Försök igen om en stund." : null,
+    error: all.some((q) => q.error) ? "Allt kunde inte laddas. Försök igen om en stund." : null,
   };
+}
+
+/** The groups in use among these automations, by name. */
+export function groupNames(items: Automation[]): string[] {
+  return [...new Set(items.map((a) => a.group).filter((g): g is string => g !== null))].sort((x, y) => x.localeCompare(y, "sv"));
 }
 
 // ---- next runs ------------------------------------------------------------------------------------
 
-/**
- * The coming runs of a scheduled automation between `from` and `to` (Swedish time), from its
- * schedule. Intervals step from the hub's next run. Event starts have none.
- */
+/** The runs of a scheduled automation between `from` and `to`, from the hub's run times. */
 export function occurrences(a: Automation, from: Date, to: Date): Date[] {
-  if (a.status !== "active" || !a.schedule) return [];
-  const s = a.schedule;
-  const out: Date[] = [];
-  const fromMs = from.getTime();
-  const toMs = to.getTime();
-  if (s.kind === "interval") {
-    if (!a.nextRunAt) return [];
-    for (let t = new Date(a.nextRunAt).getTime(); t < toMs && out.length < 2000; t += s.minutes * 60_000) {
-      if (t >= fromMs) out.push(new Date(t));
-    }
-    return out;
-  }
-  const first = dayKeyOf(from);
-  const last = dayKeyOf(to);
-  for (let key = first, i = 0; key <= last && i < 62; key = addDaysToKey(key, 1), i++) {
-    let runs = false;
-    if (s.kind === "weekly") runs = s.days.includes(weekdayOfKey(key));
-    else {
-      const [y, m] = key.split("-").map(Number) as [number, number];
-      const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      runs = Number(key.slice(8, 10)) === Math.min(s.day, daysInMonth);
-    }
-    if (!runs) continue;
-    for (const time of s.times) {
-      const iso = fromLocalInput(`${key}T${time}`);
-      if (!iso) continue;
-      const t = new Date(iso).getTime();
-      if (t >= fromMs && t < toMs) out.push(new Date(t));
-    }
-  }
-  return out.sort((x, y) => x.getTime() - y.getTime());
+  if (a.status !== "active") return [];
+  const f = from.getTime();
+  const t = to.getTime();
+  return a.runTimes.map((x) => new Date(x)).filter((d) => d.getTime() >= f && d.getTime() < t);
 }
 
 // ---- grouping and filtering -----------------------------------------------------------------------
@@ -318,11 +257,11 @@ export function groupAutomations(items: Automation[], grouping: Grouping, bots: 
     push("weekly", "Varje vecka", items.filter((a) => a.rhythm === "weekly"));
     push("monthly", "Varje månad", items.filter((a) => a.rhythm === "monthly"));
     push("event", "Vid händelse", items.filter((a) => a.rhythm === "event"));
+    push("other", "Övrigt", items.filter((a) => a.rhythm === "other"));
   } else if (grouping === "bot") {
     for (const b of bots) push(`bot-${b.id}`, b.name, items.filter((a) => a.botId === b.id), b.area ?? undefined);
   } else {
-    const names = [...new Set(items.map((a) => a.group).filter((g): g is string => g !== null))].sort((x, y) => x.localeCompare(y, "sv"));
-    for (const n of names) push(`group-${n}`, n, items.filter((a) => a.group === n));
+    for (const n of groupNames(items)) push(`group-${n}`, n, items.filter((a) => a.group === n));
     push("ungrouped", "Utan grupp", items.filter((a) => a.group === null));
   }
   return sections;

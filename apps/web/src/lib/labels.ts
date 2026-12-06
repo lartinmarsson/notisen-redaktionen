@@ -411,6 +411,11 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "vault.login_deleted": "Inloggning togs bort ur valvet",
   "vault.access_changed": "Vilka bots som får använda en inloggning ändrades",
   "vault.login_used": "En bot använde en inloggning från valvet",
+  "skill.created": "Färdighet skapades",
+  "skill.updated": "Färdighet ändrades",
+  "skill.restored": "En äldre version av en färdighet återställdes",
+  "skill.deleted": "Färdighet raderades",
+  "skill.used": "Ett uppdrag använde en färdighet",
 };
 
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
@@ -737,6 +742,12 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   scan_read_only: "Under en genomsökning får boten bara läsa.",
   scan_only: "Förslag lämnas bara under en genomsökning.",
   primary_only: "Bara huvudboten har överblicken.",
+  address_unverified:
+    "Under en genomsökning öppnar boten bara adresser som någon har skrivit eller som stod i det den läste. Den här hade boten byggt själv, och ingen kunde tillfrågas.",
+  skill_not_found: "Boten har ingen påslagen färdighet med det namnet.",
+  skill_in_use: "Uppdraget använder redan en annan färdighet. En färdighet per uppdrag.",
+  code_timeout: "Koden tog för lång tid och stoppades.",
+  code_memory_limit: "Koden använde för mycket minne och stoppades.",
 };
 
 /**
@@ -747,7 +758,7 @@ export const BROWSER_ERROR_HINTS: Record<
   Extract<ToolCallErrorCode, `browser_${string}` | `vault_${string}`>,
   string
 > = {
-  browser_disabled: "Webbläsaren är avstängd för boten. Du slår på den under Verktyg i botens detaljer.",
+  browser_disabled: "Webbläsaren är avstängd för boten. Du slår på den under Inställningar → Webbläsare i botens panel.",
   browser_unavailable: "Webbläsaren finns inte på hubben just nu.",
   browser_blocked_address: "Adressen är spärrad: intern, hubben själv eller en domän som en admin har spärrat.",
   browser_busy: "En annan bot använde webbläsaren för länge, så boten slutade vänta.",
@@ -756,6 +767,7 @@ export const BROWSER_ERROR_HINTS: Record<
   browser_bankid: "Boten gör aldrig BankID. Den kan be dig logga in själv.",
   vault_not_allowed: "Valvet gav ingen inloggning: den saknas, boten får inte använda den eller sajten stämmer inte.",
   vault_no_fields: "Sidan hade inga inloggningsfält att fylla i.",
+  vault_insecure_page: "Valvet fyller bara i inloggningar på sidor med https, så att lösenordet inte skickas okrypterat.",
 };
 
 export function browserErrorHint(code: ToolCallErrorCode | null): string | null {

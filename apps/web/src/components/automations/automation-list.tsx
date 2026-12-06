@@ -8,7 +8,6 @@ import {
   type Automation,
   type Grouping,
   groupAutomations,
-  hubHasGroups,
   matches,
   type StatusFilter,
 } from "@/lib/automations";
@@ -117,7 +116,7 @@ export function AutomationList({
   const [newRoutine, setNewRoutine] = useState(false);
   const [newEvent, setNewEvent] = useState<"webhook" | "board" | null>(null);
 
-  const groupings = GROUPINGS.filter((g) => (g.value !== "bot" || !scopeBot) && (g.value !== "own" || hubHasGroups(items)));
+  const groupings = GROUPINGS.filter((g) => (g.value !== "bot" || !scopeBot));
   const activeGrouping = groupings.some((g) => g.value === grouping) ? grouping : "time";
   const nameOf = (id: string) => bots.find((b) => b.id === id)?.name ?? "";
 

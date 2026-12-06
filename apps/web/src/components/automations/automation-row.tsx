@@ -1,11 +1,13 @@
 "use client";
 
-import { Check, CircleAlert, Pause, Play, Zap } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle, Pause, Play, Zap } from "lucide-react";
 import type { Automation } from "@/lib/automations";
 import { formatFull, formatRelative } from "@/lib/format";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
+import { GroupDialog, GroupMark } from "../ui/group-field";
 import { RowMenu } from "../ui/row-menu";
+import { SkillMark } from "../skills/skill-parts";
 import { StatusDot, TypeIcon } from "../ui/status";
 import type { Bot } from "@redaktionen/shared";
 import { useAutomationActions } from "./use-automation-actions";
@@ -46,6 +48,13 @@ function LastMark({ a }: { a: Automation }) {
     return (
       <span title={a.lastAt ? `Senast ${formatFull(a.lastAt)}` : "Senaste körningen gick bra"} className="inline-flex" data-testid="automation-last" data-last="ok">
         <Check className="size-3.5 text-ok" aria-label="Senaste körningen gick bra" role="img" />
+      </span>
+    );
+  }
+  if (a.last === "running") {
+    return (
+      <span title="Körs nu" className="inline-flex" data-testid="automation-last" data-last="running">
+        <LoaderCircle className="size-3.5 animate-spin text-text-3" aria-label="Körs nu" role="img" />
       </span>
     );
   }
@@ -95,6 +104,8 @@ export function AutomationRow({
             {a.name}
           </span>
           {st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
+          <GroupMark group={a.group} />
+          {a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
         </span>
         <span className="flex items-center gap-1.5 text-[12.5px] text-text-3">
           <span className="truncate" data-testid="automation-when">
@@ -133,6 +144,9 @@ export function AutomationRow({
       <span className="relative">
         <RowMenu label={`Fler val för ${a.name}`} items={actions.menu(onOpen, onEdit)} />
       </span>
+      {actions.saveGroup && actions.groupOpen && (
+        <GroupDialog open onOpenChange={actions.setGroupOpen} name={a.name} current={a.group} onSave={actions.saveGroup} />
+      )}
     </li>
   );
 }

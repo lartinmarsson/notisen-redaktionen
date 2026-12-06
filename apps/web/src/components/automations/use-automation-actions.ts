@@ -30,8 +30,12 @@ export type AutomationActions = {
   /** Pausa / Återuppta. */
   toggle: () => void;
   toggleLabel: string;
-  /** The "…" menu besides the quick actions (open, edit, delete …). */
+  /** The "…" menu besides the quick actions (open, edit, group, delete …). */
   menu: (open: () => void, edit: (() => void) | null) => RowMenuItem[];
+  /** Egen grupp: the dialog's state and the save (null for the scan and the brief). */
+  groupOpen: boolean;
+  setGroupOpen: (o: boolean) => void;
+  saveGroup: ((group: string | null) => Promise<void>) | null;
 };
 
 /** What can be done with an automation from its row or its detail view: one place for all kinds. */
@@ -39,6 +43,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const act = (fn: () => Promise<void>) => {
     setBusy(true);
     fn()
@@ -53,6 +58,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
   let toggle: () => void;
   let del: (() => Promise<void>) | null = null;
   let delText = "";
+  let saveGroup: ((group: string | null) => Promise<void>) | null = null;
 
   switch (s.kind) {
     case "routine":
@@ -72,6 +78,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
         await api.deleteRoutine(s.routine.id);
         removeRoutine(qc, s.routine.botId, s.routine.id);
       };
+      saveGroup = async (group) => upsertRoutine(qc, (await api.updateRoutine(s.routine.id, { group })).routine);
       delText = `Rutinen ”${s.routine.name}” och dess historik försvinner.`;
       break;
     case "webhook":
@@ -93,6 +100,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
         await api.deleteWebhook(s.webhook.id);
         removeWebhook(qc, s.webhook.botId, s.webhook.id);
       };
+      saveGroup = async (group) => upsertWebhook(qc, (await api.updateWebhook(s.webhook.id, { group })).webhook);
       delText = `Webhooken ”${s.webhook.name}” tas bort och adressen slutar fungera.`;
       break;
     case "board":
@@ -105,6 +113,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
         await api.deleteBoardTrigger(s.trigger.id);
         removeBoardTrigger(qc, s.trigger.botId, s.trigger.id);
       };
+      saveGroup = async (group) => upsertBoardTrigger(qc, (await api.updateBoardTrigger(s.trigger.id, { group })).trigger);
       delText = `Tavelbevakningen ”${s.trigger.name}” tas bort.`;
       break;
     case "scan":
@@ -145,12 +154,16 @@ export function useAutomationActions(a: Automation, botName: string): Automation
     runLabel,
     toggle: toggle!,
     toggleLabel,
+    groupOpen,
+    setGroupOpen,
+    saveGroup,
     menu: (open, edit) => {
       const items: RowMenuItem[] = [{ key: "open", label: "Visa detaljer", onSelect: open }];
       // The quick actions too: on a touch screen the row shows only "…".
       if (runNow) items.push({ key: "run", label: runLabel, onSelect: runNow });
       items.push({ key: "toggle", label: toggleLabel, onSelect: toggle! });
       if (edit) items.push({ key: "edit", label: "Ändra", onSelect: edit });
+      if (saveGroup) items.push({ key: "group", label: a.group ? "Byt grupp …" : "Lägg i grupp …", onSelect: () => setGroupOpen(true) });
       if (del) {
         const run = del;
         items.push({

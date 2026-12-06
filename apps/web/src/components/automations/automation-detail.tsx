@@ -21,6 +21,12 @@ import { OpenRunDone } from "../details/use-open-run";
 import { statusOf } from "./automation-row";
 import { useAutomationActions } from "./use-automation-actions";
 import { BriefDetail } from "./brief-detail";
+import { useNotificationSettings } from "@/lib/proactive-queries";
+
+function BriefDetailLoaded() {
+  const { data } = useNotificationSettings();
+  return data ? <BriefDetail settings={data} /> : null;
+}
 import { api } from "@/lib/api";
 import { upsertWebhook } from "@/lib/proactive-queries";
 import { useQueryClient } from "@tanstack/react-query";
@@ -161,7 +167,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
 
       {bot && s.kind === "scan" && <ScanSettingsForm bot={bot} scan={s.scan} />}
       {bot && s.kind === "scan" && <Rules bot={bot} />}
-      {s.kind === "brief" && <BriefDetail settings={s.settings} />}
+      {s.kind === "brief" && <BriefDetailLoaded />}
 
       {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board") && (
         <section className="flex flex-col gap-1.5">
