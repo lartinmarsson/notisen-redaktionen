@@ -120,15 +120,20 @@ export function loginStateCookieName(ctx: Pick<AppContext, "config">): string {
 
 /** GET /auth/config — registered in every mode. */
 export function registerAuthConfigRoute(app: FastifyInstance, ctx: AppContext): void {
-  app.get("/auth/config", async (): Promise<AuthConfigResponse> => ({
-    authMode: ctx.config.authMode,
-    // The browser reaches the hub through the app's /api proxy.
-    loginUrl: ctx.config.authMode === "google" ? "/api/auth/google/start" : null,
-  }));
+  app.get(
+    "/auth/config",
+    async (): Promise<AuthConfigResponse> => ({
+      authMode: ctx.config.authMode,
+      // The browser reaches the hub through the app's /api proxy.
+      loginUrl: ctx.config.authMode === "google" ? "/api/auth/google/start" : null,
+    }),
+  );
 }
 
 export function registerGoogleAuthRoutes(app: FastifyInstance, ctx: AppContext, google: GoogleAuthConfig, client?: OidcClient): void {
-  const oidc = client ?? new OidcClient({ issuer: google.issuer, clientId: google.clientId, clientSecret: google.clientSecret, redirectUri: google.redirectUri });
+  const oidc =
+    client ??
+    new OidcClient({ issuer: google.issuer, clientId: google.clientId, clientSecret: google.clientSecret, redirectUri: google.redirectUri });
   const limiter = new RateLimiter(ctx.config.loginRateLimitPerMin);
   const cookieName = loginStateCookieName(ctx);
   const cookieOpts = { path: "/", httpOnly: true, sameSite: "lax" as const, secure: ctx.config.cookieSecure };
@@ -143,7 +148,11 @@ export function registerGoogleAuthRoutes(app: FastifyInstance, ctx: AppContext, 
       payload: { method: "google", reason, ...(extra.detail ? { detail: extra.detail } : {}), ...(extra.email ? { email: extra.email } : {}) },
     });
     reply.clearCookie(cookieName, cookieOpts);
-    return reply.code(reason === "rate_limited" ? 429 : 403).type("text/html; charset=utf-8").header("cache-control", "no-store").send(refusalPage(reason));
+    return reply
+      .code(reason === "rate_limited" ? 429 : 403)
+      .type("text/html; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(refusalPage(reason));
   }
 
   app.get("/auth/google/start", async (req, reply) => {

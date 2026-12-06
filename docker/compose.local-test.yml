@@ -1,0 +1,36 @@
+# Bara för att prova driftuppsättningen på en egen dator, utan riktig domän och utan Google.
+# Läggs ovanpå docker-compose.prod.yml:
+#   REDAKTIONEN_ENV_FILE=<din testfil> docker compose --env-file <din testfil> \
+#     -f docker-compose.prod.yml -f docker/compose.local-test.yml up -d
+# Testfilen: som .env.prod.example men SITE_ADDRESS=localhost, WEB_ORIGIN=https://localhost,
+# GOOGLE_CLIENT_ID=fake-client och GOOGLE_CLIENT_SECRET=fake-secret.
+# - Caddy ger localhost ett lokalt certifikat (curl -k, eller lita på Caddys rotcertifikat).
+# - En fejkad Google (fake-oidc) loggar in den som sätts med POST http://127.0.0.1:4020/_fake/next.
+#   ALDRIG i drift: med den kan vem som helst logga in som vem som helst.
+
+services:
+  fake-oidc:
+    image: redaktionen-hub:${REDAKTIONEN_VERSION:-latest}
+    command: ["node", "dist/fake-oidc.js"]
+    environment:
+      FAKE_OIDC_HOST: 0.0.0.0
+      FAKE_OIDC_PORT: "4020"
+      FAKE_OIDC_ISSUER: http://fake-oidc:4020
+      FAKE_OIDC_PUBLIC_URL: http://127.0.0.1:4020
+      FAKE_OIDC_CLIENT_ID: fake-client
+      FAKE_OIDC_CLIENT_SECRET: fake-secret
+    ports:
+      - "127.0.0.1:4020:4020"
+    healthcheck:
+      test:
+        ["CMD", "node", "-e", "fetch('http://127.0.0.1:4020/.well-known/openid-configuration').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      retries: 10
+    networks: [internal]
+
+  hub:
+    environment:
+      GOOGLE_OIDC_ISSUER: http://fake-oidc:4020
+    depends_on:
+      fake-oidc:
+        condition: service_healthy

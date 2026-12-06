@@ -1,0 +1,29 @@
+# Caddy framför appen: HTTPS med automatiska certifikat (Let's Encrypt/ZeroSSL) för SITE_ADDRESS.
+# Allt går till appen; appen skickar /api/* vidare till hubben (hubben nås aldrig direkt utifrån).
+# SITE_ADDRESS: domänen (redaktionen.example.se). Lokalt test: "localhost" ger ett lokalt certifikat.
+
+# Vill du få e-post från certifikatutfärdaren: lägg till ett block överst med
+#   {
+#   	email du@example.se
+#   }
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Appens säkerhetsrubriker (hubbens egna sätts av hubben).
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
+	# Största förfrågan: uppladdningar till arbetsytan är högst 10 MB (WORKSPACE_UPLOAD_MAX_BYTES).
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy app:3000
+}

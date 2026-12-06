@@ -1,6 +1,10 @@
 import {
   ActivityQuerySchema,
   type ActivityResponse,
+  type AdminUserResponse,
+  type AdminUsersResponse,
+  CreateUserRequestSchema,
+  UpdateUserRequestSchema,
   CreateModelRequestSchema,
   CreateProviderRequestSchema,
   EmergencyStopRequestSchema,
@@ -28,6 +32,7 @@ import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
 import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
 import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
 import { getSettings, settingsResponse, updateSettings } from "../services/settings.js";
+import { createUser, listAdminUsers, toAdminUser, updateUser } from "../services/users.js";
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
@@ -61,6 +66,28 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (active) await ctx.engine.emergencyStopAll();
     ctx.realtime.toAll({ type: "system.emergency_stop", active });
     return settingsResponse(ctx.config, user, settings);
+  });
+
+  // M7: the people who may sign in.
+  app.get("/admin/users", async (req): Promise<AdminUsersResponse> => {
+    requireAdmin(req);
+    return { users: await listAdminUsers(db) };
+  });
+
+  app.post("/admin/users", async (req, reply): Promise<AdminUserResponse> => {
+    const admin = requireAdmin(req);
+    const input = parse(CreateUserRequestSchema, req.body);
+    const row = await createUser(db, input, admin);
+    reply.code(201);
+    return { user: await toAdminUser(db, row) };
+  });
+
+  app.patch("/admin/users/:id", async (req): Promise<AdminUserResponse> => {
+    const admin = requireAdmin(req);
+    const id = paramId(req.params, "Personen");
+    const patch = parse(UpdateUserRequestSchema, req.body);
+    const row = await updateUser(ctx, admin, id, patch);
+    return { user: await toAdminUser(db, row) };
   });
 
   app.get("/admin/providers", async (req): Promise<ProvidersResponse> => {

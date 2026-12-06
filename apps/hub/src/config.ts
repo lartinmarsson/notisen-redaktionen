@@ -299,9 +299,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       throw new Error("Ogiltig konfiguration: AUTH_MODE=google kräver GOOGLE_CLIENT_ID och GOOGLE_CLIENT_SECRET (se docs/drift.md).");
     }
     if (!httpsOrigin && !isLoopbackHost(originUrl.hostname)) {
-      throw new Error(
-        `Ogiltig konfiguration: med AUTH_MODE=google måste WEB_ORIGIN vara https (nu ${webOrigin}); bara localhost får använda http.`,
-      );
+      throw new Error(`Ogiltig konfiguration: med AUTH_MODE=google måste WEB_ORIGIN vara https (nu ${webOrigin}); bara localhost får använda http.`);
     }
     google = {
       clientId: e.GOOGLE_CLIENT_ID,
