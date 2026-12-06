@@ -41,10 +41,18 @@ const EnvSchema = z.object({
   CONNECTOR_COMMANDS_ENABLED: boolFromEnv,
   MCP_TOOL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
   MCP_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
-  MCP_SESSION_IDLE_MS: z.coerce.number().int().positive().default(5 * 60_000),
+  MCP_SESSION_IDLE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 60_000),
   MCP_RESULT_MAX_CHARS: z.coerce.number().int().positive().default(20_000),
   /** B-07: wait before the one retry on the same model (then the tier's fallback). */
   PROVIDER_RETRY_DELAY_MS: z.coerce.number().int().min(0).default(1500),
+  /** How often the routine scheduler looks for due routines; 0 turns it off (tests drive it). */
+  SCHEDULER_INTERVAL_MS: z.coerce.number().int().min(0).default(15_000),
+  /** The hub's address as webhook senders reach it (webhook URLs). Default http://HOST:PORT. */
+  HUB_PUBLIC_URL: z.url().optional(),
 });
 
 export interface Config {
@@ -68,6 +76,10 @@ export interface Config {
   connectors: ConnectorConfig;
   /** B-07: wait before retrying a model that did not answer. */
   providerRetryDelayMs: number;
+  /** Routine scheduler tick; 0 = off. */
+  schedulerIntervalMs: number;
+  /** Base of webhook URLs, without a trailing slash. */
+  publicUrl: string;
 }
 
 export interface ConnectorConfig {
@@ -90,7 +102,10 @@ export interface ConnectorConfig {
 
 /** True for addresses that only accept connections from this machine. */
 export function isLoopbackHost(host: string): boolean {
-  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const h = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h) || h === "::ffff:127.0.0.1";
 }
 
@@ -134,6 +149,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
+    schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
+    publicUrl: (e.HUB_PUBLIC_URL ?? `http://${e.HOST.includes(":") ? `[${e.HOST}]` : e.HOST}:${e.PORT}`).replace(/\/$/, ""),
     connectors: {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
       returnUrl: new URL(e.CONNECTOR_RETURN_URL ?? "/kopplingar", e.WEB_ORIGIN).href,

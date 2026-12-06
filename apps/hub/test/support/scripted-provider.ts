@@ -1,12 +1,5 @@
 import { sleep } from "../../src/lib/time.js";
-import {
-  type ChatMessage,
-  type ModelProvider,
-  type ModelRequest,
-  type ModelTurn,
-  ProviderError,
-  type ToolSpec,
-} from "../../src/providers/types.js";
+import { type ChatMessage, type ModelProvider, type ModelRequest, type ModelTurn, ProviderError, type ToolSpec } from "../../src/providers/types.js";
 
 export interface ScriptTurn {
   /** Text streamed as these chunks (or as one chunk if `text` is given). */

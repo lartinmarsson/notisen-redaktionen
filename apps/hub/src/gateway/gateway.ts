@@ -62,8 +62,7 @@ interface EffectiveRule {
   isDefault: boolean;
 }
 
-export const DENIED_RESULT =
-  "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
+export const DENIED_RESULT = "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
 /** Shown on the approval card for memory writes in a tainted run (M-04, G-07). */
 export const EXTERNAL_CONTENT_NOTE =
   "Uppdraget har läst innehåll utifrån (till exempel en webbsida eller en fil) innan boten ville ändra minnet. " +
@@ -274,8 +273,17 @@ export class ToolGateway {
       return this.park(inv, tool, args, "asked_by_other");
     }
 
-    const needsApproval =
-      eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
+    if (tool.precheck) {
+      const problem = await tool.precheck(args, this.toolContext(inv));
+      if (problem) {
+        await this.recordImmediate(inv, tool, args, "error", problem, "invalid_arguments");
+        return result(tool.name, `Fel: ${problem}`);
+      }
+    }
+    // A tool that only proposes (propose_routine): always the owner's yes, never a stored rule.
+    if (tool.alwaysAsk) return this.park(inv, tool, args, "confirm");
+
+    const needsApproval = eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
     if (needsApproval) return this.park(inv, tool, args, "rule");
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
@@ -363,11 +371,7 @@ export class ToolGateway {
     const exchangeId = started.exchangeId;
     let row: ToolCallRow;
     if (existing) {
-      [row] = (await db
-        .update(toolCalls)
-        .set({ outcome: "running", exchangeId })
-        .where(eq(toolCalls.id, existing.id))
-        .returning()) as [ToolCallRow];
+      [row] = (await db.update(toolCalls).set({ outcome: "running", exchangeId }).where(eq(toolCalls.id, existing.id)).returning()) as [ToolCallRow];
     } else {
       [row] = (await db
         .insert(toolCalls)
@@ -455,26 +459,33 @@ export class ToolGateway {
           external: false,
           text: "Fel: Frågan finns inte längre (en av botarna har tagits bort). Inget svar kom.",
         };
-    const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, ex?.askerToolCallId ?? toolCallId));
+    const [row] = await this.app.db
+      .select()
+      .from(toolCalls)
+      .where(eq(toolCalls.id, ex?.askerToolCallId ?? toolCallId));
     if (row && (row.outcome === "running" || row.outcome === "pending_approval")) {
-      await this.finish(row, out.outcome, out.outcome === "ok" ? null : out.text.replace(/^Fel:\s*/, "").slice(0, 2000), Date.now() - row.createdAt.getTime(), inv, out.errorCode);
+      await this.finish(
+        row,
+        out.outcome,
+        out.outcome === "ok" ? null : out.text.replace(/^Fel:\s*/, "").slice(0, 2000),
+        Date.now() - row.createdAt.getTime(),
+        inv,
+        out.errorCode,
+      );
     }
     return { kind: "result", content: wrapToolResult("ask_bot", out.text), ...(out.external ? { externalContent: true } : {}) };
   }
 
-  private async park(
-    inv: Invocation,
-    tool: RegisteredTool,
-    args: Record<string, unknown>,
-    reason: ApprovalReason,
-  ): Promise<GatewayOutcome> {
+  private async park(inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>, reason: ApprovalReason): Promise<GatewayOutcome> {
     const { db, config, realtime } = this.app;
     const summary =
       reason === "external_content"
         ? `${EXTERNAL_CONTENT_NOTE}\n\n${await tool.describeForApproval(args, this.toolContext(inv))}`
-        : reason === "asked_by_other" && inv.exchange
-          ? `${askedByOtherNote(inv.exchange)}\n\n${tool.summarize(args)}`
-          : tool.summarize(args);
+        : reason === "confirm"
+          ? await tool.describeForApproval(args, this.toolContext(inv))
+          : reason === "asked_by_other" && inv.exchange
+            ? `${askedByOtherNote(inv.exchange)}\n\n${tool.summarize(args)}`
+            : tool.summarize(args);
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     const { row, approval } = await db.transaction(async (tx) => {
@@ -596,8 +607,7 @@ export class ToolGateway {
         await this.finish(row!, "refused", err.message, duration, inv, err.code);
         return { content: wrapToolResult(tool.name, `Fel: ${err.message}`), external: false, ok: false };
       }
-      const message =
-        err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
+      const message = err instanceof ToolError ? err.message : `Verktyget misslyckades: ${(err as Error).message ?? String(err)}`;
       await this.finish(row!, "error", message.slice(0, 2000), duration, inv, err instanceof ToolError ? err.code : "tool_failed");
       // An error text written by an outside server is outside content too.
       return { content: wrapToolResult(tool.name, `Fel: ${message}`), external: err instanceof ToolError && err.external, ok: false };

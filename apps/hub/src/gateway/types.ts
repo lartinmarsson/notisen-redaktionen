@@ -42,6 +42,13 @@ export interface ToolDefinition<S extends ArgsSchema> {
   describeForApproval?(args: z.infer<S>, ctx: ToolContext): Promise<string>;
   /** Returns the text given back to the model. Throw ToolError / ToolRefusal to fail. */
   execute(args: z.infer<S>, ctx: ToolContext): Promise<string>;
+  /**
+   * The tool only proposes; the owner always confirms on a card (reason "confirm"), whatever the
+   * rule, and "allow always" stores no rule (propose_routine).
+   */
+  alwaysAsk?: boolean;
+  /** Checked before a card is made: a Swedish problem goes straight back to the model (no card). */
+  precheck?(args: z.infer<S>, ctx: ToolContext): Promise<string | null>;
 }
 
 /** A tool with its argument type erased, as stored in the registry. */
@@ -78,6 +85,9 @@ export interface RegisteredTool {
   onlyInHandoff?: boolean;
   /** handoff_decline: once it succeeds the run ends without another model turn. */
   endsRun?: boolean;
+  /** See ToolDefinition.alwaysAsk. */
+  alwaysAsk?: boolean;
+  precheck?(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null>;
 }
 
 /** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */
@@ -95,6 +105,8 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     describeForApproval: (args, ctx) =>
       def.describeForApproval ? def.describeForApproval(args as z.infer<S>, ctx) : Promise.resolve(def.summarize(args as z.infer<S>)),
     execute: (args, ctx) => def.execute(args as z.infer<S>, ctx),
+    ...(def.alwaysAsk ? { alwaysAsk: true } : {}),
+    ...(def.precheck ? { precheck: (args: Record<string, unknown>, ctx: ToolContext) => def.precheck!(args as z.infer<S>, ctx) } : {}),
   };
 }
 

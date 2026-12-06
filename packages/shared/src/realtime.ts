@@ -8,6 +8,7 @@ import { GroupSchema } from "./groups.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
+import { RoutineRunSchema, RoutineSchema, WebhookEventSchema, WebhookSchema } from "./automation.js";
 
 /**
  * Server → client events on the WebSocket at /ws (authenticated by the session cookie).
@@ -101,6 +102,13 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("group.tool_call.finished"), groupId: IdSchema, botId: IdSchema, toolCall: ToolCallSchema }),
   z.object({ type: z.literal("group.approval.created"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
   z.object({ type: z.literal("group.approval.resolved"), groupId: IdSchema, botId: IdSchema, approval: ApprovalSchema }),
+  /** Routines and webhook triggers (owner only): created or changed, deleted, and their history rows. */
+  z.object({ type: z.literal("routine.updated"), botId: IdSchema, routine: RoutineSchema }),
+  z.object({ type: z.literal("routine.deleted"), botId: IdSchema, routineId: IdSchema }),
+  z.object({ type: z.literal("routine.run.updated"), botId: IdSchema, run: RoutineRunSchema }),
+  z.object({ type: z.literal("webhook.updated"), botId: IdSchema, webhook: WebhookSchema }),
+  z.object({ type: z.literal("webhook.deleted"), botId: IdSchema, webhookId: IdSchema }),
+  z.object({ type: z.literal("webhook.event.updated"), botId: IdSchema, event: WebhookEventSchema }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import WebSocket from "ws";
 import { buildApp, type Hub } from "../../src/app.js";
 import type { Config } from "../../src/config.js";
+import type { Clock } from "../../src/lib/clock.js";
 import type { ConnectorNet } from "../../src/connectors/net.js";
 import { models, providers } from "../../src/db/schema.js";
 import { DEMO_MODEL_NAME, seed } from "../../src/db/seed.js";
@@ -143,6 +144,8 @@ export interface StartOptions {
   script?: ScriptedProvider;
   /** Resolver/transport for the connector SSRF rules (simulates public addresses). */
   connectorNet?: Partial<ConnectorNet>;
+  /** The scheduler's clock (routines, webhook timestamps). */
+  clock?: Clock;
 }
 
 export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
@@ -152,6 +155,7 @@ export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
   const hub = await buildApp({
     config,
     extraTools: opts.extraTools,
+    clock: opts.clock,
     providerOverride: ({ model }) => (model.name === "scripted" || model.name.startsWith("scripted-") ? script : undefined),
   });
   const { db } = hub.ctx;

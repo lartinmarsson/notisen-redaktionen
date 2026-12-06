@@ -22,11 +22,7 @@ export interface HandleMessageResult {
  * implementation; another engine can replace it behind this interface.
  */
 export interface AgentEngine {
-  handleUserMessage(
-    user: UserRow,
-    bot: BotRow,
-    input: UserMessageInput,
-  ): Promise<HandleMessageResult>;
+  handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput): Promise<HandleMessageResult>;
   /** Continue a parked run after its approval was decided. */
   resume(runId: string, botId: string): void;
   stop(runId: string, kind?: StopKind): Promise<void>;

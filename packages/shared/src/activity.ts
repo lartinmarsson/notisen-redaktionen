@@ -113,11 +113,7 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "webhook.received",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
-export type AnyActivityEventType =
-  | ActivityEventType
-  | ConnectorActivityEventType
-  | CollaborationActivityEventType
-  | ProactivityActivityEventType;
+export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —

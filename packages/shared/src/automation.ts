@@ -1,0 +1,290 @@
+import { z } from "zod";
+import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
+import { ModelTierSchema } from "./bots.js";
+
+// ------------------------------------------------------------------ routines (R-01–R-05)
+
+/** "HH:MM", 24-hour clock, Swedish time (Europe/Stockholm). */
+export const TimeOfDaySchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Tiden ska skrivas som HH:MM");
+
+/** Shortest interval between two runs of a routine. */
+export const ROUTINE_MIN_INTERVAL_MINUTES = 15;
+/** Most routines per bot. */
+export const ROUTINE_MAX_PER_BOT = 50;
+
+/**
+ * When a routine runs, always in Europe/Stockholm (summer and winter time handled):
+ * - weekly: on the given ISO weekdays (1 = Monday … 7 = Sunday; every day = all seven) at the given times;
+ * - monthly: on the given day of every month at the given times (a day the month lacks = its last day);
+ * - interval: every N minutes (at least 15), counted from when the routine was saved or resumed.
+ */
+export const RoutineScheduleSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("weekly"),
+    days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    times: z.array(TimeOfDaySchema).min(1).max(24),
+  }),
+  z.object({
+    kind: z.literal("monthly"),
+    day: z.number().int().min(1).max(31),
+    times: z.array(TimeOfDaySchema).min(1).max(24),
+  }),
+  z.object({
+    kind: z.literal("interval"),
+    minutes: z
+      .number()
+      .int()
+      .min(ROUTINE_MIN_INTERVAL_MINUTES, `Kortaste intervallet är ${ROUTINE_MIN_INTERVAL_MINUTES} minuter`)
+      .max(7 * 24 * 60),
+  }),
+]);
+export type RoutineSchedule = z.infer<typeof RoutineScheduleSchema>;
+
+/**
+ * Where the result goes (R-03): the bot's thread (the answer is there anyway), the board (a post
+ * by the bot), or e-mail to the bot's owner. Mail to anyone else goes through send_email and its rules.
+ */
+export const RoutineDeliverySchema = z.enum(["thread", "board", "email"]);
+export type RoutineDelivery = z.infer<typeof RoutineDeliverySchema>;
+
+export const RoutineStatusSchema = z.enum(["active", "paused"]);
+export type RoutineStatus = z.infer<typeof RoutineStatusSchema>;
+
+/** owner: paused by the owner. failures: three failed runs in a row (R-05). */
+export const RoutinePausedReasonSchema = z.enum(["owner", "failures"]);
+export type RoutinePausedReason = z.infer<typeof RoutinePausedReasonSchema>;
+
+export const RoutineSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  name: z.string(),
+  /** What the bot does each time: the owner's own text (trusted). */
+  task: z.string(),
+  /** The plain text the routine was created from (null when created from fields only). */
+  sourceText: z.string().nullable(),
+  schedule: RoutineScheduleSchema,
+  /** Swedish, e.g. "Varje fredag kl. 15.00". */
+  description: z.string(),
+  /** The routine's tier (B-05); null = Standard. A set tier or model locks the routine (B-08). */
+  tier: ModelTierSchema.nullable(),
+  modelId: IdSchema.nullable(),
+  delivery: RoutineDeliverySchema,
+  status: RoutineStatusSchema,
+  pausedReason: RoutinePausedReasonSchema.nullable(),
+  /** Failed runs in a row; three pause the routine. */
+  consecutiveFailures: z.number().int(),
+  /** Next scheduled run; null while paused. */
+  nextRunAt: TimestampSchema.nullable(),
+  /** The next three runs (empty while paused). */
+  nextRuns: z.array(TimestampSchema),
+  lastRunAt: TimestampSchema.nullable(),
+  /** True when the bot proposed it (propose_routine) and the owner confirmed. */
+  proposedByBot: z.boolean(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type Routine = z.infer<typeof RoutineSchema>;
+
+/** What the hub made of a plain-text routine; the owner confirms or edits it before saving. */
+export const RoutineProposalSchema = z.object({
+  name: z.string(),
+  task: z.string(),
+  schedule: RoutineScheduleSchema,
+  description: z.string(),
+  nextRuns: z.array(TimestampSchema),
+  /** parser: the hub's own Swedish parser. model: the parser failed and the bot's Lätt model read it. */
+  source: z.enum(["parser", "model"]),
+});
+export type RoutineProposal = z.infer<typeof RoutineProposalSchema>;
+
+/**
+ * POST /bots/:id/routines/parse — e.g. "varje fredag 15.00: sammanställ veckans annonsintäkter".
+ * 200 { proposal }; 422 code "routine_unparseable" with a Swedish explanation and examples.
+ * Nothing is saved.
+ */
+export const ParseRoutineRequestSchema = z.object({ text: z.string().trim().min(1).max(4000) });
+export type ParseRoutineRequest = z.infer<typeof ParseRoutineRequestSchema>;
+export const ParseRoutineResponseSchema = z.object({ proposal: RoutineProposalSchema });
+export type ParseRoutineResponse = z.infer<typeof ParseRoutineResponseSchema>;
+
+/** POST /bots/:id/routines — 201 { routine }; 409 code "routine_limit" past 50 per bot. */
+export const CreateRoutineRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  task: z.string().trim().min(1).max(4000),
+  schedule: RoutineScheduleSchema,
+  sourceText: z.string().max(4000).nullable().optional(),
+  tier: ModelTierSchema.nullable().optional(),
+  modelId: IdSchema.nullable().optional(),
+  delivery: RoutineDeliverySchema.optional(),
+});
+export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
+
+/** PATCH /routines/:id — any field; a new schedule recomputes nextRunAt. */
+export const UpdateRoutineRequestSchema = CreateRoutineRequestSchema.partial();
+export type UpdateRoutineRequest = z.infer<typeof UpdateRoutineRequestSchema>;
+
+/** GET /routines/:id, PATCH, POST /routines/:id/pause, /resume (resume also clears the failure count). */
+export const RoutineResponseSchema = z.object({ routine: RoutineSchema });
+export type RoutineResponse = z.infer<typeof RoutineResponseSchema>;
+/** GET /bots/:id/routines — newest first. */
+export const RoutinesResponseSchema = z.object({ routines: z.array(RoutineSchema) });
+export type RoutinesResponse = z.infer<typeof RoutinesResponseSchema>;
+
+/**
+ * One run of a routine or one webhook event (history, R-04):
+ * queued: waiting for the bot's thread; running: working; waiting: parked on an approval card;
+ * completed / failed / stopped: the run ended; skipped: never started (see skipReason).
+ */
+export const AutomationRunStatusSchema = z.enum(["queued", "running", "waiting", "completed", "failed", "stopped", "skipped"]);
+export type AutomationRunStatus = z.infer<typeof AutomationRunStatusSchema>;
+
+/**
+ * previous_active: the previous run was still running or waiting; missed: the hub was down more
+ * than an hour past the time; bot_paused / bot_archived / emergency_stop / budget / no_model: the
+ * bot could not work; cancelled: the queued run was given up (the bot was archived or lost its model).
+ */
+export const AutomationSkipReasonSchema = z.enum([
+  "previous_active",
+  "missed",
+  "bot_paused",
+  "bot_archived",
+  "emergency_stop",
+  "budget",
+  "no_model",
+  "cancelled",
+]);
+export type AutomationSkipReason = z.infer<typeof AutomationSkipReasonSchema>;
+
+/** schedule: on time; catch_up: the one late run after the hub was down (< 1 h late); manual: "Kör nu". */
+export const RoutineRunTriggerSchema = z.enum(["schedule", "catch_up", "manual"]);
+export type RoutineRunTrigger = z.infer<typeof RoutineRunTriggerSchema>;
+
+/** The self-check's outcome on a task (L-01, B-06). */
+export const SelfCheckStatusSchema = z.enum(["passed", "corrected", "error"]);
+export type SelfCheckStatus = z.infer<typeof SelfCheckStatusSchema>;
+
+export const RoutineRunSchema = z.object({
+  id: IdSchema,
+  routineId: IdSchema,
+  botId: IdSchema,
+  trigger: RoutineRunTriggerSchema,
+  status: AutomationRunStatusSchema,
+  skipReason: AutomationSkipReasonSchema.nullable(),
+  /** The time it was due (manual: when asked). */
+  scheduledFor: TimestampSchema,
+  /** The task (GET /runs/:id); null when skipped. */
+  runId: IdSchema.nullable(),
+  costUsd: z.number(),
+  /** The start of the delivered answer (at most 500 characters). */
+  result: z.string().nullable(),
+  error: z.string().nullable(),
+  /** Where the result went; null until delivered. */
+  deliveredTo: RoutineDeliverySchema.nullable(),
+  /** delivery "board": the post. */
+  boardPostId: IdSchema.nullable(),
+  /** Swedish note when delivery failed. */
+  deliveryError: z.string().nullable(),
+  /** The self-check's outcome, if one ran. */
+  checkStatus: SelfCheckStatusSchema.nullable(),
+  createdAt: TimestampSchema,
+  startedAt: TimestampSchema.nullable(),
+  endedAt: TimestampSchema.nullable(),
+});
+export type RoutineRun = z.infer<typeof RoutineRunSchema>;
+
+/** GET /routines/:id/runs?limit= — newest first. */
+export const RoutineRunsQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) });
+export const RoutineRunsResponseSchema = z.object({ runs: z.array(RoutineRunSchema) });
+export type RoutineRunsResponse = z.infer<typeof RoutineRunsResponseSchema>;
+/** POST /routines/:id/run — 202 { run } (status queued, or skipped with skipReason). */
+export const RoutineRunResponseSchema = z.object({ run: RoutineRunSchema });
+export type RoutineRunResponse = z.infer<typeof RoutineRunResponseSchema>;
+
+// ------------------------------------------------------------------ webhook triggers (R-06, R-07)
+
+export const WebhookSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  name: z.string(),
+  /** What the bot does with each event: the owner's text. The event data is untrusted (G-07). */
+  task: z.string(),
+  /** Where the sender POSTs (see the hub README for how to sign). */
+  url: z.string(),
+  paused: z.boolean(),
+  /** Events accepted per hour; more get 429. */
+  maxPerHour: z.number().int(),
+  lastEventAt: TimestampSchema.nullable(),
+  /** When the secret was created or last rotated. */
+  secretCreatedAt: TimestampSchema,
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type Webhook = z.infer<typeof WebhookSchema>;
+
+/** POST /bots/:id/webhooks */
+export const CreateWebhookRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  task: z.string().trim().min(1).max(4000),
+  maxPerHour: z.number().int().min(1).max(1000).optional(),
+});
+export type CreateWebhookRequest = z.infer<typeof CreateWebhookRequestSchema>;
+export const UpdateWebhookRequestSchema = CreateWebhookRequestSchema.partial();
+export type UpdateWebhookRequest = z.infer<typeof UpdateWebhookRequestSchema>;
+
+/**
+ * POST /bots/:id/webhooks (201) and POST /webhooks/:id/rotate: the signing secret, shown this
+ * once (stored encrypted; never returned again). Rotating makes the old secret stop working at once.
+ */
+export const WebhookSecretResponseSchema = z.object({ webhook: WebhookSchema, secret: z.string() });
+export type WebhookSecretResponse = z.infer<typeof WebhookSecretResponseSchema>;
+/** GET /webhooks/:id, PATCH, POST /webhooks/:id/pause, /resume */
+export const WebhookResponseSchema = z.object({ webhook: WebhookSchema });
+export type WebhookResponse = z.infer<typeof WebhookResponseSchema>;
+/** GET /bots/:id/webhooks — newest first. */
+export const WebhooksResponseSchema = z.object({ webhooks: z.array(WebhookSchema) });
+export type WebhooksResponse = z.infer<typeof WebhooksResponseSchema>;
+
+export const WebhookEventSchema = z.object({
+  id: IdSchema,
+  webhookId: IdSchema,
+  botId: IdSchema,
+  /** The sender's X-Redaktionen-Event-Id (or a hash of timestamp and body when it sent none). */
+  eventId: z.string(),
+  /** Sent by the owner with POST /webhooks/:id/test. */
+  test: z.boolean(),
+  status: AutomationRunStatusSchema,
+  skipReason: AutomationSkipReasonSchema.nullable(),
+  bodyBytes: z.number().int(),
+  runId: IdSchema.nullable(),
+  costUsd: z.number(),
+  result: z.string().nullable(),
+  error: z.string().nullable(),
+  checkStatus: SelfCheckStatusSchema.nullable(),
+  receivedAt: TimestampSchema,
+  startedAt: TimestampSchema.nullable(),
+  endedAt: TimestampSchema.nullable(),
+});
+export type WebhookEvent = z.infer<typeof WebhookEventSchema>;
+
+/** GET /webhooks/:id/events?limit= — newest first. */
+export const WebhookEventsResponseSchema = z.object({ events: z.array(WebhookEventSchema) });
+export type WebhookEventsResponse = z.infer<typeof WebhookEventsResponseSchema>;
+
+/** POST /webhooks/:id/test — runs like a real event (no signature needed; the owner's session). */
+export const TestWebhookRequestSchema = z.object({ payload: JsonObjectSchema.optional() });
+export type TestWebhookRequest = z.infer<typeof TestWebhookRequestSchema>;
+export const WebhookEventResponseSchema = z.object({ event: WebhookEventSchema });
+export type WebhookEventResponse = z.infer<typeof WebhookEventResponseSchema>;
+
+/**
+ * The public endpoint POST /hooks/:id (no session). Answers:
+ * 202 { status: "accepted" | "skipped", eventId } — accepted (skipped: the bot is paused, over budget …);
+ * 200 { status: "duplicate", eventId } — this event id was already received (R-07), nothing runs;
+ * 401 — bad or missing signature, or timestamp outside ±5 minutes (also for an unknown id);
+ * 409 — the trigger is paused; 413 — body over 256 KB; 429 — over maxPerHour.
+ */
+export const WebhookDeliveryResponseSchema = z.object({
+  status: z.enum(["accepted", "skipped", "duplicate"]),
+  eventId: z.string(),
+});
+export type WebhookDeliveryResponse = z.infer<typeof WebhookDeliveryResponseSchema>;

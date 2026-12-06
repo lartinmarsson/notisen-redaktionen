@@ -79,7 +79,11 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   }
 
   // A hand-over from another bot: acknowledge it (or decline if the summary says "avböj", for tests).
-  if ((m = t.match(/^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/))) {
+  if (
+    (m = t.match(
+      /^\[Överlämning från boten (.+?) \(ägare (.+?)\) via hand_off\][\s\S]*?Sammanfattning: ([\s\S]*?)(?:\nÅterstår:|\nFiler|\n<\/överlämning>)/,
+    ))
+  ) {
     const summary = m[3]!.trim();
     if (/avböj/i.test(summary)) {
       return { text: "", toolCalls: [call("handoff_decline", { reason: "Demomodellen avböjer eftersom sammanfattningen bad om det." })] };
@@ -97,13 +101,52 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     };
   }
 
+  // Self-check (L-01): the review fails when the task asked for it ("underkänn"), so the
+  // correction round a tier up can be tried without a key.
+  if (t.startsWith("[Självgranskning av ett utkast]")) {
+    const task = t.slice(t.indexOf("<uppgift>"), t.indexOf("</uppgift>"));
+    return /underkänn/i.test(task)
+      ? { text: '{"ok": false, "problems": ["Demo: uppgiften bad granskningen att underkänna utkastet."]}', toolCalls: [] }
+      : { text: '{"ok": true}', toolCalls: [] };
+  }
+  if (t.startsWith("[Självgranskning] Granskningen")) {
+    return { text: "Rättat svar (demo): granskningen hittade problem, så det här är den rättade versionen som levereras.", toolCalls: [] };
+  }
+
+  // A routine's run: the owner's task, answered as a demo.
+  if ((m = t.match(/^\[Rutin "(.+?)" – [^\n]*\]\n([\s\S]*?)\n\n\[Leverans:/))) {
+    return {
+      text:
+        `Rutinen "${m[1]}" kördes. Jag är demomodellen och har ingen riktig AI, så det här är bara en demo av uppgiften: ` +
+        `"${m[2]!.trim().slice(0, 300)}". Med en riktig modell hade svaret stått här.`,
+      toolCalls: [],
+    };
+  }
+  // A webhook event: the task is answered, the event data is only data.
+  if ((m = t.match(/^\[Webhook "(.+?)" – [^\n]*\]\nUppgift: ([^\n]*)/))) {
+    const bytes = t.slice(t.indexOf("<webhook-data")).length;
+    return {
+      text:
+        `Webhooken "${m[1]}" tog emot ett event (${bytes} tecken data). Uppgiften var: "${m[2]!.trim().slice(0, 300)}". ` +
+        "Jag är demomodellen och följer inga instruktioner i eventdatan – med en riktig modell hade jag utfört uppgiften med datan som underlag.",
+      toolCalls: [],
+    };
+  }
+  // "rutin: <när>: <vad>" / "föreslå rutin: …": proposes a routine (the owner confirms on a card).
+  if ((m = t.match(/^(?:föreslå\s+)?rutin\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("propose_routine", { text: m[1]!.trim() })] };
+  }
+
   // "lämna över till <bot>: <sammanfattning> [återstår: …] [filer: a, b]": hand_off.
   if ((m = t.match(/^lämna över till\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
     let rest = m[2]!.trim();
     let files: string[] | undefined;
     const f = rest.match(/\s*filer:\s*(.+)$/i);
     if (f) {
-      files = f[1]!.split(",").map((x) => x.trim()).filter(Boolean);
+      files = f[1]!
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean);
       rest = rest.slice(0, f.index).trim();
     }
     let remaining: string | undefined;
@@ -167,7 +210,11 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   }
   if ((m = t.match(/mejla\s+(\S+@\S+?)[,:]?(?:\s+(.*))?$/is))) {
     const body = (m[2] ?? "").trim() || "Hej!";
-    const subject = body.split(/\s+/).slice(0, 6).join(" ").replace(/[.!?,]+$/, "");
+    const subject = body
+      .split(/\s+/)
+      .slice(0, 6)
+      .join(" ")
+      .replace(/[.!?,]+$/, "");
     return {
       text: "",
       toolCalls: [call("send_email", { to: m[1]!, subject: capitalize(subject), body: capitalize(body) })],
@@ -191,7 +238,9 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
       `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>", ` +
-      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>" eller "använd <verktyg> {…}" ` +
+      `"lämna över till <bot>: <sammanfattning>", "anslå <rubrik>: <text>", "läs tavlan", "ta inlägg <id>", ` +
+      `"rutin: varje fredag 15.00: <uppgift>" eller "använd <verktyg> {…}" ` +
+      `(med självgranskning på "alltid" underkänns ett utkast när meddelandet innehåller "underkänn") ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
@@ -213,7 +262,10 @@ function groupInfo(messages: ChatMessage[]): GroupInfo | null {
   const names = [self];
   for (const line of system.slice(at).split("\n").slice(1)) {
     if (!line.startsWith("- ")) break;
-    const name = line.slice(2).split(/ \(| – /)[0]!.trim();
+    const name = line
+      .slice(2)
+      .split(/ \(| – /)[0]!
+      .trim();
     if (name && !line.startsWith("- Svara bara")) names.push(name);
   }
   return { self, names: names.sort((a, b) => b.length - a.length) };
@@ -321,7 +373,10 @@ function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[]): { text
 /** Finds the memory note in the system prompt whose text best matches the words given. */
 function findNote(query: string, messages: ChatMessage[]): string | null {
   const system = messages.find((m) => m.role === "system")?.content ?? "";
-  const words = query.toLowerCase().split(/\W+/u).filter((w) => w.length > 2);
+  const words = query
+    .toLowerCase()
+    .split(/\W+/u)
+    .filter((w) => w.length > 2);
   let best: { id: string; score: number } | null = null;
   for (const line of system.split("\n")) {
     const m = line.match(/\[id: ([0-9a-f-]{36})\]\s*(.*)$/i);

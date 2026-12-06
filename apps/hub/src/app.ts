@@ -33,6 +33,10 @@ import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerMessageRoutes } from "./routes/messages.js";
 import { registerRunRoutes } from "./routes/runs.js";
 import { registerSystemRoutes } from "./routes/system.js";
+import { registerAutomationRoutes } from "./routes/automation.js";
+import { RoutineService } from "./automation/routines.js";
+import { WebhookService } from "./automation/webhooks.js";
+import { type Clock, systemClock } from "./lib/clock.js";
 
 export interface BuildOptions {
   config: Config;
@@ -41,6 +45,8 @@ export interface BuildOptions {
   /** Extra tools registered next to the built-in ones (tests). */
   extraTools?: RegisteredTool[];
   logger?: boolean;
+  /** The scheduler's and webhook checks' clock (tests control it). */
+  clock?: Clock;
 }
 
 export interface Hub {
@@ -59,6 +65,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     providers: new ProviderRegistry(config.secretsKey, opts.providerOverride),
     tools: new ToolRegistry([...builtinTools(), ...(opts.extraTools ?? [])]),
     email: createEmailTransport(config.emailTransport, database.db),
+    clock: opts.clock ?? systemClock,
   } as AppContext;
   ctx.gateway = new ToolGateway(ctx);
   ctx.connectors = new ConnectorService(ctx);
@@ -66,6 +73,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.exchanges = new ExchangeService(ctx);
   ctx.board = new BoardService(ctx);
   ctx.groups = new GroupService(ctx);
+  ctx.routines = new RoutineService(ctx);
+  ctx.webhooks = new WebhookService(ctx);
   ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
@@ -102,9 +111,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
-      return reply
-        .code(err.statusCode)
-        .send({ error: { code: err.code, message: err.message, ...(err.fields ? { fields: err.fields } : {}) } });
+      return reply.code(err.statusCode).send({ error: { code: err.code, message: err.message, ...(err.fields ? { fields: err.fields } : {}) } });
     }
     const e = err as { statusCode?: number; code?: string; message?: string };
     if (e.statusCode && e.statusCode < 500) {
@@ -120,9 +127,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     req.log.error(err);
     return reply.code(500).send({ error: { code: "internal_error", message: "Något gick fel i hubben." } });
   });
-  app.setNotFoundHandler((_req, reply) =>
-    reply.code(404).send({ error: { code: "not_found", message: "Sidan eller resursen hittades inte." } }),
-  );
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: { code: "not_found", message: "Sidan eller resursen hittades inte." } }));
 
   registerSystemRoutes(app, ctx);
   if (config.authMode === "dev") registerDevAuthRoutes(app, ctx);
@@ -137,15 +142,20 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerCollaborationRoutes(app, ctx);
   registerBoardRoutes(app, ctx);
   registerGroupRoutes(app, ctx);
+  registerAutomationRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.engine.recover();
     ctx.engine.startExpiryTimer();
+    // Routines due while the hub was down: one catch-up run if less than an hour late (R-02).
+    await ctx.routines.tick();
+    ctx.routines.startTimer();
   });
   // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
   // this process (bounded), close MCP sessions (bounded), then the database.
   app.addHook("preClose", async () => {
+    await ctx.routines.shutdown();
     await ctx.engine.shutdown();
   });
   app.addHook("onClose", async () => {

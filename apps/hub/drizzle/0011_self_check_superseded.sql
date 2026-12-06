@@ -1,0 +1,1 @@
+ALTER TABLE "messages" ADD COLUMN "superseded" boolean DEFAULT false NOT NULL;

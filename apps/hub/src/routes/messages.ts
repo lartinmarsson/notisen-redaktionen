@@ -101,5 +101,4 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
     const [view] = await withFeedback(db, user.id, [await loadMessage(db, message.id)]);
     return { message: view!, followUp };
   });
-
 }

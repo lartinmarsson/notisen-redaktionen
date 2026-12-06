@@ -85,7 +85,6 @@ export function costOf(model: ModelRow, usage: { inputTokens: number; outputToke
 export function parseTierAnswer(text: string): ModelTier | null {
   const t = text.trim().toLocaleLowerCase("sv");
   const m = t.match(/"(?:tier|nivå|niva)"\s*:\s*"([a-zåäö]+)"/);
-  const word = m ? m[1]! : (t.match(/^[^a-zåäö]*([a-zåäö]+)/)?.[1] ?? "");
   const map: Record<string, ModelTier> = {
     lätt: "light",
     latt: "light",
@@ -95,9 +94,13 @@ export function parseTierAnswer(text: string): ModelTier | null {
     tung: "heavy",
     heavy: "heavy",
   };
-  if (map[word]) return map[word]!;
-  // A single tier word anywhere, and no other.
-  const found = new Set(Object.entries(map).filter(([w]) => new RegExp(`(^|[^a-zåäö])${w}([^a-zåäö]|$)`).test(t)).map(([, v]) => v));
+  if (m && map[m[1]!]) return map[m[1]!]!;
+  // Exactly one tier named in the answer.
+  const found = new Set(
+    Object.entries(map)
+      .filter(([w]) => new RegExp(`(^|[^a-zåäö])${w}([^a-zåäö]|$)`).test(t))
+      .map(([, v]) => v),
+  );
   return found.size === 1 ? [...found][0]! : null;
 }
 

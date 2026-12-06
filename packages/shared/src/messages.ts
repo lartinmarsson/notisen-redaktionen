@@ -20,7 +20,11 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * hand-over. board_post: the owner gave this bot a post from the board (S-10); senderType is
  * "system" and `boardPostId` points to the post. Both are data from others, never instructions.
  */
-export const MessageKindSchema = z.enum(["chat", "handoff", "board_post"]);
+/**
+ * routine: the row "Rutin: namn" a routine's run starts from (senderType "system", `routineId`).
+ * webhook: the row "Webhook: namn" a webhook event's run starts from (senderType "system", `webhookId`).
+ */
+export const MessageKindSchema = z.enum(["chat", "handoff", "board_post", "routine", "webhook"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**
@@ -56,6 +60,10 @@ export const MessageSchema = z.object({
   exchangeId: IdSchema.nullable(),
   /** kind "board_post": the post (GET /board/:id). */
   boardPostId: IdSchema.nullable(),
+  /** kind "routine": the routine (GET /routines/:id). */
+  routineId: IdSchema.nullable(),
+  /** kind "webhook": the webhook trigger (GET /webhooks/:id). */
+  webhookId: IdSchema.nullable(),
   /** Group chats only: whom this message addressed and why; null elsewhere (and while routing). */
   addressing: MessageAddressingSchema.nullable(),
   /**
@@ -63,10 +71,13 @@ export const MessageSchema = z.object({
    * rather than starting a new run. Persisted, so every tab and a reload see it.
    */
   steered: z.boolean(),
+  /**
+   * True for a bot's draft that the self-check found problems in (L-01): a corrected answer
+   * follows in the same run, and that one is what is delivered.
+   */
+  superseded: z.boolean(),
   /** The requesting user's own feedback on this message, if any. */
-  feedback: z
-    .object({ rating: FeedbackRatingSchema, comment: z.string().nullable() })
-    .nullable(),
+  feedback: z.object({ rating: FeedbackRatingSchema, comment: z.string().nullable() }).nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApprovalSchema } from "./approvals.js";
+import { RoutineSchema } from "./automation.js";
 import { IdSchema, TimestampSchema } from "./common.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
@@ -54,6 +55,9 @@ export const ExchangePartySchema = z.object({
 });
 export type ExchangeParty = z.infer<typeof ExchangePartySchema>;
 
+export const HandoffDeliverySchema = z.enum(["queued", "started"]);
+export type HandoffDelivery = z.infer<typeof HandoffDeliverySchema>;
+
 /**
  * One question from a bot to another bot. The asker's owner sees this much; the recipient's
  * owner also gets `threadId`, `runId` and `chain` (null for the asker's owner, U-04).
@@ -96,6 +100,12 @@ export const ExchangeSchema = z.object({
   runId: IdSchema.nullable(),
   /** Recipient's owner only. Bot ids that asked before, oldest first (S-09). */
   chain: z.array(IdSchema).nullable(),
+  /**
+   * handoff only, seen by both owners: "queued" when the hand-over is delivered to the
+   * recipient's thread but waits there (the thread is busy), "started" once the recipient's run
+   * has started. null for ask, and for a hand-over not yet delivered (e.g. awaiting permission).
+   */
+  handoffDelivery: HandoffDeliverySchema.nullable(),
 });
 export type Exchange = z.infer<typeof ExchangeSchema>;
 
@@ -216,6 +226,14 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
     connectorName: z.string(),
     statusMessage: z.string().nullable(),
     botIds: z.array(IdSchema),
+  }),
+  /** A routine paused after three failed runs in a row (R-05); resume it with POST /routines/:id/resume. */
+  z.object({
+    kind: z.literal("routine_paused"),
+    routine: RoutineSchema,
+    botName: z.string(),
+    /** The last run's error. */
+    lastError: z.string().nullable(),
   }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;

@@ -134,12 +134,7 @@ export class GroupService {
         .orderBy(asc(runQueue.createdAt), asc(runQueue.id)),
       unreadCount(db, row.threadId, row.ownerId),
       this.botTurnsInRow(db, row.threadId),
-      db
-        .select({ at: messages.createdAt })
-        .from(messages)
-        .where(eq(messages.threadId, row.threadId))
-        .orderBy(desc(messages.createdAt))
-        .limit(1),
+      db.select({ at: messages.createdAt }).from(messages).where(eq(messages.threadId, row.threadId)).orderBy(desc(messages.createdAt)).limit(1),
     ]);
     return {
       id: row.id,
@@ -193,7 +188,10 @@ export class GroupService {
   async create(user: UserRow, input: { botIds: string[]; name?: string }): Promise<Group> {
     const members = await this.checkBots(user, input.botIds);
     const row = await this.app.db.transaction(async (tx) => {
-      const [thread] = await tx.insert(threads).values({ type: "group", title: input.name ?? null }).returning();
+      const [thread] = await tx
+        .insert(threads)
+        .values({ type: "group", title: input.name ?? null })
+        .returning();
       await tx.insert(threadParticipants).values({ threadId: thread!.id, userId: user.id });
       // One row at a time so createdAt keeps the order they were given in.
       for (const b of members) {
@@ -253,9 +251,7 @@ export class GroupService {
     const current = await this.members(this.app.db, row.threadId);
     if (!current.some((m) => m.bot.id === botId)) throw notFound("Boten i gruppen");
     if (current.length <= GROUP_MIN_BOTS) throw badRequest(`En grupp har minst ${GROUP_MIN_BOTS} bots.`);
-    await this.app.db
-      .delete(threadParticipants)
-      .where(and(eq(threadParticipants.threadId, row.threadId), eq(threadParticipants.botId, botId)));
+    await this.app.db.delete(threadParticipants).where(and(eq(threadParticipants.threadId, row.threadId), eq(threadParticipants.botId, botId)));
     // Its queued turns go; a turn it is taking now may finish.
     await this.app.db
       .update(runQueue)
@@ -472,7 +468,9 @@ export class GroupService {
         role: "user",
         content: [
           "Senaste meddelandena:",
-          ...recent.map((m) => `${m.senderType === "user" ? ownerName : safeName(names.get(m.senderBotId ?? "") ?? "En bot")}: ${m.text.slice(0, 500)}`),
+          ...recent.map(
+            (m) => `${m.senderType === "user" ? ownerName : safeName(names.get(m.senderBotId ?? "") ?? "En bot")}: ${m.text.slice(0, 500)}`,
+          ),
           "",
           `Nytt meddelande från ${ownerName}: ${message.text.slice(0, 2000)}`,
         ].join("\n"),
@@ -529,7 +527,6 @@ export class GroupService {
     if (!resolved || resolved.provider instanceof DemoProvider) return null;
     return resolved;
   }
-
 
   /**
    * The fixed rule: the member whose name, label or area has the most words (four letters or more, not

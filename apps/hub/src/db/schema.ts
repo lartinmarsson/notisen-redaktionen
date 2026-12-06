@@ -1,17 +1,5 @@
 import { sql } from "drizzle-orm";
-import {
-  boolean,
-  index,
-  integer,
-  jsonb,
-  numeric,
-  pgTable,
-  primaryKey,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-} from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import type {
   ActionCategory,
   ActorType,
@@ -45,6 +33,14 @@ import type {
   BoardPostStatus,
   ModelTier,
   SelfCheckMode,
+  RoutineSchedule,
+  RoutineDelivery,
+  RoutineStatus,
+  RoutinePausedReason,
+  RoutineRunTrigger,
+  AutomationRunStatus,
+  AutomationSkipReason,
+  SelfCheckStatus,
   TierReason,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
@@ -155,7 +151,9 @@ export const bots = pgTable(
   },
   (t) => [
     uniqueIndex("bots_owner_name_uq").on(t.ownerId, sql`lower(${t.name})`),
-    uniqueIndex("bots_one_primary_uq").on(t.ownerId).where(sql`${t.isPrimary}`),
+    uniqueIndex("bots_one_primary_uq")
+      .on(t.ownerId)
+      .where(sql`${t.isPrimary}`),
   ],
 );
 
@@ -217,6 +215,12 @@ export const runs = pgTable(
     boardPostId: uuid("board_post_id"),
     /** Runs in a group chat (the group's thread). */
     groupId: uuid("group_id"),
+    /** trigger "routine": the routine and its history row. */
+    routineId: uuid("routine_id"),
+    routineRunId: uuid("routine_run_id"),
+    /** trigger "webhook": the trigger and the event. */
+    webhookId: uuid("webhook_id"),
+    webhookEventId: uuid("webhook_event_id"),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -232,6 +236,12 @@ export const runs = pgTable(
     tierNote: text("tier_note"),
     /** The model that failed when the fallback took over (B-07). */
     fallbackFromModelName: text("fallback_from_model_name"),
+    /** Self-check before delivery (L-01, B-06): outcome, the problems found, its cost, the correction's tier. */
+    checkStatus: text("check_status").$type<SelfCheckStatus>(),
+    checkNote: text("check_note"),
+    checkCostUsd: money("check_cost_usd").notNull().default(0),
+    escalatedTier: text("escalated_tier").$type<ModelTier>(),
+    escalatedModelName: text("escalated_model_name"),
     steps: integer("steps").notNull().default(0),
     tokensIn: integer("tokens_in").notNull().default(0),
     tokensOut: integer("tokens_out").notNull().default(0),
@@ -270,10 +280,14 @@ export const messages = pgTable(
     status: text("status").$type<MessageStatus>().notNull().default("complete"),
     /** A user message handed to a run that was already active. */
     steered: boolean("steered").notNull().default(false),
+    /** A draft the self-check found problems in; the corrected answer follows. */
+    superseded: boolean("superseded").notNull().default(false),
     /** chat | handoff | board_post (see MessageKind). */
     kind: text("kind").$type<MessageKind>().notNull().default("chat"),
     exchangeId: uuid("exchange_id"),
     boardPostId: uuid("board_post_id"),
+    routineId: uuid("routine_id"),
+    webhookId: uuid("webhook_id"),
     /** Group chats: whom the message addressed (bot ids, in order) and why (AddressReason). */
     addressedBotIds: jsonb("addressed_bot_ids").$type<string[]>(),
     addressedReason: text("addressed_reason").$type<AddressReason>(),
@@ -358,10 +372,7 @@ export const approvals = pgTable(
     expiresAt: ts("expires_at").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [
-    index("approvals_owner_status_idx").on(t.ownerId, t.status),
-    index("approvals_run_idx").on(t.runId),
-  ],
+  (t) => [index("approvals_owner_status_idx").on(t.ownerId, t.status), index("approvals_run_idx").on(t.runId)],
 );
 
 export const toolCalls = pgTable(
@@ -555,10 +566,7 @@ export const connectorTools = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [
-    uniqueIndex("connector_tools_name_uq").on(t.connectorId, t.name),
-    uniqueIndex("connector_tools_model_name_uq").on(t.modelName),
-  ],
+  (t) => [uniqueIndex("connector_tools_name_uq").on(t.connectorId, t.name), uniqueIndex("connector_tools_model_name_uq").on(t.modelName)],
 );
 
 /** One person's account on one connector. */
@@ -678,7 +686,9 @@ export const exchanges = pgTable(
   (t) => [
     index("exchanges_asker_bot_idx").on(t.askerBotId, t.createdAt),
     index("exchanges_target_bot_idx").on(t.targetBotId, t.createdAt),
-    index("exchanges_open_idx").on(t.status).where(sql`${t.status} in ('awaiting_permission', 'running')`),
+    index("exchanges_open_idx")
+      .on(t.status)
+      .where(sql`${t.status} in ('awaiting_permission', 'running')`),
   ],
 );
 
@@ -698,8 +708,12 @@ export const botAskEntries = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("bot_ask_entries_bot_uq").on(t.botId, t.subjectBotId).where(sql`${t.subjectBotId} is not null`),
-    uniqueIndex("bot_ask_entries_user_uq").on(t.botId, t.subjectUserId).where(sql`${t.subjectUserId} is not null`),
+    uniqueIndex("bot_ask_entries_bot_uq")
+      .on(t.botId, t.subjectBotId)
+      .where(sql`${t.subjectBotId} is not null`),
+    uniqueIndex("bot_ask_entries_user_uq")
+      .on(t.botId, t.subjectUserId)
+      .where(sql`${t.subjectUserId} is not null`),
   ],
 );
 
@@ -718,19 +732,26 @@ export const runQueue = pgTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     /** The run trigger the started run gets: handoff, board_post, message (a person's group message) or group_turn. */
-    trigger: text("trigger").$type<"handoff" | "board_post" | "message" | "group_turn">().notNull(),
+    trigger: text("trigger").$type<"handoff" | "board_post" | "message" | "group_turn" | "routine" | "webhook">().notNull(),
     /** The row already shown in the thread (kind handoff / board_post). */
     messageId: uuid("message_id")
       .notNull()
       .references(() => messages.id, { onDelete: "cascade" }),
     exchangeId: uuid("exchange_id"),
     boardPostId: uuid("board_post_id"),
+    /** trigger "routine" / "webhook": the history row the run belongs to. */
+    routineRunId: uuid("routine_run_id"),
+    webhookEventId: uuid("webhook_event_id"),
     status: text("status").$type<"waiting" | "started" | "cancelled">().notNull().default("waiting"),
     runId: uuid("run_id"),
     createdAt: createdAt(),
     startedAt: ts("started_at"),
   },
-  (t) => [index("run_queue_waiting_idx").on(t.threadId, t.createdAt).where(sql`${t.status} = 'waiting'`)],
+  (t) => [
+    index("run_queue_waiting_idx")
+      .on(t.threadId, t.createdAt)
+      .where(sql`${t.status} = 'waiting'`),
+  ],
 );
 
 /** The team's board (S-10). Everyone sees every post. */
@@ -804,4 +825,131 @@ export const groups = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("groups_thread_uq").on(t.threadId), index("groups_owner_idx").on(t.ownerId)],
+);
+
+// ---------------------------------------------------------------- proactivity (milestone 4)
+
+/**
+ * A routine (R-01–R-05): the owner's task on a schedule, run in the bot's own thread. The
+ * scheduler takes due rows with FOR UPDATE SKIP LOCKED, so a time never starts twice.
+ */
+export const routines = pgTable(
+  "routines",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    task: text("task").notNull(),
+    sourceText: text("source_text"),
+    schedule: jsonb("schedule").$type<RoutineSchedule>().notNull(),
+    /** Intervals count from here (saved, rescheduled or resumed). */
+    anchorAt: ts("anchor_at").notNull(),
+    tier: text("tier").$type<ModelTier>(),
+    modelId: uuid("model_id").references(() => models.id, { onDelete: "set null" }),
+    delivery: text("delivery").$type<RoutineDelivery>().notNull().default("thread"),
+    status: text("status").$type<RoutineStatus>().notNull().default("active"),
+    pausedReason: text("paused_reason").$type<RoutinePausedReason>(),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    nextRunAt: ts("next_run_at"),
+    lastRunAt: ts("last_run_at"),
+    proposedByBot: boolean("proposed_by_bot").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("routines_bot_idx").on(t.botId),
+    index("routines_due_idx")
+      .on(t.nextRunAt)
+      .where(sql`${t.status} = 'active'`),
+  ],
+);
+
+/** History per routine (R-04): one row per due time or "Kör nu", also when skipped. */
+export const routineRuns = pgTable(
+  "routine_runs",
+  {
+    id: id(),
+    routineId: uuid("routine_id")
+      .notNull()
+      .references(() => routines.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").notNull(),
+    trigger: text("trigger").$type<RoutineRunTrigger>().notNull(),
+    status: text("status").$type<AutomationRunStatus>().notNull(),
+    skipReason: text("skip_reason").$type<AutomationSkipReason>(),
+    scheduledFor: ts("scheduled_for").notNull(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    costUsd: money("cost_usd").notNull().default(0),
+    result: text("result"),
+    error: text("error"),
+    deliveredTo: text("delivered_to").$type<RoutineDelivery>(),
+    boardPostId: uuid("board_post_id"),
+    deliveryError: text("delivery_error"),
+    createdAt: createdAt(),
+    startedAt: ts("started_at"),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    index("routine_runs_routine_idx").on(t.routineId, t.createdAt),
+    // At most one queued or running run per routine (the next is skipped meanwhile).
+    uniqueIndex("routine_runs_one_active_uq")
+      .on(t.routineId)
+      .where(sql`${t.status} in ('queued', 'running')`),
+  ],
+);
+
+/** A webhook trigger (R-06): its own URL and an encrypted signing secret. */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    task: text("task").notNull(),
+    /** AES-256-GCM (lib/crypto). Never returned after creation or rotation (G-10). */
+    secretEnc: text("secret_enc").notNull(),
+    secretCreatedAt: ts("secret_created_at").notNull(),
+    paused: boolean("paused").notNull().default(false),
+    maxPerHour: integer("max_per_hour").notNull().default(60),
+    lastEventAt: ts("last_event_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("webhooks_bot_idx").on(t.botId)],
+);
+
+/** One accepted event (R-07: an event id runs once per trigger). */
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: id(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references(() => webhooks.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id").notNull(),
+    eventId: text("event_id").notNull(),
+    test: boolean("test").notNull().default(false),
+    /** The raw body as received (at most the route's limit); untrusted. */
+    body: text("body").notNull(),
+    bodyBytes: integer("body_bytes").notNull(),
+    status: text("status").$type<AutomationRunStatus>().notNull(),
+    skipReason: text("skip_reason").$type<AutomationSkipReason>(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    costUsd: money("cost_usd").notNull().default(0),
+    result: text("result"),
+    error: text("error"),
+    receivedAt: ts("received_at").notNull(),
+    startedAt: ts("started_at"),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [uniqueIndex("webhook_events_event_uq").on(t.webhookId, t.eventId), index("webhook_events_received_idx").on(t.webhookId, t.receivedAt)],
 );

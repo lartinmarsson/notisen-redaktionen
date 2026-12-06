@@ -4,6 +4,23 @@ import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
 import { ModelTierSchema } from "./bots.js";
 
 /**
+ * The self-check before delivery (L-01, B-06): passed; corrected (problems found, one correction
+ * round ran a tier up — Tung stays Tung — and the corrected answer is what was delivered);
+ * error (the check itself failed: the answer was delivered unchecked).
+ */
+export const RunSelfCheckSchema = z.object({
+  status: z.enum(["passed", "corrected", "error"]),
+  /** Swedish: the problems found, or why the check failed; null when it passed. */
+  note: z.string().nullable(),
+  /** What the review call cost (also part of the run's costUsd). */
+  costUsd: z.number(),
+  /** corrected: the tier and model of the correction round. */
+  escalatedTier: ModelTierSchema.nullable(),
+  escalatedModelName: z.string().nullable(),
+});
+export type RunSelfCheck = z.infer<typeof RunSelfCheckSchema>;
+
+/**
  * Why a task got its tier (B-05, B-08):
  * - message_lock / routine_lock / bot_lock: locked by the message, the routine or the bot;
  * - classified: a person's message, classified by a short call on the Lätt model;
@@ -44,14 +61,7 @@ export type TierReason = z.infer<typeof TierReasonSchema>;
 export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing", "routine", "webhook"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
-export const RunStatusSchema = z.enum([
-  "queued",
-  "running",
-  "waiting_approval",
-  "completed",
-  "failed",
-  "stopped",
-]);
+export const RunStatusSchema = z.enum(["queued", "running", "waiting_approval", "completed", "failed", "stopped"]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 export const ACTIVE_RUN_STATUSES = ["queued", "running", "waiting_approval"] as const;
@@ -177,7 +187,7 @@ export const ToolCallSchema = z.object({
   connectorId: IdSchema.nullable(),
   /** The connector's name at the time of the call (kept if the connector is deleted). */
   connectorName: z.string().nullable(),
-  /** ask_bot calls: the exchange (GET /exchanges/:id); null for every other tool. */
+  /** ask_bot and hand_off calls: the exchange (GET /exchanges/:id); null for every other tool. */
   exchangeId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
@@ -200,6 +210,12 @@ export const RunSchema = z.object({
   boardPostId: IdSchema.nullable(),
   /** Set for runs in a group chat (GET /groups/:id). */
   groupId: IdSchema.nullable(),
+  /** trigger "routine": the routine (GET /routines/:id) and its history row. */
+  routineId: IdSchema.nullable(),
+  routineRunId: IdSchema.nullable(),
+  /** trigger "webhook": the trigger (GET /webhooks/:id) and the event. */
+  webhookId: IdSchema.nullable(),
+  webhookEventId: IdSchema.nullable(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").
@@ -225,6 +241,8 @@ export const RunSchema = z.object({
    * failed. A system row in the thread says the same.
    */
   fallbackFromModelName: z.string().nullable(),
+  /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
+  selfCheck: RunSelfCheckSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

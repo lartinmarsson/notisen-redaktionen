@@ -65,12 +65,7 @@ function toWire(m: ChatMessage): Record<string, unknown> {
 function httpError(status: number, detail: string): ProviderError {
   const suffix = detail ? ` Svar: ${detail}` : "";
   if (status === 401 || status === 403) {
-    return new ProviderError(
-      "auth",
-      `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`,
-      "",
-      status,
-    );
+    return new ProviderError("auth", `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`, "", status);
   }
   if (status === 404) {
     return new ProviderError("http", `Modellen eller adressen hittades inte hos leverantören (HTTP 404).${suffix}`, "", status);

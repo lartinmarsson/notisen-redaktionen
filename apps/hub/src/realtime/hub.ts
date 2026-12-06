@@ -16,6 +16,8 @@ const INBOX_EVENTS = new Set<RealtimeEvent["type"]>([
   "group.approval.resolved",
   "exchange.updated",
   "connection.updated",
+  "routine.updated",
+  "routine.deleted",
 ]);
 
 /**

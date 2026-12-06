@@ -35,11 +35,7 @@ export const AvatarSchema = z.discriminatedUnion("kind", [
 ]);
 export type Avatar = z.infer<typeof AvatarSchema>;
 
-export const BotNameSchema = z
-  .string()
-  .trim()
-  .min(2, "Namnet måste ha minst 2 tecken")
-  .max(30, "Namnet får ha högst 30 tecken");
+export const BotNameSchema = z.string().trim().min(2, "Namnet måste ha minst 2 tecken").max(30, "Namnet får ha högst 30 tecken");
 
 /** Full bot, only ever returned to its owner. */
 export const BotSchema = z.object({

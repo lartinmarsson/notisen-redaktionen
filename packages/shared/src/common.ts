@@ -25,6 +25,14 @@ export const ErrorCodeSchema = z.enum([
   "budget_exceeded",
   "provider_error",
   "internal_error",
+  /** POST /bots/:id/routines/parse: the text could not be read as a routine (422). */
+  "routine_unparseable",
+  /** POST /bots/:id/routines: the bot already has 50 routines (409). */
+  "routine_limit",
+  /** POST /webhooks/:id/test: the trigger is paused (409). */
+  "webhook_paused",
+  /** POST /hooks/:id: more events this hour than the trigger's maxPerHour (429). */
+  "rate_limited",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
