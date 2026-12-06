@@ -18,7 +18,7 @@ import {
 } from "@redaktionen/shared";
 import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { requireAdmin, requireUser, SESSION_COOKIE, userFromToken } from "../auth/sessions.js";
+import { requireAdmin, requireUser, sessionToken, userFromToken } from "../auth/sessions.js";
 import { toBrowserLogin, toSiteRule } from "../browser/logins.js";
 import type { AppContext } from "../context.js";
 import { browserBlockedDomains, browserScreenshots, browserSiteRules } from "../db/schema.js";
@@ -212,7 +212,7 @@ export function registerBrowserRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (origin !== undefined && origin !== ctx.config.webOrigin) {
       return reply.code(403).send({ error: { code: "forbidden", message: "Anslutningen kommer från en otillåten webbplats." } });
     }
-    users.set(req, await userFromToken(ctx, req.cookies[SESSION_COOKIE]));
+    users.set(req, await userFromToken(ctx, sessionToken(ctx, req)));
   };
   app.get("/browser/live", { websocket: true, preValidation }, (socket, req) => {
     const user = users.get(req) ?? null;

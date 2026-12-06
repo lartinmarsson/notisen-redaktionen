@@ -413,7 +413,7 @@ export class RunEngine implements AgentEngine {
             return { skipped: { bot, reason: gone ? ("removed" as const) : (blocked ?? "archived") } };
           }
         }
-        if (blocked === "archived" || blocked === "no_model") {
+        if (blocked === "archived" || blocked === "no_model" || blocked === "owner_inactive") {
           // It would never start: give up the item instead of keeping it forever.
           await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
           return {
@@ -541,6 +541,7 @@ export class RunEngine implements AgentEngine {
     const text: Record<BlockReason, string> = {
       emergency: "Nödstoppet är aktiverat. Inga uppdrag startas förrän en admin har slagit av det.",
       archived: `${bot.name} är arkiverad och tar inte emot uppdrag.`,
+      owner_inactive: `Ägaren till ${bot.name} är avstängd, så boten tar inte emot uppdrag.`,
       paused: `${bot.name} är pausad och startar inga uppdrag. Återuppta boten för att fortsätta.`,
       no_model: `${bot.name} har ingen modell vald. Välj en modell i botens inställningar.`,
       budget: `${bot.name} har nått sin dagsbudget på ${usd(bot.dailyBudgetUsd ?? 0)} USD. Inga nya uppdrag startas förrän i morgon (svensk tid) eller tills budgeten höjs.`,
@@ -1886,6 +1887,7 @@ export class RunEngine implements AgentEngine {
       deleted: null,
       emergency: "Nödstopp: en admin stoppade alla uppdrag. Det som redan hunnit utföras ångras inte.",
       paused: `${bot.name} pausades, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
+      owner_deactivated: `Ägaren till ${bot.name} stängdes av, så uppdraget stoppades. Det som redan hunnit utföras ångras inte.`,
       budget: `Dagsbudgeten på ${usd(bot.dailyBudgetUsd ?? 0)} USD är nådd, så jag stoppade uppdraget. Nya uppdrag startar i morgon (svensk tid) eller när budgeten höjs.`,
       proactive_budget: `Den proaktiva budgeten på ${usd(bot.proactiveBudgetUsd ?? 0)} USD är nådd, så uppdraget stoppades. Genomsökningar och veckoreflektionen fortsätter i morgon (svensk tid) eller när budgeten höjs.`,
     };
@@ -1894,6 +1896,7 @@ export class RunEngine implements AgentEngine {
       deleted: "Stoppad",
       emergency: "Stoppad av nödstopp",
       paused: "Stoppad – boten pausades",
+      owner_deactivated: "Stoppad – ägaren stängdes av",
       budget: "Stoppad – dagsbudgeten är nådd",
       proactive_budget: "Stoppad – den proaktiva budgeten är nådd",
     };

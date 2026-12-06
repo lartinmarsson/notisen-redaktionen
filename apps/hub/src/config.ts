@@ -15,7 +15,28 @@ const EnvSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   PORT: z.coerce.number().int().default(4000),
   DATABASE_URL: z.string().min(1),
-  AUTH_MODE: z.enum(["dev"]).default("dev"),
+  /** dev: pick any user (local only); google: OpenID Connect with Google (M7, U-01). */
+  AUTH_MODE: z.enum(["dev", "google"]).default("dev"),
+  /** M7: the Google OAuth client (Google Cloud Console → Google Auth Platform → Clients, type "Web application"). */
+  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+  /** The OpenID issuer; Google's own unless a test points it at the fake provider. */
+  GOOGLE_OIDC_ISSUER: z.url().default("https://accounts.google.com"),
+  /** Where Google sends the browser back. Default ${WEB_ORIGIN}/api/auth/google/callback (register exactly this). */
+  AUTH_REDIRECT_URI: z.url().optional(),
+  /** Comma-separated domains (company.se) whose Google Workspace members may join as members on first sign-in. */
+  AUTH_ALLOWED_DOMAINS: z.string().default(""),
+  /** Sign-in attempts per IP address and minute (Google start/callback, dev login). */
+  LOGIN_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(20),
+  /** Webhook deliveries per webhook and minute, and per IP address and minute. */
+  WEBHOOK_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(120),
+  /**
+   * M7: proxies whose X-Forwarded-For / -Proto the hub believes: comma-separated IPs or CIDRs (the reverse
+   * proxy and the app in front of the hub). Empty: none – the client address is the connection's.
+   */
+  TRUST_PROXY: z.string().default(""),
+  /** Where the migrations are (the production image sets it; default apps/hub/drizzle). */
+  MIGRATIONS_DIR: z.string().optional(),
   SECRETS_KEY: z
     .string({ error: "SECRETS_KEY saknas. Skapa en med: openssl rand -base64 32" })
     .refine((v) => Buffer.from(v, "base64").length === 32, {
@@ -124,10 +145,22 @@ export interface Config {
   host: string;
   port: number;
   databaseUrl: string;
-  authMode: "dev";
+  authMode: "dev" | "google";
+  /** M7: Google sign-in; null in dev mode. */
+  google: GoogleAuthConfig | null;
+  /** Sign-in attempts per IP and minute. */
+  loginRateLimitPerMin: number;
+  webhookRateLimitPerMin: number;
+  /** Fastify's trustProxy: the proxies' addresses, or false. */
+  trustProxy: string[] | false;
+  /** null: the default folder next to the source. */
+  migrationsDir: string | null;
   secretsKey: Buffer;
   webOrigin: string;
+  /** Secure cookies: COOKIE_SECURE=true, or WEB_ORIGIN is https. */
   cookieSecure: boolean;
+  /** "__Host-redaktionen_session" when secure (HTTPS), else "redaktionen_session". */
+  sessionCookieName: string;
   sessionTtlMs: number;
   dataDir: string;
   providersFile: string;
@@ -153,6 +186,15 @@ export interface Config {
   code: CodeConfig;
   /** M6 step B: the Slack bridge. */
   slack: SlackConfig;
+}
+
+export interface GoogleAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  issuer: string;
+  redirectUri: string;
+  /** Lower-case domains whose Workspace members may join on first sign-in. */
+  allowedDomains: string[];
 }
 
 export interface SlackConfig {
@@ -236,15 +278,59 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
         `eller sätt DEV_AUTH_ALLOW_REMOTE=true om du verkligen vill exponera utvecklingsinloggningen.`,
     );
   }
+  const webOrigin = e.WEB_ORIGIN.replace(/\/+$/, "");
+  let originUrl: URL;
+  try {
+    originUrl = new URL(webOrigin);
+  } catch {
+    throw new Error(`Ogiltig konfiguration: WEB_ORIGIN=${e.WEB_ORIGIN} är ingen adress (t.ex. https://redaktionen.example.se).`);
+  }
+  const httpsOrigin = originUrl.protocol === "https:";
+  const cookieSecure = e.COOKIE_SECURE || httpsOrigin;
+  let google: GoogleAuthConfig | null = null;
+  if (e.AUTH_MODE === "google") {
+    // M7: the dev login can never be on together with Google sign-in.
+    if (e.DEV_AUTH_ALLOW_REMOTE) {
+      throw new Error(
+        "Ogiltig konfiguration: DEV_AUTH_ALLOW_REMOTE gäller bara utvecklingsinloggningen och får inte vara på med AUTH_MODE=google. Ta bort raden.",
+      );
+    }
+    if (!e.GOOGLE_CLIENT_ID || !e.GOOGLE_CLIENT_SECRET) {
+      throw new Error("Ogiltig konfiguration: AUTH_MODE=google kräver GOOGLE_CLIENT_ID och GOOGLE_CLIENT_SECRET (se docs/drift.md).");
+    }
+    if (!httpsOrigin && !isLoopbackHost(originUrl.hostname)) {
+      throw new Error(
+        `Ogiltig konfiguration: med AUTH_MODE=google måste WEB_ORIGIN vara https (nu ${webOrigin}); bara localhost får använda http.`,
+      );
+    }
+    google = {
+      clientId: e.GOOGLE_CLIENT_ID,
+      clientSecret: e.GOOGLE_CLIENT_SECRET,
+      issuer: e.GOOGLE_OIDC_ISSUER.replace(/\/+$/, ""),
+      redirectUri: e.AUTH_REDIRECT_URI ?? `${webOrigin}/api/auth/google/callback`,
+      allowedDomains: e.AUTH_ALLOWED_DOMAINS.split(",")
+        .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+        .filter(Boolean),
+    };
+  }
+  const trustProxy = e.TRUST_PROXY.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   return {
     nodeEnv: e.NODE_ENV,
     host: e.HOST,
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
     authMode: e.AUTH_MODE,
+    google,
+    loginRateLimitPerMin: e.LOGIN_RATE_LIMIT_PER_MIN,
+    webhookRateLimitPerMin: e.WEBHOOK_RATE_LIMIT_PER_MIN,
+    trustProxy: trustProxy.length ? trustProxy : false,
+    migrationsDir: e.MIGRATIONS_DIR ? path.resolve(e.MIGRATIONS_DIR) : null,
     secretsKey: Buffer.from(e.SECRETS_KEY, "base64"),
-    webOrigin: e.WEB_ORIGIN,
-    cookieSecure: e.COOKIE_SECURE,
+    webOrigin,
+    cookieSecure,
+    sessionCookieName: cookieSecure ? "__Host-redaktionen_session" : "redaktionen_session",
     sessionTtlMs: e.SESSION_TTL_DAYS * 24 * 3600 * 1000,
     dataDir: path.resolve(e.DATA_DIR),
     providersFile: path.resolve(e.PROVIDERS_FILE),

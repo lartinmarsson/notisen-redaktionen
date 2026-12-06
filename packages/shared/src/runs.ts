@@ -206,6 +206,8 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_bot_archived",
   /** ask_bot: the recipient has no model chosen. */
   "ask_bot_no_model",
+  /** M7: ask_bot / hand_off: the recipient's owner is deactivated. */
+  "ask_bot_owner_inactive",
   /** ask_bot: the emergency stop is on. */
   "ask_emergency_stop",
   /** ask_bot: the recipient has reached its daily budget. */

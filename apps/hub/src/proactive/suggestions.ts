@@ -642,6 +642,7 @@ const statusText: Record<SuggestionRow["status"], string> = {
 const BLOCKED_TEXT: Record<BlockReason, (name: string) => string> = {
   emergency: () => "Nödstoppet är aktiverat. Inga uppdrag startas förrän en admin har slagit av det.",
   archived: (n) => `${n} är arkiverad och tar inte emot uppdrag.`,
+  owner_inactive: (n) => `Ägaren till ${n} är avstängd, så boten tar inte emot uppdrag.`,
   paused: (n) => `${n} är pausad. Återuppta boten först.`,
   no_model: (n) => `${n} har ingen modell vald.`,
   budget: (n) => `${n} har nått sin dagsbudget.`,

@@ -7,6 +7,13 @@ export type ActorType = z.infer<typeof ActorTypeSchema>;
 export const ActivityEventTypeSchema = z.enum([
   "auth.login",
   "auth.logout",
+  /** M7: a sign-in that was refused (unknown person, deactivated, bad token …); payload: method, reason, and the e-mail when Google verified it. */
+  "auth.login_refused",
+  /** M7: an admin added a person, changed name/role/e-mail, deactivated or reactivated them. */
+  "user.created",
+  "user.updated",
+  "user.deactivated",
+  "user.reactivated",
   "bot.created",
   "bot.updated",
   "bot.model_changed",
