@@ -18,7 +18,12 @@ export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
  * external_content: the run has read content from outside (web page, file) and wants to
  * write memory — always asked, whatever the rule, and "allow always" stores no rule.
  */
-export const ApprovalReasonSchema = z.enum(["rule", "external_content"]);
+/**
+ * asked_by_other: the run answers a question from a bot with another owner (ask_bot), and the
+ * tool has an approval category — always asked, whatever the rule, and "allow always" stores
+ * no rule (S-12).
+ */
+export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other"]);
 export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
 
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
@@ -35,6 +40,8 @@ export const ApprovalSchema = z.object({
   categories: z.array(ActionCategorySchema),
   /** Swedish, human-readable: exactly what will happen. */
   summary: z.string(),
+  /** Set when the run answers another bot's question: the exchange (GET /exchanges/:id). */
+  exchangeId: IdSchema.nullable(),
   /** Set when the tool comes from a connector: the card names it. */
   connectorId: IdSchema.nullable(),
   connectorName: z.string().nullable(),

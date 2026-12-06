@@ -58,7 +58,20 @@ export const ConnectorActivityEventTypeSchema = z.enum([
   "bot.connector_access",
 ]);
 export type ConnectorActivityEventType = z.infer<typeof ConnectorActivityEventTypeSchema>;
-export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType;
+
+/** Event types added with bot-to-bot questions (milestone 3). Separate for the same reason. */
+export const CollaborationActivityEventTypeSchema = z.enum([
+  /** A bot asked another bot (payload: exchangeId, askerBotId, targetBotId, status). */
+  "exchange.created",
+  /** The recipient's owner allowed or declined a question from a colleague's bot. */
+  "exchange.permission_decided",
+  /** An exchange ended (payload: status, costUsd, durationMs). Logged for both bots. */
+  "exchange.finished",
+  /** The owner changed who may ask the bot. */
+  "bot.ask_access_changed",
+]);
+export type CollaborationActivityEventType = z.infer<typeof CollaborationActivityEventTypeSchema>;
+export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -69,7 +82,7 @@ export const ActivityEventSchema = z.object({
   createdAt: TimestampSchema,
   actorType: ActorTypeSchema,
   actorId: IdSchema.nullable(),
-  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema]),
+  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema, CollaborationActivityEventTypeSchema]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),
   botId: IdSchema.nullable(),

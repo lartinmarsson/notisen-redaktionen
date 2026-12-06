@@ -34,6 +34,11 @@ import type {
   ToolClass,
   ToolCallErrorCode,
   ToolRule,
+  AskPolicy,
+  AskEntryRule,
+  ExchangeKind,
+  ExchangeStatus,
+  RunTrigger,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
 
@@ -124,6 +129,8 @@ export const bots = pgTable(
     isPrimary: boolean("is_primary").notNull().default(false),
     notifications: boolean("notifications").notNull().default(true),
     dailyBudgetUsd: money("daily_budget_usd"),
+    /** Who among colleagues' bots may ask this bot (S-03): ask | listed | none. */
+    askPolicy: text("ask_policy").$type<AskPolicy>().notNull().default("ask"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -184,7 +191,9 @@ export const runs = pgTable(
     threadId: uuid("thread_id")
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
-    trigger: text("trigger").$type<"message">().notNull(),
+    trigger: text("trigger").$type<RunTrigger>().notNull(),
+    /** trigger "exchange": the exchange this run answers. */
+    exchangeId: uuid("exchange_id"),
     triggerMessageId: uuid("trigger_message_id"),
     status: text("status").$type<RunStatus>().notNull(),
     statusLine: text("status_line"),
@@ -297,6 +306,8 @@ export const approvals = pgTable(
     connectorName: text("connector_name"),
     /** The server's display title for a connector tool (null for built-ins). */
     toolTitle: text("tool_title"),
+    /** Set when the run answers another bot's question. */
+    exchangeId: uuid("exchange_id"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),
@@ -337,6 +348,8 @@ export const toolCalls = pgTable(
     approvalId: uuid("approval_id"),
     connectorId: uuid("connector_id"),
     connectorName: text("connector_name"),
+    /** ask_bot calls: the exchange. */
+    exchangeId: uuid("exchange_id"),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },
@@ -564,4 +577,81 @@ export const botConnectors = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [primaryKey({ columns: [t.botId, t.connectorId] })],
+);
+
+/**
+ * One bot asking another (ask_bot). The recipient answers in its own run, in a thread of its
+ * own for the exchange (threads.type "bot_to_bot"), never in its owner's DM. Kind "ask" now;
+ * an asynchronous hand-over can reuse the table with another kind.
+ */
+export const exchanges = pgTable(
+  "exchanges",
+  {
+    id: id(),
+    kind: text("kind").$type<ExchangeKind>().notNull().default("ask"),
+    askerBotId: uuid("asker_bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    askerOwnerId: uuid("asker_owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The asker's run, parked while the exchange is open. */
+    askerRunId: uuid("asker_run_id").references(() => runs.id, { onDelete: "set null" }),
+    /** The asker's ask_bot tool call. */
+    askerToolCallId: uuid("asker_tool_call_id"),
+    targetBotId: uuid("target_bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    targetOwnerId: uuid("target_owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The exchange's own thread (created when the recipient starts). */
+    threadId: uuid("thread_id").references(() => threads.id, { onDelete: "set null" }),
+    targetRunId: uuid("target_run_id").references(() => runs.id, { onDelete: "set null" }),
+    question: text("question").notNull(),
+    context: text("context"),
+    /** Bot ids that asked before the asker, oldest first; the asker is the last link. */
+    chain: jsonb("chain").$type<string[]>().notNull().default([]),
+    depth: integer("depth").notNull(),
+    crossOwner: boolean("cross_owner").notNull(),
+    status: text("status").$type<ExchangeStatus>().notNull(),
+    answer: text("answer"),
+    declineReason: text("decline_reason"),
+    statusMessage: text("status_message"),
+    errorCode: text("error_code").$type<ToolCallErrorCode>(),
+    /** Cost of the recipient's run (booked on the recipient bot through runs.cost_usd). */
+    costUsd: money("cost_usd").notNull().default(0),
+    permissionDecidedBy: uuid("permission_decided_by").references(() => users.id, { onDelete: "set null" }),
+    permissionDecidedAt: ts("permission_decided_at"),
+    expiresAt: ts("expires_at").notNull(),
+    finishedAt: ts("finished_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("exchanges_asker_bot_idx").on(t.askerBotId, t.createdAt),
+    index("exchanges_target_bot_idx").on(t.targetBotId, t.createdAt),
+    index("exchanges_open_idx").on(t.status).where(sql`${t.status} in ('awaiting_permission', 'running')`),
+  ],
+);
+
+/** Who among colleagues may ask a bot (S-03): one entry per asking bot or per person. */
+export const botAskEntries = pgTable(
+  "bot_ask_entries",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    subjectBotId: uuid("subject_bot_id").references(() => bots.id, { onDelete: "cascade" }),
+    subjectUserId: uuid("subject_user_id").references(() => users.id, { onDelete: "cascade" }),
+    rule: text("rule").$type<AskEntryRule>().notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("bot_ask_entries_bot_uq").on(t.botId, t.subjectBotId).where(sql`${t.subjectBotId} is not null`),
+    uniqueIndex("bot_ask_entries_user_uq").on(t.botId, t.subjectUserId).where(sql`${t.subjectUserId} is not null`),
+  ],
 );

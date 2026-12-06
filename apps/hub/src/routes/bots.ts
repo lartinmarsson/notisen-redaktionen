@@ -187,7 +187,8 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
         .select({ id: threads.id })
         .from(threadParticipants)
         .innerJoin(threads, eq(threads.id, threadParticipants.threadId))
-        .where(and(eq(threadParticipants.botId, bot.id), eq(threads.type, "private")));
+        // Its DM and the threads of its exchanges with other bots (those exchanges go with the bot).
+        .where(and(eq(threadParticipants.botId, bot.id), inArray(threads.type, ["private", "bot_to_bot"])));
       if (own.length) await tx.delete(threads).where(inArray(threads.id, own.map((t) => t.id)));
       await tx.delete(bots).where(eq(bots.id, bot.id)); // cascades: runs, memory (bot scope), rules, approvals
       await logActivity(tx, {

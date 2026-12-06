@@ -1,4 +1,5 @@
 import type { RegisteredTool } from "../types.js";
+import { askBotTool } from "./ask-bot.js";
 import { sendEmailTool } from "./email.js";
 import { forgetTool, rememberTool } from "./memory.js";
 import { getCurrentTimeTool } from "./time.js";
@@ -16,5 +17,6 @@ export function builtinTools(): RegisteredTool[] {
     writeFileTool,
     deleteFileTool,
     sendEmailTool,
+    askBotTool,
   ];
 }

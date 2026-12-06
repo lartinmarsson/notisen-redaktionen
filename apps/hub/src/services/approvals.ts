@@ -53,7 +53,8 @@ export async function decideApproval(
 
   const status: ApprovalStatus =
     req.decision === "allow_once" ? "allowed_once" : req.decision === "allow_always" ? "allowed_always" : "denied";
-  // A memory write after outside content is always asked: "allow always" covers this call only.
+  // A memory write after outside content, or an action for a colleague's bot (asked_by_other),
+  // is always asked: "allow always" covers this call only.
   const storesRule = req.decision === "allow_always" && approval.reason === "rule";
   const [updated] = await ctx.db
     .update(approvals)
@@ -63,7 +64,12 @@ export async function decideApproval(
       decidedBy: user.id,
       decidedAt: new Date(),
       ...(req.decision === "allow_always" && !storesRule
-        ? { resolutionNote: "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid." }
+        ? {
+            resolutionNote:
+              approval.reason === "asked_by_other"
+                ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
+                : "Gällde bara den här gången: minnesändringar efter innehåll utifrån frågar alltid.",
+          }
         : {}),
     })
     .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))

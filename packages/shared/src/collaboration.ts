@@ -1,0 +1,201 @@
+import { z } from "zod";
+import { ApprovalSchema } from "./approvals.js";
+import { IdSchema, TimestampSchema } from "./common.js";
+import { MessageSchema } from "./messages.js";
+import { RunSchema, ToolCallSchema } from "./runs.js";
+
+// ---------------------------------------------------------------------------------------------
+// Bot asks bot (ask_bot): exchanges
+
+/**
+ * awaiting_permission: a colleague's bot asked; the recipient's owner has a card to decide.
+ * running: the recipient works on it in its own thread for the exchange.
+ * answered: done, `answer` holds the reply (it may be a polite refusal with a reason, S-06).
+ * declined: the recipient's owner said no (`declineReason` may say why).
+ * refused: turned down at once (loop, depth, paused, policy …), see `errorCode`.
+ * failed / stopped: the recipient's task failed or was stopped before answering.
+ * expired: no answer within the approval TTL.
+ * cancelled: the asker's task ended first (stopped, failed, emergency stop).
+ */
+export const ExchangeStatusSchema = z.enum([
+  "awaiting_permission",
+  "running",
+  "answered",
+  "declined",
+  "refused",
+  "failed",
+  "stopped",
+  "expired",
+  "cancelled",
+]);
+export type ExchangeStatus = z.infer<typeof ExchangeStatusSchema>;
+
+/** "ask" today; "handoff" (asynchronous hand-over) comes later. */
+export const ExchangeKindSchema = z.enum(["ask"]);
+export type ExchangeKind = z.infer<typeof ExchangeKindSchema>;
+
+export const ExchangePartySchema = z.object({
+  botId: IdSchema,
+  botName: z.string(),
+  ownerId: IdSchema,
+  ownerName: z.string(),
+});
+export type ExchangeParty = z.infer<typeof ExchangePartySchema>;
+
+/**
+ * One question from a bot to another bot. The asker's owner sees this much; the recipient's
+ * owner also gets `threadId`, `runId` and `chain` (null for the asker's owner, U-04).
+ */
+export const ExchangeSchema = z.object({
+  id: IdSchema,
+  kind: ExchangeKindSchema,
+  asker: ExchangePartySchema,
+  target: ExchangePartySchema,
+  question: z.string(),
+  /** Background the asker sent along ("underlag"); null if none. */
+  context: z.string().nullable(),
+  status: ExchangeStatusSchema,
+  /** The recipient's final reply when status is "answered". */
+  answer: z.string().nullable(),
+  /** Why the recipient's owner declined (optional), when status is "declined". */
+  declineReason: z.string().nullable(),
+  /** Swedish explanation when refused, failed, stopped, expired or cancelled. */
+  statusMessage: z.string().nullable(),
+  /** Machine-readable reason for refused/declined/failed/expired (same codes as tool calls). */
+  errorCode: z.string().nullable(),
+  /** Number of questions in the chain up to and including this one (1 = asked by a bot working for a person). */
+  depth: z.number().int(),
+  /** True when the two bots have different owners. */
+  crossOwner: z.boolean(),
+  /** Cost of the recipient's task (booked on the recipient bot). */
+  costUsd: z.number(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+  finishedAt: TimestampSchema.nullable(),
+  expiresAt: TimestampSchema,
+  /** Recipient's owner only. The exchange's own thread (not the owner's DM). */
+  threadId: IdSchema.nullable(),
+  /** Recipient's owner only. The recipient's run answering the question. */
+  runId: IdSchema.nullable(),
+  /** Recipient's owner only. Bot ids that asked before, oldest first (S-09). */
+  chain: z.array(IdSchema).nullable(),
+});
+export type Exchange = z.infer<typeof ExchangeSchema>;
+
+/**
+ * GET /exchanges/:id. The asker's owner gets `exchange` only (question, context, status,
+ * answer, cost); the recipient's owner also gets `detail` with the bot's steps, tool calls and
+ * approval cards. Anyone else: 404.
+ */
+export const ExchangeDetailSchema = z.object({
+  run: RunSchema.nullable(),
+  /** Messages in the exchange thread (the question as the asker bot's message, the replies). */
+  messages: z.array(MessageSchema),
+  toolCalls: z.array(ToolCallSchema),
+  approvals: z.array(ApprovalSchema),
+});
+export const ExchangeResponseSchema = z.object({
+  exchange: ExchangeSchema,
+  detail: ExchangeDetailSchema.nullable(),
+});
+export type ExchangeResponse = z.infer<typeof ExchangeResponseSchema>;
+
+/** GET /bots/:id/exchanges?direction=incoming|outgoing&limit=&before= — owner only, newest first. */
+export const ExchangesQuerySchema = z.object({
+  direction: z.enum(["incoming", "outgoing"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  before: TimestampSchema.optional(),
+});
+export const ExchangesResponseSchema = z.object({
+  exchanges: z.array(ExchangeSchema),
+  /** Pass as `before` for the next (older) page; null when there are no more. */
+  nextBefore: TimestampSchema.nullable(),
+});
+export type ExchangesResponse = z.infer<typeof ExchangesResponseSchema>;
+
+/** POST /exchanges/:id/permission — the recipient's owner decides a colleague's question. */
+export const ExchangePermissionDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
+export type ExchangePermissionDecision = z.infer<typeof ExchangePermissionDecisionSchema>;
+export const DecideExchangePermissionRequestSchema = z.object({
+  decision: ExchangePermissionDecisionSchema,
+  /** deny only: sent back to the asking bot. */
+  reason: z.string().trim().max(500).optional(),
+});
+export type DecideExchangePermissionRequest = z.infer<typeof DecideExchangePermissionRequestSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Who may ask a bot (S-03)
+
+/**
+ * For bots of other owners (the owner's own bots may always ask):
+ * ask — every question becomes a card for the owner, unless an entry says allow (default);
+ * listed — only bots/people in the list; others are refused at once;
+ * none — takes no questions from colleagues' bots.
+ */
+export const AskPolicySchema = z.enum(["ask", "listed", "none"]);
+export type AskPolicy = z.infer<typeof AskPolicySchema>;
+
+/** allow: answered without asking the owner; ask_each: a card every time. */
+export const AskEntryRuleSchema = z.enum(["allow", "ask_each"]);
+export type AskEntryRule = z.infer<typeof AskEntryRuleSchema>;
+
+export const AskEntrySubjectSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("bot"), botId: IdSchema }),
+  /** Every bot of that person. */
+  z.object({ type: z.literal("user"), userId: IdSchema }),
+]);
+export type AskEntrySubject = z.infer<typeof AskEntrySubjectSchema>;
+
+export const AskEntrySchema = z.object({
+  id: IdSchema,
+  subject: AskEntrySubjectSchema,
+  /** The bot's name (type bot) or the person's name (type user). */
+  subjectName: z.string(),
+  /** Type bot: the bot's owner. Type user: the person. */
+  ownerName: z.string(),
+  rule: AskEntryRuleSchema,
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type AskEntry = z.infer<typeof AskEntrySchema>;
+
+/** GET/PUT /bots/:id/ask-access — owner only. A bot entry wins over a person entry. */
+export const AskAccessSchema = z.object({ policy: AskPolicySchema, entries: z.array(AskEntrySchema) });
+export type AskAccess = z.infer<typeof AskAccessSchema>;
+export const AskAccessResponseSchema = z.object({ access: AskAccessSchema });
+export type AskAccessResponse = z.infer<typeof AskAccessResponseSchema>;
+export const UpdateAskPolicyRequestSchema = z.object({ policy: AskPolicySchema });
+export type UpdateAskPolicyRequest = z.infer<typeof UpdateAskPolicyRequestSchema>;
+/** POST /bots/:id/ask-access/entries — creates, or updates the rule of an existing entry for the subject. */
+export const CreateAskEntryRequestSchema = z.object({ subject: AskEntrySubjectSchema, rule: AskEntryRuleSchema });
+export type CreateAskEntryRequest = z.infer<typeof CreateAskEntryRequestSchema>;
+/** PATCH /bots/:id/ask-access/entries/:entryId */
+export const UpdateAskEntryRequestSchema = z.object({ rule: AskEntryRuleSchema });
+export type UpdateAskEntryRequest = z.infer<typeof UpdateAskEntryRequestSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Väntar på dig (N-03)
+
+export const InboxItemSchema = z.discriminatedUnion("kind", [
+  /** An approval card for one of your bots (also those in exchanges: approval.exchangeId). */
+  z.object({ kind: z.literal("approval"), approval: ApprovalSchema }),
+  /** A colleague's bot asked one of your bots; decide with POST /exchanges/:id/permission. */
+  z.object({ kind: z.literal("ask_permission"), exchange: ExchangeSchema }),
+  /** A connector one or more of your bots may use needs you to sign in again. */
+  z.object({
+    kind: z.literal("connector_auth"),
+    connectorId: IdSchema,
+    connectorName: z.string(),
+    statusMessage: z.string().nullable(),
+    botIds: z.array(IdSchema),
+  }),
+]);
+export type InboxItem = z.infer<typeof InboxItemSchema>;
+
+/** GET /inbox — everything waiting for you, oldest first within each kind. */
+export const InboxResponseSchema = z.object({
+  items: z.array(InboxItemSchema),
+  /** items.length; also pushed as inbox.updated whenever it may have changed. */
+  count: z.number().int(),
+});
+export type InboxResponse = z.infer<typeof InboxResponseSchema>;

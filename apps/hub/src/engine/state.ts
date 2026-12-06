@@ -1,12 +1,28 @@
 import type { ChatMessage, ModelToolCall } from "../providers/types.js";
 
-/** A tool batch from one model turn that is parked on an approval. */
+/** A tool batch from one model turn that is parked on an approval or on another bot's answer. */
 export interface PendingToolBatch {
   calls: ModelToolCall[];
-  /** Index of the call waiting for approval; earlier calls already have results in `turns`. */
+  /** Index of the call waiting; earlier calls already have results in `turns`. */
   index: number;
-  approvalId: string;
+  /** Parked on an approval card (null when parked on an exchange). */
+  approvalId: string | null;
+  /** Parked on another bot's answer (ask_bot). */
+  exchangeId?: string | null;
   toolCallRowId: string;
+}
+
+/** Set on a run that answers another bot's question (trigger "exchange"). */
+export interface ExchangeRunContext {
+  exchangeId: string;
+  askerBotId: string;
+  askerBotName: string;
+  askerOwnerId: string;
+  askerOwnerName: string;
+  /** The asker has another owner than this bot: approval categories are always asked (S-12). */
+  crossOwner: boolean;
+  /** Bot ids that asked so far, oldest first, the asker last (S-09). */
+  chain: string[];
 }
 
 /**
@@ -31,6 +47,8 @@ export interface RunState {
    */
   tainted: boolean;
   pending: PendingToolBatch | null;
+  /** Only on runs answering another bot (trigger "exchange"). */
+  exchange?: ExchangeRunContext | null;
 }
 
 export function emptyRunState(): RunState {

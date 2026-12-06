@@ -18,6 +18,8 @@ import { getSettings } from "../services/settings.js";
 import { buildHistory } from "./history.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
+import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
+import { exchangeQuestionTurn } from "./prompt.js";
 import { emptyRunState, type RunState } from "./state.js";
 import type { AgentEngine, HandleMessageResult } from "./types.js";
 
@@ -130,6 +132,12 @@ export class RunEngine implements AgentEngine {
 
   /** Continues a parked run after its approval was decided. */
   resume(runId: string, botId: string): void {
+    const loop = this.loops.get(runId);
+    if (loop) {
+      // The loop is still unwinding (it just parked): try again once it has.
+      void loop.done.then(() => this.launch(runId, botId));
+      return;
+    }
     this.launch(runId, botId);
   }
 
@@ -170,6 +178,7 @@ export class RunEngine implements AgentEngine {
    */
   async recover(): Promise<void> {
     const { db } = this.app;
+    await this.app.exchanges.recover();
     const mine = [...this.loops.keys()];
     const stale = await db
       .select()
@@ -186,6 +195,12 @@ export class RunEngine implements AgentEngine {
     }
     const parked = await db.select().from(runs).where(eq(runs.status, "waiting_approval"));
     for (const run of parked) {
+      const exchangeId = run.state?.pending?.exchangeId;
+      if (exchangeId) {
+        const ex = await this.app.exchanges.find(exchangeId);
+        if (!ex || !OPEN_EXCHANGE_STATUSES.includes(ex.status)) this.launch(run.id, run.botId);
+        continue;
+      }
       const approvalId = run.state?.pending?.approvalId;
       if (!approvalId) continue;
       const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
@@ -194,12 +209,14 @@ export class RunEngine implements AgentEngine {
       }
     }
     await this.expireApprovals();
+    await this.app.exchanges.expire();
     await this.app.connectors.cleanupOAuthStates();
   }
 
   startExpiryTimer(intervalMs = 60_000): void {
     this.expiryTimer = setInterval(() => {
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
+      this.app.exchanges.expire().catch((err) => console.error("expire exchanges failed", err));
       this.app.connectors.cleanupOAuthStates().catch((err) => console.error("cleanupOAuthStates failed", err));
     }, intervalMs);
     this.expiryTimer.unref();
@@ -371,6 +388,7 @@ export class RunEngine implements AgentEngine {
 
   private async initState(rc: RunCtx): Promise<void> {
     const { db, config } = this.app;
+    if (rc.run.trigger === "exchange") return this.initExchangeState(rc);
     const [trigger] = rc.run.triggerMessageId
       ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId))
       : [];
@@ -380,6 +398,22 @@ export class RunEngine implements AgentEngine {
       trigger?.createdAt ?? rc.run.createdAt,
       config.contextHistoryTokens,
     );
+    await this.saveState(rc);
+  }
+
+  /**
+   * A run answering another bot: no DM history, the question as the only turn, marked as data
+   * (G-07). Tainted from the start, so memory writes need the owner's approval (M-04).
+   */
+  private async initExchangeState(rc: RunCtx): Promise<void> {
+    const found = rc.run.exchangeId ? await this.app.exchanges.runContext(rc.run.exchangeId) : null;
+    if (!found) throw new RunFailure("Frågan som uppdraget skulle svara på finns inte längre.");
+    const { ex, context } = found;
+    rc.state.exchange = context;
+    rc.state.tainted = true;
+    rc.state.history = [];
+    rc.state.turns.push({ role: "user", content: exchangeQuestionTurn(context, ex.question, ex.context) });
+    if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
     await this.saveState(rc);
   }
 
@@ -441,7 +475,15 @@ export class RunEngine implements AgentEngine {
   private async callModel(rc: RunCtx, { model, provider }: ResolvedModel): Promise<ModelTurn> {
     const { db } = this.app;
     const notes = await activeNotesForBot(db, rc.owner.id, rc.bot.id);
-    const system = buildSystemPrompt({ bot: rc.bot, owner: rc.owner, notes, now: new Date() });
+    const directory = await this.app.exchanges.directoryText(rc.bot);
+    const system = buildSystemPrompt({
+      bot: rc.bot,
+      owner: rc.owner,
+      notes,
+      now: new Date(),
+      directory,
+      exchange: rc.state.exchange ?? null,
+    });
     const tools = await this.app.gateway.specsForBot(rc.bot.id, rc.owner.id);
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -539,7 +581,12 @@ export class RunEngine implements AgentEngine {
         humanSourceMessageId: rc.state.humanSourceMessageId,
         approvedOnceTools: rc.state.approvedOnceTools,
         tainted: rc.state.tainted,
+        exchange: rc.state.exchange ?? null,
       });
+      if (out.kind === "exchange_pending") {
+        await this.parkOnExchange(rc, calls, i, out);
+        return true;
+      }
       if (out.kind === "approval_required") {
         rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
         await this.updateRun(rc, {
@@ -560,17 +607,41 @@ export class RunEngine implements AgentEngine {
     return false;
   }
 
-  /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
-  private async resumePending(rc: RunCtx): Promise<boolean> {
+  /** ask_bot: park until the other bot's answer (or refusal, expiry …) comes back. */
+  private async parkOnExchange(
+    rc: RunCtx,
+    calls: ModelToolCall[],
+    index: number,
+    out: { exchangeId: string; toolCallId: string; statusLine: string },
+  ): Promise<void> {
+    rc.state.pending = { calls, index, approvalId: null, exchangeId: out.exchangeId, toolCallRowId: out.toolCallId };
+    await this.updateRun(rc, { status: "waiting_approval", statusLine: out.statusLine, state: rc.state });
+    // Only now may the recipient start: its answer must find this run parked.
+    await this.app.exchanges.afterAskerParked(out.exchangeId);
+  }
+
+  /** Feeds the exchange's outcome back as the ask_bot result. True if still waiting (parked again). */
+  private async resumeExchange(rc: RunCtx): Promise<boolean> {
     const pending = rc.state.pending!;
-    const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId));
-    if (!approval || approval.status === "pending") {
-      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" });
-      await setBotStatus(this.app, rc.bot.id, "waiting");
+    const ex = await this.app.exchanges.find(pending.exchangeId!);
+    if (ex && OPEN_EXCHANGE_STATUSES.includes(ex.status)) {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: await this.app.exchanges.waitingLineFor(ex) });
+      // An answer may have arrived while we re-parked.
+      const again = await this.app.exchanges.find(pending.exchangeId!);
+      if (again && !OPEN_EXCHANGE_STATUSES.includes(again.status)) this.resume(rc.run.id, rc.bot.id);
       return true;
     }
     const call = pending.calls[pending.index]!;
-    const out = await this.app.gateway.completeApproval(approval, {
+    const content = await this.app.gateway.completeExchange(ex, pending.toolCallRowId, this.invocationBase(rc));
+    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: content.kind === "result" ? content.content : "" });
+    if (content.kind === "result" && content.externalContent) rc.state.tainted = true;
+    rc.state.pending = null;
+    await this.saveState(rc);
+    return this.runTools(rc, pending.calls, pending.index + 1);
+  }
+
+  private invocationBase(rc: RunCtx) {
+    return {
       runId: rc.run.id,
       botId: rc.bot.id,
       ownerId: rc.owner.id,
@@ -579,7 +650,27 @@ export class RunEngine implements AgentEngine {
       humanSourceMessageId: rc.state.humanSourceMessageId,
       approvedOnceTools: rc.state.approvedOnceTools,
       tainted: rc.state.tainted,
-    });
+      exchange: rc.state.exchange ?? null,
+    };
+  }
+
+  /** Feeds the decided approval's result back and continues the parked batch. True if parked again. */
+  private async resumePending(rc: RunCtx): Promise<boolean> {
+    const pending = rc.state.pending!;
+    if (pending.exchangeId) return this.resumeExchange(rc);
+    const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId!));
+    if (!approval || approval.status === "pending") {
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" });
+      await setBotStatus(this.app, rc.bot.id, "waiting");
+      return true;
+    }
+    const call = pending.calls[pending.index]!;
+    const out = await this.app.gateway.completeApproval(approval, this.invocationBase(rc));
+    if (out.kind === "exchange_pending") {
+      // An approved ask_bot call: now it waits for the other bot.
+      await this.parkOnExchange(rc, pending.calls, pending.index, out);
+      return true;
+    }
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.kind === "result" ? out.content : "" });
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
@@ -610,6 +701,11 @@ export class RunEngine implements AgentEngine {
     this.publishRun(rc);
     await setBotStatus(this.app, rc.bot.id, "idle");
     await this.logFinished(rc.run, rc.bot, "completed");
+    const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
+    await this.app.exchanges.runEnded(done, {
+      status: "completed",
+      answer: last && typeof last.content === "string" ? last.content : null,
+    });
     return true;
   }
 
@@ -726,6 +822,8 @@ export class RunEngine implements AgentEngine {
     if (end.systemMessage) await postSystemMessage(this.app, bot, run.threadId, end.systemMessage, run.id);
     if (end.botStatus) await setBotStatus(this.app, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
     await this.logFinished(row, bot, end.status, end.reason);
+    // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
+    await this.app.exchanges.runEnded(row, { status: end.status });
   }
 
   private async logFinished(run: RunRow, bot: BotRow, status: RunStatus, reason?: string): Promise<void> {

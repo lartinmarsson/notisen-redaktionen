@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
+import { ExchangeSchema } from "./collaboration.js";
 import { ConnectionStatusSchema } from "./connectors.js";
 import { MessageSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
@@ -55,6 +56,16 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
     status: ConnectionStatusSchema,
     statusMessage: z.string().nullable(),
   }),
+  /**
+   * An exchange (bot asks bot) changed: created, permission decided, the recipient took a
+   * step, answered or ended. To the asker's owner (their view) and the recipient's owner (full
+   * view); `botId` is the bot whose owner receives it (asker or recipient). The recipient's
+   * steps inside the exchange are not sent as message/run/tool_call events (they are not in
+   * the owner's DM); refetch GET /exchanges/:id instead.
+   */
+  z.object({ type: z.literal("exchange.updated"), botId: IdSchema, exchange: ExchangeSchema }),
+  /** Your "Väntar på dig" count changed (approvals, colleagues' questions, connectors needing sign-in). */
+  z.object({ type: z.literal("inbox.updated"), count: z.number().int() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEventSchema>;
 export type RealtimeEventType = RealtimeEvent["type"];

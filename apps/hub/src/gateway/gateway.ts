@@ -1,11 +1,20 @@
-import type { ApprovalReason, BotTool, ToolCallErrorCode, ToolCallOutcome, ToolRule } from "@redaktionen/shared";
+import { randomUUID } from "node:crypto";
+import {
+  APPROVAL_CATEGORIES,
+  type ApprovalReason,
+  type BotTool,
+  type ToolCallErrorCode,
+  type ToolCallOutcome,
+  type ToolRule,
+} from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { approvals, bots, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
+import type { ExchangeRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
-import { type ApprovalRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
+import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf } from "./registry.js";
 import { defaultRule, isForbidden } from "./rules.js";
@@ -24,6 +33,8 @@ export interface Invocation {
   approvedOnceTools: readonly string[];
   /** The run has received content from outside (a tool with returnsExternalContent). */
   tainted: boolean;
+  /** Set when the run answers another bot's question (ask_bot): who asks, and the chain. */
+  exchange?: ExchangeRunContext | null;
 }
 
 export type GatewayOutcome =
@@ -36,7 +47,9 @@ export type GatewayOutcome =
       /** The tool returned content from outside: the run is now tainted. */
       externalContent?: boolean;
     }
-  | { kind: "approval_required"; approvalId: string; toolCallId: string };
+  | { kind: "approval_required"; approvalId: string; toolCallId: string }
+  /** ask_bot: the run parks until the exchange ends (the other bot answers, or it is refused or expires). */
+  | { kind: "exchange_pending"; exchangeId: string; toolCallId: string; statusLine: string };
 
 interface EffectiveRule {
   enabled: boolean;
@@ -50,6 +63,14 @@ export const DENIED_RESULT =
 export const EXTERNAL_CONTENT_NOTE =
   "Uppdraget har läst innehåll utifrån (till exempel en webbsida eller en fil) innan boten ville ändra minnet. " +
   "Innehåll utifrån får aldrig bli minne utan ditt godkännande, så jag frågar först – oavsett regel.";
+
+/** Shown on the approval card when the run answers a colleague's bot (S-05, S-12). */
+export function askedByOtherNote(ctx: ExchangeRunContext): string {
+  return (
+    `Boten svarar på en fråga från ${ctx.askerBotName} (${ctx.askerOwnerName}s bot) och vill göra det här med dina verktyg och behörigheter. ` +
+    "När en kollegas bot frågar frågar jag alltid först – oavsett regel."
+  );
+}
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -209,10 +230,16 @@ export class ToolGateway {
 
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
+    // S-12: answering a colleague's bot, actions in an approval category are always asked.
+    if (inv.exchange?.crossOwner && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) {
+      return this.park(inv, tool, args, "asked_by_other");
+    }
 
     const needsApproval =
       eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name));
     if (needsApproval) return this.park(inv, tool, args, "rule");
+
+    if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
 
     const out = await this.execute(inv, tool, args, null);
     return { kind: "result", content: out.content, ...(out.external ? { externalContent: true } : {}) };
@@ -248,6 +275,9 @@ export class ToolGateway {
         await this.app.db.update(toolCalls).set({ arguments: row.arguments }).where(eq(toolCalls.id, row.id));
       }
       const eff = await this.effectiveRule(inv.botId, tool);
+      if (tool.startsExchange) {
+        return this.startExchange({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
+      }
       const out = await this.execute({ ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" } }, tool, args, row);
       return {
         kind: "result",
@@ -260,6 +290,77 @@ export class ToolGateway {
     return result(tool.name, DENIED_RESULT);
   }
 
+  /**
+   * ask_bot: records the call and hands it to the exchange service. Refusals (unknown bot,
+   * loop, paused, policy …) return at once; otherwise the run parks until the exchange ends.
+   */
+  private async startExchange(
+    inv: Invocation,
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    existing: ToolCallRow | null,
+  ): Promise<GatewayOutcome> {
+    const { db, realtime } = this.app;
+    const toolCallId = existing?.id ?? randomUUID();
+    const started = await this.app.exchanges.start({
+      askerRunId: inv.runId,
+      askerBotId: inv.botId,
+      askerToolCallId: toolCallId,
+      askerExchange: inv.exchange ?? null,
+      recipient: String(args.recipient),
+      question: String(args.question),
+      context: typeof args.context === "string" && args.context ? args.context : null,
+    });
+    const exchangeId = started.exchangeId;
+    let row: ToolCallRow;
+    if (existing) {
+      [row] = (await db
+        .update(toolCalls)
+        .set({ outcome: "running", exchangeId })
+        .where(eq(toolCalls.id, existing.id))
+        .returning()) as [ToolCallRow];
+    } else {
+      [row] = (await db
+        .insert(toolCalls)
+        .values({
+          id: toolCallId,
+          runId: inv.runId,
+          botId: inv.botId,
+          modelCallId: inv.call.id,
+          tool: tool.name,
+          toolClass: tool.toolClass,
+          categories: tool.categories,
+          arguments: redactObject(args),
+          outcome: "running",
+          exchangeId,
+        })
+        .returning()) as [ToolCallRow];
+      realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row) });
+    }
+    if (started.kind === "refused") {
+      await this.finish(row, "refused", started.message, 0, inv, started.code);
+      return result(tool.name, `Fel: ${started.message}`);
+    }
+    return { kind: "exchange_pending", exchangeId: started.exchangeId, toolCallId: row.id, statusLine: started.statusLine };
+  }
+
+  /** The exchange an ask_bot call waited for has ended: record the outcome, return the answer as data. */
+  async completeExchange(ex: ExchangeRow | undefined, toolCallId: string, inv: Omit<Invocation, "call">): Promise<GatewayOutcome> {
+    const out = ex
+      ? await this.app.exchanges.resultFor(ex)
+      : {
+          outcome: "error" as const,
+          errorCode: "ask_failed" as const,
+          external: false,
+          text: "Fel: Frågan finns inte längre (en av botarna har tagits bort). Inget svar kom.",
+        };
+    const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, ex?.askerToolCallId ?? toolCallId));
+    if (row && (row.outcome === "running" || row.outcome === "pending_approval")) {
+      await this.finish(row, out.outcome, out.outcome === "ok" ? null : out.text.replace(/^Fel:\s*/, "").slice(0, 2000), Date.now() - row.createdAt.getTime(), inv, out.errorCode);
+    }
+    return { kind: "result", content: wrapToolResult("ask_bot", out.text), ...(out.external ? { externalContent: true } : {}) };
+  }
+
   private async park(
     inv: Invocation,
     tool: RegisteredTool,
@@ -270,7 +371,9 @@ export class ToolGateway {
     const summary =
       reason === "external_content"
         ? `${EXTERNAL_CONTENT_NOTE}\n\n${await tool.describeForApproval(args, this.toolContext(inv))}`
-        : tool.summarize(args);
+        : reason === "asked_by_other" && inv.exchange
+          ? `${askedByOtherNote(inv.exchange)}\n\n${tool.summarize(args)}`
+          : tool.summarize(args);
     const { row, approval } = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(toolCalls)
@@ -302,6 +405,7 @@ export class ToolGateway {
           connectorId: tool.connector?.id ?? null,
           connectorName: tool.connector?.name ?? null,
           toolTitle: tool.title ?? null,
+          exchangeId: inv.exchange?.exchangeId ?? null,
           arguments: args,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })

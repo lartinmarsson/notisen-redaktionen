@@ -62,6 +62,11 @@ export interface RegisteredTool {
   defaultRule?: ToolRule;
   /** The server's display title (connector tools). */
   title?: string | null;
+  /**
+   * ask_bot: the gateway does not call `execute` but starts an exchange with another bot and
+   * parks the run until it ends (see collab/exchanges.ts).
+   */
+  startsExchange?: boolean;
 }
 
 /** Arguments reaching these functions always come from `schema.parse`, so the casts are safe. */

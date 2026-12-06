@@ -2,7 +2,8 @@ import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
 
-export const RunTriggerSchema = z.enum(["message"]);
+/** message: the owner wrote in the bot's thread. exchange: another bot asked (ask_bot). */
+export const RunTriggerSchema = z.enum(["message", "exchange"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
 export const RunStatusSchema = z.enum([
@@ -74,6 +75,36 @@ export const ToolCallErrorCodeSchema = z.enum([
   "connector_connection_lost",
   /** Connector: the server answered with an error (isError). */
   "connector_error",
+  /** ask_bot: no bot in the team directory has that name or id. */
+  "ask_unknown_bot",
+  /** ask_bot: the name matches several bots; the error lists them with their owners. */
+  "ask_ambiguous_bot",
+  /** ask_bot: a bot asked itself. */
+  "ask_self",
+  /** ask_bot: the recipient is already in this chain of questions (S-09). */
+  "ask_loop",
+  /** ask_bot: the chain would be deeper than 6 questions (S-09). */
+  "ask_too_deep",
+  /** ask_bot: the recipient is paused. */
+  "ask_bot_paused",
+  /** ask_bot: the recipient is archived. */
+  "ask_bot_archived",
+  /** ask_bot: the recipient has no model chosen. */
+  "ask_bot_no_model",
+  /** ask_bot: the emergency stop is on. */
+  "ask_emergency_stop",
+  /** ask_bot: the recipient has reached its daily budget. */
+  "ask_budget_exceeded",
+  /** ask_bot: the recipient takes no questions from colleagues' bots (policy "none"). */
+  "ask_not_accepted",
+  /** ask_bot: the recipient only takes questions from listed bots/people, and the asker is not listed. */
+  "ask_not_listed",
+  /** ask_bot: the recipient's owner declined the question. */
+  "ask_declined",
+  /** ask_bot: no answer before the question expired. */
+  "ask_expired",
+  /** ask_bot: the recipient's task failed or was stopped before it answered. */
+  "ask_failed",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -96,6 +127,8 @@ export const ToolCallSchema = z.object({
   connectorId: IdSchema.nullable(),
   /** The connector's name at the time of the call (kept if the connector is deleted). */
   connectorName: z.string().nullable(),
+  /** ask_bot calls: the exchange (GET /exchanges/:id); null for every other tool. */
+  exchangeId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
 });
@@ -108,6 +141,13 @@ export const RunSchema = z.object({
   trigger: RunTriggerSchema,
   triggerMessageId: IdSchema.nullable(),
   status: RunStatusSchema,
+  /** trigger "exchange": the exchange this run answers (it runs in the exchange's own thread). */
+  exchangeId: IdSchema.nullable(),
+  /**
+   * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
+   * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").
+   */
+  waitingForExchangeId: IdSchema.nullable(),
   /** Short Swedish status line, e.g. "Hämtar sidan …". */
   statusLine: z.string().nullable(),
   /** Swedish error text when status is "failed". */

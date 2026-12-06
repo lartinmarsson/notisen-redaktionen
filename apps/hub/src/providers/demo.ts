@@ -63,6 +63,22 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
   const t = text.trim();
   let m: RegExpMatchArray | null;
 
+  // Another bot asked this one (ask_bot): a demo answer, since there is no real AI here.
+  if ((m = t.match(/^\[Fråga från boten (.+?) \(ägare (.+?)\) via ask_bot\][\s\S]*?Fråga: ([\s\S]*?)(?:\n\nUnderlag:|\n<\/fråga>)/))) {
+    const question = m[3]!.trim();
+    return {
+      text:
+        `Hej ${m[1]}! Jag är demomodellen och har ingen riktig AI, så jag kan inte svara på riktigt. ` +
+        `Din fråga var: "${question.slice(0, 300)}". Med en riktig modell hade jag svarat utifrån mitt område.`,
+      toolCalls: [],
+    };
+  }
+
+  // "fråga <bot>: <fråga>": asks another bot in the team (ask_bot).
+  if ((m = t.match(/^fråga\s+([^:\n]+?)\s*:\s*([\s\S]+)$/i))) {
+    return { text: "", toolCalls: [call("ask_bot", { recipient: m[1]!.trim(), question: m[2]!.trim() })] };
+  }
+
   // "använd <verktyg> {json}" / "anropa <verktyg> {json}": calls any tool the bot is offered,
   // e.g. a connector tool (slug__tool). Checked first: the JSON may contain other trigger words.
   if ((m = t.match(/^(?:använd|anropa)\s+([^\s{]+)\s*([\s\S]*)$/i))) {
@@ -107,7 +123,7 @@ function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[])
     text:
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
-      `"skriv fil anteckning.txt …", "radera fil anteckning.txt" eller "använd <verktyg> {…}" ` +
+      `"skriv fil anteckning.txt …", "radera fil anteckning.txt", "fråga <bot>: <fråga>" eller "använd <verktyg> {…}" ` +
       `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
@@ -186,6 +202,8 @@ function replyToToolResult(messages: ChatMessage[]): string {
           return "Det har jag lagt på minnet.";
         case "forget":
           return "Det har jag glömt nu.";
+        case "ask_bot":
+          return inner;
         case "web_fetch":
           return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;
         default:

@@ -6,6 +6,7 @@ import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
 import { SESSION_COOKIE, userFromToken } from "./auth/sessions.js";
 import type { Config } from "./config.js";
 import type { AppContext } from "./context.js";
+import { ExchangeService } from "./collab/exchanges.js";
 import { ConnectorService } from "./connectors/service.js";
 import { createDatabase, type Database } from "./db/client.js";
 import { createEmailTransport } from "./email/transport.js";
@@ -21,6 +22,7 @@ import { registerRealtimeRoutes } from "./realtime/routes.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
 import { registerBotRoutes } from "./routes/bots.js";
+import { registerCollaborationRoutes } from "./routes/collaboration.js";
 import { registerConnectorRoutes } from "./routes/connectors.js";
 import { registerMemoryRoutes } from "./routes/memory.js";
 import { registerMessageRoutes } from "./routes/messages.js";
@@ -56,6 +58,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.gateway = new ToolGateway(ctx);
   ctx.connectors = new ConnectorService(ctx);
   ctx.engine = new RunEngine(ctx);
+  ctx.exchanges = new ExchangeService(ctx);
+  ctx.realtime.setInboxCounter((userId) => ctx.exchanges.inboxCount(userId));
 
   const app = Fastify({
     logger: opts.logger ? { level: config.logLevel } : false,
@@ -104,6 +108,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerMemoryRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
   registerConnectorRoutes(app, ctx);
+  registerCollaborationRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
