@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import WebSocket from "ws";
 import { buildApp, type Hub } from "../../src/app.js";
 import type { Config } from "../../src/config.js";
+import type { ConnectorNet } from "../../src/connectors/net.js";
 import { models, providers } from "../../src/db/schema.js";
 import { DEMO_MODEL_NAME, seed } from "../../src/db/seed.js";
 import type { RegisteredTool } from "../../src/gateway/types.js";
@@ -138,10 +139,13 @@ export interface StartOptions {
   config?: Partial<Config>;
   extraTools?: RegisteredTool[];
   script?: ScriptedProvider;
+  /** Resolver/transport for the connector SSRF rules (simulates public addresses). */
+  connectorNet?: Partial<ConnectorNet>;
 }
 
 export async function startHub(opts: StartOptions = {}): Promise<TestHub> {
   const config = testConfig(opts.config);
+  if (opts.connectorNet) config.connectors = { ...config.connectors, net: opts.connectorNet };
   const script = opts.script ?? new ScriptedProvider();
   const hub = await buildApp({
     config,

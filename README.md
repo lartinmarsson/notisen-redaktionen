@@ -96,7 +96,8 @@ curl -s -b c.txt http://127.0.0.1:4000/dev/outbox
 
 Demomodellen förstår bland annat: `kom ihåg …`, `glöm …`, `hämta https://…`,
 `mejla namn@exempel.se …`, `skriv fil anteckning.txt …`, `radera fil anteckning.txt`,
-`läs fil …`, `lista filer` och `vad är klockan`.
+`läs fil …`, `lista filer`, `vad är klockan` och `använd <verktyg> {"nyckel": "värde"}`
+(eller `anropa …`), som anropar vilket verktyg boten har, till exempel en kopplings verktyg.
 
 ## Lägga till en riktig modelleverantör
 
@@ -134,6 +135,32 @@ m.fl.). Två sätt:
 
 API-nycklar krypteras med AES-256-GCM (`SECRETS_KEY`) och returneras aldrig av API:t. Byter
 du `SECRETS_KEY` måste nycklarna anges på nytt.
+
+## Kopplingar
+
+En koppling är en MCP-server (Gmail, Kalender, Slack, Fortnox, en egen intern server …) som
+ger botarna verktyg. En admin lägger in servern en gång; varje person kopplar sitt eget konto,
+och en bot använder alltid sin ägares konto och bara de kopplingar ägaren har gett den
+tillgång till (av, läsa eller läsa och skriva). Allt går via gatewayn som andra verktyg.
+
+- **Lägga in en server (admin):** `POST /admin/connectors` med adress och inloggningssätt
+  (ingen, delad nyckel, personlig nyckel eller OAuth). En publik server måste ha `https://`;
+  `http://` går bara för interna eller lokala adresser. Detaljer och steg för steg:
+  `apps/hub/README.md`, avsnittet *Connectors*.
+- **Adress att registrera hos OAuth-leverantören:** `<WEB_ORIGIN>/api/connectors/oauth/callback`,
+  lokalt `http://localhost:3000/api/connectors/oauth/callback` (ändras med `OAUTH_REDIRECT_URI`).
+  Erbjuder servern automatisk klientregistrering behöver du inte registrera något själv.
+- **Koppla sitt konto (varje person):** `POST /connectors/<id>/connect`. För OAuth öppnar man
+  den inloggningsadress som kommer tillbaka och loggar in hos leverantören; för personlig nyckel
+  skickar man med nyckeln. Därefter ger ägaren sina bots tillgång med
+  `PUT /bots/<id>/connectors/<kopplings-id>`.
+- **Granskning:** en admin klassar varje verktyg som läsa eller skriva. Verktyg som inte är
+  granskade behandlas som att de skickar något utanför systemet och **frågar alltid** innan de
+  körs. Ändrar servern ett verktygs beskrivning blir det ogranskat igen.
+- Kommandokopplingar (program som hubben startar) är avstängda om inte
+  `CONNECTOR_COMMANDS_ENABLED=true`.
+- Demomodellen kan prova en koppling utan modellnyckel: `använd list_notes` eller
+  `anropa <slug>__<verktyg> {"text": "Hej"}`.
 
 ## Tester
 

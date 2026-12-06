@@ -32,6 +32,7 @@ import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
+import { type ConnectorNet, ConnectorNetError, checkConnectorUrl, defaultConnectorNet } from "./net.js";
 import { publishBot } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, UserRow } from "../services/serialize.js";
@@ -78,8 +79,11 @@ export class ConnectorService {
   private readonly refreshing = new Map<string, Promise<void>>();
   private readonly syncing = new Map<string, Promise<unknown>>();
   private readonly validator = new AjvJsonSchemaValidator();
+  /** Resolver and transport for the SSRF rules; tests inject their own. */
+  private readonly net: ConnectorNet;
 
   constructor(private readonly app: AppContext) {
+    this.net = { ...defaultConnectorNet, ...app.config.connectors.net };
     this.pool = new McpPool(app.config.connectors, {
       loadConnector: (id) => this.load(id),
       credentials: (c, userId) => this.credentials(c, userId),
@@ -233,8 +237,16 @@ export class ConnectorService {
     };
   }
 
+  /** Deletes unfinished OAuth sign-ins older than 10 minutes (run by the periodic sweep). */
+  async cleanupOAuthStates(): Promise<number> {
+    const gone = await this.app.db
+      .delete(connectorOAuthStates)
+      .where(lt(connectorOAuthStates.expiresAt, new Date()))
+      .returning({ h: connectorOAuthStates.stateHash });
+    return gone.length;
+  }
+
   async listPersonal(userId: string): Promise<Connector[]> {
-    await this.app.db.delete(connectorOAuthStates).where(lt(connectorOAuthStates.expiresAt, new Date()));
     const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
     return Promise.all(rows.map((r) => this.toPersonal(r, userId)));
   }
@@ -243,7 +255,7 @@ export class ConnectorService {
 
   async create(user: UserRow, input: CreateConnectorRequest): Promise<ConnectorRow> {
     const slug = input.slug ?? slugFromName(input.name);
-    this.validateConfig(
+    await this.validateConfig(
       {
         kind: input.kind,
         url: input.url ?? null,
@@ -315,7 +327,7 @@ export class ConnectorService {
     if (authMode !== "oauth") secrets.clientSecret = undefined;
     if (input.command?.env !== undefined) secrets.env = Object.keys(input.command.env).length ? input.command.env : undefined;
 
-    this.validateConfig(
+    await this.validateConfig(
       {
         kind: row.kind,
         url: input.url ?? row.url,
@@ -405,14 +417,18 @@ export class ConnectorService {
     for (const b of affectedBots) await publishBot(this.app, b);
   }
 
-  private validateConfig(
+  private async validateConfig(
     c: { kind: string; url: string | null; authMode: string; command: string | null; userSecretEnv: string | null; clientId: string | null },
     s: { sharedSecret?: string; clientSecret?: string },
-  ): true {
+  ): Promise<true> {
     if (c.kind === "remote") {
       if (!c.url) throw badRequest("En fjärrkoppling behöver en adress (url).");
-      const u = new URL(c.url);
-      if (u.protocol !== "https:" && u.protocol !== "http:") throw badRequest("Adressen måste börja med https:// (eller http://).");
+      try {
+        await checkConnectorUrl(c.url, this.net);
+      } catch (err) {
+        if (err instanceof ConnectorNetError) throw badRequest(err.message);
+        throw err;
+      }
     } else {
       if (!this.app.config.connectors.commandsEnabled) {
         throw new AppError(
@@ -564,6 +580,7 @@ export class ConnectorService {
       key: this.key,
       redirectUri: this.app.config.connectors.oauthRedirectUri,
       clientSecret: this.secrets(row).clientSecret ?? null,
+      net: this.net,
       fresh,
     });
     if (o.changed) {

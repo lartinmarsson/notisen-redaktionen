@@ -29,7 +29,15 @@ export interface FakeMcpOptions {
   staticClient?: { clientId: string; clientSecret: string };
   /** auth "oauth": access token lifetime in seconds. */
   accessTtlSec?: number;
+  /** auth "oauth": the base URL written into published metadata (default: the real one). */
+  publishedBase?: string;
+  /** auth "oauth": protected-resource metadata `authorization_servers` (default: [publishedBase]). */
+  authorizationServers?: string[];
+  /** auth "oauth": fields replaced in the authorization server metadata. */
+  metadata?: Record<string, string>;
 }
+
+type OptionalKeys = "staticClient" | "publishedBase" | "authorizationServers" | "metadata";
 
 interface OAuthClient {
   clientId: string;
@@ -53,7 +61,7 @@ export interface ToolCallRecord {
 
 export class FakeMcpServer {
   readonly calls: ToolCallRecord[] = [];
-  readonly opts: Required<Omit<FakeMcpOptions, "staticClient">> & { staticClient?: FakeMcpOptions["staticClient"] };
+  readonly opts: Required<Omit<FakeMcpOptions, OptionalKeys>> & Pick<FakeMcpOptions, OptionalKeys>;
   private server!: http.Server;
   private readonly sockets = new Set<Socket>();
   baseUrl = "";
@@ -85,6 +93,9 @@ export class FakeMcpServer {
       dcr: opts.dcr ?? true,
       accessTtlSec: opts.accessTtlSec ?? 3600,
       ...(opts.staticClient ? { staticClient: opts.staticClient } : {}),
+      publishedBase: opts.publishedBase,
+      authorizationServers: opts.authorizationServers,
+      metadata: opts.metadata,
     };
     if (opts.staticClient) {
       this.clients.set(opts.staticClient.clientId, {
@@ -153,16 +164,18 @@ export class FakeMcpServer {
     const url = new URL(req.url ?? "/", this.baseUrl);
     const p = url.pathname;
     if (this.opts.auth === "oauth") {
+      const pub = this.opts.publishedBase ?? this.baseUrl;
       if (p.startsWith("/.well-known/oauth-protected-resource")) {
-        return json(res, 200, { resource: `${this.baseUrl}/mcp`, authorization_servers: [this.baseUrl] });
+        return json(res, 200, { resource: `${pub}/mcp`, authorization_servers: this.opts.authorizationServers ?? [pub] });
       }
       if (p === "/.well-known/oauth-authorization-server" || p === "/.well-known/openid-configuration") {
         return json(res, 200, {
-          issuer: this.baseUrl,
-          authorization_endpoint: `${this.baseUrl}/authorize`,
-          token_endpoint: `${this.baseUrl}/token`,
-          revocation_endpoint: `${this.baseUrl}/revoke`,
-          ...(this.opts.dcr ? { registration_endpoint: `${this.baseUrl}/register` } : {}),
+          issuer: pub,
+          authorization_endpoint: `${pub}/authorize`,
+          token_endpoint: `${pub}/token`,
+          revocation_endpoint: `${pub}/revoke`,
+          ...(this.opts.dcr ? { registration_endpoint: `${pub}/register` } : {}),
+          ...this.opts.metadata,
           response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"],
           code_challenge_methods_supported: ["S256"],

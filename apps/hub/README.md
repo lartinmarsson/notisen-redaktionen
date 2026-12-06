@@ -313,7 +313,8 @@ gave the bot access. Every call goes through the gateway.
    bound to the person **and** the browser session that started the sign-in, and expires after
    10 minutes. While a first sign-in is unfinished the person's status is `needs_auth`
    ("Inloggningen påbörjades men har inte slutförts."); an existing connection stays
-   `connected` until the new sign-in completes.
+   `connected` until the new sign-in completes. Expired states are deleted by the hub's
+   periodic sweep (every minute, with approval expiry, and at startup).
 4. Access tokens are refreshed shortly before they expire and once more if the server answers
    401. When refresh fails (revoked/expired refresh token), the connection becomes `needs_auth`,
    a `connection.needs_auth` event is logged, `connection.updated` goes to the person, every bot
@@ -322,6 +323,25 @@ gave the bot access. Every call goes through the gateway.
    app must be reconnected.
 5. `DELETE /connectors/:id/connection` revokes the tokens at the server when it has a
    revocation endpoint (best effort), deletes them and closes the person's session.
+
+**Addresses (SSRF).** Admins are trusted to point a connector at an internal address (the
+company's own MCP servers on a private network), but a remote server must not be able to steer
+the hub at internal addresses through what it publishes:
+- A remote connector URL must be `https`, unless every address its host resolves to is
+  loopback or private — then `http` is allowed too. A name that does not resolve counts as
+  public. Checked on create and update (400 with a Swedish message).
+- When the connector's URL resolves to a public address, every URL the hub learns from the
+  server and calls — protected-resource and authorization-server metadata, the authorization
+  server, authorization/token/registration/revocation endpoints — must be `https` and resolve
+  only to public addresses (`lib/ssrf.ts`), checked before each request and again for cached
+  metadata; requests connect only to the checked addresses (DNS pinned) and do not follow
+  redirects to other origins. Otherwise the sign-in fails with a Swedish error naming the
+  endpoint, e.g. "Servern pekar tokenadressen till en intern eller privat adress (…)".
+- The authorization URL handed to the browser must be `http` or `https`.
+- A connector on an internal address is not restricted (it is the admin's own network).
+- The MCP traffic itself goes to the admin-entered URL only.
+The resolver and transport sit behind `ConnectorNet` (`connectors/net.ts`); tests inject
+their own to simulate public hosts without weakening the checks.
 
 **Redirect URL to register with an OAuth app:** `OAUTH_REDIRECT_URI`, default
 `${WEB_ORIGIN}/api/connectors/oauth/callback` — e.g. `http://localhost:3000/api/connectors/oauth/callback`
@@ -421,7 +441,12 @@ calls per turn, estimates tokens (≈4 chars/token) and sets `costEstimated` whe
 missing, and maps HTTP errors and cut streams to Swedish messages. `mock` is the built-in
 "Demo (utan nyckel)": echo-style Swedish replies plus triggers — `kom ihåg …`, `glöm …`,
 `hämta <url>`, `mejla <adress> …`, `skriv fil <namn> …`, `radera fil <namn>`, `läs fil <namn>`,
-`lista filer`, `vad är klockan`.
+`lista filer`, `vad är klockan`, and `använd <verktyg> {json}` (also `anropa`): calls any tool
+in the request's tool list — e.g. a connector tool, by its model-facing name `<slug>__<tool>` or
+by the tool's own name when only one connector has it — with the JSON object as arguments
+(none → `{}`), through the gateway as usual (rules, approval cards). An unknown tool gets a
+Swedish reply listing the tools the bot has; invalid JSON or a non-object a readable reply.
+After the result: "Klart, <verktyg> svarade: …".
 
 ## Commands
 

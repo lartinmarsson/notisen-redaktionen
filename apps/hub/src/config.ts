@@ -66,6 +66,8 @@ export interface Config {
 }
 
 export interface ConnectorConfig {
+  /** Test hook: resolver/transport for the connector SSRF rules (see connectors/net.ts). */
+  net?: Partial<import("./connectors/net.js").ConnectorNet>;
   oauthRedirectUri: string;
   returnUrl: string;
   commandsEnabled: boolean;

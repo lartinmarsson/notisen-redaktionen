@@ -8,6 +8,7 @@ import {
   type ModelRequest,
   type ModelToolCall,
   type ModelTurn,
+  type ToolSpec,
 } from "./types.js";
 
 /**
@@ -23,7 +24,7 @@ export class DemoProvider implements ModelProvider {
     if (last?.role === "tool") {
       turn = { text: replyToToolResult(req.messages), toolCalls: [] };
     } else if (last?.role === "user") {
-      turn = respondToUser(last.content, req.messages);
+      turn = respondToUser(last.content, req.messages, req.tools);
     } else {
       turn = { text: "Hej! Vad kan jag hjälpa dig med?", toolCalls: [] };
     }
@@ -58,9 +59,15 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function respondToUser(text: string, messages: ChatMessage[]): { text: string; toolCalls: ModelToolCall[] } {
+function respondToUser(text: string, messages: ChatMessage[], tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
   const t = text.trim();
   let m: RegExpMatchArray | null;
+
+  // "använd <verktyg> {json}" / "anropa <verktyg> {json}": calls any tool the bot is offered,
+  // e.g. a connector tool (slug__tool). Checked first: the JSON may contain other trigger words.
+  if ((m = t.match(/^(?:använd|anropa)\s+([^\s{]+)\s*([\s\S]*)$/i))) {
+    return callNamedTool(m[1]!, m[2]!.trim(), tools);
+  }
 
   if ((m = t.match(/^kom ihåg(?:\s+att)?\s+(.+)$/is))) {
     const fact = m[1]!.trim().replace(/[.!]+$/, "");
@@ -100,9 +107,39 @@ function respondToUser(text: string, messages: ChatMessage[]): { text: string; t
     text:
       `Du skrev: "${t}". Jag är demomodellen och har ingen riktig AI, men jag kan prova verktygen: ` +
       `skriv till exempel "kom ihåg att …", "glöm …", "hämta https://…", "mejla namn@exempel.se …", ` +
-      `"skriv fil anteckning.txt …" eller "radera fil anteckning.txt".`,
+      `"skriv fil anteckning.txt …", "radera fil anteckning.txt" eller "använd <verktyg> {…}" ` +
+      `för vilket verktyg som helst som boten har, till exempel en koppling.`,
     toolCalls: [],
   };
+}
+
+function callNamedTool(name: string, rawArgs: string, tools: ToolSpec[]): { text: string; toolCalls: ModelToolCall[] } {
+  const names = tools.map((x) => x.name);
+  // The exact model-facing name, or a connector tool's own name when only one tool has it.
+  let tool = names.find((n) => n === name);
+  if (!tool) {
+    const bySuffix = names.filter((n) => n.endsWith(`__${name}`));
+    if (bySuffix.length === 1) tool = bySuffix[0];
+  }
+  if (!tool) {
+    const list = names.length ? names.join(", ") : "inga";
+    return { text: `Verktyget ${name} är inte tillgängligt för den här boten. Tillgängliga verktyg: ${list}.`, toolCalls: [] };
+  }
+  let args: unknown = {};
+  if (rawArgs) {
+    try {
+      args = JSON.parse(rawArgs);
+    } catch (err) {
+      return {
+        text: `Argumenten till ${tool} är inte giltig JSON (${(err as Error).message}). Skriv till exempel: använd ${tool} {"text": "Hej"}`,
+        toolCalls: [],
+      };
+    }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      return { text: `Argumenten till ${tool} ska vara ett JSON-objekt, till exempel {"text": "Hej"}.`, toolCalls: [] };
+    }
+  }
+  return { text: "", toolCalls: [call(tool, args as Record<string, unknown>)] };
 }
 
 /** Finds the memory note in the system prompt whose text best matches the words given. */
@@ -152,6 +189,7 @@ function replyToToolResult(messages: ChatMessage[]): string {
         case "web_fetch":
           return `Här är början av sidan:\n\n${inner.slice(0, 500)}`;
         default:
+          if (name.includes("__")) return `Klart, ${name} svarade:\n\n${inner.slice(0, 500)}`;
           return `Klart. ${inner.slice(0, 500)}`;
       }
     })

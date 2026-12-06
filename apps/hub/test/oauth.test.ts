@@ -188,6 +188,12 @@ describe("OAuth connectors", () => {
       .set({ expiresAt: new Date(Date.now() - 1) })
       .where(eq(connectorOAuthStates.connectorId, connector.id));
     expect((await martin.get(`/connectors/${connector.id}`)).body.connector.status).toBe("not_connected");
+    // Listing does not clean up; the periodic sweep does.
+    await martin.get("/connectors");
+    const states = () => t.hub.ctx.db.select().from(connectorOAuthStates).where(eq(connectorOAuthStates.connectorId, connector.id));
+    expect(await states()).toHaveLength(1);
+    expect(await t.hub.ctx.connectors.cleanupOAuthStates()).toBeGreaterThanOrEqual(1);
+    expect(await states()).toHaveLength(0);
     expect((await callback(martin, cb)).searchParams.get("reason")).toMatch(/expired|invalid_state/);
     expect((await martin.get(`/connectors/${connector.id}`)).body.connector.status).toBe("not_connected");
   });

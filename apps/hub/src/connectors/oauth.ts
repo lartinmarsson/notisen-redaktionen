@@ -12,6 +12,14 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { ConnectorOAuthState } from "../db/schema.js";
 import { decryptSecret, encryptSecret } from "../lib/crypto.js";
+import {
+  type ConnectorNet,
+  ConnectorNetError,
+  checkBrowserUrl,
+  checkPublishedUrl,
+  guardedFetch,
+  hostScope,
+} from "./net.js";
 import type { ConnectorRow } from "./types.js";
 
 /**
@@ -36,7 +44,16 @@ export interface ResolvedOAuth {
   /** Updated oauthState to persist (discovery cache, registration). */
   state: ConnectorOAuthState;
   changed: boolean;
+  /** Fetch for every OAuth request: guarded when the connector is on a public address. */
+  fetchFn: typeof fetch;
 }
+
+const PUBLISHED_ENDPOINTS = [
+  ["authorization_endpoint", "inloggningssidan"],
+  ["token_endpoint", "tokenadressen"],
+  ["registration_endpoint", "registreringsadressen"],
+  ["revocation_endpoint", "återkallningsadressen"],
+] as const;
 
 /**
  * Discovers the authorization server and makes sure the hub has a client there.
@@ -44,17 +61,26 @@ export interface ResolvedOAuth {
  */
 export async function resolveOAuth(
   connector: ConnectorRow,
-  opts: { key: Buffer; redirectUri: string; clientSecret: string | null; fresh?: boolean },
+  opts: { key: Buffer; redirectUri: string; clientSecret: string | null; net: ConnectorNet; fresh?: boolean },
 ): Promise<ResolvedOAuth> {
   if (!connector.url) throw new OAuthSetupError("Kopplingen saknar adress.");
   const state: ConnectorOAuthState = { ...(connector.oauthState ?? {}) };
   let changed = false;
+  // A connector on a public address may only make the hub call public https addresses.
+  const strict = (await hostScope(new URL(connector.url), opts.net)) === "public";
+  const violations: Error[] = [];
+  const fetchFn: typeof fetch = strict ? guardedFetch(opts.net, violations) : fetch;
+  const refuse = (err: unknown): never => {
+    if (err instanceof ConnectorNetError) throw new OAuthSetupError(err.message);
+    throw err;
+  };
 
   if (opts.fresh || !state.authorizationServerUrl) {
     let info;
     try {
-      info = await discoverOAuthServerInfo(connector.url);
+      info = await discoverOAuthServerInfo(connector.url, { fetchFn });
     } catch (err) {
+      if (violations[0]) refuse(violations[0]);
       throw new OAuthSetupError(`Kunde inte läsa serverns inloggningsuppgifter: ${(err as Error).message}`);
     }
     state.authorizationServerUrl = info.authorizationServerUrl;
@@ -62,6 +88,17 @@ export async function resolveOAuth(
     // RFC 8707: only send `resource` when the server publishes protected-resource metadata.
     state.resource = info.resourceMetadata?.resource ?? null;
     changed = true;
+    // Discovery swallows some failed lookups (then falls back): a refused address still counts.
+    if (violations[0]) refuse(violations[0]);
+  }
+  if (strict) {
+    // Checked on every use, also for cached metadata: DNS can change.
+    await checkPublishedUrl(state.authorizationServerUrl!, "inloggningsservern", opts.net).catch(refuse);
+    const published = (state.metadata ?? {}) as Record<string, unknown>;
+    for (const [field, what] of PUBLISHED_ENDPOINTS) {
+      const value = published[field];
+      if (typeof value === "string") await checkPublishedUrl(value, what, opts.net).catch(refuse);
+    }
   }
   const metadata = state.metadata as AuthorizationServerMetadata | undefined;
   const resource = state.resource ? new URL(state.resource) : undefined;
@@ -82,6 +119,7 @@ export async function resolveOAuth(
       try {
         full = await registerClient(state.authorizationServerUrl!, {
           metadata,
+          fetchFn,
           clientMetadata: {
             client_name: "Redaktionen",
             redirect_uris: [opts.redirectUri],
@@ -92,6 +130,7 @@ export async function resolveOAuth(
           },
         });
       } catch (err) {
+        if (violations[0]) refuse(violations[0]);
         throw new OAuthSetupError(`Registreringen hos servern misslyckades: ${(err as Error).message}`);
       }
       reg = {
@@ -108,14 +147,14 @@ export async function resolveOAuth(
       ...(reg.clientSecretEnc ? { client_secret: decryptSecret(reg.clientSecretEnc, opts.key) } : {}),
     };
   }
-  return { authorizationServerUrl: state.authorizationServerUrl!, metadata, resource, clientInformation, state, changed };
+  return { authorizationServerUrl: state.authorizationServerUrl!, metadata, resource, clientInformation, state, changed, fetchFn };
 }
 
 export async function buildAuthorizationUrl(
   o: ResolvedOAuth,
   opts: { redirectUri: string; scope: string | null; state: string },
 ): Promise<{ authorizationUrl: URL; codeVerifier: string }> {
-  return startAuthorization(o.authorizationServerUrl, {
+  const started = await startAuthorization(o.authorizationServerUrl, {
     metadata: o.metadata,
     clientInformation: o.clientInformation,
     redirectUrl: opts.redirectUri,
@@ -123,6 +162,12 @@ export async function buildAuthorizationUrl(
     ...(opts.scope ? { scope: opts.scope } : {}),
     ...(o.resource ? { resource: o.resource } : {}),
   });
+  try {
+    checkBrowserUrl(started.authorizationUrl);
+  } catch (err) {
+    throw new OAuthSetupError((err as Error).message);
+  }
+  return started;
 }
 
 export async function exchangeCode(
@@ -135,6 +180,7 @@ export async function exchangeCode(
     authorizationCode: opts.code,
     codeVerifier: opts.codeVerifier,
     redirectUri: opts.redirectUri,
+    fetchFn: o.fetchFn,
     ...(o.resource ? { resource: o.resource } : {}),
   });
 }
@@ -144,6 +190,7 @@ export async function refreshTokens(o: ResolvedOAuth, refreshToken: string): Pro
     metadata: o.metadata,
     clientInformation: o.clientInformation,
     refreshToken,
+    fetchFn: o.fetchFn,
     ...(o.resource ? { resource: o.resource } : {}),
   });
 }
@@ -155,7 +202,7 @@ export async function revokeToken(o: ResolvedOAuth, token: string, hint: "refres
   const body = new URLSearchParams({ token, token_type_hint: hint, client_id: o.clientInformation.client_id });
   if (o.clientInformation.client_secret) body.set("client_secret", o.clientInformation.client_secret);
   try {
-    await fetch(endpoint, {
+    await o.fetchFn(endpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,

@@ -194,11 +194,13 @@ export class RunEngine implements AgentEngine {
       }
     }
     await this.expireApprovals();
+    await this.app.connectors.cleanupOAuthStates();
   }
 
   startExpiryTimer(intervalMs = 60_000): void {
     this.expiryTimer = setInterval(() => {
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
+      this.app.connectors.cleanupOAuthStates().catch((err) => console.error("cleanupOAuthStates failed", err));
     }, intervalMs);
     this.expiryTimer.unref();
   }
