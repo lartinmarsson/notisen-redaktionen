@@ -63,7 +63,7 @@ test("routine: text → proposal → adjusted and saved; Kör nu with history an
   await expect(detail).toContainText("Tung");
   const run = detail.getByTestId("routine-history").getByTestId("routine-run-row").first();
   await expect(run).toHaveAttribute("data-status", "completed", { timeout: 20_000 });
-  await expect(run).toContainText("Kör nu");
+  await expect(run).toContainText("Kört för hand");
   await expect(run.getByTestId("routine-run-result")).not.toBeEmpty();
 
   // The link to the run closes the details and opens Aktivitet with that run selected.

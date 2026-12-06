@@ -2,12 +2,14 @@
 
 import type { Approval, ApprovalDecision, JsonObject, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, ShieldAlert, X } from "lucide-react";
+import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
-import { findBotTool, qk, refresh, upsertApproval, useBots, useTools } from "@/lib/queries";
+import { findBotTool, qk, refresh, upsertApproval, upsertGroup, useBots, useRunDetail, useTools } from "@/lib/queries";
+import { upsertMessageIn } from "@/lib/realtime-cache";
+import { useToolLabel } from "../skills/skill-parts";
 import { BrowserApprovalView, browserActionHeadline } from "../browser/browser-approval";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -140,7 +142,8 @@ function RoutineProposalView({ lines }: { lines: string[] }) {
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** propose_skill: exactly what would be saved – name, when it fits, steps, requirements, tools that always ask. */
-function SkillProposalView({ args, unknownTools }: { args: JsonObject; unknownTools: Set<string> }) {
+function SkillProposalView({ botId, args, unknownTools }: { botId: string; args: JsonObject; unknownTools: Set<string> }) {
+  const toolLabel = useToolLabel(botId);
   const steps = strList(args.steps);
   const requirements = strList(args.requirements);
   const askTools = strList(args.askTools);
@@ -184,8 +187,8 @@ function SkillProposalView({ args, unknownTools }: { args: JsonObject; unknownTo
         ) : (
           <ul className="flex flex-col gap-0.5" data-testid="skill-proposal-ask">
             {askTools.map((t) => (
-              <li key={t} className="flex flex-wrap items-center gap-2" data-unknown={unknownTools.has(t) ? "true" : undefined}>
-                <code className="rounded bg-surface px-1">{t}</code>
+              <li key={t} className="flex flex-wrap items-center gap-2" data-tool={t} data-unknown={unknownTools.has(t) ? "true" : undefined}>
+                {unknownTools.has(t) ? <code className="rounded bg-surface px-1">{t}</code> : <span title={t}>{toolLabel(t).label}</span>}
                 {unknownTools.has(t) && <span className="text-[12.5px] text-attention">Boten har inget sådant verktyg: det sparas men har ingen verkan.</span>}
               </li>
             ))}
@@ -202,6 +205,88 @@ function outcomeText(toolCall: ToolCall | undefined): { text: string; tone: "ok"
   if (toolCall.outcome === "error") return { text: `Misslyckades: ${toolCall.error ?? "okänt fel"}`, tone: "error" };
   if (toolCall.outcome === "aborted") return { text: "Avbröts innan det utfördes.", tone: "error" };
   return null;
+}
+
+/**
+ * A card closed without a decision because the person wrote a new message in the thread: quieter
+ * than a declined card (nothing was refused), with the hub's note and one way to take it up again,
+ * a normal message in the same thread or group.
+ */
+function ClosedByMessageCard({
+  approval,
+  name,
+  headline,
+  titleId,
+  context,
+}: {
+  approval: Approval;
+  name: string;
+  headline: string;
+  titleId: string;
+  context?: React.ReactNode;
+}) {
+  const qc = useQueryClient();
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const takeUp = async () => {
+    setState("sending");
+    setError(null);
+    const text = `Ta upp igen: ${headline.trim()}`.slice(0, 20000);
+    try {
+      if (approval.groupId) {
+        const res = await api.sendGroupMessage(approval.groupId, { text });
+        upsertGroup(qc, res.group);
+        upsertMessageIn(qc, qk.groupMessages(approval.groupId), res.message);
+      } else {
+        const res = await api.sendMessage(approval.botId, { text });
+        upsertMessageIn(qc, qk.messages(approval.botId), res.message);
+        void refresh(qc, { queryKey: qk.runs(approval.botId) });
+      }
+      setState("sent");
+    } catch (err) {
+      setError(errorMessage(err));
+      setState("idle");
+    }
+  };
+  return (
+    <section
+      aria-labelledby={titleId}
+      data-testid="approval-card"
+      data-status={approval.status}
+      data-closed-by-message="true"
+      data-approval-id={approval.id}
+      className="overflow-hidden rounded-xl border border-dashed border-line bg-surface/60"
+    >
+      {context}
+      <div className="flex flex-col gap-1.5 px-4 py-2.5 text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <ShieldAlert className="size-3.5 shrink-0 text-text-3" aria-hidden />
+          <h3 id={titleId} className="min-w-0 flex-1 text-[12.5px] font-medium text-text-2">
+            Stängd utan beslut · {name}
+          </h3>
+          {state === "sent" ? (
+            <span className="text-[12px] text-text-3" data-testid="approval-take-up-sent">
+              Skickat
+            </span>
+          ) : (
+            <Button size="sm" variant="ghost" disabled={state === "sending"} onClick={() => void takeUp()} data-testid="approval-take-up">
+              <RotateCcw className="size-3.5" aria-hidden />
+              Ta upp igen
+            </Button>
+          )}
+        </div>
+        <p className="text-text-2 [overflow-wrap:anywhere]" data-testid="approval-headline">
+          {headline}
+        </p>
+        {approval.resolutionNote && (
+          <p className="text-[12px] text-text-3" data-testid="approval-resolution-note">
+            {approval.resolutionNote}
+          </p>
+        )}
+        <ErrorText error={error} />
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -252,6 +337,9 @@ export function ApprovalCard({
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
   const outcome = outcomeText(toolCall);
+  // The skill's name comes with the run (the note is written here, with the tool's title).
+  const skillRun = useRunDetail(skillAsk ? approval.runId : null);
+  const skillName = skillRun.data?.run.skillName ?? null;
   const unknownAsk = new Set(isSkillProposal && tools.data ? strList(approval.arguments.askTools).filter((t) => !findBotTool(tools.data, t)) : []);
 
   const startEdit = () => {
@@ -305,6 +393,10 @@ export function ApprovalCard({
 
   const titleId = `approval-${approval.id}-title`;
 
+  if (approval.status === "cancelled" && approval.closedByMessage) {
+    return <ClosedByMessageCard approval={approval} name={name} headline={headline ?? approval.summary} titleId={titleId} context={context} />;
+  }
+
   return (
     <section
       aria-labelledby={titleId}
@@ -347,7 +439,11 @@ export function ApprovalCard({
         {skillAsk && (
           <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2" data-testid="skill-ask-note">
             <GraduationCap className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
-            <span>{note ?? "Uppdraget använder en färdighet som kräver ditt godkännande för det här verktyget varje gång."}</span>
+            <span>
+              {skillName
+                ? `Uppdraget använder färdigheten ”${skillName}”, som kräver ditt godkännande för ${name} varje gång.`
+                : `Uppdraget använder en färdighet som kräver ditt godkännande för ${name} varje gång.`}
+            </span>
           </div>
         )}
         {guardedUrl ? (
@@ -440,7 +536,7 @@ export function ApprovalCard({
         ) : isRoutineProposal && rest.length > 0 ? (
           <RoutineProposalView lines={rest} />
         ) : isSkillProposal ? (
-          <SkillProposalView args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
+          <SkillProposalView botId={approval.botId} args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
         ) : (
           <ArgumentsView args={pending ? approval.arguments : executedArgs} previous={pending ? null : approval.editedArguments ? approval.arguments : null} />
         )}

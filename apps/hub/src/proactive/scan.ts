@@ -12,8 +12,8 @@ import { type BlockReason, botBlockReason, findBot, publishBot } from "../servic
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { nextStockholmDay, scanScheduleOf, stockholmDayStart } from "./worktime.js";
 
-/** Triggers that count against the proactive budget (P-09). */
-export const PROACTIVE_TRIGGERS = ["scan", "brief"] as const;
+/** Triggers that count against the proactive budget (P-09; the weekly reflection too, L-04). */
+export const PROACTIVE_TRIGGERS = ["scan", "brief", "reflection"] as const;
 
 const SKIP_FOR_BLOCK: Record<BlockReason, ProactiveSkipReason> = {
   emergency: "emergency_stop",

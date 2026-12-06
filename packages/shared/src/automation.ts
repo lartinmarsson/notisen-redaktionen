@@ -41,10 +41,26 @@ export const RoutineScheduleSchema = z.discriminatedUnion("kind", [
 export type RoutineSchedule = z.infer<typeof RoutineScheduleSchema>;
 
 /**
+ * M6 step B (X-08): a Slack channel id ("C0123ABCD", "G…" for a private channel) of a channel the bot's Slack app
+ * is a member of. The bot must have a Slack connection (400 otherwise). A channel the bot has been removed from
+ * makes the delivery fail with a Swedish reason.
+ */
+export const SlackChannelIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[CG][A-Z0-9]{2,30}$/, "Ett Slack-kanal-id ser ut som C0123ABCD");
+
+/**
  * Where the result goes (R-03): the bot's thread (the answer is there anyway), the board (a post
  * by the bot), or e-mail to the bot's owner. Mail to anyone else goes through send_email and its rules.
  */
-export const RoutineDeliverySchema = z.enum(["thread", "board", "email"]);
+export const RoutineDeliverySchema = z.enum([
+  "thread",
+  "board",
+  "email",
+  /** M6 step B (X-08): posted by the bot in a Slack channel (slackChannelId); the answer is in the thread too. */
+  "slack",
+]);
 export type RoutineDelivery = z.infer<typeof RoutineDeliverySchema>;
 
 export const RoutineStatusSchema = z.enum(["active", "paused"]);
@@ -69,6 +85,8 @@ export const RoutineSchema = z.object({
   tier: ModelTierSchema.nullable(),
   modelId: IdSchema.nullable(),
   delivery: RoutineDeliverySchema,
+  /** delivery "slack": the channel; null otherwise. */
+  slackChannelId: z.string().nullable(),
   status: RoutineStatusSchema,
   pausedReason: RoutinePausedReasonSchema.nullable(),
   /** Failed runs in a row; three pause the routine. */
@@ -84,6 +102,8 @@ export const RoutineSchema = z.object({
   skillId: IdSchema.nullable(),
   /** The owner's own group (GroupNameSchema); null = none. */
   group: z.string().nullable(),
+  /** M6 (L-02): every run of an important routine gets the independent review. */
+  important: z.boolean(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -135,12 +155,16 @@ export const CreateRoutineRequestSchema = z.object({
   tier: ModelTierSchema.nullable().optional(),
   modelId: IdSchema.nullable().optional(),
   delivery: RoutineDeliverySchema.optional(),
+  /** Required with delivery "slack" (SlackChannelIdSchema); ignored otherwise. */
+  slackChannelId: SlackChannelIdSchema.nullable().optional(),
   /** Made from a suggestion ("Gör till rutin", P-05): the suggestion is marked as made into a routine. */
   suggestionId: IdSchema.optional(),
   /** One of the same bot's skills, attached to every run (null: none). */
   skillId: IdSchema.nullable().optional(),
   /** The owner's own group; null or "" = none. */
   group: GroupNameSchema.optional(),
+  /** M6 (L-02): runs get the independent review. Default false. */
+  important: z.boolean().optional(),
 });
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 
@@ -247,6 +271,8 @@ export const WebhookSchema = z.object({
   skillId: IdSchema.nullable(),
   /** The owner's own group (GroupNameSchema); null = none. */
   group: z.string().nullable(),
+  /** M6 step B (X-08): each event's answer is also posted in this Slack channel; null = only the bot's thread. */
+  slackChannelId: z.string().nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -261,6 +287,8 @@ export const CreateWebhookRequestSchema = z.object({
   skillId: IdSchema.nullable().optional(),
   /** The owner's own group; null or "" = none. */
   group: GroupNameSchema.optional(),
+  /** M6 step B (X-08): also post each answer in this Slack channel; null = only the thread. */
+  slackChannelId: SlackChannelIdSchema.nullable().optional(),
 });
 export type CreateWebhookRequest = z.infer<typeof CreateWebhookRequestSchema>;
 export const UpdateWebhookRequestSchema = CreateWebhookRequestSchema.partial();
@@ -294,6 +322,8 @@ export const WebhookEventSchema = z.object({
   costUsd: z.number(),
   result: z.string().nullable(),
   error: z.string().nullable(),
+  /** M6 step B: the Slack delivery failed (Swedish); null when delivered or not delivered to Slack. */
+  deliveryError: z.string().nullable(),
   checkStatus: SelfCheckStatusSchema.nullable(),
   receivedAt: TimestampSchema,
   startedAt: TimestampSchema.nullable(),

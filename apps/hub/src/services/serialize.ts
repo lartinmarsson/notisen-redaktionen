@@ -14,6 +14,7 @@ import type {
 } from "@redaktionen/shared";
 import type * as s from "../db/schema.js";
 import { iso, isoOrNull } from "../lib/time.js";
+import { vendorOf } from "../lib/vendor.js";
 
 export type UserRow = typeof s.users.$inferSelect;
 export type BotRow = typeof s.bots.$inferSelect;
@@ -108,6 +109,7 @@ export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comm
     boardTriggerId: m.boardTriggerId,
     addressing: m.addressedReason ? { botIds: m.addressedBotIds ?? [], reason: m.addressedReason } : null,
     files: m.files ?? [],
+    slack: m.slack ?? null,
     feedback,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
@@ -124,6 +126,7 @@ export function toRun(r: RunRow): Run {
     status: r.status,
     exchangeId: r.exchangeId,
     boardPostId: r.boardPostId,
+    slackThreadId: r.slackThreadId,
     skillId: r.skillId,
     skillName: r.skillName,
     skillVersion: r.skillVersion,
@@ -156,6 +159,24 @@ export function toRun(r: RunRow): Run {
         }
       : null,
     answerTier: r.checkStatus === "corrected" ? (r.escalatedTier ?? r.tier) : r.tier,
+    important: r.important,
+    review: r.reviewStatus
+      ? {
+          status: r.reviewStatus,
+          reviewerModelId: r.reviewModelId,
+          reviewerModelName: r.reviewModelName,
+          reviewerProviderName: r.reviewProviderName,
+          answerProviderName: r.answerProviderName,
+          independence: r.reviewIndependence ?? null,
+          answerVendor: r.answerVendor ?? null,
+          reviewerVendor: r.reviewerVendor ?? null,
+          remarks: r.reviewRemarks ?? [],
+          corrected: r.reviewCorrected,
+          note: r.reviewNote,
+          costUsd: r.reviewCostUsd,
+        }
+      : null,
+    reflectionId: r.reflectionId,
     steps: r.steps,
     tokensIn: r.tokensIn,
     tokensOut: r.tokensOut,
@@ -168,7 +189,8 @@ export function toRun(r: RunRow): Run {
   };
 }
 
-export function toToolCall(t: ToolCallRow): ToolCall {
+/** `withCode: false` leaves out run_code's structured result (a viewer who is not the bot's owner). */
+export function toToolCall(t: ToolCallRow, withCode = true): ToolCall {
   return {
     id: t.id,
     runId: t.runId,
@@ -185,6 +207,7 @@ export function toToolCall(t: ToolCallRow): ToolCall {
     connectorId: t.connectorId,
     connectorName: t.connectorName,
     exchangeId: t.exchangeId,
+    code: withCode ? (t.codeResult ?? null) : null,
     createdAt: iso(t.createdAt),
     finishedAt: isoOrNull(t.finishedAt),
   };
@@ -210,6 +233,7 @@ export function toApproval(a: ApprovalRow): Approval {
     browser: a.browser ?? null,
     status: a.status,
     resolutionNote: a.resolutionNote,
+    closedByMessage: a.closedByMessage,
     decidedBy: a.decidedBy,
     decidedAt: isoOrNull(a.decidedAt),
     expiresAt: iso(a.expiresAt),
@@ -257,6 +281,10 @@ export function toModel(m: ModelRow, providerName: string): Model {
     outputPricePerMTok: m.outputPricePerMTok,
     enabled: m.enabled,
     supportsImages: m.supportsImages,
+    vendor: vendorOf(m),
+    vendorGuessed: !m.vendorSet,
+    promptCaching: m.promptCaching,
+    cachedInputPricePerMTok: m.cachedInputPricePerMTok ?? null,
   };
 }
 

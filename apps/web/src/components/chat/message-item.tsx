@@ -16,6 +16,7 @@ import { Markdown } from "./markdown";
 import { BoardPostMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { RunInfo } from "../proactive/run-info";
+import { ImportantMark } from "../review/review-parts";
 import { FileChips } from "../files/file-chips";
 import { RowMenu } from "../ui/row-menu";
 import { useSaveAsSkill } from "../skills/skill-parts";
@@ -150,6 +151,8 @@ type Props = {
   message: Message;
   bot: Speaker;
   steered: boolean;
+  /** A person's message sent as Viktigt. */
+  important?: boolean;
   replyTarget: Message | undefined;
   highlighted: boolean;
   /** Bot messages directly after another bot message hide the name row. */
@@ -213,6 +216,7 @@ export const MessageItem = memo(function MessageItem({
   message,
   bot,
   steered,
+  important = false,
   replyTarget,
   highlighted,
   continued,
@@ -254,6 +258,7 @@ export const MessageItem = memo(function MessageItem({
         </div>
         <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[11.5px] text-text-3">
           {groupNames && <Addressing message={message} names={groupNames} />}
+          {important && <ImportantMark />}
           {steered && (
             <span className="flex items-center gap-1 text-accent-text" data-testid="steered-marker">
               <Navigation className="size-3" aria-hidden />

@@ -1,6 +1,6 @@
 "use client";
 
-import type { BotTool, Skill, SkillFields } from "@redaktionen/shared";
+import type { BotTool, ImprovementChange, Skill, SkillFields } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import { useId, useState } from "react";
@@ -11,6 +11,7 @@ import { upsertSkill } from "@/lib/skills-queries";
 import { Button, IconButton } from "../ui/button";
 import { ErrorText, Field, TextArea, TextInput } from "../ui/field";
 import { GroupField, useGroupOptions } from "../ui/group-field";
+import { ImportantCheckbox } from "../review/review-parts";
 
 /** An ordered list of short texts: add, remove, move up and down. */
 function ListEditor({
@@ -129,7 +130,9 @@ function AskToolsPicker({ botId, value, onChange }: { botId: string; value: stri
         {shown.map((t) => (
           <label key={t.name} className="flex cursor-pointer items-center gap-2 border-b border-line px-3 py-1.5 text-[13px] last:border-b-0 hover:bg-surface-2">
             <input type="checkbox" checked={value.includes(t.name)} onChange={(e) => toggle(t.name, e.target.checked)} data-testid="skill-ask-tool" data-tool={t.name} />
-            <span className="min-w-0 flex-1 truncate">{label(t)}</span>
+            <span className="min-w-0 flex-1 truncate" title={t.name}>
+              {label(t)}
+            </span>
             <span className="shrink-0 text-[11.5px] text-text-3">{t.toolClass === "read" ? "Läs" : "Skriv"}</span>
           </label>
         ))}
@@ -157,12 +160,17 @@ const clean = (xs: string[]) => xs.map((x) => x.trim()).filter(Boolean);
  * Create or change a skill: name, description, ordered steps, requirements, tools that always
  * ask, and the own group. Nothing is saved until the owner saves (also for a draft from a run).
  */
+/** "Ändra" on a bot's förbättringsförslag: the edited change is accepted, nothing else is saved here. */
+export type SkillProposalMode = { onAccept: (change: Extract<ImprovementChange, { kind: "skill" }>) => Promise<void> };
+
 export function SkillEditor({
   botId,
   skillId,
   initial,
   initialGroup,
+  initialImportant = false,
   fromRun,
+  proposal,
   onDone,
   onCancel,
 }: {
@@ -170,7 +178,13 @@ export function SkillEditor({
   skillId: string | null;
   initial: SkillFields;
   initialGroup: string | null;
+  initialImportant?: boolean;
   fromRun: boolean;
+  /**
+   * A bot's förslag (L-08): only name, description, steps and requirements can be part of it, so
+   * the tools that ask, the group and the review are not offered; saving accepts the förslag.
+   */
+  proposal?: SkillProposalMode;
   onDone: (s: Skill) => void;
   onCancel: () => void;
 }) {
@@ -183,6 +197,7 @@ export function SkillEditor({
   const [requirements, setRequirements] = useState<string[]>(initial.requirements);
   const [askTools, setAskTools] = useState<string[]>(initial.askTools);
   const [group, setGroup] = useState(initialGroup ?? "");
+  const [important, setImportant] = useState(initialImportant);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -195,6 +210,7 @@ export function SkillEditor({
       requirements: clean(requirements),
       askTools,
       group: group.trim() || null,
+      important,
     };
     if (!body.name) return setError("Ge färdigheten ett namn.");
     if (!body.description) return setError("Skriv en rad om när färdigheten passar.");
@@ -202,6 +218,12 @@ export function SkillEditor({
     setBusy(true);
     setError(null);
     try {
+      if (proposal) {
+        // The card closes the editor once the hub has accepted.
+        const { name: n, description: d, steps: st, requirements: rq } = body;
+        await proposal.onAccept({ kind: "skill", skillId, name: n, description: d, steps: st, requirements: rq });
+        return;
+      }
       const res = skillId ? await api.updateSkill(botId, skillId, body) : await api.createSkill(botId, body);
       upsertSkill(qc, res.skill);
       onDone(res.skill);
@@ -240,7 +262,7 @@ export function SkillEditor({
       <ListEditor
         id={`${id}-req`}
         label="Krav"
-        hint="Det resultatet ska uppfylla. Boten granskar svaret mot kraven innan det levereras."
+        hint="Det resultatet ska uppfylla. Boten kontrollerar svaret mot kraven innan det levereras."
         items={requirements}
         onChange={setRequirements}
         addLabel="Lägg till krav"
@@ -249,12 +271,17 @@ export function SkillEditor({
         maxLength={1000}
         testId="skill-requirements"
       />
-      <AskToolsPicker botId={botId} value={askTools} onChange={setAskTools} />
-      <GroupField id={`${id}-group`} value={group} onChange={setGroup} options={groups} />
+      {!proposal && (
+        <>
+          <AskToolsPicker botId={botId} value={askTools} onChange={setAskTools} />
+          <ImportantCheckbox id={`${id}-important`} checked={important} onChange={setImportant} what="färdighetens" />
+          <GroupField id={`${id}-group`} value={group} onChange={setGroup} options={groups} />
+        </>
+      )}
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" disabled={busy} data-testid="skill-save">
-          {skillId ? "Spara ändringar" : "Spara färdigheten"}
+          {proposal ? "Godta med ändringarna" : skillId ? "Spara ändringar" : "Spara färdigheten"}
         </Button>
         <Button onClick={onCancel} disabled={busy}>
           Avbryt

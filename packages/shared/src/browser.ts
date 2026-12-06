@@ -159,6 +159,13 @@ export const BrowserLiveServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("frame"), data: z.string(), width: z.number(), height: z.number(), url: z.string() }),
   /** Something the hub could not do (Swedish), e.g. an address the network rules refuse. */
   z.object({ type: z.literal("error"), message: z.string() }),
+  /**
+   * What has focus on the page, so a phone knows when to open its keyboard: sent once the page is
+   * open and again whenever it changes. `editable`: a text field, text area or editable element has
+   * focus (also in a frame). `password`: that field is a password field. Never anything about its
+   * content, name or position.
+   */
+  z.object({ type: z.literal("focus"), editable: z.boolean(), password: z.boolean() }),
 ]);
 export type BrowserLiveServerMessage = z.infer<typeof BrowserLiveServerMessageSchema>;
 

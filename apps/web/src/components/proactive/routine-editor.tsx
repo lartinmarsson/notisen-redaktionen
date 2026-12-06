@@ -1,6 +1,6 @@
 "use client";
 
-import type { ModelTier, Routine, RoutineDelivery, RoutineProposal, RoutineSchedule } from "@redaktionen/shared";
+import type { ImprovementChange, ModelTier, Routine, RoutineDelivery, RoutineProposal, RoutineSchedule } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -12,6 +12,7 @@ import { GroupField, useGroupOptions } from "../ui/group-field";
 import { SkillSelect } from "../skills/skill-parts";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { describeDraft, ScheduleEditor, scheduleError } from "./schedule-editor";
+import { ImportantCheckbox } from "../review/review-parts";
 
 export type RoutineDraft = {
   name: string;
@@ -25,6 +26,8 @@ export type RoutineDraft = {
   sourceText: string | null;
   group: string | null;
   skillId: string | null;
+  /** L-02: every run gets the independent review. */
+  important: boolean;
 };
 
 export function draftFromProposal(p: RoutineProposal, sourceText: string | null): RoutineDraft {
@@ -39,13 +42,14 @@ export function draftFromProposal(p: RoutineProposal, sourceText: string | null)
     sourceText,
     group: null,
     skillId: null,
+    important: false,
   };
 }
 
 /** A draft the person schedules themselves (the hub could not read a time out of the text). */
 export function manualDraft(name: string, task: string): RoutineDraft {
   const schedule: RoutineSchedule = { kind: "weekly", days: [1, 2, 3, 4, 5], times: ["08:00"] };
-  return { name: name.slice(0, 100), task, schedule, delivery: "thread", tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null, group: null, skillId: null };
+  return { name: name.slice(0, 100), task, schedule, delivery: "thread", tier: null, description: describeDraft(schedule), nextRuns: [], sourceText: null, group: null, skillId: null, important: false };
 }
 
 export function draftFromRoutine(r: Routine): RoutineDraft {
@@ -60,6 +64,7 @@ export function draftFromRoutine(r: Routine): RoutineDraft {
     sourceText: r.sourceText,
     group: r.group,
     skillId: r.skillId,
+    important: r.important,
   };
 }
 
@@ -70,7 +75,7 @@ type Preview = { state: "ready" | "loading" | "invalid"; description: string; ne
  * (POST /bots/:id/routines/preview), a moment after the last change. The saved or proposed
  * values are shown until the schedule changes.
  */
-function useSchedulePreview(botId: string, schedule: RoutineSchedule, initial: RoutineDraft): Preview {
+export function useSchedulePreview(botId: string, schedule: RoutineSchedule, initial: RoutineDraft): Preview {
   const key = JSON.stringify(schedule);
   const local = scheduleError(schedule);
   // The proposal or the saved routine already has the hub's answer for its own schedule.
@@ -107,11 +112,15 @@ const sameSchedule = (a: RoutineSchedule, b: RoutineSchedule) => JSON.stringify(
  * The hub's proposal (or a saved routine) to adjust and confirm: name, task, schedule
  * (weekdays and times, a day of the month, or an interval), delivery and tier.
  */
+/** "Ändra" on a bot's förbättringsförslag: the edited change is accepted, nothing else is saved here. */
+export type RoutineProposalMode = { onAccept: (change: Extract<ImprovementChange, { kind: "routine" }>) => Promise<void> };
+
 export function RoutineEditor({
   botId,
   initial,
   routineId,
   suggestionId,
+  proposal,
   onDone,
   onCancel,
 }: {
@@ -121,6 +130,11 @@ export function RoutineEditor({
   routineId?: string;
   /** "Gör till rutin": the suggestion is marked as made into a routine when saved. */
   suggestionId?: string;
+  /**
+   * A bot's förslag (L-08): only name, task and schedule can be part of it, so delivery, tier,
+   * skill, group and review are not offered; saving accepts the förslag as edited.
+   */
+  proposal?: RoutineProposalMode;
   onDone: (routine: Routine) => void;
   onCancel: () => void;
 }) {
@@ -133,6 +147,7 @@ export function RoutineEditor({
   const [tier, setTier] = useState<ModelTier | null>(initial.tier);
   const [group, setGroup] = useState(initial.group ?? "");
   const [skillId, setSkillId] = useState<string | null>(initial.skillId);
+  const [important, setImportant] = useState(initial.important);
   const groups = useGroupOptions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +160,12 @@ export function RoutineEditor({
     setBusy(true);
     setError(null);
     try {
-      const body = { name: name.trim(), task: task.trim(), schedule, delivery, tier, group: group.trim() || null, skillId };
+      if (proposal) {
+        // The card closes the editor once the hub has accepted.
+        await proposal.onAccept({ kind: "routine", name: name.trim(), task: task.trim(), schedule });
+        return;
+      }
+      const body = { name: name.trim(), task: task.trim(), schedule, delivery, tier, group: group.trim() || null, skillId, important };
       const res = routineId
         ? await api.updateRoutine(routineId, body)
         : await api.createRoutine(botId, {
@@ -192,10 +212,13 @@ export function RoutineEditor({
           )}
         </div>
       </div>
+      {!proposal && (
+      <>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Leverans" htmlFor={`${id}-delivery`} hint="Svaret hamnar alltid i tråden; här väljer du om det också ska ut.">
           <Select id={`${id}-delivery`} value={delivery} onChange={(e) => setDelivery(e.target.value as RoutineDelivery)} data-testid="routine-delivery">
-            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).map((d) => (
+            {/* Slack needs a channel, chosen once the Slack bridge is built; a routine that has it keeps it. */}
+            {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).filter((d) => d !== "slack" || delivery === "slack").map((d) => (
               <option key={d} value={d}>
                 {DELIVERY_LABELS[d]}
               </option>
@@ -216,11 +239,14 @@ export function RoutineEditor({
         </Field>
       </div>
       <SkillSelect id={`${id}-skill`} botId={botId} value={skillId} onChange={setSkillId} />
+      <ImportantCheckbox id={`${id}-important`} checked={important} onChange={setImportant} what="rutinens" />
       <GroupField id={`${id}-group`} value={group} onChange={setGroup} options={groups} />
+      </>
+      )}
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" disabled={busy} data-testid="routine-save">
-          {routineId ? "Spara ändringar" : "Spara rutinen"}
+          {proposal ? "Godta med ändringarna" : routineId ? "Spara ändringar" : "Spara rutinen"}
         </Button>
         <Button onClick={onCancel} disabled={busy}>
           Avbryt

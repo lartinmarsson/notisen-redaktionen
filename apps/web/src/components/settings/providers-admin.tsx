@@ -1,8 +1,8 @@
 "use client";
 
-import type { Model, Provider } from "@redaktionen/shared";
+import { KNOWN_MODEL_VENDORS, type Model, type Provider } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, RefreshCw } from "lucide-react";
+import { ChevronRight, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { qk } from "@/lib/queries";
@@ -107,12 +107,113 @@ function ProviderForm({ provider, onDone }: { provider?: Provider; onDone: () =>
   );
 }
 
+/**
+ * Avancerat for a model: its maker (what the independent review compares; the hub guesses it from
+ * the name until an admin sets it), prompt caching and the price of cached input.
+ */
+function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<typeof api.admin.updateModel>[1]) => Promise<void> }) {
+  const toast = useToast();
+  const [vendor, setVendor] = useState(model.vendor ?? "");
+  const [cached, setCached] = useState(model.cachedInputPricePerMTok === null ? "" : String(model.cachedInputPricePerMTok));
+  const vendorDirty = vendor.trim() !== (model.vendor ?? "");
+  const cachedDirty = cached.trim() !== (model.cachedInputPricePerMTok === null ? "" : String(model.cachedInputPricePerMTok));
+  const listId = `vendors-${model.id}`;
+  const saveVendor = (e: React.FormEvent) => {
+    e.preventDefault();
+    void save({ vendor: vendor.trim() || null });
+  };
+  const saveCached = (e: React.FormEvent) => {
+    e.preventDefault();
+    const v = cached.trim();
+    if (!v) return void save({ cachedInputPricePerMTok: null });
+    const n = Number(v.replace(",", "."));
+    if (!Number.isFinite(n) || n < 0) {
+      toast.info("Priset måste vara ett tal, 0 eller större.");
+      return;
+    }
+    void save({ cachedInputPricePerMTok: n });
+  };
+  return (
+    <div className="flex w-full flex-col gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="model-advanced">
+      <form onSubmit={saveVendor} className="flex flex-col gap-1">
+        <label htmlFor={`vendor-${model.id}`} className="flex items-center gap-2 font-medium">
+          Tillverkare
+          {model.vendorGuessed && model.vendor && (
+            <span className="text-[11.5px] font-normal text-text-3" data-testid="model-vendor-guessed">
+              gissad
+            </span>
+          )}
+        </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <TextInput
+            id={`vendor-${model.id}`}
+            className="h-8 w-44 text-[13px]"
+            list={listId}
+            maxLength={40}
+            placeholder="Okänd"
+            value={vendor}
+            onChange={(e) => setVendor(e.target.value)}
+            data-testid="model-vendor"
+          />
+          <datalist id={listId}>
+            {KNOWN_MODEL_VENDORS.map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+          {vendorDirty && (
+            <Button size="sm" type="submit" data-testid="model-vendor-save">
+              Spara
+            </Button>
+          )}
+          {!model.vendorGuessed && (
+            <Button size="sm" variant="ghost" onClick={() => void save({ vendor: "auto" })} data-testid="model-vendor-auto">
+              Gissa från namnet
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-text-3">Den oberoende granskningen väljer en modell från en annan tillverkare. Tomt betyder okänd.</p>
+      </form>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">Cachning av prompt</p>
+          <p className="text-xs text-text-3">Upprepade delar av prompten kan läsas billigare från leverantörens cache. Skickas bara till OpenRouter.</p>
+        </div>
+        <Switch label={`Cachning av prompt för ${model.displayName}`} checked={model.promptCaching} onCheckedChange={(v) => void save({ promptCaching: v })} />
+      </div>
+      <form onSubmit={saveCached} className="flex flex-col gap-1">
+        <label htmlFor={`cached-${model.id}`} className="font-medium">
+          Pris för cachad input
+        </label>
+        <div className="flex items-center gap-1.5 text-xs text-text-3">
+          <TextInput
+            id={`cached-${model.id}`}
+            className="h-8 w-20 text-right text-[13px]"
+            inputMode="decimal"
+            placeholder={String(model.inputPricePerMTok)}
+            value={cached}
+            onChange={(e) => setCached(e.target.value)}
+            data-testid="model-cached-price"
+          />
+          <span>$/Mtok</span>
+          {cachedDirty && (
+            <Button size="sm" type="submit" data-testid="model-cached-save">
+              Spara
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-text-3">Tomt: samma som vanlig input.</p>
+      </form>
+    </div>
+  );
+}
+
 function ModelRow({ model }: { model: Model }) {
   const refresh = useRefreshAdmin();
   const toast = useToast();
   const [input, setInput] = useState(String(model.inputPricePerMTok));
   const [output, setOutput] = useState(String(model.outputPricePerMTok));
   const dirty = input !== String(model.inputPricePerMTok) || output !== String(model.outputPricePerMTok);
+  const [advanced, setAdvanced] = useState(false);
 
   const save = async (body: Parameters<typeof api.admin.updateModel>[1]) => {
     try {
@@ -135,10 +236,16 @@ function ModelRow({ model }: { model: Model }) {
   };
 
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5" data-testid="admin-model" data-model={model.name}>
       <div className="min-w-40 flex-1">
         <p className="text-[13px] font-medium">{model.displayName}</p>
-        <p className="text-xs text-text-3">{model.name}</p>
+        <p className="text-xs text-text-3">
+          {model.name}
+          <span data-testid="model-vendor-summary">
+            {" · "}
+            {model.vendor ? `${model.vendor}${model.vendorGuessed ? " (gissad)" : ""}` : "okänd tillverkare"}
+          </span>
+        </p>
       </div>
       <form onSubmit={savePrices} className="flex items-center gap-1.5 text-xs text-text-3">
         <label className="sr-only" htmlFor={`in-${model.id}`}>Pris in per miljon tokens (USD)</label>
@@ -163,6 +270,17 @@ function ModelRow({ model }: { model: Model }) {
         Ser bilder
       </span>
       <Switch label={`${model.displayName} aktiv`} checked={model.enabled} onCheckedChange={(v) => void save({ enabled: v })} />
+      <button
+        type="button"
+        aria-expanded={advanced}
+        onClick={() => setAdvanced(!advanced)}
+        className="inline-flex items-center gap-1 rounded px-1 text-xs font-medium text-text-2 hover:bg-surface-2 hover:text-text"
+        data-testid="model-advanced-toggle"
+      >
+        <ChevronRight className={`size-3 transition-transform ${advanced ? "rotate-90" : ""}`} aria-hidden />
+        Avancerat
+      </button>
+      {advanced && <ModelAdvanced key={`${model.vendor}-${model.cachedInputPricePerMTok}`} model={model} save={save} />}
     </li>
   );
 }

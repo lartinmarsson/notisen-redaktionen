@@ -3,6 +3,7 @@
 import { ShieldCheck } from "lucide-react";
 import { PROVIDER_NOTICE } from "../dialogs/provider-notice";
 import { useShell } from "../shell/shell-context";
+import { ReviewSettingsSection } from "./review-settings";
 
 export function GeneralSection() {
   const { me } = useShell();
@@ -16,6 +17,7 @@ export function GeneralSection() {
         <dt className="text-text-3">Roll</dt>
         <dd>{me.role === "admin" ? "Admin" : "Medlem"}</dd>
       </dl>
+      <ReviewSettingsSection />
       <div className="flex items-start gap-3 rounded-lg border border-line bg-surface-2 p-4">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />
         <div className="text-[13px] leading-relaxed text-text-2">

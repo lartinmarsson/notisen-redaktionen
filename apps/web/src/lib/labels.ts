@@ -1,4 +1,7 @@
 import type {
+  ImprovementStatus,
+  ImprovementActivityEventType,
+  SlackActivityEventType,
   ActionCategory,
   ActivityEventType,
   ApprovalStatus,
@@ -272,6 +275,8 @@ export const RUN_TRIGGER_LABELS: Record<RunTrigger, string> = {
   suggestion: "Godtaget förslag",
   brief: "Morgonbrief",
   board_trigger: "Tavelbevakning",
+  reflection: "Veckoreflektion",
+  slack: "Slack",
 };
 
 export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
@@ -418,6 +423,42 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "skill.used": "Ett uppdrag använde en färdighet",
 };
 
+const IMPROVEMENT_EVENT_LABELS: Record<ImprovementActivityEventType, string> = {
+  "run.reviewed": "Svaret fick en oberoende granskning",
+  "reflection.settings_updated": "Veckoreflektionen ändrades",
+  "reflection.started": "Veckoreflektionen började",
+  "reflection.finished": "Veckoreflektionen blev klar",
+  "reflection.empty": "Veckoreflektionen hade inget att gå igenom",
+  "reflection.skipped": "Veckoreflektionen hoppades över",
+  "improvement.proposed": "Ett förslag lämnades",
+  "improvement.accepted": "Ett förslag godtogs",
+  "improvement.dismissed": "Ett förslag avfärdades",
+  "improvement.snoozed": "Ett förslag sköts upp",
+  "improvement.undone": "Ett godtaget förslag ångrades",
+  "instructions.updated": "Instruktionerna ändrades",
+  "instructions.restored": "En äldre version av instruktionerna återställdes",
+  "tool_wish.recorded": "Ett önskat verktyg skickades till en admin",
+  "tool_wish.closed": "Ett önskat verktyg markerades som klart",
+  "review.settings_updated": "Granskningens modell ändrades",
+};
+
+/** Slack is built in the next round; its events still get words in the log. */
+const SLACK_EVENT_LABELS: Record<SlackActivityEventType, string> = {
+  "slack.connected": "Slack kopplades",
+  "slack.disconnected": "Slack kopplades från",
+  "slack.connection_failed": "Kopplingen till Slack misslyckades",
+  "slack.removed": "Slack togs bort",
+  "slack.identity_updated": "Botens namn eller bild i Slack ändrades",
+  "slack.message_received": "Ett meddelande kom från Slack",
+  "slack.message_posted": "Boten skrev i Slack",
+  "slack.stranger": "En okänd person skrev i Slack",
+  "slack.loop_stopped": "Botarna i Slack stannade",
+  "slack.request_created": "En förfrågan kom från Slack",
+  "slack.request_decided": "En förfrågan från Slack besvarades",
+  "slack.button_pressed": "En knapp trycktes i Slack",
+  "slack.delivery_failed": "Leveransen till Slack misslyckades",
+};
+
 /** Never shows a raw type: an unknown (newer) type gets a neutral label. */
 export function eventLabel(type: string): string {
   return (
@@ -425,6 +466,8 @@ export function eventLabel(type: string): string {
     (CONNECTOR_EVENT_LABELS as Record<string, string>)[type] ??
     (COLLABORATION_EVENT_LABELS as Record<string, string>)[type] ??
     (PROACTIVITY_EVENT_LABELS as Record<string, string>)[type] ??
+    (IMPROVEMENT_EVENT_LABELS as Record<string, string>)[type] ??
+    (SLACK_EVENT_LABELS as Record<string, string>)[type] ??
     "Händelse"
   );
 }
@@ -646,9 +689,9 @@ export const SELF_CHECK_MODE_LABELS: Record<SelfCheckMode, string> = {
 };
 
 export const SELF_CHECK_MODE_HINTS: Record<SelfCheckMode, string> = {
-  off: "Svaren levereras utan granskning.",
-  scheduled: "Rutiner, webhooks och tavelbevakningar granskas innan svaret levereras – inget du skriver själv.",
-  always: "Varje svar granskas innan det levereras, även när du skriver till boten. Kostar ett extra anrop per uppdrag.",
+  off: "Svaren levereras utan självgranskning.",
+  scheduled: "Rutiner, webhooks och tavelbevakningar självgranskas innan svaret levereras – inget du skriver själv.",
+  always: "Varje svar självgranskas innan det levereras, även när du skriver till boten. Kostar ett extra anrop per uppdrag.",
 };
 
 export const SELF_CHECK_STATUS_LABELS: Record<SelfCheckStatus, string> = {
@@ -661,6 +704,7 @@ export const DELIVERY_LABELS: Record<RoutineDelivery, string> = {
   thread: "I botens tråd",
   board: "På anslagstavlan",
   email: "Mejl till dig",
+  slack: "I en Slack-kanal",
 };
 
 export const AUTOMATION_STATUS_LABELS: Record<AutomationRunStatus, string> = {
@@ -698,7 +742,7 @@ export const PROACTIVE_SKIP_LABELS: Record<ProactiveSkipReason, string> = {
 export const ROUTINE_RUN_TRIGGER_LABELS: Record<RoutineRunTrigger, string> = {
   schedule: "Enligt schema",
   catch_up: "Ikappkörning",
-  manual: "Kör nu",
+  manual: "Kört för hand",
 };
 
 export const SUGGESTION_STATUS_LABELS: Record<SuggestionStatus, string> = {
@@ -718,6 +762,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   proactive_budget: "Proaktiv budget nådd",
   brief: "Morgonbrief",
   browser_login: "En bot ber dig logga in",
+  improvement: "Förbättringsförslag från veckoreflektionen",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
@@ -727,6 +772,15 @@ export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
 };
 
 /** ISO weekdays, Monday first. */
+/** A förslag from the weekly reflection, as a short status. */
+export const IMPROVEMENT_STATUS_LABELS: Record<ImprovementStatus, string> = {
+  open: "Väntar",
+  snoozed: "Senare",
+  accepted: "Godtaget",
+  dismissed: "Avfärdat",
+  undone: "Ångrat",
+};
+
 export const WEEKDAYS: { day: number; short: string; long: string }[] = [
   { day: 1, short: "Mån", long: "måndag" },
   { day: 2, short: "Tis", long: "tisdag" },
@@ -748,6 +802,8 @@ export const TOOL_ERROR_LABELS: Partial<Record<ToolCallErrorCode, string>> = {
   skill_in_use: "Uppdraget använder redan en annan färdighet. En färdighet per uppdrag.",
   code_timeout: "Koden tog för lång tid och stoppades.",
   code_memory_limit: "Koden använde för mycket minne och stoppades.",
+  reflection_read_only: "Under veckoreflektionen får boten bara läsa.",
+  reflection_only: "Förbättringsförslag lämnas bara under veckoreflektionen.",
 };
 
 /**

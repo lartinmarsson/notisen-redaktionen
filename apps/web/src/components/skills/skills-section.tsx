@@ -7,14 +7,15 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useSkills, upsertSkill } from "@/lib/skills-queries";
 import { Button } from "../ui/button";
-import { GroupDialog, GroupMark } from "../ui/group-field";
+import { ImportantMark } from "../review/review-parts";
+import { GroupDialog } from "../ui/group-field";
 import { RowMenu } from "../ui/row-menu";
 import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
 import { lastUsedText, openSkill, SkillLastMark, usesText } from "./skill-parts";
 import { newSkill } from "./skill-sheet";
 
-/** One skill, one row: name and description, group, how often used and how the last run ended, on/off. */
+/** One skill, one row (its group is the heading above it): name and description, how often used and how the last run ended, on/off. */
 function SkillRow({ skill }: { skill: Skill }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -40,7 +41,7 @@ function SkillRow({ skill }: { skill: Skill }) {
           <span className={`truncate text-[13.5px] font-medium ${skill.enabled ? "" : "text-text-3"}`} data-testid="skill-row-name">
             {skill.name}
           </span>
-          <GroupMark group={skill.group} />
+          {skill.important && <ImportantMark title="Färdighetens svar granskas av en annan modell" />}
         </span>
         <span className="block truncate text-[12.5px] text-text-3" data-testid="skill-row-description">
           {skill.description}

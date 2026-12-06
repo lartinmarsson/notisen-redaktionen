@@ -286,7 +286,7 @@ describe("questions to a colleague's bot (S-03)", () => {
     await martin.waitForRun(second.runId!);
     const call = await askCall(martin, second.runId!);
     expect(call).toMatchObject({ outcome: "refused", errorCode: "ask_declined" });
-    const result = toolResults(t.script.requests.at(-1)!)[0]!;
+    const result = toolResults(t.script.requests.at(-1)!).at(-1)!; // the run's own result (earlier runs show only hub stubs, M6 step C)
     expect(result).toContain("Fredrik sa nej");
     expect(result).toContain("Inte under bokslutet.");
     expect((await fredrik.post(`/exchanges/${ex2.id}/permission`, { decision: "allow_once" })).status).toBe(409);

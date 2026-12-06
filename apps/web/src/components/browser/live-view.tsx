@@ -47,11 +47,18 @@ function socketUrl(): string {
  * The live view's socket (W-03). Nothing that goes out on it is kept: typed text lives only in
  * a short buffer until it is sent, and is never logged, stored or put in the query cache.
  */
+type PageFocus = { editable: boolean; password: boolean };
+
+/** How long after a tap a field getting focus on the page still opens the keyboard. */
+const TAP_FOCUS_MS = 4000;
+
 function useLiveSocket(onFrame: (data: string, frame: Frame) => void) {
   const qc = useQueryClient();
   const [conn, setConn] = useState<Conn>("connecting");
   const [status, setStatus] = useState<{ browser: BrowserProfileStatus; controlling: boolean } | null>(null);
   const [errors, setErrors] = useState<{ id: number; message: string }[]>([]);
+  // What has focus on the page (never anything about the field's content): opens a phone's keyboard.
+  const [pageFocus, setPageFocus] = useState<PageFocus>({ editable: false, password: false });
   const socket = useRef<WebSocket | null>(null);
   const frameRef = useRef(onFrame);
   frameRef.current = onFrame;
@@ -82,6 +89,8 @@ function useLiveSocket(onFrame: (data: string, frame: Frame) => void) {
           setBrowserStatus(qc, msg.browser);
         } else if (msg.type === "frame") {
           frameRef.current(msg.data, { width: msg.width, height: msg.height, url: msg.url });
+        } else if (msg.type === "focus") {
+          setPageFocus({ editable: msg.editable, password: msg.password });
         } else if (msg.type === "error") {
           setErrors((list) => [...list.slice(-2), { id: Date.now() + Math.random(), message: msg.message }]);
         }
@@ -89,6 +98,7 @@ function useLiveSocket(onFrame: (data: string, frame: Frame) => void) {
       ws.onclose = (e) => {
         if (socket.current === ws) socket.current = null;
         setStatus((s) => (s ? { ...s, controlling: false } : s));
+        setPageFocus({ editable: false, password: false });
         if (stopped) return;
         if (e.code === 4401) {
           setConn("unauthorized");
@@ -114,16 +124,18 @@ function useLiveSocket(onFrame: (data: string, frame: Frame) => void) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }, []);
   const dismissError = (id: number) => setErrors((list) => list.filter((x) => x.id !== id));
-  return { conn, status, errors, send, dismissError };
+  return { conn, status, errors, pageFocus, send, dismissError };
 }
 
 /** The page as the hub's browser shows it, drawn frame by frame; input while taken over. */
 function Screen({
   controlling,
+  pageFocus,
   send,
   register,
 }: {
   controlling: boolean;
+  pageFocus: PageFocus;
   send: (m: BrowserLiveClientMessage) => void;
   register: (draw: (data: string, frame: Frame) => void) => void;
 }) {
@@ -135,6 +147,46 @@ function Screen({
   const moveQueued = useRef<{ x: number; y: number } | null>(null);
   const sink = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
+  // A touch screen: the keyboard follows the page's focus. Set by the last tap; a mouse clears it.
+  const lastTap = useRef(0);
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  const focusRef = useRef(pageFocus);
+  focusRef.current = pageFocus;
+
+  /**
+   * On a phone: when a text field on the page gets focus after a tap, the hidden field takes focus
+   * so the phone's keyboard comes up, and what is typed goes to the page; when focus leaves the
+   * field, the keyboard goes down. A mouse keeps the hidden field focused as before (keys like Tab
+   * and the arrows go to the page even without a field).
+   */
+  useEffect(() => {
+    const el = sink.current;
+    if (!el || !controlling) return;
+    const touch = lastTap.current > 0;
+    if (!touch) return;
+    if (pageFocus.editable && Date.now() - lastTap.current < TAP_FOCUS_MS) {
+      if (document.activeElement !== el) el.focus({ preventScroll: true });
+    } else if (!pageFocus.editable && document.activeElement === el) {
+      el.blur();
+    }
+  }, [pageFocus, controlling]);
+
+  // Backspace and Enter from a phone keyboard often come without a key name (key "Unidentified");
+  // the input event says what they were. An empty field has nothing to delete, so it is asked first.
+  useEffect(() => {
+    const el = sink.current;
+    if (!el) return;
+    const onBeforeInput = (e: InputEvent) => {
+      if (!controlling) return;
+      const key = e.inputType === "deleteContentBackward" ? "Backspace" : e.inputType === "insertLineBreak" || e.inputType === "insertParagraph" ? "Enter" : null;
+      if (!key) return;
+      e.preventDefault();
+      flushText();
+      send({ type: "key", action: "press", key });
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  });
 
   useEffect(() => {
     let latest = 0;
@@ -204,9 +256,10 @@ function Screen({
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!controlling) return;
-    // A tap on a touch screen is a click (sent when the finger lifts); typing there goes through
-    // the text field below the screen, so no keyboard pops up on every tap.
+    // A tap on a touch screen is a click (sent when the finger lifts); the keyboard comes up only
+    // when the page says a text field got focus.
     if (e.pointerType !== "mouse") return;
+    lastTap.current = 0;
     e.preventDefault();
     sink.current?.focus({ preventScroll: true });
     const p = point(e);
@@ -220,7 +273,13 @@ function Screen({
     if (!p) return;
     flushText();
     if (e.pointerType === "mouse") send({ type: "mouse", action: "up", ...p, button: button(e.button) });
-    else send({ type: "mouse", action: "click", ...p, button: "left" });
+    else {
+      lastTap.current = Date.now();
+      // Tapping in the field that already has focus: open the keyboard now, while the tap counts as
+      // the person's own action (some phones open it only then).
+      if (focusRef.current.editable) sink.current?.focus({ preventScroll: true });
+      send({ type: "mouse", action: "click", ...p, button: "left" });
+    }
   };
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!controlling || e.pointerType !== "mouse") return;
@@ -257,7 +316,7 @@ function Screen({
 
   const f = frame.current;
   return (
-    <div className="relative w-full overflow-hidden rounded-lg border border-line bg-surface-2 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-accent" data-testid="live-screen" data-frames={frames} data-controlling={controlling}>
+    <div className="relative w-full overflow-hidden rounded-lg border border-line bg-surface-2 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-accent" data-testid="live-screen" data-frames={frames} data-controlling={controlling} data-page-width={f?.width} data-page-height={f?.height}>
       <canvas
         ref={canvas}
         aria-hidden
@@ -268,6 +327,9 @@ function Screen({
         onPointerMove={onPointerMove}
         onWheel={onWheel}
         onContextMenu={(e) => controlling && e.preventDefault()}
+        // No emulated mouse events after a tap: they would take focus from the hidden field (and
+        // with it the keyboard) right after the tap gave it.
+        onTouchEnd={(e) => controlling && e.cancelable && e.preventDefault()}
         data-testid="live-canvas"
       />
       {/* Where the keyboard goes while you steer. Never holds what was typed: emptied on every input. */}
@@ -288,9 +350,19 @@ function Screen({
           composing.current = false;
           takeText();
         }}
-        onBlur={flushText}
+        onFocus={() => setKeyboardUp(true)}
+        onBlur={() => {
+          setKeyboardUp(false);
+          flushText();
+        }}
         data-testid="live-keyboard"
+        data-page-focus={pageFocus.editable ? (pageFocus.password ? "password" : "text") : "none"}
       />
+      {keyboardUp && lastTap.current > 0 && pageFocus.editable && (
+        <p className="absolute right-1.5 bottom-1.5 rounded-md bg-surface/90 px-2 py-0.5 text-[11.5px] text-text-2 shadow-sm" data-testid="live-keyboard-note">
+          {pageFocus.password ? "Lösenordsfält: det du skriver sparas inte" : "Tangentbordet skriver i fältet"}
+        </p>
+      )}
       {frames === 0 && (
         <div className="absolute inset-0 flex items-center justify-center text-text-3">
           <Spinner className="size-5" label="Väntar på bilden" />
@@ -397,7 +469,7 @@ export function LiveViewPage() {
   const register = useCallback((draw: (data: string, f: Frame) => void) => {
     drawRef.current = draw;
   }, []);
-  const { conn, status, errors, send, dismissError } = useLiveSocket(onFrame);
+  const { conn, status, errors, pageFocus, send, dismissError } = useLiveSocket(onFrame);
   const controlling = status?.controlling ?? false;
   const browser = status?.browser ?? null;
 
@@ -480,7 +552,7 @@ export function LiveViewPage() {
                     </p>
                   ))}
                 </div>
-                <Screen controlling={controlling} send={send} register={register} />
+                <Screen controlling={controlling} pageFocus={pageFocus} send={send} register={register} />
                 {controlling && (
                   <div className="pointer-fine:hidden">
                     <TypeBar send={send} />

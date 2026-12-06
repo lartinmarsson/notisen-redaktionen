@@ -27,3 +27,28 @@ export function jsonSchemaOf(tool: RegisteredTool): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(tool.schema, { io: "input" }) as Record<string, unknown>;
   return rest;
 }
+
+/** Keywords that only validate (the gateway checks the arguments with the tool's own schema anyway). */
+const VALIDATION_ONLY = new Set(["pattern", "format", "minLength", "maxLength", "minItems", "maxItems"]);
+
+function stripValidation(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stripValidation);
+  if (!v || typeof v !== "object") return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    // Inside "properties" the keys are argument names, never keywords.
+    if (VALIDATION_ONLY.has(k) && typeof x !== "object") continue;
+    out[k] = stripValidation(x);
+  }
+  return out;
+}
+
+/**
+ * M6 step C: the schema as the model is offered it. Built-in tools leave out validation-only keywords
+ * (uuid and e-mail patterns, lengths) to keep the request small; the arguments are still validated in
+ * full by the gateway. A connector's schema is sent as the server gave it.
+ */
+export function modelSchemaOf(tool: RegisteredTool): Record<string, unknown> {
+  if (tool.jsonSchema || tool.connector) return jsonSchemaOf(tool);
+  return stripValidation(jsonSchemaOf(tool)) as Record<string, unknown>;
+}

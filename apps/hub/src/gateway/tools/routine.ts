@@ -1,4 +1,3 @@
-import { RoutineDeliverySchema } from "@redaktionen/shared";
 import { z } from "zod";
 import { parseRoutineText, ROUTINE_EXAMPLES } from "../../automation/parse.js";
 import { describeSchedule, nextRuns } from "../../automation/schedule.js";
@@ -10,15 +9,11 @@ import { defineTool, type RegisteredTool, ToolError } from "../types.js";
 const DELIVERY = { thread: "i botens tråd", board: "på anslagstavlan", email: "med mejl till dig" } as const;
 
 const schema = z.object({
-  text: z
-    .string()
-    .trim()
-    .min(3)
-    .max(4000)
-    .describe('Rutinen i klartext på svenska: när, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
-  delivery: RoutineDeliverySchema.optional().describe(
-    "Var svaret ska hamna: thread (din tråd, standard), board (anslagstavlan) eller email (mejl till ägaren).",
-  ),
+  text: z.string().trim().min(3).max(4000).describe('När, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
+  /** M6 step C: an optional short name, shown on the card (otherwise one is made from the task). */
+  name: z.string().trim().min(1).max(40).optional().describe("Kort namn, högst 40 tecken."),
+  // Delivery to Slack (M6 step B) needs a channel: the owner chooses it in the app, not the bot.
+  delivery: z.enum(["thread", "board", "email"]).optional().describe("Var svaret hamnar (standard thread)."),
 });
 
 /**
@@ -29,9 +24,7 @@ export const proposeRoutineTool: RegisteredTool = {
   ...defineTool({
     name: "propose_routine",
     description:
-      "Föreslå en rutin för din ägare: en uppgift som du ska utföra regelbundet på ett schema (svensk tid). " +
-      "Ägaren får ett kort och rutinen sparas först när ägaren säger ja – du kan aldrig schemalägga något själv. " +
-      'Skriv schemat som ägaren skulle göra, till exempel "varje fredag 15:00: …", "vardagar kl 8: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".',
+      'Föreslå en rutin (en uppgift på ett schema, svensk tid), t.ex. "vardagar kl 8: …" eller "var 30:e minut: …". Sparas först när ägaren säger ja.',
     schema,
     toolClass: "write",
     categories: [],
@@ -41,7 +34,7 @@ export const proposeRoutineTool: RegisteredTool = {
       const p = parseRoutineText(args.text);
       if (!p.ok) return `Ny rutin: ${args.text}`;
       return [
-        `Ny rutin: ${p.name}`,
+        `Ny rutin: ${args.name ?? p.name}`,
         `När: ${describeSchedule(p.schedule)}`,
         `Uppgift: ${p.task}`,
         `Leverans: ${DELIVERY[args.delivery ?? "thread"]}`,
@@ -52,7 +45,7 @@ export const proposeRoutineTool: RegisteredTool = {
       if (!p.ok) return `Ny rutin: ${args.text}`;
       const now = new Date();
       return [
-        `Ny rutin: ${p.name}`,
+        `Ny rutin: ${args.name ?? p.name}`,
         `När: ${describeSchedule(p.schedule)}`,
         `Uppgift: ${p.task}`,
         `Leverans: ${DELIVERY[args.delivery ?? "thread"]}`,
@@ -71,7 +64,7 @@ export const proposeRoutineTool: RegisteredTool = {
       try {
         const routine = await ctx.app.routines.create(
           bot,
-          { name: p.name, task: p.task, schedule: p.schedule, sourceText: args.text, delivery: args.delivery ?? "thread" },
+          { name: args.name ?? p.name, task: p.task, schedule: p.schedule, sourceText: args.text, delivery: args.delivery ?? "thread" },
           { proposedByBot: true, actor: "bot" },
         );
         return `Ägaren godkände rutinen "${routine.name}" (${routine.description}). Första körningen: ${formatStockholm(new Date(routine.nextRunAt!))}.`;

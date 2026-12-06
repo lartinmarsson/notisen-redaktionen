@@ -2,7 +2,7 @@
 
 import type { Bot, NotificationKind, NotificationKindToggles } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Cpu, Globe, Users, Wallet, Wrench } from "lucide-react";
+import { Bell, Cpu, Globe, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
@@ -14,6 +14,7 @@ import { ErrorText, Select } from "../ui/field";
 import { SettingsGroup } from "../ui/settings-group";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { ReflectionSettingsSection, useReflectionSummary } from "../improvement/reflection-settings";
 import { CollaborationTab } from "./collaboration-tab";
 import { BudgetForm, ModelSettings } from "./details-tab";
 import { BrowserSettings, ToolsTab } from "./tools-tab";
@@ -107,11 +108,18 @@ export function SettingsTab({ bot }: { bot: Bot }) {
   const browser = useBrowserStatus();
   const rules = useSiteRules(bot.id, bot.browserEnabled);
   const settings = useNotificationSettings();
+  const reflectionSummary = useReflectionSummary(bot);
 
   const connected = tools.data?.connectors.filter((c) => c.access !== "off").length ?? 0;
   const builtin = tools.data?.tools.filter((t) => !t.name.startsWith("browser_")).length ?? 0;
   const own = settings.data?.bots.find((b) => b.botId === bot.id)?.kinds ?? {};
   const overrides = Object.keys(own).length;
+  // "Öppna Webbläsare" under Verktyg och appar opens that group and brings it into view.
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const openBrowser = () => {
+    setBrowserOpen(true);
+    requestAnimationFrame(() => document.querySelector('[data-testid="group-browser"]')?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
 
   return (
     <div className="flex flex-col" data-testid="settings-tab">
@@ -124,7 +132,7 @@ export function SettingsTab({ bot }: { bot: Bot }) {
         summary={tools.data ? `${builtin} inbyggda · ${connected === 0 ? "inga appar" : connected === 1 ? "1 app" : `${connected} appar`}` : "…"}
         testId="group-tools"
       >
-        <ToolsTab bot={bot} />
+        <ToolsTab bot={bot} onOpenBrowser={openBrowser} />
       </SettingsGroup>
       <SettingsGroup
         title="Webbläsare"
@@ -137,8 +145,13 @@ export function SettingsTab({ bot }: { bot: Bot }) {
               : "Av"
         }
         testId="group-browser"
+        open={browserOpen}
+        onOpenChange={setBrowserOpen}
       >
         <BrowserSettings bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup title="Veckoreflektion" icon={<Lightbulb className={ICON} aria-hidden />} summary={reflectionSummary} testId="group-reflection">
+        <ReflectionSettingsSection bot={bot} />
       </SettingsGroup>
       <SettingsGroup
         title="Samarbete"

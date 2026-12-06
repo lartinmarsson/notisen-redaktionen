@@ -53,6 +53,16 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: Fa
       switch (body.model) {
         case "fake-plain":
           return sse(res, [delta({ role: "assistant", content: "" }), delta({ content: "Hej " }), delta({ content: "från " }), delta({ content: "fejkservern." }), delta({}, "stop"), usage(42, 7)]);
+        case "fake-openrouter":
+          // OpenRouter's usage: the call's cost and cached tokens (M6 step C).
+          return sse(res, [
+            delta({ content: "Cachat." }),
+            delta({}, "stop"),
+            {
+              choices: [],
+              usage: { prompt_tokens: 1000, completion_tokens: 10, cost: 0.00123, prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 0 } },
+            },
+          ]);
         case "fake-nousage":
           return sse(res, [delta({ content: "Utan " }), delta({ content: "usage." }), delta({}, "stop")]);
         case "fake-fragmented":

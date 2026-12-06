@@ -135,7 +135,16 @@ export const qk = {
   vault: ["vault"] as const,
   /** Under ["vaultUsage"]: one list per login. */
   vaultUsage: (loginId: string) => ["vaultUsage", loginId] as const,
+  // Self-improvement (milestone 6): see src/lib/improvement-queries.ts.
+  reviewSettings: ["reviewSettings"] as const,
+  reflection: (botId: string) => ["reflection", botId] as const,
+  reflections: (botId: string) => ["reflections", botId] as const,
+  improvements: (botId: string) => ["improvements", botId] as const,
+  instructionVersions: (botId: string) => ["instructionVersions", botId] as const,
+  /** Under ["metrics", botId]: one per period. */
+  metrics: (botId: string, days: number) => ["metrics", botId, days] as const,
   admin: {
+    toolWishes: ["admin", "toolWishes"] as const,
     connectors: ["admin", "connectors"] as const,
     connectorTools: (id: string) => ["admin", "connectorTools", id] as const,
     /** Under admin.connectors, so refreshing the list refreshes the counts too. */
@@ -354,8 +363,8 @@ export function setAskAccess(qc: QueryClient, botId: string, res: AskAccessRespo
 }
 
 /** Built-in tools (`tools`) and one group per enabled connector (`connectors`). */
-export function useTools(botId: string) {
-  return useQuery({ queryKey: qk.tools(botId), queryFn: () => api.tools(botId) });
+export function useTools(botId: string, enabled = true) {
+  return useQuery({ queryKey: qk.tools(botId), queryFn: () => api.tools(botId), enabled });
 }
 
 /** A bot's tool by its model-facing name, built-in or from a connector. */

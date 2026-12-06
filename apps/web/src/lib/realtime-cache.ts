@@ -36,7 +36,8 @@ import {
   upsertWebhook,
   upsertWebhookEvent,
 } from "./proactive-queries";
-import { setBrowserStatus, upsertBrowserLogin, upsertSiteRule } from "./browser-queries";
+import { addVaultUsage, removeVaultLogin, setBrowserStatus, upsertBrowserLogin, upsertSiteRule, upsertVaultLogin } from "./browser-queries";
+import { setReflectionSettings, setReviewSettings, upsertImprovement, upsertReflection, upsertToolWish } from "./improvement-queries";
 import { refreshAutomations, refreshWorkspace, upsertSkill } from "./skills-queries";
 import { setNotificationSettings } from "./proactive-queries";
 
@@ -321,6 +322,40 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "skill.updated":
       upsertSkill(qc, event.skill, event.deleted);
+      return;
+    // The vault: logins and their use, live (owner only; never a password).
+    case "vault_login.updated":
+      upsertVaultLogin(qc, event.login);
+      return;
+    case "vault_login.deleted":
+      removeVaultLogin(qc, event.loginId);
+      return;
+    case "vault_login.used":
+      addVaultUsage(qc, event.usage);
+      return;
+    // Self-improvement (milestone 6).
+    case "review_settings.updated":
+      setReviewSettings(qc, event.settings);
+      return;
+    case "reflection_settings.updated":
+      setReflectionSettings(qc, event.settings);
+      return;
+    case "reflection.updated":
+      upsertReflection(qc, event.reflection);
+      return;
+    case "improvement.updated":
+      upsertImprovement(qc, event.proposal);
+      // An accepted proposal changed a routine, a skill or the instruction: those come with their
+      // own events; the metrics follow on their next read.
+      return;
+    case "tool_wish.updated":
+      upsertToolWish(qc, event.wish);
+      return;
+    // The Slack bridge (milestone 6 step B) is shown in a later round: its events are ignored.
+    case "slack_connection.updated":
+    case "slack_thread.updated":
+    case "slack_message.created":
+    case "slack_request.updated":
       return;
     case "system.emergency_stop":
       qc.setQueryData<SettingsResponse>(qk.settings, (old) =>

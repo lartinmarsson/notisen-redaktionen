@@ -69,6 +69,12 @@ export const ApprovalSchema = z.object({
   browser: BrowserApprovalSchema.nullable(),
   /** Why the approval closed, in Swedish (e.g. closed by a new message). */
   resolutionNote: z.string().nullable(),
+  /**
+   * M6 step C: true when the card closed without a decision because a new message was written in the
+   * thread (status "cancelled"). Not a refusal: the bot was told nothing was done and that it can be
+   * taken up again. False for every other card (a "cancelled" card with false: the run was stopped).
+   */
+  closedByMessage: z.boolean(),
   decidedBy: IdSchema.nullable(),
   decidedAt: TimestampSchema.nullable(),
   expiresAt: TimestampSchema,

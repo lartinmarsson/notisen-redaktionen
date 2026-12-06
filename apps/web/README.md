@@ -225,6 +225,26 @@ kördes."), and output, value and written files once the hub sends them. Tool ru
 row per tool (name, Läs/Skriv, the rule limited to `allowedRules`, on/off, the description behind
 the info mark); the address-guard card for `web_fetch` and `browser_open` shows the full address.
 
+**Self-improvement (milestone 6).** One term per concept: *Viktigt* (an important task), *oberoende
+granskning* (the independent review, L-02), *granskad*, *anmärkning*, *veckoreflektion* (L-04),
+*förbättringsförslag* (short *förslag*), *önskat verktyg*, *instruktioner*, *historik*. Viktigt is a
+toggle in the composer for the next message (`chat/composer.tsx`; an icon only on a phone) and a
+checkbox on routines and skills; `ImportantMark` marks the message, the run and the rows. The
+review line under a reviewed answer and in Aktivitet (`review/review-parts.tsx`) says the outcome in a
+few words and opens to the remarks, the reviewer and how independent it was. Inställningar → Allmänt
+has Granskning (`settings/review-settings.tsx`; the admin's default under Admin). The weekly
+reflection is a group under the bot's Inställningar (`improvement/reflection-settings.tsx`: on/off,
+day and time, Kör nu, the history with each reflection's förslag and their cards). Förslag are
+answered in Väntar på dig (`improvement/improvement-card.tsx`: Godta, Ändra, Senare, Avfärda, and
+Ångra after Godta; Ändra reuses the routine and skill editors in a proposal mode); decided cards stay
+until the page is left. Översikt has one row for förslag waiting (scan suggestions included), Mätetal
+(`improvement/metrics.tsx`: three numbers for 7 days, a sheet with 7/30/90 days and the weeks) and the
+instructions' Historik with Återställ (`improvement/instruction-history.tsx`). Admins see önskade
+verktyg (`settings/tool-wishes-admin.tsx`) and Avancerat on each model (maker, prompt caching, cached
+price). A card closed by a new message is quiet and has "Ta upp igen". On a phone, the live view
+focuses its hidden field (bringing up the keyboard) when the page reports focus in a text field after
+a tap, and lets go when it does not. Slack data is ignored until the Slack round.
+
 ## Tests
 
 ```bash
@@ -273,6 +293,11 @@ tests record the frames the page sends on the socket to check that typed text go
 Tests 48–50 cover steps B and C: skills (demo model "använd färdigheten <namn>", "föreslå färdighet
 <namn>: a; b krav: x fråga först: t"), files and code ("kör kod: <js>", "dela fil <sökväg>"; the e2e
 hub runs with `CODE_TIMEOUT_MS=3000` and `WORKSPACE_MAX_TOTAL_BYTES=26214400`) and the tool rules.
-The tests of run_code's output, value and written files are `test.fixme` until the hub sends
-`ToolCall.code`.
+Tests 51–53 cover milestone 6 with the demo model and the seeded demo reviewer (a message containing
+"anmärkning" gets two remarks and a corrected answer; a reflection leaves four förslag: a routine, a
+skill, an instruction change and the missing tool "Kalender"). `e2e/m6-helpers.ts` raises the bot cap
+once (the suite makes many bots), runs a reflection over the API and opens a bot's förslag group in
+Väntar på dig. Test 53 also checks the phone keyboard in the live view: it lays the fake site's page
+out at the hub's size in a second context to find the text field to tap.
+`zz-screenshots-m6` renders the milestone 6 screens from number 100.
 Playwright 1.63.0; set `PW_CHROMIUM_PATH` if the browser is not found.

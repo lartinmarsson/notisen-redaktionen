@@ -123,13 +123,13 @@ test("self-check Alltid: a failed review collapses the draft as Utkast som rätt
 
   const panel = await openBotSettings(page, "Modell och nivåer");
   await expect(panel.getByTestId("self-check")).toHaveAttribute("data-mode", "scheduled");
-  await expect(panel.getByTestId("self-check")).toContainText("Rutiner, webhooks och tavelbevakningar granskas");
+  await expect(panel.getByTestId("self-check")).toContainText("Rutiner, webhooks och tavelbevakningar självgranskas");
   await panel.getByTestId("self-check-mode").getByRole("radio", { name: "Alltid" }).click();
   await expect(panel.getByTestId("self-check")).toHaveAttribute("data-mode", "always");
-  await expect(panel.getByTestId("self-check")).toContainText("Varje svar granskas");
+  await expect(panel.getByTestId("self-check")).toContainText("Varje svar självgranskas");
   await panel.getByTestId("close-details").click();
 
-  // A passing review: the answer is marked granskad.
+  // A passing self-check: the answer is marked självgranskad.
   await sendAndWait(page, "Hej, granska det här");
   let info = await lastRunFacts(page);
   await expect(info.getByTestId("run-self-check")).toHaveAttribute("data-status", "passed");

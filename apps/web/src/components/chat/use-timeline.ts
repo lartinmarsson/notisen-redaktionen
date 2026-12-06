@@ -7,7 +7,8 @@ import { type ThreadQuery, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
   /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
-  | { kind: "message"; id: string; at: string; message: Message; steered: boolean; run?: Run }
+  /** `important`: a person's message sent as Viktigt (its run is important, or this tab sent it so). */
+  | { kind: "message"; id: string; at: string; message: Message; steered: boolean; important: boolean; run?: Run }
   | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
   /** ask_bot: the question to another bot, shown as an exchange row. */
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
@@ -16,6 +17,15 @@ export type TimelineItem =
   | { kind: "approval"; id: string; at: string; approval: Approval; toolCall: ToolCall | undefined }
   /** "Logga in åt mig": a run of this thread waits (or waited) for its owner to log in. */
   | { kind: "login"; id: string; at: string; login: BrowserLoginRequest };
+
+/**
+ * Messages this tab sent as Viktigt. A steering message has no run of its own to carry the mark, so
+ * it is remembered here (only ids, for this tab's life).
+ */
+const sentImportant = new Set<string>();
+export function markSentImportant(messageId: string): void {
+  sentImportant.add(messageId);
+}
 
 /**
  * Builds one transcript from the loaded pages of GET /bots/:id/messages: each page carries
@@ -78,6 +88,9 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
     for (const m of messages) {
       if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m.id);
     }
+    // The message has no mark of its own (only the run has `important`): the run it started says it.
+    const importantTriggers = new Set<string>();
+    for (const r of runs.values()) if (r.important && r.triggerMessageId) importantTriggers.add(r.triggerMessageId);
     for (const m of messages) {
       const run = m.runId && finalOf.get(m.runId) === m.id ? runs.get(m.runId) : undefined;
       out.push({
@@ -86,6 +99,7 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
         at: m.createdAt,
         message: m,
         steered: m.senderType === "user" && m.steered,
+        important: m.senderType === "user" && (importantTriggers.has(m.id) || sentImportant.has(m.id)),
         ...(run ? { run } : {}),
       });
     }

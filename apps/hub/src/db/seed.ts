@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Config } from "../config.js";
 import { encryptSecret } from "../lib/crypto.js";
 import type { Db } from "./client.js";
-import { models, providers, users } from "./schema.js";
+import { models, providers, settings, users } from "./schema.js";
 
 export const SEED_USERS = [
   { name: "Martin", email: "martin@redaktionen.local", role: "admin" as const },
@@ -15,6 +15,10 @@ export const SEED_USERS = [
 export const DEMO_PROVIDER_NAME = "Demo";
 export const DEMO_MODEL_NAME = "demo";
 export const DEMO_MODEL_DISPLAY = "Demo (utan nyckel)";
+/** M6 (L-02): a second demo provider, so the independent review (another provider) can be tried without keys. */
+export const DEMO_REVIEW_PROVIDER_NAME = "Demo-granskare";
+export const DEMO_REVIEW_MODEL_NAME = "demo-granskare";
+export const DEMO_REVIEW_MODEL_DISPLAY = "Demogranskare (utan nyckel)";
 
 /** Format of the git-ignored providers.local.json (see providers.example.json). */
 const ProvidersFileSchema = z.object({
@@ -79,6 +83,22 @@ export async function seed(db: Db, config: Config, log: (msg: string) => void = 
       enabled: true,
     });
     log(`Modell: ${DEMO_MODEL_DISPLAY}`);
+    const [reviewer] = await db
+      .insert(providers)
+      .values({ name: DEMO_REVIEW_PROVIDER_NAME, kind: "mock" })
+      .onConflictDoUpdate({ target: providers.name, set: { kind: "mock" } })
+      .returning();
+    await upsertModel(db, reviewer!.id, {
+      name: DEMO_REVIEW_MODEL_NAME,
+      displayName: DEMO_REVIEW_MODEL_DISPLAY,
+      inputPricePerMTok: 0,
+      outputPricePerMTok: 0,
+      enabled: true,
+    });
+    const [reviewModel] = await db.select({ id: models.id }).from(models).where(eq(models.providerId, reviewer!.id));
+    // The demo reviewer is the default review model until an admin chooses (an explicit choice, also "none", stays).
+    if (reviewModel) await db.insert(settings).values({ key: "defaultReviewModelId", value: reviewModel.id }).onConflictDoNothing();
+    log(`Granskningsmodell: ${DEMO_REVIEW_MODEL_DISPLAY}`);
   }
 
   if (existsSync(config.providersFile)) {

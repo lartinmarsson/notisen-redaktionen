@@ -34,6 +34,24 @@ export interface ExchangeRunContext {
 }
 
 /**
+ * M6 step B: a run answering in Slack (trigger "slack"). Who asked decides the rules (X-05): the owner as in
+ * the app (apart from privacy); a colleague or a colleague's bot exactly as a colleague's bot (crossOwner).
+ */
+export interface SlackRunContext {
+  slackThreadId: string;
+  channelName: string | null;
+  isDm: boolean;
+  /** A direct message between the owner and the bot: the only place the owner's personal notes are used. */
+  ownerDm: boolean;
+  asker: "owner" | "person" | "bot" | "own_bot";
+  askerName: string;
+  /** For a bot: its owner's name. */
+  askerOwnerName: string | null;
+  /** Asked by another person in Redaktionen or their bot: every write asks the owner, no memory, no personal notes. */
+  crossOwner: boolean;
+}
+
+/**
  * Everything the loop needs to continue, persisted in runs.state after every step so a run
  * parked on an approval resumes after a hub restart.
  */
@@ -65,6 +83,13 @@ export interface RunState {
   /** The self-check (L-01) has run for this run; it runs at most once, and so does its correction. */
   checked?: boolean;
   /**
+   * L-02: the independent review has run ("done"), or found remarks and the one correction pass is
+   * under way ("correcting"; the next final answer is the corrected one). It runs at most once.
+   */
+  reviewed?: "done" | "correcting";
+  /** L-04: the run is a weekly reflection (locked like a scan; only propose_improvement may write). */
+  reflection?: boolean;
+  /**
    * Leak guard: addresses the run has read (web pages, connector results, the task the hub gave it).
    * In a tainted run web_fetch / browser_open ask unless the address is here or in a person's message.
    */
@@ -74,6 +99,8 @@ export interface RunState {
    * the gateway; its requirements join the self-check, which is on for the run.
    */
   skill?: SkillSnapshot | null;
+  /** M6 step B: set on runs answering in Slack. */
+  slack?: SlackRunContext | null;
 }
 
 export function emptyRunState(): RunState {

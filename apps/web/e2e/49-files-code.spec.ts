@@ -187,16 +187,25 @@ test("a code run: the code collapsed, the outcome, an error with its line, the t
   await expect(run.getByTestId("code-run-outcome")).toContainText("Koden stoppades");
 });
 
-// Waiting for the hub: the structured run_code result (ToolCall.code: output, value, files written).
-test.fixme("a code run's output, value and written files (waits for ToolCall.code from the hub)", async ({ page }) => {
+test("a code run's output, value and written files; an error opens the code at its line", async ({ page }) => {
   await signIn(page, "Fredrik");
-  const bot = await apiBot(page.request, "Räknare");
+  const bot = await apiBot(page.request, "Kodresultat");
   await page.goto(`/bot/${bot.id}`);
   await sendAndWait(page, 'kör kod: console.log("hej"); files.write("ut.txt", "data"); 6 * 7');
   const row = page.getByTestId("code-run").last();
   await expect(row.getByTestId("code-run-output")).toHaveText("hej");
   await expect(row.getByTestId("code-run-value")).toHaveText("42");
   await expect(row.getByTestId("file-chip-name")).toHaveText("ut.txt");
+  await row.getByTestId("file-chip").click();
+  await expect(page.getByTestId("file-viewer-text")).toHaveText("data");
+  await page.keyboard.press("Escape");
+
+  await sendAndWait(page, "kör kod: const a = 1;\nconst b = 2;\na.b.c.d");
+  const failed = page.getByTestId("code-run").last();
+  await expect(failed.getByTestId("code-run-code")).toBeVisible();
+  await expect(failed.getByTestId("code-run-error-line")).toHaveAttribute("data-line", "3");
+  await expect(failed.getByTestId("code-run-error-line")).toContainText("a.b.c.d");
+  await expect(failed.getByTestId("code-run-outcome")).toContainText("rad 3");
 });
 
 test.describe("phone", () => {

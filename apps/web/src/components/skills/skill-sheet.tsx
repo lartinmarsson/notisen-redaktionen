@@ -16,7 +16,7 @@ import { RowMenu } from "../ui/row-menu";
 import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
 import { SkillEditor } from "./skill-editor";
-import { lastUsedText, SkillLastMark, usesText } from "./skill-parts";
+import { lastUsedText, SkillLastMark, usesText, useToolLabel } from "./skill-parts";
 import { EMPTY_SKILL, openSkillSheet, type SkillSheet, useSkillSheet } from "./skill-store";
 
 function Section({ title, children, testId }: { title: string; children: React.ReactNode; testId?: string }) {
@@ -133,6 +133,7 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
   const [busy, setBusy] = useState(false);
   const patch = (body: { enabled?: boolean; group?: string | null }) => api.updateSkill(skill.botId, skill.id, body).then((res) => upsertSkill(qc, res.skill));
   const unknown = new Set(skill.askToolsUnknown);
+  const toolLabel = useToolLabel(skill.botId);
   const used = lastUsedText(skill);
   return (
     <div className="flex flex-col gap-5" data-testid="skill-detail" data-skill={skill.name}>
@@ -223,8 +224,12 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
         ) : (
           <ul className="flex flex-col gap-1 text-[13px]">
             {skill.askTools.map((t) => (
-              <li key={t} className="flex flex-wrap items-center gap-2" data-testid="skill-ask-item" data-unknown={unknown.has(t) ? "true" : undefined}>
-                <code className="rounded bg-surface-2 px-1">{t}</code>
+              <li key={t} className="flex flex-wrap items-center gap-2" data-testid="skill-ask-item" data-tool={t} data-unknown={unknown.has(t) ? "true" : undefined}>
+                {unknown.has(t) ? (
+                  <code className="rounded bg-surface-2 px-1">{t}</code>
+                ) : (
+                  <span title={t}>{toolLabel(t).label}</span>
+                )}
                 {unknown.has(t) && <span className="text-[12.5px] text-attention">Okänt verktyg för boten: har ingen verkan.</span>}
               </li>
             ))}
@@ -249,6 +254,7 @@ function Body({ sheet }: { sheet: SkillSheet }) {
         skillId={sheet.skillId}
         initial={sheet.draft}
         initialGroup={sheet.group}
+        initialImportant={skill?.important ?? false}
         fromRun={sheet.fromRun}
         onCancel={() => openSkillSheet(sheet.skillId ? { mode: "view", botId: sheet.botId, skillId: sheet.skillId } : null)}
         onDone={(s) => openSkillSheet({ mode: "view", botId: s.botId, skillId: s.id })}

@@ -12,6 +12,8 @@ import { Spinner } from "../ui/spinner";
 import { useSyncedDraft } from "../details/use-synced-draft";
 import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
+import { DefaultReviewModelField } from "./review-settings";
+import { ToolWishesAdmin } from "./tool-wishes-admin";
 
 function setSettingsCache(qc: ReturnType<typeof useQueryClient>, settings: Settings) {
   qc.setQueryData(qk.admin.settings, { settings });
@@ -139,6 +141,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
           </Select>
         </Field>
       </div>
+      <DefaultReviewModelField value={settings.defaultReviewModelId} models={models.data?.models ?? []} onChange={(id) => void save({ defaultReviewModelId: id })} />
       <ErrorText error={error} />
       {saved && !error && (
         <p role="status" className="text-[13px] text-text-3">
@@ -161,6 +164,7 @@ export function AdminSection() {
       <GeneralAdmin settings={settings.data.settings} />
       <ProvidersAdmin />
       <BlockedDomainsAdmin />
+      <ToolWishesAdmin />
     </div>
   );
 }

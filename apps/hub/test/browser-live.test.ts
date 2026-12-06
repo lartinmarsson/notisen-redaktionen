@@ -149,11 +149,17 @@ describe("browser: live view, take over and 'Logga in åt mig'", () => {
     expect(view.messages.some((m) => m.type === "error" && m.message === "Ta över webbläsaren först.")).toBe(true);
     view.send({ type: "takeover", on: true });
     await view.waitFor((m) => m.type === "status" && m.controlling === true);
+    // The phone knows a text field has focus (the autofocused username), and then the password field.
+    await view.waitFor((m) => m.type === "focus" && m.editable === true && m.password === false);
     view.send({ type: "text", text: "martin" });
     view.send({ type: "key", action: "press", key: "Tab" });
+    await view.waitFor((m) => m.type === "focus" && m.editable === true && m.password === true);
     view.send({ type: "text", text: OWNER_PASSWORD });
     view.send({ type: "key", action: "press", key: "Enter" });
     await view.waitFor((m) => m.type === "frame" && m.url.endsWith("/konto"), 15000);
+    await view.waitFor((m) => m.type === "focus" && m.editable === false && m.password === false);
+    // Only the kind of field: never its content.
+    for (const m of view.messages.filter((x) => x.type === "focus")) expect(Object.keys(m).sort()).toEqual(["editable", "password", "type"]);
     view.send({ type: "takeover", on: false });
     await view.waitFor((m) => m.type === "status" && m.controlling === false && m.browser.takeover === false);
 

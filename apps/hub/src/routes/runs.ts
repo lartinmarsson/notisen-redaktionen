@@ -41,7 +41,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
     const user = requireUser(req);
     const run = await loadOwnRun(user, paramId(req.params, "Uppdraget"));
     const calls = await db.select().from(toolCalls).where(eq(toolCalls.runId, run.id)).orderBy(asc(toolCalls.createdAt));
-    return { run: toRun(run), toolCalls: calls.map(toToolCall) };
+    return { run: toRun(run), toolCalls: calls.map((c) => toToolCall(c)) };
   });
 
   app.post("/runs/:id/stop", async (req): Promise<StopRunResponse> => {

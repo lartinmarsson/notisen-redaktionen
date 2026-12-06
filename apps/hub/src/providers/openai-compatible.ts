@@ -11,6 +11,21 @@ import {
 export interface OpenAICompatibleOptions {
   baseUrl: string;
   apiKey: string | null;
+  /**
+   * M6 step C: the provider is OpenRouter (decided from the address, see isOpenRouter). Only then is
+   * prompt caching sent and usage.cost / cached tokens read; no other provider gets OpenRouter's fields.
+   */
+  openRouter?: boolean;
+}
+
+/** OpenRouter's API host (openrouter.ai or a subdomain). */
+export function isOpenRouter(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
 }
 
 interface PartialToolCall {
@@ -31,7 +46,13 @@ interface StreamChunk {
     };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    /** OpenRouter: what the call cost (credits = USD). */
+    cost?: number;
+    prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+  } | null;
   error?: { message?: string };
 }
 
@@ -131,6 +152,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       messages: toWireMessages(req.messages),
       stream: true,
       stream_options: { include_usage: true },
+      // M6 step C: OpenRouter's automatic prompt caching (one breakpoint it moves forward itself).
+      ...(req.promptCache && this.opts.openRouter ? { cache_control: { type: "ephemeral" } } : {}),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -180,10 +203,17 @@ export class OpenAICompatibleProvider implements ModelProvider {
         throw new ProviderError("http", `Modelleverantören rapporterade ett fel: ${chunk.error.message ?? "okänt fel"}`, text);
       }
       if (chunk.usage) {
-        usage = {
+        const u: ModelUsage = {
           inputTokens: chunk.usage.prompt_tokens ?? 0,
           outputTokens: chunk.usage.completion_tokens ?? 0,
         };
+        if (this.opts.openRouter) {
+          const details = chunk.usage.prompt_tokens_details;
+          if (typeof details?.cached_tokens === "number") u.cachedInputTokens = details.cached_tokens;
+          if (typeof details?.cache_write_tokens === "number") u.cacheWriteTokens = details.cache_write_tokens;
+          if (typeof chunk.usage.cost === "number" && Number.isFinite(chunk.usage.cost) && chunk.usage.cost >= 0) u.costUsd = chunk.usage.cost;
+        }
+        usage = u;
       }
       for (const choice of chunk.choices ?? []) {
         const delta = choice.delta;

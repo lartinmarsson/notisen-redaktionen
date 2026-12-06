@@ -33,6 +33,9 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
       return bot ? `/bot/${bot}` : primaryBotId ? `/bot/${primaryBotId}` : "/vantar";
     case "bot":
       return `/bot/${n.link.id}`;
+    case "improvement":
+      // Proposals are decided in one place: Väntar på dig, filtered on the bot.
+      return bot ? `/vantar?bot=${bot}` : "/vantar";
     case "browser_login":
       // The login card in the bot's thread (it scrolls into view there).
       return bot ? `/bot/${bot}?inloggning=${n.link.id}` : "/vantar";

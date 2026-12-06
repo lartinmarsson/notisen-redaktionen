@@ -67,6 +67,11 @@ export const BotToolSchema = z.object({
    */
   offered: z.boolean(),
   /**
+   * M6 step C: why the tool is not available to the bot right now, in Swedish, when the owner can change it
+   * (today: the browser is turned off for the bot). null otherwise. Missing in older hubs.
+   */
+  unavailableReason: z.string().nullable().optional(),
+  /**
    * The rules the owner may choose for this tool (milestone 5). Browser click/type/key: only
    * "ask" and "block" – allowing is only per site (a site rule), never for the whole tool.
    * Missing in older hubs: all four.

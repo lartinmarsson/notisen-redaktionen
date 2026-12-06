@@ -1,7 +1,7 @@
 "use client";
 
 import type { Message, ModelTier } from "@redaktionen/shared";
-import { ArrowUp, Check, ChevronDown, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Flag, Paperclip, Square, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
@@ -54,7 +54,9 @@ type Props = {
   working: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
-  onSend: (text: string, tier: ModelTier | null, files: string[]) => Promise<boolean>;
+  onSend: (text: string, tier: ModelTier | null, files: string[], important: boolean) => Promise<boolean>;
+  /** A bot's DM: "Viktigt" for the next message (the answer gets the independent review). */
+  importantChoice?: boolean;
   /** A bot's DM: the paperclip (files go to your workspace and are attached). Never in groups. */
   attachments?: boolean;
   onStop: () => void;
@@ -64,12 +66,14 @@ type Props = {
 
 /** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
   ref,
 ) {
   const [text, setText] = useState("");
   // The tier holds for the next message only; a steering message keeps the running task's tier.
   const [tier, setTier] = useState<ModelTier | null>(null);
+  // "Viktigt" holds for the next message only, like the tier.
+  const [important, setImportant] = useState(false);
   const [sending, setSending] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   // The @ list: the query typed after "@" at the caret, and the highlighted option.
@@ -159,11 +163,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
     if (!t || sending || uploading) return;
     setSending(true);
-    const ok = await onSend(t, working ? null : tier, ready);
+    const ok = await onSend(t, working ? null : tier, ready, importantChoice && important);
     setSending(false);
     if (ok) {
       setText("");
       setTier(null);
+      setImportant(false);
       setFiles([]);
       setFileNote(null);
     }
@@ -250,7 +255,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                   type="button"
                   onClick={() => picker.current?.click()}
                   aria-label={`Bifoga filer (${UPLOAD_LIMIT_TEXT})`}
-                  title={`Bifoga filer, ${UPLOAD_LIMIT_TEXT}`}
+                  title={`Bifoga filer, eller dra hit dem. ${UPLOAD_LIMIT_TEXT[0]!.toUpperCase()}${UPLOAD_LIMIT_TEXT.slice(1)}, högst ${MAX_FILES} filer per meddelande.`}
                   className="-ml-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-2 hover:text-text"
                   data-testid="composer-attach"
                 >
@@ -328,10 +333,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               }}
               aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
               placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
-              className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
+              className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
               data-testid="composer-input"
             />
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
+            {importantChoice && <ImportantToggle on={important} onChange={setImportant} />}
             {working && (
               <Button
                 variant="secondary"
@@ -357,15 +363,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             </button>
           </div>
         </div>
-        <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:block">
-          Enter skickar · Shift+Enter ny rad{mentions ? " · @ nämner en bot" : ""}
-          {attachments ? ` · bifoga eller dra hit filer, ${UPLOAD_LIMIT_TEXT}` : ""}
-          {working ? " · ett meddelande nu styr det pågående uppdraget" : ""}
+        {/* At most about 60 characters, and none on a phone; files are explained on the paperclip. */}
+        <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:block" data-testid="composer-hint">
+          {working ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
         </p>
       </div>
     </div>
   );
 });
+
+/** "Viktigt": the next answer is reviewed by a model from another maker before it is delivered. */
+function ImportantToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label="Viktigt: granskas av en annan modell innan du får svaret"
+      title="Granskas av en annan modell innan du får svaret"
+      onClick={() => onChange(!on)}
+      className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[12.5px] font-medium transition-colors sm:px-2.5 ${
+        on ? "bg-attention-soft text-attention ring-1 ring-attention-line/60" : "text-text-3 hover:bg-surface-2 hover:text-text"
+      }`}
+      data-testid="composer-important"
+      data-on={on || undefined}
+    >
+      <Flag className={`size-3.5 ${on ? "fill-current" : ""}`} aria-hidden />
+      <span className="hidden sm:inline">Viktigt</span>
+    </button>
+  );
+}
 
 const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] outline-none select-none data-[highlighted]:bg-surface-2";

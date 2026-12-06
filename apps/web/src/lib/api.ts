@@ -1,4 +1,18 @@
 import type {
+  AcceptImprovementRequest,
+  BotMetricsResponse,
+  ImprovementChange,
+  ImprovementResponse,
+  ImprovementsResponse,
+  ImprovementStatus,
+  InstructionVersionsResponse,
+  ReflectionResponse,
+  ReflectionSettingsResponse,
+  ReflectionsResponse,
+  ReviewSettingsResponse,
+  ToolWishesResponse,
+  ToolWishResponse,
+  UpdateReflectionSettingsRequest,
   AutomationsResponse,
   CreateSkillRequest,
   PreviewRoutineResponse,
@@ -334,6 +348,24 @@ export const api = {
   runSkill: (botId: string, id: string, input?: string) => post<RunSkillResponse>(`/bots/${botId}/skills/${id}/run`, input ? { input } : {}),
   skillDraft: (runId: string) => post<SkillDraftResponse>(`/runs/${runId}/skill-draft`),
 
+  // self-improvement (milestone 6)
+  reviewSettings: () => get<ReviewSettingsResponse>("/review/settings"),
+  updateReviewSettings: (reviewModelId: string | null) => put<ReviewSettingsResponse>("/review/settings", { reviewModelId }),
+  reflection: (botId: string) => get<ReflectionSettingsResponse>(`/bots/${botId}/reflection`),
+  updateReflection: (botId: string, body: UpdateReflectionSettingsRequest) => patch<ReflectionSettingsResponse>(`/bots/${botId}/reflection`, body),
+  runReflection: (botId: string) => post<ReflectionResponse>(`/bots/${botId}/reflection/run`),
+  reflections: (botId: string, limit = 20) => get<ReflectionsResponse>(`/bots/${botId}/reflections${qs({ limit })}`),
+  improvements: (botId: string, status?: ImprovementStatus) => get<ImprovementsResponse>(`/bots/${botId}/improvements${qs({ status })}`),
+  improvement: (id: string) => get<ImprovementResponse>(`/improvements/${id}`),
+  acceptImprovement: (id: string, change?: ImprovementChange) =>
+    post<ImprovementResponse>(`/improvements/${id}/accept`, (change ? { change } : {}) satisfies AcceptImprovementRequest),
+  dismissImprovement: (id: string, reason?: string | null) => post<ImprovementResponse>(`/improvements/${id}/dismiss`, reason ? { reason } : {}),
+  snoozeImprovement: (id: string, until?: string) => post<ImprovementResponse>(`/improvements/${id}/snooze`, until ? { until } : {}),
+  undoImprovement: (id: string) => post<ImprovementResponse>(`/improvements/${id}/undo`),
+  instructionVersions: (botId: string) => get<InstructionVersionsResponse>(`/bots/${botId}/instructions/versions`),
+  restoreInstructions: (botId: string, version: number) => post<BotResponse>(`/bots/${botId}/instructions/restore`, { version }),
+  metrics: (botId: string, days: 7 | 30 | 90) => get<BotMetricsResponse>(`/bots/${botId}/metrics${qs({ days })}`),
+
   // the workspace (V-07)
   workspace: (path?: string) => get<WorkspaceResponse>(`/workspace${qs({ path })}`),
 
@@ -444,6 +476,8 @@ export const api = {
     blockedDomains: () => get<BlockedDomainsResponse>("/admin/browser/blocked-domains"),
     blockDomain: (domain: string) => post<BlockedDomainResponse>("/admin/browser/blocked-domains", { domain }),
     unblockDomain: (id: string) => del<null>(`/admin/browser/blocked-domains/${id}`),
+    toolWishes: () => get<ToolWishesResponse>("/admin/tool-wishes"),
+    toolWishDone: (id: string) => post<ToolWishResponse>(`/admin/tool-wishes/${id}/done`),
     reviewTool: (connectorId: string, toolId: string, body: ReviewConnectorToolRequest) =>
       patch<ConnectorToolResponse>(`/admin/connectors/${connectorId}/tools/${toolId}`, body),
   },

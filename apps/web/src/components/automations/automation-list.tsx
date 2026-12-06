@@ -239,6 +239,7 @@ export function AutomationList({
                       a={a}
                       bot={bots.find((b) => b.id === a.botId)}
                       showBot={!scopeBot && activeGrouping !== "bot"}
+                      showGroup={activeGrouping !== "own"}
                       onOpen={() => openItem(a)}
                       onEdit={a.kind === "routine" ? () => openItem(a, true) : null}
                     />
