@@ -30,10 +30,7 @@ export type AskEntryRow = typeof s.botAskEntries.$inferSelect;
 
 export const toUser = (u: UserRow): User => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 
-export function toBot(
-  b: BotRow,
-  extra: { threadId: string; spentTodayUsd: number; unreadCount: number; connectorsNeedingAuth?: string[] },
-): Bot {
+export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: number; unreadCount: number; connectorsNeedingAuth?: string[] }): Bot {
   const needingAuth = extra.connectorsNeedingAuth ?? [];
   return {
     id: b.id,
@@ -44,6 +41,14 @@ export function toBot(
     instructions: b.instructions,
     avatar: b.avatar,
     modelId: b.modelId,
+    lightModelId: b.lightModelId,
+    heavyModelId: b.heavyModelId,
+    lightFallbackModelId: b.lightFallbackModelId,
+    standardFallbackModelId: b.standardFallbackModelId,
+    heavyFallbackModelId: b.heavyFallbackModelId,
+    lockedTier: b.lockedTier,
+    lockedModelId: b.lockedModelId,
+    selfCheck: b.selfCheck,
     status: b.status,
     errorMessage: b.errorMessage,
     attention: b.status === "waiting" || b.status === "error" || needingAuth.length > 0,
@@ -53,6 +58,7 @@ export function toBot(
     pinned: b.pinned,
     hidden: b.hidden,
     isPrimary: b.isPrimary,
+    scanEnabled: b.scanEnabled,
     notifications: b.notifications,
     dailyBudgetUsd: b.dailyBudgetUsd,
     spentTodayUsd: extra.spentTodayUsd,
@@ -78,10 +84,7 @@ export function toBotPublic(b: BotRow, ownerName: string): BotPublic {
   };
 }
 
-export function toMessage(
-  m: MessageRow,
-  feedback: { rating: "up" | "down"; comment: string | null } | null = null,
-): Message {
+export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comment: string | null } | null = null): Message {
   return {
     id: m.id,
     threadId: m.threadId,
@@ -93,9 +96,15 @@ export function toMessage(
     runId: m.runId,
     status: m.status,
     steered: m.steered,
+    superseded: m.superseded,
     kind: m.kind,
     exchangeId: m.exchangeId,
     boardPostId: m.boardPostId,
+    routineId: m.routineId,
+    webhookId: m.webhookId,
+    suggestionId: m.suggestionId,
+    briefId: m.briefId,
+    boardTriggerId: m.boardTriggerId,
     addressing: m.addressedReason ? { botIds: m.addressedBotIds ?? [], reason: m.addressedReason } : null,
     feedback,
     createdAt: iso(m.createdAt),
@@ -114,11 +123,33 @@ export function toRun(r: RunRow): Run {
     exchangeId: r.exchangeId,
     boardPostId: r.boardPostId,
     groupId: r.groupId,
+    routineId: r.routineId,
+    routineRunId: r.routineRunId,
+    webhookId: r.webhookId,
+    webhookEventId: r.webhookEventId,
+    suggestionId: r.suggestionId,
+    briefId: r.briefId,
+    boardTriggerId: r.boardTriggerId,
+    boardTriggerEventId: r.boardTriggerEventId,
+    manual: r.manual,
     waitingForExchangeId: r.status === "waiting_approval" ? (r.state?.pending?.exchangeId ?? null) : null,
     statusLine: r.statusLine,
     error: r.error,
     modelId: r.modelId,
     modelName: r.modelName,
+    tier: r.tier,
+    tierReason: r.tierReason,
+    tierNote: r.tierNote,
+    fallbackFromModelName: r.fallbackFromModelName,
+    selfCheck: r.checkStatus
+      ? {
+          status: r.checkStatus,
+          note: r.checkNote,
+          costUsd: r.checkCostUsd,
+          escalatedTier: r.escalatedTier,
+          escalatedModelName: r.escalatedModelName,
+        }
+      : null,
     steps: r.steps,
     tokensIn: r.tokensIn,
     tokensOut: r.tokensOut,
@@ -179,10 +210,7 @@ export function toApproval(a: ApprovalRow): Approval {
   };
 }
 
-export function toMemoryNote(
-  n: MemoryRow,
-  source: { text: string; createdAt: Date } | null,
-): MemoryNote {
+export function toMemoryNote(n: MemoryRow, source: { text: string; createdAt: Date } | null): MemoryNote {
   return {
     id: n.id,
     scope: n.scope,

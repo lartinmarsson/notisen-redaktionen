@@ -89,7 +89,54 @@ export const CollaborationActivityEventTypeSchema = z.enum([
   "group.loop_stopped",
 ]);
 export type CollaborationActivityEventType = z.infer<typeof CollaborationActivityEventTypeSchema>;
-export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType;
+
+/** Milestone 4 (proactivity): tiers, self-check, routines and webhook triggers. */
+export const ProactivityActivityEventTypeSchema = z.enum([
+  /** The tier's model did not answer and the fallback took over (B-07). */
+  "run.fallback",
+  /** The self-check ran (L-01): payload status passed | corrected | error, costUsd, escalatedTier. */
+  "run.checked",
+  "routine.created",
+  "routine.updated",
+  "routine.deleted",
+  "routine.paused",
+  "routine.resumed",
+  /** A run was skipped (previous still active, missed while the hub was down, bot blocked). */
+  "routine.run_skipped",
+  "webhook.created",
+  "webhook.updated",
+  "webhook.deleted",
+  "webhook.secret_rotated",
+  "webhook.paused",
+  "webhook.resumed",
+  /** An event passed the signature check and was accepted (or skipped). */
+  "webhook.received",
+  /** Milestone 4 step B: scans, suggestions, notifications, the morning brief and board triggers. */
+  "scan.settings_updated",
+  /** A scan was due or asked for but did not start (payload reason). */
+  "scan.skipped",
+  /** The proactive budget ran out: scans pause until the next day (P-09). */
+  "scan.budget_reached",
+  "suggestion.created",
+  "suggestion.accepted",
+  "suggestion.dismissed",
+  "suggestion.snoozed",
+  "suggestion.routine",
+  "suggestion_rule.created",
+  "suggestion_rule.updated",
+  "suggestion_rule.deleted",
+  "notification.settings_updated",
+  "brief.created",
+  "board_trigger.created",
+  "board_trigger.updated",
+  "board_trigger.deleted",
+  "board_trigger.paused",
+  "board_trigger.resumed",
+  /** A new post matched (payload: boardTriggerEventId, status, skipReason). */
+  "board_trigger.matched",
+]);
+export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
+export type AnyActivityEventType = ActivityEventType | ConnectorActivityEventType | CollaborationActivityEventType | ProactivityActivityEventType;
 
 /**
  * Append-only activity log entry. Payloads hold ids and metadata only —
@@ -100,7 +147,12 @@ export const ActivityEventSchema = z.object({
   createdAt: TimestampSchema,
   actorType: ActorTypeSchema,
   actorId: IdSchema.nullable(),
-  type: z.union([ActivityEventTypeSchema, ConnectorActivityEventTypeSchema, CollaborationActivityEventTypeSchema]),
+  type: z.union([
+    ActivityEventTypeSchema,
+    ConnectorActivityEventTypeSchema,
+    CollaborationActivityEventTypeSchema,
+    ProactivityActivityEventTypeSchema,
+  ]),
   objectType: z.string().nullable(),
   objectId: IdSchema.nullable(),
   botId: IdSchema.nullable(),

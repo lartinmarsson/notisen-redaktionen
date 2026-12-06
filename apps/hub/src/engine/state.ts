@@ -59,6 +59,8 @@ export interface RunState {
    * post): remember/forget are not offered and are refused (M-04).
    */
   memoryBlocked?: boolean;
+  /** The self-check (L-01) has run for this run; it runs at most once, and so does its correction. */
+  checked?: boolean;
 }
 
 export function emptyRunState(): RunState {

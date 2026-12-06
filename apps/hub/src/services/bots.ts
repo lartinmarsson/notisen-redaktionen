@@ -3,17 +3,7 @@ import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import {
-  bots,
-  messages,
-  models,
-  providers,
-  runs,
-  threadParticipants,
-  threadReads,
-  threads,
-  users,
-} from "../db/schema.js";
+import { bots, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
 import { logActivity } from "./activity.js";
 import { type BotRow, toBot, toBotPublic, type UserRow } from "./serialize.js";
@@ -141,12 +131,7 @@ export async function publishBot(ctx: AppContext, botId: string): Promise<void> 
  * One bot at a time (advisory lock), so concurrent ends in different threads cannot leave a
  * stale status behind. `status` is only a hint for the fallback; the open work decides.
  */
-export async function setBotStatus(
-  ctx: AppContext,
-  botId: string,
-  status: BotStatus,
-  errorMessage: string | null = null,
-): Promise<void> {
+export async function setBotStatus(ctx: AppContext, botId: string, status: BotStatus, errorMessage: string | null = null): Promise<void> {
   await ctx.db.transaction((tx) => recomputeBotStatus(tx, botId, status, errorMessage));
   await publishBot(ctx, botId);
 }
@@ -205,6 +190,50 @@ export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<vo
   }
 }
 
+/** Why a bot may not start a task now. */
+export type BlockReason = "emergency" | "paused" | "archived" | "no_model" | "budget";
+
+export async function botBlockReason(db: DbOrTx, bot: BotRow): Promise<BlockReason | null> {
+  const settings = await getSettings(db);
+  if (settings.emergencyStop) return "emergency";
+  if (bot.archived) return "archived";
+  if (bot.paused) return "paused";
+  if (!bot.modelId) return "no_model";
+  if (bot.dailyBudgetUsd !== null && (await spentTodayUsd(db, bot.id)) >= bot.dailyBudgetUsd) return "budget";
+  return null;
+}
+
+/**
+ * Tier models, fallbacks and locks (B-04, B-07, B-08): every model given must be usable, and a
+ * bot is locked to a tier or a model, not both.
+ */
+export async function assertTierSettings(
+  db: DbOrTx,
+  input: {
+    lightModelId?: string | null;
+    heavyModelId?: string | null;
+    lightFallbackModelId?: string | null;
+    standardFallbackModelId?: string | null;
+    heavyFallbackModelId?: string | null;
+    lockedTier?: string | null;
+    lockedModelId?: string | null;
+  },
+): Promise<void> {
+  if (input.lockedTier && input.lockedModelId) {
+    throw new AppError(400, "bad_request", "Lås boten till en nivå eller en modell, inte båda.");
+  }
+  for (const id of [
+    input.lightModelId,
+    input.heavyModelId,
+    input.lightFallbackModelId,
+    input.standardFallbackModelId,
+    input.heavyFallbackModelId,
+    input.lockedModelId,
+  ]) {
+    if (id) await assertUsableModel(db, id);
+  }
+}
+
 /** The model for new bots: the admin's default, else the demo model, else any enabled model. */
 export async function defaultModelId(db: DbOrTx): Promise<string | null> {
   const s = await getSettings(db);
@@ -240,6 +269,7 @@ export async function createBot(
   }
   const modelId = input.modelId ?? (await defaultModelId(ctx.db));
   if (modelId) await assertUsableModel(ctx.db, modelId);
+  await assertTierSettings(ctx.db, input);
   const name = input.name.trim();
 
   try {
@@ -262,6 +292,14 @@ export async function createBot(
           hidden: input.hidden ?? false,
           notifications: input.notifications ?? true,
           dailyBudgetUsd: input.dailyBudgetUsd ?? null,
+          lightModelId: input.lightModelId ?? null,
+          heavyModelId: input.heavyModelId ?? null,
+          lightFallbackModelId: input.lightFallbackModelId ?? null,
+          standardFallbackModelId: input.standardFallbackModelId ?? null,
+          heavyFallbackModelId: input.heavyFallbackModelId ?? null,
+          lockedTier: input.lockedTier ?? null,
+          lockedModelId: input.lockedModelId ?? null,
+          selfCheck: input.selfCheck ?? "scheduled",
         })
         .returning();
       const [thread] = await tx.insert(threads).values({ type: "private" }).returning();
@@ -292,10 +330,7 @@ export async function createBot(
 /** On a user's first login: create the primary bot "Redaktören". */
 export async function ensureDefaultBot(ctx: AppContext, user: UserRow): Promise<void> {
   if (user.lastLoginAt) return;
-  const [{ n } = { n: 0 }] = await ctx.db
-    .select({ n: count() })
-    .from(bots)
-    .where(eq(bots.ownerId, user.id));
+  const [{ n } = { n: 0 }] = await ctx.db.select({ n: count() }).from(bots).where(eq(bots.ownerId, user.id));
   if (n > 0) return;
   await createBot(
     ctx,
@@ -310,4 +345,3 @@ export async function ensureDefaultBot(ctx: AppContext, user: UserRow): Promise<
     { type: "system", id: null },
   );
 }
-

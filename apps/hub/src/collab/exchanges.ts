@@ -1,12 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type {
-  DecideExchangePermissionRequest,
-  Exchange,
-  ExchangeStatus,
-  InboxItem,
-  ToolCallErrorCode,
-  ToolCallOutcome,
-} from "@redaktionen/shared";
+import type { DecideExchangePermissionRequest, Exchange, ExchangeStatus, InboxItem, ToolCallErrorCode, ToolCallOutcome } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -33,28 +26,12 @@ import { conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "../services/activity.js";
 import { privateThreadId, setBotStatus, spentTodayUsd } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
-import {
-  type BotRow,
-  type ExchangeRow,
-  type RunRow,
-  toApproval,
-  toMessage,
-  toRun,
-  toToolCall,
-  type UserRow,
-} from "../services/serialize.js";
+import { type BotRow, type ExchangeRow, type RunRow, toApproval, toMessage, toRun, toToolCall, type UserRow } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { askEntryFor } from "./access.js";
 import { safeName } from "../engine/prompt.js";
-import {
-  checkHandoffFiles,
-  deliverHandoffFiles,
-  discardHandoffFiles,
-  HandoffFileError,
-  handoffFolder,
-  stageHandoffFiles,
-} from "./handoff-files.js";
+import { checkHandoffFiles, deliverHandoffFiles, discardHandoffFiles, HandoffFileError, handoffFolder, stageHandoffFiles } from "./handoff-files.js";
 
 /** S-09: at most this many questions in one chain (A asks B asks C … ). */
 export const MAX_ASK_DEPTH = 6;
@@ -347,11 +324,7 @@ export class ExchangeService {
         messageId: message.id,
         exchangeId: ex.id,
       });
-      const [updated] = await tx
-        .update(exchanges)
-        .set({ threadId, updatedAt: new Date() })
-        .where(eq(exchanges.id, ex.id))
-        .returning();
+      const [updated] = await tx.update(exchanges).set({ threadId, updatedAt: new Date() }).where(eq(exchanges.id, ex.id)).returning();
       return { message, updated: updated! };
     });
     if (!delivered) return;
@@ -381,9 +354,7 @@ export class ExchangeService {
     const [row] = await this.app.db
       .update(exchanges)
       .set({ status: "accepted", updatedAt: now })
-      .where(
-        and(eq(exchanges.id, exchangeId), eq(exchanges.kind, "handoff"), eq(exchanges.targetRunId, runId), eq(exchanges.status, "running")),
-      )
+      .where(and(eq(exchanges.id, exchangeId), eq(exchanges.kind, "handoff"), eq(exchanges.targetRunId, runId), eq(exchanges.status, "running")))
       .returning();
     if (!row) return null;
     await this.logAnswered(row, "accepted");
@@ -549,9 +520,19 @@ export class ExchangeService {
           const answer = end.answer?.trim() || "(Boten skrev inget svar.)";
           await this.finish(ex, "answered", null, { answer, costUsd: run.costUsd });
         } else if (end.status === "failed") {
-          await this.finish(ex, "failed", { code: "ask_failed", message: `${name} kunde inte svara: uppdraget misslyckades.` }, { costUsd: run.costUsd });
+          await this.finish(
+            ex,
+            "failed",
+            { code: "ask_failed", message: `${name} kunde inte svara: uppdraget misslyckades.` },
+            { costUsd: run.costUsd },
+          );
         } else {
-          await this.finish(ex, "stopped", { code: "ask_failed", message: `${name}s uppdrag stoppades innan det hann svara.` }, { costUsd: run.costUsd });
+          await this.finish(
+            ex,
+            "stopped",
+            { code: "ask_failed", message: `${name}s uppdrag stoppades innan det hann svara.` },
+            { costUsd: run.costUsd },
+          );
         }
       }
     }
@@ -632,8 +613,8 @@ export class ExchangeService {
           ex.kind === "handoff"
             ? `Ägaren till ${target?.name ?? "boten"} tog inte ställning till överlämningen inom ${h} timmar.`
             : ex.status === "awaiting_permission"
-            ? `Inget svar kom: ägaren till ${target?.name ?? "boten"} tog inte ställning till frågan inom ${h} timmar.`
-            : `Inget svar kom från ${target?.name ?? "boten"} inom ${h} timmar.`,
+              ? `Inget svar kom: ägaren till ${target?.name ?? "boten"} tog inte ställning till frågan inom ${h} timmar.`
+              : `Inget svar kom från ${target?.name ?? "boten"} inom ${h} timmar.`,
       });
       if (!closed) continue;
       if (closed.kind === "handoff") await discardHandoffFiles(this.app.config.dataDir, closed.id);
@@ -811,11 +792,7 @@ export class ExchangeService {
   }
 
   /** GET /bots/:id/exchanges (the bot's owner). */
-  async listForBot(
-    user: UserRow,
-    bot: BotRow,
-    q: { direction?: "incoming" | "outgoing"; kind?: "ask" | "handoff"; limit: number; before?: string },
-  ) {
+  async listForBot(user: UserRow, bot: BotRow, q: { direction?: "incoming" | "outgoing"; kind?: "ask" | "handoff"; limit: number; before?: string }) {
     const side: SQL =
       q.direction === "incoming"
         ? eq(exchanges.targetBotId, bot.id)
@@ -825,9 +802,7 @@ export class ExchangeService {
     const rows = await this.app.db
       .select()
       .from(exchanges)
-      .where(
-        and(side, q.kind ? eq(exchanges.kind, q.kind) : undefined, q.before ? lt(exchanges.createdAt, new Date(q.before)) : undefined),
-      )
+      .where(and(side, q.kind ? eq(exchanges.kind, q.kind) : undefined, q.before ? lt(exchanges.createdAt, new Date(q.before)) : undefined))
       .orderBy(desc(exchanges.createdAt), desc(exchanges.id))
       .limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
@@ -850,9 +825,7 @@ export class ExchangeService {
       .where(inArray(bots.id, botIds));
     const byId = new Map(botRows.map((b) => [b.id, b]));
     const liveRunIds = rows.filter((r) => r.targetRunId && !r.finishedAt).map((r) => r.targetRunId!);
-    const live = liveRunIds.length
-      ? await db.select({ id: runs.id, costUsd: runs.costUsd }).from(runs).where(inArray(runs.id, liveRunIds))
-      : [];
+    const live = liveRunIds.length ? await db.select({ id: runs.id, costUsd: runs.costUsd }).from(runs).where(inArray(runs.id, liveRunIds)) : [];
     const liveCost = new Map(live.map((r) => [r.id, r.costUsd]));
     const party = (botId: string, ownerId: string) => {
       const b = byId.get(botId);
@@ -884,6 +857,7 @@ export class ExchangeService {
         threadId: full ? r.threadId : null,
         runId: full ? r.targetRunId : null,
         chain: full ? r.chain : null,
+        handoffDelivery: r.kind !== "handoff" || !r.threadId ? null : r.targetRunId ? "started" : "queued",
       };
     });
   }
@@ -943,7 +917,12 @@ export class ExchangeService {
     const askers = new Map(
       exRows.map((e) => [
         e.id,
-        { botId: e.askerBotId, botName: names.get(e.askerBotId) ?? "okänd bot", ownerId: e.askerOwnerId, ownerName: names.get(e.askerOwnerId) ?? "okänd" },
+        {
+          botId: e.askerBotId,
+          botName: names.get(e.askerBotId) ?? "okänd bot",
+          ownerId: e.askerOwnerId,
+          ownerName: names.get(e.askerOwnerId) ?? "okänd",
+        },
       ]),
     );
     const groupById = new Map(groupRows.map((g) => [g.id, g]));
@@ -967,6 +946,8 @@ export class ExchangeService {
       byConnector.set(r.connectorId, item);
     }
     items.push(...byConnector.values());
+    items.push(...(await this.app.routines.inboxItems(user)));
+    items.push(...(await this.app.suggestions.inboxItems(user)));
     return items;
   }
 
@@ -1018,24 +999,17 @@ export class ExchangeService {
 
   // ------------------------------------------------------------------ helpers
 
-  private async resolveRecipient(
-    raw: string,
-  ): Promise<{ kind: "ok"; party: Party } | { kind: "refused"; code: ToolCallErrorCode; message: string }> {
+  private async resolveRecipient(raw: string): Promise<{ kind: "ok"; party: Party } | { kind: "refused"; code: ToolCallErrorCode; message: string }> {
     const { db } = this.app;
     const wanted = raw.trim();
-    const all = await db
-      .select({ bot: bots, owner: users })
-      .from(bots)
-      .innerJoin(users, eq(users.id, bots.ownerId));
+    const all = await db.select({ bot: bots, owner: users }).from(bots).innerJoin(users, eq(users.id, bots.ownerId));
     const byId = all.find((r) => r.bot.id === wanted);
     if (byId) return { kind: "ok", party: byId };
     // "Namn (Ägare)" narrows by owner.
     const m = wanted.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
     const name = (m ? m[1]! : wanted).toLocaleLowerCase("sv");
     const ownerName = m ? m[2]!.trim().toLocaleLowerCase("sv") : null;
-    let hits = all.filter(
-      (r) => r.bot.name.toLocaleLowerCase("sv") === name && (!ownerName || r.owner.name.toLocaleLowerCase("sv") === ownerName),
-    );
+    let hits = all.filter((r) => r.bot.name.toLocaleLowerCase("sv") === name && (!ownerName || r.owner.name.toLocaleLowerCase("sv") === ownerName));
     if (hits.length > 1) {
       const active = hits.filter((r) => !r.bot.archived);
       if (active.length > 0) hits = active;

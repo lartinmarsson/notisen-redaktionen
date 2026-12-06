@@ -1,6 +1,50 @@
 import { z } from "zod";
 import { IdSchema, JsonObjectSchema, TimestampSchema } from "./common.js";
 import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
+import { ModelTierSchema } from "./bots.js";
+
+/**
+ * The self-check before delivery (L-01, B-06): passed; corrected (problems found, one correction
+ * round ran a tier up — Tung stays Tung — and the corrected answer is what was delivered);
+ * error (the check itself failed: the answer was delivered unchecked).
+ */
+export const RunSelfCheckSchema = z.object({
+  status: z.enum(["passed", "corrected", "error"]),
+  /** Swedish: the problems found, or why the check failed; null when it passed. */
+  note: z.string().nullable(),
+  /** What the review call cost (also part of the run's costUsd). */
+  costUsd: z.number(),
+  /** corrected: the tier and model of the correction round. */
+  escalatedTier: ModelTierSchema.nullable(),
+  escalatedModelName: z.string().nullable(),
+});
+export type RunSelfCheck = z.infer<typeof RunSelfCheckSchema>;
+
+/**
+ * Why a task got its tier (B-05, B-08):
+ * - message_lock / routine_lock / bot_lock: locked by the message, the routine or the bot;
+ * - classified: a person's message, classified by a short call on the Lätt model;
+ * - classify_failed: the classification answer was unusable (or the call failed): Standard;
+ * - single_model: the bot has fewer than two different models: Standard, no classification;
+ * - demo_model: the classifying model is the demo model: Standard;
+ * - default: the default for the kind of task (routines and triggers without a tier, a question
+ *   from another bot, a hand-over, a board post, a bot's turn in a group): Standard;
+ * - light_task: a light task by kind (group routing): Lätt.
+ */
+export const TierReasonSchema = z.enum([
+  "message_lock",
+  "routine_lock",
+  "bot_lock",
+  "classified",
+  "classify_failed",
+  "single_model",
+  "demo_model",
+  "default",
+  "light_task",
+  /** The owner chose Standard or Tung when accepting a suggestion (P-05). */
+  "owner_choice",
+]);
+export type TierReason = z.infer<typeof TierReasonSchema>;
 
 /** message: the owner wrote in the bot's thread. exchange: another bot asked (ask_bot). */
 /**
@@ -12,17 +56,33 @@ import { ActionCategorySchema, ToolClassSchema } from "./tools.js";
  * group_turn: a turn in a group chat started by another bot's @Namn (no person's text: no memory writes).
  * group_routing: the short model call choosing who answers in a group (always completed; only cost).
  */
-export const RunTriggerSchema = z.enum(["message", "exchange", "handoff", "board_post", "group_turn", "group_routing"]);
+/**
+ * routine: a routine's run in the bot's own thread (the owner's own text, trusted; no memory tools).
+ * webhook: a webhook trigger's run in the bot's own thread (event data is untrusted; tainted).
+ */
+/**
+ * scan: the bot's scan (P-01) in a hidden thread of its own, read-only tools, Lätt tier;
+ * suggestion: the owner accepted a suggestion (P-05), in the bot's thread;
+ * brief: the main bot writes the morning brief (P-08) in its thread;
+ * board_trigger: a new board post matched a board trigger (R-08), in the bot's thread.
+ */
+export const RunTriggerSchema = z.enum([
+  "message",
+  "exchange",
+  "handoff",
+  "board_post",
+  "group_turn",
+  "group_routing",
+  "routine",
+  "webhook",
+  "scan",
+  "suggestion",
+  "brief",
+  "board_trigger",
+]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
 
-export const RunStatusSchema = z.enum([
-  "queued",
-  "running",
-  "waiting_approval",
-  "completed",
-  "failed",
-  "stopped",
-]);
+export const RunStatusSchema = z.enum(["queued", "running", "waiting_approval", "completed", "failed", "stopped"]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 export const ACTIVE_RUN_STATUSES = ["queued", "running", "waiting_approval"] as const;
@@ -126,6 +186,12 @@ export const ToolCallErrorCodeSchema = z.enum([
   "board_not_found",
   /** board_take / board_done: the post's status does not allow it (already taken, done …). */
   "board_conflict",
+  /** A scan has read-only rights (P-02): a writing tool (or one that needs approval) is refused. */
+  "scan_read_only",
+  /** create_suggestion outside a scan. */
+  "scan_only",
+  /** team_overview: only the person's main bot has it (B-17). */
+  "primary_only",
 ]);
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCodeSchema>;
 
@@ -148,7 +214,7 @@ export const ToolCallSchema = z.object({
   connectorId: IdSchema.nullable(),
   /** The connector's name at the time of the call (kept if the connector is deleted). */
   connectorName: z.string().nullable(),
-  /** ask_bot calls: the exchange (GET /exchanges/:id); null for every other tool. */
+  /** ask_bot and hand_off calls: the exchange (GET /exchanges/:id); null for every other tool. */
   exchangeId: IdSchema.nullable(),
   createdAt: TimestampSchema,
   finishedAt: TimestampSchema.nullable(),
@@ -171,6 +237,21 @@ export const RunSchema = z.object({
   boardPostId: IdSchema.nullable(),
   /** Set for runs in a group chat (GET /groups/:id). */
   groupId: IdSchema.nullable(),
+  /** trigger "routine": the routine (GET /routines/:id) and its history row. */
+  routineId: IdSchema.nullable(),
+  routineRunId: IdSchema.nullable(),
+  /** trigger "webhook": the trigger (GET /webhooks/:id) and the event. */
+  webhookId: IdSchema.nullable(),
+  webhookEventId: IdSchema.nullable(),
+  /** trigger "suggestion": the accepted suggestion (GET /suggestions/:id). */
+  suggestionId: IdSchema.nullable(),
+  /** trigger "brief": the morning brief being written. */
+  briefId: IdSchema.nullable(),
+  /** trigger "board_trigger": the trigger (GET /board-triggers/:id) and its event. */
+  boardTriggerId: IdSchema.nullable(),
+  boardTriggerEventId: IdSchema.nullable(),
+  /** A scan or morning brief started with "Kör nu". */
+  manual: z.boolean(),
   /**
    * Set while the run is parked waiting for another bot's answer (ask_bot). The status is then
    * "waiting_approval" (parked) and statusLine says who it waits for ("Väntar på Sälj").
@@ -180,8 +261,24 @@ export const RunSchema = z.object({
   statusLine: z.string().nullable(),
   /** Swedish error text when status is "failed". */
   error: z.string().nullable(),
+  /** The model the task runs on now (the fallback's, once one was used). */
   modelId: IdSchema.nullable(),
   modelName: z.string().nullable(),
+  /**
+   * The task's tier and why (B-05). null for runs from before tiers existed, and for a task
+   * locked to a model that is none of the bot's tiers.
+   */
+  tier: ModelTierSchema.nullable(),
+  tierReason: TierReasonSchema.nullable(),
+  /** Swedish one-line explanation of the choice, e.g. "Klassad som planering eller analys". */
+  tierNote: z.string().nullable(),
+  /**
+   * Set when the tier's model did not answer and the fallback took over (B-07): the model that
+   * failed. A system row in the thread says the same.
+   */
+  fallbackFromModelName: z.string().nullable(),
+  /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
+  selfCheck: RunSelfCheckSchema.nullable(),
   steps: z.number().int(),
   tokensIn: z.number().int(),
   tokensOut: z.number().int(),

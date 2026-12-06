@@ -639,6 +639,283 @@ Environment: `OAUTH_REDIRECT_URI`, `CONNECTOR_RETURN_URL` (a URL or a path relat
 6. Each person connects their own account the same way and gives their bots access with
    `PUT /bots/:id/connectors/:connectorId` (`read` or `read_write`).
 
+## Proactivity (milestone 4: "Proaktivitet")
+
+### Model tiers (B-04, B-05, B-07, B-08)
+
+A bot has three tiers: **Lätt** (`lightModelId`), **Standard** (`modelId`) and **Tung**
+(`heavyModelId`). A tier without a model uses Standard. Each task's tier is chosen in this order:
+
+1. A lock on the message (`POST /bots/:id/messages` with `tier` *or* `modelId`; both → 400) or on
+   the routine (`tier`/`modelId`) → `tierReason` `message_lock` / `routine_lock`.
+2. A lock on the bot (`lockedTier` *or* `lockedModelId`; setting one clears the other) → `bot_lock`.
+3. A person's message, when the bot has two or more different models: one classification call on
+   the Lätt model (no tools, the message as data, its cost booked on the task) → `classified`.
+   An unusable answer or an error → Standard, `classify_failed`; the demo model as Lätt is never
+   used to classify → Standard, `demo_model`; only one model → `single_model`.
+4. Otherwise Standard (`default`). Group routing always runs on Lätt (`light_task`); routines and
+   webhooks run on Standard unless the routine is locked.
+
+Every run shows `tier`, `tierReason`, `tierNote` (Swedish, why) and `modelName`. Fallback (B-07):
+`lightFallbackModelId`, `standardFallbackModelId`, `heavyFallbackModelId`. On a network error,
+5xx or 429 the call is retried once after `PROVIDER_RETRY_DELAY_MS`; if it fails again *before
+anything streamed*, the tier's fallback takes over for the rest of the run, with a system row in
+the thread, `run.fallbackFromModelName` and a `run.fallback` log event. A stream cut midway is not
+retried.
+
+### Routines (R-01–R-05)
+
+A routine is a task a bot does on a schedule, in **Europe/Stockholm** time (DST handled: a time
+that does not exist in spring runs an hour later; one that occurs twice in autumn runs once).
+Schedules: `weekly {days 1–7 (Mon=1), times ["HH:MM"]}`, `monthly {day 1–31, times}` (a day past
+the month's end runs on its last day) and `interval {minutes ≥ 15}`. At most 50 routines per bot
+(409 `routine_limit`).
+
+`POST /bots/:id/routines/parse {text}` reads Swedish ("varje fredag 15.00: sammanställ veckans
+annonsintäkter", "vardagar kl 8: …", "var 30:e minut: …", "den 1:a varje månad kl 9: …") with a
+rule-based parser first, the bot's Lätt model as a fallback (not the demo model), and returns a
+proposal with `name`, `task`, `schedule`, `description` and the next three runs; 422
+`routine_unparseable` with examples otherwise. Nothing is saved until `POST /bots/:id/routines`.
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| POST | `/bots/:id/routines/parse` | `ParseRoutineRequest` → `ParseRoutineResponse` | Owner. |
+| GET / POST | `/bots/:id/routines` | `CreateRoutineRequest` → `RoutinesResponse` / `RoutineResponse` (201) | Owner. |
+| GET / PATCH / DELETE | `/routines/:id` | `UpdateRoutineRequest` → `RoutineResponse` / `OkResponse` | Owner (404 for anyone else). A new schedule recomputes `nextRunAt`. |
+| POST | `/routines/:id/pause`, `/routines/:id/resume` | → `RoutineResponse` | Owner. Resume resets the failure count. |
+| POST | `/routines/:id/run` | → `RoutineRunResponse` (202) | Owner. "Kör nu" (trigger `manual`). |
+| GET | `/routines/:id/runs?limit=` | → `RoutineRunsResponse` | Owner. History, newest first. |
+
+A run is a run in the bot's own thread with trigger `routine`, after a system row
+"Rutin: <name>" (message kind `routine`). The task is the owner's own words, so the run is not
+tainted, but `remember`/`forget` are not offered. Delivery (`delivery`): `thread` (the answer in
+the thread), `board` (also posted on the board) or `email` (also mailed to the owner through the
+outbox). Rules:
+
+- A scheduler (every `SCHEDULER_INTERVAL_MS`, `FOR UPDATE SKIP LOCKED`, safe with several hubs)
+  starts due routines. A run is **skipped** (`skipReason previous_active`) while the routine's
+  previous run is still active.
+- After downtime: one `catch_up` run if the routine is less than an hour late; otherwise the run
+  is `skipped` (`missed`) and the next time is computed.
+- A paused bot, the emergency stop, the budget or a missing model give a `skipped` history row
+  (`bot_paused`, `bot_archived`, `emergency_stop`, `budget`, `no_model`), not a queued run.
+- Three failures in a row pause the routine (`pausedReason "failures"`), with a system row in the
+  thread and an inbox item `routine_paused` in Väntar på dig.
+- `propose_routine {text, delivery?}`: a bot may *propose* a routine. It always asks (approval
+  reason `confirm`, whatever rule is stored); the card shows the schedule and the next runs, and
+  the routine is saved only when the owner allows it. An unparseable text is refused before a card.
+
+Realtime: `routine.updated`, `routine.deleted`, `routine.run.updated`. Log: `routine.created`,
+`routine.updated`, `routine.deleted`, `routine.paused`, `routine.resumed`, `routine.run_skipped`.
+
+### Webhook triggers (R-06, R-07)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET / POST | `/bots/:id/webhooks` | `CreateWebhookRequest {name, task, maxPerHour?}` → `WebhooksResponse` / `WebhookSecretResponse` (201) | Owner. |
+| GET / PATCH / DELETE | `/webhooks/:id` | `UpdateWebhookRequest` → `WebhookResponse` / `OkResponse` | Owner. |
+| POST | `/webhooks/:id/rotate` | → `WebhookSecretResponse` | Owner. The old secret stops working at once. |
+| POST | `/webhooks/:id/pause`, `/webhooks/:id/resume` | → `WebhookResponse` | Owner. |
+| POST | `/webhooks/:id/test` | `TestWebhookRequest {payload?}` → `WebhookEventResponse` (202) | Owner. A test event (`test: true`, id `test-…`); 409 while paused. |
+| GET | `/webhooks/:id/events?limit=` | → `WebhookEventsResponse` | Owner. History, newest first. |
+| POST | `/hooks/:id` | raw body → `WebhookDeliveryResponse` | Public, signed (below). |
+
+The secret (`whsec_…`) is returned **only** by create and rotate, and stored encrypted. The URL is
+`{HUB_PUBLIC_URL}/hooks/<id>`. A sender signs each request:
+
+- `X-Redaktionen-Timestamp`: Unix time in seconds; must be within ±5 minutes of the hub's clock.
+- `X-Redaktionen-Signature`: `sha256=` + hex HMAC-SHA256 with the secret as key over
+  `<timestamp>.<raw body>` (the exact bytes sent).
+- `X-Redaktionen-Event-Id` (recommended, ≤ 200 chars): the same id is run only once. Without it,
+  the id is a hash of the timestamp and the body.
+
+Answers: 202 `{status: "accepted" | "skipped", eventId}`; 200 `{status: "duplicate"}`; 401 for a
+bad or missing signature, a timestamp outside the window **or an unknown trigger** (same body, so
+it does not reveal whether the trigger exists); 409 paused trigger; 413 body over 256 KB;
+429 `rate_limited` over `maxPerHour` (default 60, sliding hour).
+
+```sh
+SECRET=whsec_...        # shown once when the trigger was created
+URL=http://127.0.0.1:4000/hooks/<id>
+BODY='{"order":4711,"belopp":1200}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
+curl -sS -X POST "$URL" \
+  -H 'Content-Type: application/json' \
+  -H "X-Redaktionen-Timestamp: $TS" \
+  -H "X-Redaktionen-Signature: sha256=$SIG" \
+  -H "X-Redaktionen-Event-Id: order-4711" \
+  --data-binary "$BODY"
+```
+
+An accepted event runs in the bot's thread with trigger `webhook`, after a system row
+"Webhook: <name>" (kind `webhook`). The trigger's task is the instruction; the body is wrapped
+in `<webhook-data>` and marked as untrusted data, so the run is **tainted** (memory tools are not
+offered; G-07). The answer stays in the thread. A paused bot or emergency stop gives a `skipped`
+event. Realtime: `webhook.updated`, `webhook.deleted`, `webhook.event.updated`. Log:
+`webhook.created`, `.updated`, `.deleted`, `.secret_rotated`, `.paused`, `.resumed`, `.received`.
+
+### Self-check before delivery (L-01, B-06)
+
+Bot setting `selfCheck`: `off`, `scheduled` (default: routines, webhooks and board triggers) or `always`
+(also a person's messages; never group routing). Before the final answer is delivered, the run's
+model reviews the draft in a separate call without tools, against the task, the tool results and
+a checklist (facts match the sources, figures are right, nothing asked for is missing), and
+answers `{"ok": true}` or `{"ok": false, "problems": […]}`. On problems, **one** correction round
+runs a tier up (Lätt → Standard → Tung; Tung corrects on Tung; a model lock keeps its model): the
+draft stays in the thread with `superseded: true`, a system row says what was wrong, and the
+corrected answer is the one delivered (also to a routine's board post or mail). The corrected
+answer is not reviewed again. An unusable or failed review delivers the draft (`status "error"`).
+The outcome is on the run as `selfCheck {status passed | corrected | error, note, costUsd,
+escalatedTier, escalatedModelName}` (null when not checked) and in the log as `run.checked`.
+
+### Scan (P-01, P-02, P-03, P-09, P-11)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET / PATCH | `/bots/:id/scan` | `UpdateScanSettingsRequest {enabled?, schedule?, dailyBudgetUsd?, urgentRule?}` → `ScanSettingsResponse` | Owner. |
+| POST | `/bots/:id/scan/run` | → `StartScanResponse {runId, skipped}` (202) | Owner. "Kör nu". |
+| GET | `/bots/:id/scans?limit=` | → `ScanRunsResponse` | Owner. History, newest first. |
+
+Off by default. On, the default schedule is weekdays at 07, 11, 15 and 19 (Europe/Stockholm); the
+bot's own `schedule` has the same shapes as a routine's. Taken from Postgres like routines
+(`bots.scan_next_at`, `FOR UPDATE SKIP LOCKED`); more than an hour late is skipped, not made up.
+
+A scan runs with trigger `scan` in a **hidden thread of its own** (`threads.type "scan"`): no
+DM rows and no DM-shaped realtime events (`message.*`, `run.updated`, `tool_call.*`, approvals)
+for it; the owner sees `scan.updated` and the suggestions. Always on **Lätt** (`tierReason
+light_task`), always tainted, no memory changes. **Read-only**: only read tools that need no
+approval, plus `create_suggestion`, are offered; the gateway refuses every other call with
+`errorCode scan_read_only` (an unreviewed connector tool counts as writing). The turn lists new
+open board posts since the last scan (first scan: 7 days back), in the bot's area (posts without
+an area included), not the bot's own, at most 20, as `<tavla>`/`<inlägg>` data. The system text
+holds the owner's urgent rule, the "föreslå inte sånt här" rules and the bot's recent suggestions.
+
+**Proactive budget** (P-09): scans and morning briefs written by the bot cost against
+`dailyBudgetUsd` (default 1 USD; null = no own cap), on top of the bot's normal budget. At the
+cap a running scan stops (`statusLine "Stoppad – den proaktiva budgeten är nådd"`), scanning is
+paused until the next Stockholm day (`pausedUntil`) and the owner gets a `proactive_budget`
+notification (once per day). Raising the cap lifts the pause. Log: `scan.settings_updated`,
+`scan.skipped`, `scan.budget_reached`.
+
+### Suggestions (P-04–P-07)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET | `/bots/:id/suggestions`, `/suggestions` | `?status=&featured=true\|false&limit=&before=` → `SuggestionsResponse` | Owner. |
+| GET | `/suggestions/:id` | → `SuggestionResponse` | Owner. |
+| POST | `/suggestions/:id/accept` | `AcceptSuggestionRequest {tier?: standard\|heavy}` → `SuggestionResponse` | Owner. Godta. |
+| POST | `/suggestions/:id/dismiss` | `DismissSuggestionRequest {neverAgain?, rule?}` → `DismissSuggestionResponse {suggestion, rule}` | Owner. Avfärda. |
+| POST | `/suggestions/:id/snooze` | `SnoozeSuggestionRequest {until?}` → `SuggestionResponse` | Owner. Senare. |
+| POST | `/suggestions/:id/routine` | → `SuggestionRoutineResponse {suggestion, proposal}` | Owner. Gör till rutin. |
+| GET / POST | `/bots/:id/suggestion-rules` | `{text}` → `SuggestionRulesResponse` / `SuggestionRuleResponse` (201) | Owner. |
+| PATCH / DELETE | `/suggestion-rules/:id` | `{text}` → `SuggestionRuleResponse` / `OkResponse` | Owner. |
+
+`create_suggestion {title, why, sources[{title, url?}], action, urgent?, urgentReason?,
+importance 1–3, boardPostId?}` exists only in a scan (elsewhere: not offered, and refused with
+`scan_only`). The hub refuses a duplicate of an open, snoozed or recently decided (14 days)
+suggestion from the same bot (similar title, or the same board post), at most 10 per scan.
+`urgent` counts only when the owner has written an urgent rule on the bot. When the scan ends its
+suggestions are ranked (urgent, importance, oldest) and at most **5 per bot and Stockholm day** are
+shown (`featured`): in Väntar på dig as inbox item `{kind: "suggestion"}` and as a notification.
+The rest are only in the lists.
+
+- **Godta**: a normal run in the bot's thread, trigger `suggestion`, on Standard or Tung (`tierReason
+  owner_choice`), after a row of kind `suggestion`; tainted (no memory tools); approvals as usual.
+  For a board post the bot takes the post first.
+- **Avfärda**: `neverAgain` (with optional own wording in `rule`) saves a rule on the bot; rules are
+  listed, edited and deleted under `/suggestion-rules`, and the next scan's system text has them.
+- **Senare**: default the owner's next working morning; back (open, shown, notified) on time.
+- **Gör till rutin**: a routine proposal from the suggested action; `POST /bots/:id/routines` with
+  `suggestionId` saves it and marks the suggestion `routine`.
+
+Realtime: `suggestion.updated` (also refreshes the inbox count), `suggestion_rule.updated`,
+`suggestion_rule.deleted`. Log: `suggestion.created`, `.accepted`, `.dismissed`, `.snoozed`,
+`.routine`, `suggestion_rule.created`, `.updated`, `.deleted`.
+
+### Notifications and quiet hours (N-01, N-02, P-10)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET | `/notifications` | `?unread=true\|false&limit=&before=` → `NotificationsResponse {notifications, unreadCount, nextBefore}` | The person. |
+| GET | `/notifications/unread-count` | → `UnreadCountResponse` | The person. |
+| POST | `/notifications/read` | `{ids?}` (none = all) → `UnreadCountResponse` | The person. |
+| GET / PATCH | `/notifications/settings` | `UpdateNotificationSettingsRequest {workHours?, kinds?, brief?}` → `NotificationSettingsResponse` | The person. |
+| PUT | `/notifications/settings/bots/:id` | `{kinds}` → `NotificationSettingsResponse` | Bot owner. Per-bot overrides. |
+
+Kinds: `approval`, `connector_auth`, `suggestion`, `run_failed`, `routine_paused`,
+`proactive_budget`, `brief`. Approvals and errors (`approval`, `run_failed`, `routine_paused`,
+`proactive_budget`) cannot be turned off (400). For the others: the bot's override, then the
+bot's `notifications` switch, then the person's choice (default on). Working hours default to
+Monday–Friday 07:00–19:00 Europe/Stockholm. Outside them notifications and new suggestions are
+held (`deliveredAt` null) and delivered when working hours start; an urgent suggestion (only
+possible with the owner's urgent rule) goes through at once. The in-app channel is realtime
+`notification.created {notification, unreadCount}` / `notification.read`; delivery goes through a
+`NotificationChannel` list, so push can be added as another channel.
+
+### Morning brief (P-08)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET | `/briefs?limit=` | → `BriefsResponse` | The person. |
+| POST | `/briefs/run` | → `BriefResponse` (202) | The person. "Kör nu". |
+
+Per person on working days at `brief.time` (default 07:00; on/off and time in the notification
+settings). The hub gathers, since the last brief: per own bot new suggestions, completed and
+failed runs and routine results; plus open approvals and today's routines (`BriefData`). The
+person's main bot writes it on Lätt without tools in its thread (trigger `brief`, a row of kind
+`brief` first), and its cost counts against that bot's proactive budget. No main bot, no usable
+model, the proactive budget used up, or a failed run: a fixed template (`kind "template"`).
+Nothing to report: a short brief (`kind "empty"`), no model call. A `brief` notification follows;
+realtime `brief.updated`; log `brief.created`.
+
+### Board triggers (R-08, S-11)
+
+| Method | Path | Body → Response | Who |
+|---|---|---|---|
+| GET / POST | `/bots/:id/board-triggers` | `CreateBoardTriggerRequest {name, task, filter?{area, kind, words}}` → `BoardTriggersResponse` / `BoardTriggerResponse` (201) | Owner. |
+| GET / PATCH / DELETE | `/board-triggers/:id` | `UpdateBoardTriggerRequest` → `BoardTriggerResponse` / `OkResponse` | Owner. |
+| POST | `/board-triggers/:id/pause`, `/board-triggers/:id/resume` | → `BoardTriggerResponse` | Owner. |
+| GET | `/board-triggers/:id/events?limit=` | → `BoardTriggerEventsResponse` | Owner. History. |
+
+A new open post that matches (area contained in the post's area, kind, any word in title or text;
+empty = all) queues the owner's task in the bot's thread with trigger `board_trigger` after a row
+"Tavla: <name> – <title>" (kind `board_trigger`); the post is `<inlägg>` data and the run is
+tainted. The bot's own posts never fire its triggers. Posts written by a trigger's run carry the
+chain of triggers that led to them (`board_posts.trigger_chain`); a trigger already in a post's
+chain is skipped with `skipReason "loop"`. Realtime `board_trigger.updated`, `.deleted`,
+`board_trigger.event.updated`; log `board_trigger.created`, `.updated`, `.deleted`, `.paused`,
+`.resumed`, `.matched`.
+
+### Main bot (B-17)
+
+Only the person's main bot (`isPrimary`) is offered `team_overview`: the owner's own bots with
+status, last task, open approvals, routines and open suggestions, never colleagues' bots (refused
+elsewhere with `primary_only`). Its system text tells it to share out work with `hand_off` and
+`ask_bot`.
+
+### Demo commands (no key needed)
+
+With the demo model: `rutin: varje fredag 15.00: <uppgift>` and `föreslå rutin: …` make the bot
+call `propose_routine` (a confirm card); a routine or webhook run gets a short demo answer; with
+`selfCheck` set to `always`, a message containing `underkänn` makes the review fail and shows
+the correction round. A scan makes one predictable suggestion ("Ta hand om "<rubrik>"" for the
+newest new board post, otherwise "Gå igenom läget inom mitt område"); the morning brief, an
+accepted suggestion and a board trigger get demo answers, and a board trigger whose task is
+`anslå <rubrik>: <text>` posts on the board.
+
+### Settings
+
+`PROVIDER_RETRY_DELAY_MS` (1500) before the one retry; `SCHEDULER_INTERVAL_MS` (15000; `0` turns
+the scheduler off, as in the tests); `HUB_PUBLIC_URL` (default `http://HOST:PORT`) for webhook
+URLs.
+
+### Hand-over delivery
+
+`Exchange.handoffDelivery` (hand-overs only, both owners see it): `queued` when the hand-over is
+in the recipient's thread but waits for it to be free, `started` once the recipient's run has
+started; null for `ask` and before delivery (e.g. awaiting permission).
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

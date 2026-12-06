@@ -15,7 +15,7 @@ import type { AppContext } from "../context.js";
 import { messageFeedback } from "../db/schema.js";
 import { badRequest, forbidden } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
-import { loadBot, loadOwnedBot, markThreadRead, privateThreadId, publishBot } from "../services/bots.js";
+import { assertUsableModel, loadBot, loadOwnedBot, markThreadRead, privateThreadId, publishBot } from "../services/bots.js";
 import {
   insertMessageRow,
   listMessages,
@@ -48,6 +48,8 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const input = parse(SendMessageRequestSchema, req.body);
+    if (input.tier && input.modelId) throw badRequest("Lås meddelandet till en nivå eller en modell, inte båda.");
+    if (input.modelId) await assertUsableModel(db, input.modelId);
     if (input.replyToId) {
       const target = await loadMessage(db, input.replyToId).catch(() => null);
       if (!target || target.threadId !== (await privateThreadId(db, bot.id))) {
@@ -99,5 +101,4 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
     const [view] = await withFeedback(db, user.id, [await loadMessage(db, message.id)]);
     return { message: view!, followUp };
   });
-
 }
