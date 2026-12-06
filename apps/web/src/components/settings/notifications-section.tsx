@@ -26,6 +26,7 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   proactive_budget: "När en bots budget för eget initiativ är slut för dagen.",
   brief: "När morgonbriefen är klar.",
   browser_login: "När en bot behöver att du loggar in åt den i webbläsaren.",
+  improvement: "När veckoreflektionen har lämnat förbättringsförslag.",
 };
 
 function WorkHoursEditor({

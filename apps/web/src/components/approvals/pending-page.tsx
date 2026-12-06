@@ -2,14 +2,17 @@
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarX, ChevronRight, Inbox, MessagesSquare, Play, RefreshCw, UsersRound } from "lucide-react";
+import { ArrowUpRight, CalendarX, Check, ChevronRight, Inbox, MessagesSquare, Play, RefreshCw, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { upsertRoutine, useBotSuggestions } from "@/lib/proactive-queries";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { SuggestionCard } from "../proactive/suggestion-card";
+import { ImprovementCard } from "../improvement/improvement-card";
+import { upsertToolWish } from "@/lib/improvement-queries";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
@@ -33,8 +36,17 @@ function itemKey(item: InboxItem): string {
       return `s-${item.suggestion.id}`;
     case "browser_login":
       return `l-${item.login.id}`;
+    case "improvement":
+      return `i-${item.proposal.id}`;
+    case "tool_wish":
+      return `w-${item.wish.id}`;
+    case "slack_request":
+      return `k-${item.request.id}`;
   }
 }
+
+/** Slack requests are shown in a later round (milestone 6 step B); until then they are left out. */
+const shown = (item: InboxItem) => item.kind !== "slack_request";
 
 /**
  * Above an approval: the bot, and where the card lives — its chat, the exchange view (with who
@@ -153,6 +165,57 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
   );
 }
 
+/** For admins: a person accepted a bot's förslag about a missing tool (önskat verktyg). */
+function ToolWishCard({ item }: { item: Extract<InboxItem, { kind: "tool_wish" }> }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { wish } = item;
+  const done = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.admin.toolWishDone(wish.id);
+      upsertToolWish(qc, res.wish);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-4 py-3.5"
+      data-testid="inbox-tool-wish"
+      data-wish-id={wish.id}
+      aria-label={`Önskat verktyg: ${wish.tool}`}
+    >
+      <p className="flex items-center gap-2 text-[14px] font-semibold">
+        <Wrench className="size-4 text-accent-text" aria-hidden />
+        Önskat verktyg: {wish.tool}
+      </p>
+      <p className="text-[13px] text-text-2 [overflow-wrap:anywhere]">{wish.why}</p>
+      <p className="text-[12.5px] text-text-3">
+        {wish.botName} ({wish.ownerName}s bot) · {formatWhen(wish.createdAt)}
+      </p>
+      <ErrorText error={error} />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void done()} data-testid="inbox-tool-wish-done">
+          <Check className="size-3.5" aria-hidden />
+          Klar
+        </Button>
+        <Link
+          href="/?installningar=admin"
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+        >
+          Alla önskade verktyg
+          <ArrowUpRight className="size-3.5" aria-hidden />
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 /**
  * Everything waiting for you (GET /inbox): approval cards (those in an exchange link to the
  * exchange view), questions from colleagues' bots, and apps that need a new sign-in.
@@ -171,10 +234,14 @@ function sectionOf(item: InboxItem): Section {
     case "ask_permission":
     case "browser_login":
       return "decide";
+    case "slack_request":
+      return "decide";
     case "routine_paused":
     case "connector_auth":
+    case "tool_wish":
       return "fix";
     case "suggestion":
+    case "improvement":
       return "suggest";
   }
 }
@@ -192,6 +259,11 @@ function botOf(item: InboxItem): string | null {
       return item.routine.botId;
     case "suggestion":
       return item.suggestion.botId;
+    case "improvement":
+      return item.proposal.botId;
+    case "slack_request":
+      return item.request.botId;
+    case "tool_wish":
     case "connector_auth":
       return null;
   }
@@ -204,6 +276,9 @@ const KIND_PLURAL: Record<InboxItem["kind"], string> = {
   routine_paused: "pausade rutiner",
   suggestion: "förslag",
   connector_auth: "appar",
+  improvement: "förbättringsförslag",
+  tool_wish: "önskade verktyg",
+  slack_request: "frågor i Slack",
 };
 
 /** From this many items of one kind from one bot, they collapse into one group that opens. */
@@ -302,6 +377,28 @@ function ItemCard({ item, own }: { item: InboxItem; own: Bot[] }) {
       />
     );
   }
+  if (item.kind === "improvement") {
+    const bot = own.find((b) => b.id === item.proposal.botId);
+    return (
+      <ImprovementCard
+        proposal={item.proposal}
+        context={
+          <Link
+            href={`/bot/${item.proposal.botId}`}
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            data-testid="inbox-item-link"
+          >
+            {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+            <span className="font-medium">{item.proposal.botName}</span>
+            <span className="text-text-3">· från veckoreflektionen</span>
+            <span className="ml-auto text-accent-text">Öppna chatten</span>
+          </Link>
+        }
+      />
+    );
+  }
+  if (item.kind === "tool_wish") return <ToolWishCard item={item} />;
+  if (item.kind === "slack_request") return null;
   return <ConnectorAuthCard item={item} bots={own} />;
 }
 
@@ -360,9 +457,14 @@ function MoreSuggestions({ bot, shown }: { bot: Bot; shown: Set<string> }) {
 export function PendingPage() {
   const inbox = useInbox();
   const bots = useBots();
+  const router = useRouter();
+  const params = useSearchParams();
   const [more, setMore] = useState(false);
-  const items = inbox.data?.items ?? [];
   const own = bots.data ?? [];
+  // ?bot=<id>: only that bot's items (from "N förslag från <bot>" in its Översikt, or a notification).
+  const botFilter = params.get("bot");
+  const filterBot = botFilter ? own.find((b) => b.id === botFilter) : undefined;
+  const items = (inbox.data?.items ?? []).filter((i) => shown(i) && (!botFilter || botOf(i) === botFilter));
   const scanning = own.filter((b) => !b.archived && b.scanEnabled);
   const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
   return (
@@ -372,6 +474,21 @@ export function PendingPage() {
         <Inbox className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="text-[15px] font-semibold">Väntar på dig</h1>
         <span className="tabular text-[13px] text-text-3">{items.length}</span>
+        {botFilter && (
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-2.5 text-[12.5px]" data-testid="pending-filter">
+            {filterBot?.name ?? "En bot"}
+            <button
+              type="button"
+              aria-label="Visa allt som väntar"
+              title="Visa allt som väntar"
+              className="inline-flex size-5 items-center justify-center rounded-full text-text-3 hover:bg-surface-3 hover:text-text"
+              onClick={() => router.replace("/vantar")}
+              data-testid="pending-filter-clear"
+            >
+              <X className="size-3" aria-hidden />
+            </button>
+          </span>
+        )}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-3 py-5 sm:px-6" data-testid="pending-list">
@@ -387,13 +504,13 @@ export function PendingPage() {
             <>
               {items.length === 0 && (
                 <div className="py-12 text-center" data-testid="pending-empty">
-                  <p className="text-[15px] font-medium">Inget väntar på dig.</p>
+                  <p className="text-[15px] font-medium">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>
                   <p className="mt-1 text-[13px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
                 </div>
               )}
               {SECTIONS.map((sec) => {
                 const list = items.filter((i) => sectionOf(i) === sec.id);
-                const showMore = sec.id === "suggest" && scanning.length > 0;
+                const showMore = sec.id === "suggest" && scanning.length > 0 && !botFilter;
                 if (list.length === 0 && !showMore) return null;
                 return (
                   <section key={sec.id} className="flex flex-col gap-3" data-testid="pending-section" data-section={sec.id} aria-labelledby={`pending-${sec.id}`}>

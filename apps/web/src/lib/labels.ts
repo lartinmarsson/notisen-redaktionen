@@ -272,6 +272,8 @@ export const RUN_TRIGGER_LABELS: Record<RunTrigger, string> = {
   suggestion: "Godtaget förslag",
   brief: "Morgonbrief",
   board_trigger: "Tavelbevakning",
+  reflection: "Veckoreflektion",
+  slack: "Slack",
 };
 
 export const BOT_STATUS_LABELS: Record<BotStatus, string> = {
@@ -661,6 +663,7 @@ export const DELIVERY_LABELS: Record<RoutineDelivery, string> = {
   thread: "I botens tråd",
   board: "På anslagstavlan",
   email: "Mejl till dig",
+  slack: "I en Slack-kanal",
 };
 
 export const AUTOMATION_STATUS_LABELS: Record<AutomationRunStatus, string> = {
@@ -718,6 +721,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   proactive_budget: "Proaktiv budget nådd",
   brief: "Morgonbrief",
   browser_login: "En bot ber dig logga in",
+  improvement: "Förbättringsförslag från veckoreflektionen",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {

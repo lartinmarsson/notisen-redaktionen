@@ -1,66 +1,35 @@
 "use client";
 
-import type { MessageFile, ToolCall } from "@redaktionen/shared";
+import type { ToolCall } from "@redaktionen/shared";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { FileChips } from "../files/file-chips";
 
 /**
- * run_code's structured result. The hub is adding it to the tool call (planned `ToolCall.code`);
- * until it is in the contract this reads it defensively, in this one place, and shows nothing
- * more than the outcome when it is absent.
+ * run_code's structured result (`ToolCall.code`): what the code printed, its last value, the files
+ * it wrote, and on failure the error with its line. Null for a call that never ran (refused, denied,
+ * waiting for approval); then only the outcome in words is shown.
  */
-export type CodeResult = {
-  output: string;
-  outputTruncated: boolean;
-  value: string | null;
-  files: MessageFile[];
-  errorLine: number | null;
-  ms: number;
-};
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-
-function isFile(v: unknown): v is MessageFile {
-  return isObj(v) && typeof v.path === "string" && typeof v.name === "string" && typeof v.size === "number";
-}
-
-export function codeResultOf(t: ToolCall): CodeResult | null {
-  const raw: unknown = (t as ToolCall & { code?: unknown }).code;
-  if (!isObj(raw)) return null;
-  return {
-    output: typeof raw.output === "string" ? raw.output : "",
-    outputTruncated: raw.outputTruncated === true,
-    value: typeof raw.value === "string" ? raw.value : null,
-    files: Array.isArray(raw.files) ? raw.files.filter(isFile) : [],
-    errorLine: typeof raw.errorLine === "number" ? raw.errorLine : null,
-    ms: typeof raw.ms === "number" ? raw.ms : 0,
-  };
-}
-
-/** The outcome in words: ran, a time-out, the memory limit, or the error (the hub's text with the line, as plain text). */
 export function codeOutcomeText(t: ToolCall): string | null {
   if (t.outcome === "running" || t.outcome === "pending_approval") return null;
-  switch (t.errorCode) {
-    case "code_timeout":
-      return "Koden stoppades: den tog för lång tid.";
-    case "code_memory_limit":
-      return "Koden stoppades: den använde för mycket minne.";
-    default:
-      break;
-  }
+  const kind = t.code?.errorKind ?? null;
+  if (kind === "timeout" || t.errorCode === "code_timeout") return "Koden stoppades: den tog för lång tid.";
+  if (kind === "memory" || t.errorCode === "code_memory_limit") return "Koden stoppades: den använde för mycket minne.";
+  if (t.code?.error) return t.code.error;
   if (t.outcome === "ok") return "Koden kördes.";
   return t.error;
 }
 
-/** A run_code call: the code (collapsed), the outcome, and when the hub sends it, output, value and files. */
+/** A run_code call: the code (collapsed unless it failed on a line), the outcome, output, value and written files. */
 export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
-  const [showCode, setShowCode] = useState(false);
+  // An error on a known line opens the code at that line; otherwise the code stays collapsed.
+  const [showCode, setShowCode] = useState(() => (toolCall.code?.errorLine ?? null) !== null);
   const code = typeof toolCall.arguments.code === "string" ? toolCall.arguments.code : "";
-  const r = codeResultOf(toolCall);
+  const r = toolCall.code;
   const outcome = codeOutcomeText(toolCall);
-  const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
+  const failed = toolCall.outcome === "error" || toolCall.outcome === "refused" || !!r?.error;
   const lines = code.split("\n").length;
+  const errorLine = r?.errorLine ?? null;
   return (
     <div className="flex flex-col gap-2" data-testid="code-run" data-error-code={toolCall.errorCode ?? undefined}>
       <button
@@ -72,12 +41,20 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
       >
         <ChevronRight className={`size-3 transition-transform ${showCode ? "rotate-90" : ""}`} aria-hidden />
         {showCode ? "Dölj koden" : `Visa koden (${lines} ${lines === 1 ? "rad" : "rader"})`}
+        {!showCode && errorLine !== null && <span className="font-normal text-danger">· fel på rad {errorLine}</span>}
       </button>
       {showCode && (
         <pre className="scroll-thin max-h-80 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12px] leading-relaxed" data-testid="code-run-code">
           {code.split("\n").map((l, i) => (
-            <span key={i} className={`block ${r?.errorLine === i + 1 ? "bg-danger-soft" : ""}`} data-line={i + 1}>
-              <span className="mr-3 inline-block w-6 text-right text-text-3 select-none">{i + 1}</span>
+            <span
+              key={i}
+              className={`block ${errorLine === i + 1 ? "-mx-2 border-l-2 border-danger bg-danger-soft px-1.5" : ""}`}
+              data-line={i + 1}
+              data-error={errorLine === i + 1 || undefined}
+              data-testid={errorLine === i + 1 ? "code-run-error-line" : undefined}
+            >
+              <span className={`mr-3 inline-block w-6 text-right select-none ${errorLine === i + 1 ? "font-semibold text-danger" : "text-text-3"}`}>{i + 1}</span>
+              {errorLine === i + 1 && <span className="sr-only">Felet är på den här raden: </span>}
               {l}
             </span>
           ))}
@@ -98,7 +75,7 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
           <pre className="scroll-thin max-h-64 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12px] whitespace-pre-wrap" data-testid="code-run-output">
             {r.output}
           </pre>
-          {r.outputTruncated && <p className="text-xs text-text-3">Utskriften kortades.</p>}
+          {r.truncated && <p className="text-xs text-text-3">Utskriften kortades.</p>}
         </div>
       )}
       {r && r.value !== null && (

@@ -11,6 +11,8 @@ import type {
   BrowserStatusResponse,
   VaultLogin,
   VaultResponse,
+  VaultUsage,
+  VaultUsageResponse,
 } from "@redaktionen/shared";
 import { api } from "./api";
 import { qk, refetchIfFirstLoad, refresh, updateInbox } from "./queries";
@@ -197,6 +199,13 @@ export function upsertVaultLogin(qc: QueryClient, login: VaultLogin): void {
 export function removeVaultLogin(qc: QueryClient, id: string): void {
   deletedLogins.add(id);
   qc.setQueryData<VaultResponse>(qk.vault, (old) => (old ? { ...old, logins: old.logins.filter((l) => l.id !== id) } : old));
+}
+
+/** A use (or a denied or refused one) as vault_login.used sent it: first in that login's list. */
+export function addVaultUsage(qc: QueryClient, usage: VaultUsage): void {
+  qc.setQueryData<VaultUsageResponse>(qk.vaultUsage(usage.loginId), (old) =>
+    old && !old.usage.some((u) => u.id === usage.id) ? { usage: [usage, ...old.usage] } : old,
+  );
 }
 
 /** A-04: every use of a login, newest first. Always fetched fresh when shown. */

@@ -5,7 +5,8 @@ import { Check, CircleAlert, GraduationCap, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatFull, formatRelative } from "@/lib/format";
-import { RUN_STATUS_LABELS } from "@/lib/labels";
+import { displayToolName, RUN_STATUS_LABELS, toolName } from "@/lib/labels";
+import { useTools } from "@/lib/queries";
 import { useSkills } from "@/lib/skills-queries";
 import { Select } from "../ui/field";
 import { useToast } from "../ui/toast";
@@ -89,6 +90,22 @@ export function SkillSelect({ id, botId, value, onChange }: { id: string; botId:
 }
 
 /** Opens a skill in its sheet. */
+/**
+ * People see a tool's title ("Skicka e-post", "Gmail · Skicka mejl"), never its raw name; the raw
+ * name is only kept for a tool the bot does not have (there is no title to show).
+ */
+export function useToolLabel(botId: string, enabled = true): (name: string) => { label: string; known: boolean } {
+  const tools = useTools(botId, enabled);
+  const all = tools.data ? [...tools.data.tools, ...tools.data.connectors.flatMap((c) => c.tools)] : [];
+  const byName = new Map(all.map((t) => [t.name, displayToolName(t.name, t.connectorName, t.title)]));
+  return (name) => {
+    const known = byName.get(name);
+    if (known) return { label: known, known: true };
+    // Before the list is loaded, a built-in's Swedish name; otherwise the name as it is.
+    return { label: toolName(name), known: !tools.data };
+  };
+}
+
 export function openSkill(botId: string, skillId: string): void {
   openSkillSheet({ mode: "view", botId, skillId });
 }

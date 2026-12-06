@@ -5,6 +5,7 @@ import { ChevronRight, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react"
 import { useState } from "react";
 import { formatUsd } from "@/lib/format";
 import { openSkill } from "../skills/skill-parts";
+import { ReviewFacts, ReviewLine } from "../review/review-parts";
 import { SELF_CHECK_STATUS_LABELS, TIER_LABELS, TIER_REASON_LABELS } from "@/lib/labels";
 
 /**
@@ -30,7 +31,7 @@ export function tierWhy(run: Pick<Run, "tierNote" | "tierReason">): string | nul
 }
 
 /** The run's tier, model and why, the fallback and the self-check, as a list. */
-export function RunFacts({ run }: { run: Run }) {
+export function RunFacts({ run, withoutReview = false }: { run: Run; withoutReview?: boolean }) {
   const why = tierWhy(run);
   const check = run.selfCheck;
   return (
@@ -79,14 +80,22 @@ export function RunFacts({ run }: { run: Run }) {
       )}
       {check && (
         <>
-          <dt className="text-text-3">Granskning</dt>
+          <dt className="text-text-3">Självgranskning</dt>
           <dd data-testid="run-self-check" data-status={check.status}>
             {SELF_CHECK_STATUS_LABELS[check.status]}
             {check.status === "corrected" && check.escalatedModelName
               ? ` – rättad på ${check.escalatedTier ? `${TIER_LABELS[check.escalatedTier]} · ` : ""}${check.escalatedModelName}`
               : ""}
             {check.note && <span className="block text-text-3">{check.note}</span>}
-            {check.costUsd > 0 && <span className="tabular block text-text-3">Granskningen kostade {formatUsd(check.costUsd)}</span>}
+            {check.costUsd > 0 && <span className="tabular block text-text-3">Självgranskningen kostade {formatUsd(check.costUsd)}</span>}
+          </dd>
+        </>
+      )}
+      {run.review && !withoutReview && (
+        <>
+          <dt className="text-text-3">Oberoende granskning</dt>
+          <dd data-testid="run-review">
+            <ReviewFacts review={run.review} />
           </dd>
         </>
       )}
@@ -129,15 +138,16 @@ export function RunInfo({ run }: { run: Run }) {
             title={SELF_CHECK_STATUS_LABELS[check.status]}
           >
             {check.status === "passed" ? <ShieldCheck className="size-3" aria-hidden /> : <ShieldAlert className="size-3" aria-hidden />}
-            {check.status === "passed" ? "granskad" : check.status === "corrected" ? "rättad" : "ogranskad"}
+            {check.status === "passed" ? "självgranskad" : check.status === "corrected" ? "rättad" : "ej självgranskad"}
           </span>
         )}
       </button>
       {open && (
         <div className="mt-1 rounded-lg border border-line bg-surface px-3 py-2">
-          <RunFacts run={run} />
+          <RunFacts run={run} withoutReview />
         </div>
       )}
+      <ReviewLine run={run} />
     </div>
   );
 }

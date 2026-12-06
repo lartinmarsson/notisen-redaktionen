@@ -1,6 +1,6 @@
 "use client";
 
-import type { Avatar } from "@redaktionen/shared";
+import type { Avatar, AvatarInput } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -11,7 +11,6 @@ import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { ErrorText, Field, TextInput } from "../ui/field";
-
 
 /** Like Grok Bot: just a name and an avatar. Everything else is said in the chat or set later. */
 export function CreateBotDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -54,7 +53,10 @@ export function CreateBotDialog({ open, onOpenChange }: { open: boolean; onOpenC
     setBusy(true);
     setError(null);
     try {
-      const { bot } = await api.createBot({ name: trimmed, avatar });
+      // Without a colour the person chose, the hub gives the bot one none of their bots has (the
+      // preview shows the app's guess of it); a chosen colour is sent as chosen.
+      const sent: AvatarInput = colorTouched ? avatar : avatar.kind === "initial" ? { kind: "initial", initial: avatar.initial } : { kind: "shape", shape: avatar.shape };
+      const { bot } = await api.createBot({ name: trimmed, avatar: sent });
       upsertBot(qc, bot);
       void qc.invalidateQueries({ queryKey: ["bots"] });
       onOpenChange(false);

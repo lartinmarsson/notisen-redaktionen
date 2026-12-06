@@ -28,7 +28,7 @@ function safeUrl(url: string | null): string | null {
   }
 }
 
-function Block({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
+export function Block({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
     <div>
       <p className="mb-0.5 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">{label}</p>
@@ -41,12 +41,12 @@ function Block({ label, children, testId }: { label: string; children: React.Rea
 
 type Panel = "dismiss" | "snooze" | "routine" | null;
 
-function SnoozePanel({ onSnooze, busy }: { onSnooze: (until: string | undefined) => void; busy: boolean }) {
+export function SnoozePanel({ onSnooze, busy, testId = "suggestion-snooze" }: { onSnooze: (until: string | undefined) => void; busy: boolean; testId?: string }) {
   const [custom, setCustom] = useState(() => toLocalInput(new Date(Date.now() + 3 * 3600_000)));
   const [error, setError] = useState<string | null>(null);
   const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid="suggestion-snooze">
+    <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid={testId}>
       <p className="text-[12.5px] font-medium">Påminn mig</p>
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" disabled={busy} onClick={() => onSnooze(inHours(1))} data-testid="snooze-hour">

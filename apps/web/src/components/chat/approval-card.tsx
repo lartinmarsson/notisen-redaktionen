@@ -7,7 +7,8 @@ import { useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
-import { findBotTool, qk, refresh, upsertApproval, useBots, useTools } from "@/lib/queries";
+import { findBotTool, qk, refresh, upsertApproval, useBots, useRunDetail, useTools } from "@/lib/queries";
+import { useToolLabel } from "../skills/skill-parts";
 import { BrowserApprovalView, browserActionHeadline } from "../browser/browser-approval";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -140,7 +141,8 @@ function RoutineProposalView({ lines }: { lines: string[] }) {
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** propose_skill: exactly what would be saved – name, when it fits, steps, requirements, tools that always ask. */
-function SkillProposalView({ args, unknownTools }: { args: JsonObject; unknownTools: Set<string> }) {
+function SkillProposalView({ botId, args, unknownTools }: { botId: string; args: JsonObject; unknownTools: Set<string> }) {
+  const toolLabel = useToolLabel(botId);
   const steps = strList(args.steps);
   const requirements = strList(args.requirements);
   const askTools = strList(args.askTools);
@@ -184,8 +186,8 @@ function SkillProposalView({ args, unknownTools }: { args: JsonObject; unknownTo
         ) : (
           <ul className="flex flex-col gap-0.5" data-testid="skill-proposal-ask">
             {askTools.map((t) => (
-              <li key={t} className="flex flex-wrap items-center gap-2" data-unknown={unknownTools.has(t) ? "true" : undefined}>
-                <code className="rounded bg-surface px-1">{t}</code>
+              <li key={t} className="flex flex-wrap items-center gap-2" data-tool={t} data-unknown={unknownTools.has(t) ? "true" : undefined}>
+                {unknownTools.has(t) ? <code className="rounded bg-surface px-1">{t}</code> : <span title={t}>{toolLabel(t).label}</span>}
                 {unknownTools.has(t) && <span className="text-[12.5px] text-attention">Boten har inget sådant verktyg: det sparas men har ingen verkan.</span>}
               </li>
             ))}
@@ -252,6 +254,9 @@ export function ApprovalCard({
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
   const outcome = outcomeText(toolCall);
+  // The skill's name comes with the run (the note is written here, with the tool's title).
+  const skillRun = useRunDetail(skillAsk ? approval.runId : null);
+  const skillName = skillRun.data?.run.skillName ?? null;
   const unknownAsk = new Set(isSkillProposal && tools.data ? strList(approval.arguments.askTools).filter((t) => !findBotTool(tools.data, t)) : []);
 
   const startEdit = () => {
@@ -347,7 +352,11 @@ export function ApprovalCard({
         {skillAsk && (
           <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2" data-testid="skill-ask-note">
             <GraduationCap className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
-            <span>{note ?? "Uppdraget använder en färdighet som kräver ditt godkännande för det här verktyget varje gång."}</span>
+            <span>
+              {skillName
+                ? `Uppdraget använder färdigheten ”${skillName}”, som kräver ditt godkännande för ${name} varje gång.`
+                : `Uppdraget använder en färdighet som kräver ditt godkännande för ${name} varje gång.`}
+            </span>
           </div>
         )}
         {guardedUrl ? (
@@ -440,7 +449,7 @@ export function ApprovalCard({
         ) : isRoutineProposal && rest.length > 0 ? (
           <RoutineProposalView lines={rest} />
         ) : isSkillProposal ? (
-          <SkillProposalView args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
+          <SkillProposalView botId={approval.botId} args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
         ) : (
           <ArgumentsView args={pending ? approval.arguments : executedArgs} previous={pending ? null : approval.editedArguments ? approval.arguments : null} />
         )}
