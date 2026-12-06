@@ -523,6 +523,50 @@ describe("delivery (X-08) and history (X-09)", () => {
     expect((await martin.get("/me/slack")).body.identity.slackMemberId).toBe(martinS);
   });
 
+  it("status writes keep their order: a 'connecting' write that is slow to commit does not overwrite a later 'error'", async () => {
+    // Found under load: the reconnect's "connecting" was issued just before "error" but committed after it,
+    // and the stopped connection stayed "connecting". Here the hub's own "Ansluter igen" write is held back
+    // 300 ms at the database call, which makes that ordering certain.
+    const bot = await martin.createBot(t, { name: "Ordning" });
+    const app = await ctl<FakeApp>("POST", "/_fake/apps", { name: "Ordning" });
+    await connect(martin, bot, app);
+    const db = t.hub.ctx.db as any;
+    const update = db.update;
+    db.update = (table: unknown) => {
+      const builder = update.call(db, table);
+      if (table !== slackConnections) return builder;
+      const set = builder.set.bind(builder);
+      builder.set = (values: { status?: string; statusReason?: string | null }) => {
+        const q = set(values);
+        if (values.status !== "connecting" || values.statusReason !== "Ansluter igen") return q;
+        const where = q.where.bind(q);
+        q.where = (cond: unknown) => {
+          const w = where(cond);
+          const returning = w.returning.bind(w);
+          w.returning = (...args: unknown[]) => {
+            const query = returning(...args);
+            return { then: (ok: any, fail: any) => new Promise((r) => setTimeout(r, 300)).then(() => query).then(ok, fail) };
+          };
+          return w;
+        };
+        return q;
+      };
+      return builder;
+    };
+    try {
+      await ctl("POST", "/_fake/apps/revoke", { appId: app.appId });
+      await until(async () => (await martin.get(`/bots/${bot.id}/slack`)).body.connection.status === "error", 4000, "error status");
+      // Nothing written after the error (the slow "connecting" landed before it).
+      await new Promise((r) => setTimeout(r, 500));
+      const conn = (await martin.get(`/bots/${bot.id}/slack`)).body.connection;
+      expect(conn.status).toBe("error");
+      expect(conn.statusReason).toContain("invalid_auth");
+    } finally {
+      db.update = update;
+      await martin.del(`/bots/${bot.id}/slack`);
+    }
+  });
+
   it("a rejected token puts the connection in error with the reason; removing it deletes the tokens", async () => {
     await ctl("POST", "/_fake/apps/revoke", { appId: appC.appId });
     await until(async () => (await martin.get(`/bots/${botC.id}/slack`)).body.connection.status === "error", 8000, "error status");
