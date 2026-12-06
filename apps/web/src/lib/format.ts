@@ -129,3 +129,37 @@ export function fromLocalInput(value: string): string | null {
 export function stockholmDay(now: Date = new Date()): string {
   return dateKey(now);
 }
+
+/** "om 2 tim", "om 15 min", "om 3 dagar", "för 5 min sedan": lists show this, the exact time on hover. */
+export function formatRelative(iso: string, now: Date = new Date()): string {
+  const diff = new Date(iso).getTime() - now.getTime();
+  const ahead = diff >= 0;
+  const min = Math.round(Math.abs(diff) / 60_000);
+  let text: string;
+  if (min < 1) return ahead ? "nu" : "nyss";
+  if (min < 60) text = `${min} min`;
+  else if (min < 60 * 24) text = `${Math.round(min / 60)} tim`;
+  else {
+    const days = Math.round(min / (60 * 24));
+    text = days === 1 ? "1 dag" : `${days} dagar`;
+  }
+  return ahead ? `om ${text}` : `för ${text} sedan`;
+}
+
+/** The Stockholm day key ("2026-12-06") of a time. */
+export function dayKeyOf(d: Date): string {
+  return dateKey(d);
+}
+
+/** ISO weekday (1 = måndag) of a Stockholm day key. */
+export function weekdayOfKey(key: string): number {
+  const [y, m, d] = key.split("-").map(Number) as [number, number, number];
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return wd === 0 ? 7 : wd;
+}
+
+/** The Stockholm day key `n` days after `key`. */
+export function addDaysToKey(key: string, n: number): string {
+  const [y, m, d] = key.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
