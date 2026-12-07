@@ -130,7 +130,9 @@ export function applyBotTransferred(qc: QueryClient, event: { botId: string; fro
     const held = qc.getQueryData<BotsResponse>(qk.bots)?.bots.some((b) => b.id === event.botId);
     qc.setQueryData<BotsResponse>(qk.bots, (old) => (old ? { ...old, bots: old.bots.filter((b) => b.id !== event.botId) } : old));
     if (held) noteMovedAway(event.botId);
-    qc.removeQueries({ queryKey: qk.messages(event.botId) });
+    // U-04: nothing the former owner fetched for the bot (thread, memory, runs, events, instructions …) stays
+    // cached; every per-bot key has the bot's id second (see qk).
+    qc.removeQueries({ predicate: (q) => q.queryKey[1] === event.botId });
     refreshAutomationsAfterMove(qc);
   }
   if (me && event.toUserId === me) {

@@ -238,14 +238,17 @@ test("Automationer: a failing routine needs attention on top with the reason and
     const item = attention.locator(`[data-testid="attention-row"][data-key="routine-${r.id}"]`);
     await expect(item.getByTestId("attention-reason")).toContainText("Senaste körningen misslyckades.", { timeout: 20_000 });
     await expect(item.getByTestId("attention-fix")).toHaveText("Visa historiken");
-    // Two more failures: paused, and the fix is to resume.
-    for (let i = 0; i < 2; i++) {
+    // Two more failures: paused, and the fix is to resume. The test keeps the count itself: read from a history
+    // still loading it would be too low, the wait below would pass at once, and the next "Kör nu" would be
+    // skipped because the run before it is still going.
+    for (let failed = 1; failed < 3; failed++) {
       await item.getByTestId("attention-fix").click();
       const detail = page.getByTestId("automation-detail");
       await expect(detail.getByTestId("automation-attention-reason")).toBeVisible();
-      const failedBefore = await detail.locator('[data-testid="routine-run-row"][data-status="failed"]').count();
+      const failedRows = detail.locator('[data-testid="routine-run-row"][data-status="failed"]');
+      await expect(failedRows).toHaveCount(failed, { timeout: 20_000 });
       await detail.getByTestId("detail-run-now").click();
-      await expect(detail.locator('[data-testid="routine-run-row"][data-status="failed"]')).toHaveCount(failedBefore + 1, { timeout: 20_000 });
+      await expect(failedRows).toHaveCount(failed + 1, { timeout: 20_000 });
       await detail.getByTestId("detail-close").click();
     }
     await expect(item.getByTestId("attention-reason")).toContainText("Pausad efter tre misslyckade körningar i rad.", { timeout: 20_000 });

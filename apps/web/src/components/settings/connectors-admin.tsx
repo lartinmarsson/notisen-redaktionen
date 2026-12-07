@@ -1,6 +1,6 @@
 "use client";
 
-import type { AdminConnector, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
+import type { AdminConnector, AdminConnectorsResponse, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, MailSearch, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
@@ -21,7 +21,14 @@ import { TriggerSourcesAdmin, TriggerSourcesSummary } from "./trigger-sources-ad
 
 function useRefresh() {
   const qc = useQueryClient();
-  return (id?: string) => {
+  return (id?: string, saved?: AdminConnector) => {
+    // The hub's answer goes into the list at once: a form opened again before the refetch is back starts from
+    // what was just saved, not from the old values (which saving again would write back).
+    if (saved) {
+      qc.setQueryData<AdminConnectorsResponse>(qk.admin.connectors, (old) =>
+        old ? { connectors: old.connectors.map((c) => (c.id === saved.id ? saved : c)) } : old,
+      );
+    }
     void qc.invalidateQueries({ queryKey: qk.admin.connectors });
     void qc.invalidateQueries({ queryKey: qk.connectors });
     void qc.invalidateQueries({ queryKey: ["tools"] });
@@ -202,7 +209,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
             connector={connector}
             onDone={(saved) => {
               setEditing(false);
-              if (saved) refresh(connector.id);
+              if (saved) refresh(connector.id, saved);
             }}
           />
         </div>
