@@ -25,7 +25,7 @@ export interface ConnectorPreset {
 
 const G = "https://www.googleapis.com/auth/";
 const GOOGLE_HINT =
-  "Google registrerar inte klienter själv. Skapa en OAuth-klient (typ Webbapplikation) i Google Cloud med omdirigeringsadressen nedan, slå på tjänstens API i samma projekt och fyll i klient-id och klienthemlighet. Samma klient kan användas för alla Google-kopplingar.";
+  "Google registrerar inte klienter själv. I Google Cloud: slå på både tjänstens API och dess MCP-API, lägg in behörigheterna nedan under Data Access, och skapa en klient av typen Webbapplikation med omdirigeringsadressen nedan och rutan »Use this client for an AI-powered agent« ikryssad. Fyll sedan i klient-id och klienthemlighet. Samma klient fungerar för alla Google-kopplingar.";
 
 export const CONNECTOR_PRESETS: ConnectorPreset[] = [
   {
@@ -35,7 +35,7 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     description: "Läsa, söka och skriva utkast i din Gmail. Att skicka frågar alltid först.",
     initial: "G",
     color: "#BE123C",
-    url: "https://gmailmcp.googleapis.com/mcp/v1",
+    url: "https://gmailmcp.googleapis.com/mcp/v1self",
     mode: "oauth",
     scope: `${G}gmail.readonly ${G}gmail.compose`,
     needsClient: true,
@@ -48,7 +48,7 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     description: "Se och boka händelser i dina kalendrar.",
     initial: "K",
     color: "#2F55D4",
-    url: "https://calendarmcp.googleapis.com/mcp/v1",
+    url: "https://calendarmcp.googleapis.com/mcp/v1self",
     mode: "oauth",
     scope: `${G}calendar.events ${G}calendar.calendarlist.readonly`,
     needsClient: true,
@@ -61,7 +61,7 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     description: "Söka och läsa filer i din Drive.",
     initial: "D",
     color: "#4D7C0F",
-    url: "https://drivemcp.googleapis.com/mcp/v1",
+    url: "https://drivemcp.googleapis.com/mcp/v1self",
     mode: "oauth",
     scope: `${G}drive.readonly`,
     needsClient: true,
@@ -74,7 +74,7 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     description: "Läsa och skriva i dina dokument.",
     initial: "Dk",
     color: "#2F55D4",
-    url: "https://docsmcp.googleapis.com/mcp/v1",
+    url: "https://docsmcp.googleapis.com/mcp/v1self",
     mode: "oauth",
     scope: `${G}documents ${G}drive.readonly`,
     needsClient: true,
@@ -87,7 +87,7 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     description: "Läsa och fylla i dina kalkylark.",
     initial: "Ka",
     color: "#0F766E",
-    url: "https://sheetsmcp.googleapis.com/mcp/v1",
+    url: "https://sheetsmcp.googleapis.com/mcp/v1self",
     mode: "oauth",
     scope: `${G}spreadsheets ${G}drive.readonly`,
     needsClient: true,

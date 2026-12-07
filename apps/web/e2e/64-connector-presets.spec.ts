@@ -14,7 +14,7 @@ test("a ready-made connector fills the form; Google needs a client id before it 
   await expect(form).toHaveAttribute("data-preset", "gmail");
   await expect(form.getByTestId("preset-hint")).toContainText("Google Cloud");
   await expect(form.getByLabel("Namn", { exact: true })).toHaveValue("Gmail");
-  await expect(form.getByLabel("Serverns adress (MCP)")).toHaveValue("https://gmailmcp.googleapis.com/mcp/v1");
+  await expect(form.getByLabel("Serverns adress (MCP)")).toHaveValue("https://gmailmcp.googleapis.com/mcp/v1self");
   await expect(form.getByTestId("auth-mode")).toHaveValue("oauth");
   await expect(form.getByLabel("Behörigheter (scope, valfritt)")).toHaveValue(/gmail\.readonly/);
   // The picker is hidden while the form is open.
