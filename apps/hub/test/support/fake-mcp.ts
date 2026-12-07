@@ -81,6 +81,8 @@ export interface FakeCatalogTool {
   /** Parameter names (all optional strings). */
   params: string[];
   readOnly: boolean;
+  /** Speed tests: the tool answers after this many milliseconds (see FakeMcpServer.maxActive). */
+  delayMs?: number;
 }
 
 type OptionalKeys = "staticClient" | "publishedBase" | "authorizationServers" | "metadata" | "extraTools" | "noDefaultTools" | "triggerTools";
@@ -128,6 +130,9 @@ export class FakeMcpServer {
   private descriptions = new Map<string, string>();
   /** When set, the next call to a tool with this name destroys the connection mid-call. */
   crashNext: string | null = null;
+  /** Speed tests: delayed extra tools running right now, and the most that ever ran at once. */
+  active = 0;
+  maxActive = 0;
   /** Requests seen on the MCP endpoint, with the Authorization header (for assertions). */
   readonly authHeaders: (string | undefined)[] = [];
   /** M7 step C (triggerTools): the mailbox and drive the list tools read, and how they answer. */
@@ -425,6 +430,12 @@ export class FakeMcpServer {
           },
           async (args: Record<string, unknown>, extra: { authInfo?: { token: string } }) => {
             record(t.name, extra, args);
+            if (t.delayMs) {
+              this.active++;
+              this.maxActive = Math.max(this.maxActive, this.active);
+              await new Promise((r) => setTimeout(r, t.delayMs));
+              this.active--;
+            }
             return { content: [{ type: "text", text: `ok ${t.name}` }] };
           },
         ),

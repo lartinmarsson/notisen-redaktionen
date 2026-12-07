@@ -1,6 +1,6 @@
 "use client";
 
-import { KNOWN_MODEL_VENDORS, type Model, type Provider } from "@redaktionen/shared";
+import { KNOWN_MODEL_VENDORS, type Model, type Provider, type ReasoningEffort } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -8,7 +8,7 @@ import { api, errorMessage } from "@/lib/api";
 import { qk } from "@/lib/queries";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { ErrorText, Field, TextInput } from "../ui/field";
+import { ErrorText, Field, Select, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
@@ -190,6 +190,31 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
           <p className="text-xs text-text-3">Upprepade delar av prompten kan läsas billigare från leverantörens cache. Skickas bara till OpenRouter.</p>
         </div>
         <Switch label={`Cachning av prompt för ${model.displayName}`} checked={model.promptCaching} onCheckedChange={(v) => void save({ promptCaching: v })} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={`effort-${model.id}`} className="font-medium">
+          Tänkande
+        </label>
+        <Select
+          id={`effort-${model.id}`}
+          className="h-8 w-56 text-[13px]"
+          value={model.reasoningEffort ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            void save({ reasoningEffort: v === "" ? null : (v as ReasoningEffort) });
+          }}
+          data-testid="model-reasoning-effort"
+        >
+          <option value="">Leverantörens standard</option>
+          <option value="minimal">Minimalt</option>
+          <option value="low">Lågt</option>
+          <option value="medium">Medel</option>
+          <option value="high">Högt</option>
+        </Select>
+        <p className="text-xs text-text-3">
+          Hur mycket modellen tänker innan den svarar. Lägre går fortare. Alla modeller stöder inte inställningen; den som inte gör det
+          får frågan utan den.
+        </p>
       </div>
       <form onSubmit={saveCached} className="flex flex-col gap-1">
         <label htmlFor={`cached-${model.id}`} className="font-medium">

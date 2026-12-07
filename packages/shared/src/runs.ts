@@ -373,6 +373,25 @@ export const ToolCallSchema = z.object({
 });
 export type ToolCall = z.infer<typeof ToolCallSchema>;
 
+/** Speed: one model call of a run as the hub measured it (milliseconds; tokens as the provider reported them). */
+export const RunTimingSchema = z.object({
+  kind: z.enum(["classify", "ack", "model", "check", "review"]),
+  /** The model's display name. */
+  model: z.string().nullable(),
+  /** When the call started. */
+  at: TimestampSchema,
+  ms: z.number(),
+  /** Until the first text or tool-call chunk arrived; null when nothing was streamed. */
+  ttftMs: z.number().nullable(),
+  tokensIn: z.number(),
+  /** Input tokens read from the provider's prompt cache; null when it did not say. */
+  cachedIn: z.number().nullable(),
+  tokensOut: z.number(),
+  /** How many tool calls the turn asked for. */
+  toolCalls: z.number().int(),
+});
+export type RunTiming = z.infer<typeof RunTimingSchema>;
+
 export const RunSchema = z.object({
   id: IdSchema,
   botId: IdSchema,
@@ -445,6 +464,11 @@ export const RunSchema = z.object({
    * Optional: missing from older hubs.
    */
   toolLoading: z.enum(["all", "search"]).nullable().optional(),
+  /**
+   * Speed: each measured model call of the run, in order (see RunTimingSchema). null on runs from before
+   * it was measured. Optional: missing from older hubs.
+   */
+  timings: z.array(RunTimingSchema).nullable().optional(),
   /** The self-check's outcome (null when none ran: off for this bot or kind of task, or not yet). */
   selfCheck: RunSelfCheckSchema.nullable(),
   /**

@@ -60,6 +60,8 @@ export interface ModelTurn {
   toolCalls: ModelToolCall[];
   /** null when the provider did not report usage. */
   usage: ModelUsage | null;
+  /** Speed: ms from the call's start to its first text or tool-call chunk; null/absent when not measured. */
+  ttftMs?: number | null;
 }
 
 export interface ModelProvider {

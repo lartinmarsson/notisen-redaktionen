@@ -31,7 +31,7 @@ describe("openai-compatible provider against a fake SSE server", () => {
     const deltas: string[] = [];
     const turn = await good().streamTurn(req("fake-plain", deltas));
     expect(deltas).toEqual(["Hej ", "från ", "fejkservern."]);
-    expect(turn).toEqual({ text: "Hej från fejkservern.", toolCalls: [], usage: { inputTokens: 42, outputTokens: 7 } });
+    expect(turn).toEqual({ text: "Hej från fejkservern.", toolCalls: [], usage: { inputTokens: 42, outputTokens: 7 }, ttftMs: expect.any(Number) });
     const sent = fake.requests.at(-1)!.body;
     expect(sent.stream).toBe(true);
     expect(sent.stream_options).toEqual({ include_usage: true });

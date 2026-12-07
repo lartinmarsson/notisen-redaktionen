@@ -157,6 +157,7 @@ export function toRun(r: RunRow): Run {
     tierNote: r.tierNote,
     fallbackFromModelName: r.fallbackFromModelName,
     toolLoading: r.toolLoading ?? null,
+    timings: r.timings ?? null,
     selfCheck: r.checkStatus
       ? {
           status: r.checkStatus,
@@ -298,6 +299,7 @@ export function toModel(m: ModelRow, providerName: string): Model {
     vendorGuessed: !m.vendorSet,
     promptCaching: m.promptCaching,
     cachedInputPricePerMTok: m.cachedInputPricePerMTok ?? null,
+    reasoningEffort: m.reasoningEffort ?? null,
   };
 }
 

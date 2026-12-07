@@ -85,6 +85,14 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: Fa
               usage: { prompt_tokens: 1000, completion_tokens: 10, cost: 0.00123, prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 0 } },
             },
           ]);
+        case "fake-no-effort":
+          // Speed: a model that refuses reasoning_effort (HTTP 400) but answers without it.
+          if ("reasoning_effort" in body) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { message: "Unrecognized request argument supplied: reasoning_effort" } }));
+            return;
+          }
+          return sse(res, [delta({ content: "Utan tänkande." }), delta({}, "stop"), usage(20, 3)]);
         case "fake-nousage":
           return sse(res, [delta({ content: "Utan " }), delta({ content: "usage." }), delta({}, "stop")]);
         case "fake-fragmented":
