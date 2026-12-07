@@ -388,7 +388,7 @@ export function ConnectorForm({
           </Field>
         )}
       </div>
-      <Field label="Beskrivning" htmlFor={`c-desc-${idp}`} hint="Visas för alla under Koppla appar.">
+      <Field label="Beskrivning" htmlFor={`c-desc-${idp}`} hint="Visas för alla under Appar.">
         <TextArea id={`c-desc-${idp}`} rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
       <div className="flex flex-col gap-1.5">
@@ -625,7 +625,7 @@ export function ConnectorForm({
 
       <label className="flex items-center gap-3 text-[13.5px]">
         <Switch label="Påslagen" checked={enabled} onCheckedChange={setEnabled} />
-        Påslagen – synlig under Koppla appar och användbar för bots
+        Påslagen – synlig under Appar och användbar för bots
       </label>
 
       {resetsConnections && (

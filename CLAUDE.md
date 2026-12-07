@@ -73,7 +73,7 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
 
 1. **Grund** — användare, bots, privata trådar med strömmande svar, motor med flera leverantörer,
    gateway med godkännanden och regler, minne, logg med modell och kostnad, nödstopp, budget.
-2. **Kopplingar** — *Koppla appar*: MCP-klient (HTTP och stdio), OAuth per användare, läs/skriv-
+2. **Kopplingar** — *Appar*: MCP-klient (HTTP och stdio), OAuth per användare, läs/skriv-
    klassning per funktion, admin lägger in en server en gång och varje person kopplar sitt konto.
 3. **Samarbete** — bot frågar bot, överlämning, gruppchatt (2–6 bots, @-omnämnanden), anslagstavla,
    tillstånd mellan ägare, spärr mot rundgång, vyn *Väntar på dig*.

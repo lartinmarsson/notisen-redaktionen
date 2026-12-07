@@ -126,7 +126,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
       )}
       {(connector.auth.mode === "oauth" || connector.auth.mode === "user_secret") && connector.toolCount === 0 && (
         <p className="mt-2 text-[12.5px] text-text-3">
-          Verktygen hämtas med ett personligt konto: koppla ditt eget under Koppla appar först, sedan Synka verktyg.
+          Verktygen hämtas med ett personligt konto: koppla ditt eget under Appar först, sedan Synka verktyg.
         </p>
       )}
 
@@ -247,7 +247,7 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
       {connector.name} lades till.{" "}
       {sync
         ? `${sync.added.length === 1 ? "1 verktyg hämtades" : `${sync.added.length} verktyg hämtades`} och väntar på godkännande.`
-        : "Koppla ditt eget konto under Koppla appar så hämtas verktygen."}
+        : "Koppla ditt eget konto under Appar så hämtas verktygen."}
     </p>
   );
 }
@@ -329,7 +329,7 @@ export function ConnectorsAdmin() {
         )}
       </div>
       <p className="text-[13px] text-text-2">
-        Lägg till en koppling en gång; var och en kopplar sedan sitt eget konto under Koppla appar. Verktyg som ingen admin
+        Lägg till en koppling en gång; var och en kopplar sedan sitt eget konto under Appar. Verktyg som ingen admin
         har godkänt frågar alltid ägaren innan de körs, vad servern än påstår om dem.
       </p>
       <div className="flex flex-col gap-1.5 rounded-lg border border-line p-3">

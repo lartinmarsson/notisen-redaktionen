@@ -13,7 +13,7 @@ export const searchToolsTool: RegisteredTool = {
   ...defineTool({
     name: "search_tools",
     description:
-      'Sök bland kopplingarnas verktyg (Koppla appar) med några ord på svenska eller engelska, till exempel "skicka faktura" eller "calendar event". ' +
+      'Sök bland kopplingarnas verktyg (Appar) med några ord på svenska eller engelska, till exempel "skicka faktura" eller "calendar event". ' +
       "Verktygen du hittar kan du sedan anropa som vanliga verktyg resten av uppdraget.",
     schema: z.object({
       query: z.string().trim().min(1).max(300),

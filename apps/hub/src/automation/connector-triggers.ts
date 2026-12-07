@@ -1117,7 +1117,7 @@ export class ConnectorTriggerService {
             kind: "connector_auth",
             botId: t.botId,
             title: `${c?.name ?? "Kopplingen"} behöver loggas in igen`,
-            body: `Bevakningen "${t.name}" kan inte hämta något förrän du har loggat in på nytt under Koppla appar.`,
+            body: `Bevakningen "${t.name}" kan inte hämta något förrän du har loggat in på nytt under Appar.`,
             link: { type: "connector", id: t.connectorId },
           })
           .catch((err) => console.error("notify connector_auth failed", err));

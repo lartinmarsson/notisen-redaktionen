@@ -56,7 +56,7 @@ session ended. Logga ut is in the account menu.
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
   colleague's bot → public profile), `/vantar` (Väntar på dig), `/automationer` (everything that
   runs on its own, for all own bots), `/webblasare` (the browser's live view; `?inloggning=<id>`
-  opens it taken over with that login request beside it), `/kopplingar` (Koppla appar),
+  opens it taken over with that login request beside it), `/kopplingar` (Appar),
   `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
   `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat). `/bot/[id]?flik=<oversikt|automatik|
   kunskap|installningar|aktivitet>[&uppdrag=<runId>]` opens the bot's panel on that tab (and, for
@@ -88,7 +88,7 @@ that load lands; an event for a thread or list whose first load is running does 
 (`refetchIfFirstLoad`). Markdown images in bot text are never loaded:
 they become a plain link with the alt text.
 
-**Connectors (milestone 2).** `components/connectors/` is Koppla appar (status per person, connect,
+**Connectors (milestone 2).** `components/connectors/` is Appar (status per person, connect,
 reconnect, disconnect; the hub sends people back to `/kopplingar?connector=&connection=&reason=`,
 which is shown once and removed from the URL). `settings/connectors-admin.tsx`, `connector-form.tsx`
 (remote servers, and command/stdio servers when GET /settings says `connectorCommandsEnabled`; the
@@ -164,7 +164,7 @@ of explanation; the composer has Auto/Lätt/Standard/Tung per message; under eac
 `run-info.tsx` shows tier and model and expands to why, fallback and self-check; a superseded draft
 is collapsed as "Utkast som rättades". The bell in the sidebar (`sidebar/notification-bell.tsx`) lists
 notifications with links (approval → Väntar på dig, suggestion/routine/run → the bot's tab, connector
-→ Koppla appar, brief → the main bot) and marks read; Inställningar → Notiser och brief has working
+→ Appar, brief → the main bot) and marks read; Inställningar → Notiser och brief has working
 hours, kinds (approvals and errors locked on), per-bot overrides, the brief on/off and time, and
 "Kör brief nu". New lists follow the same race rules: `proactive-queries.ts` merges by `updatedAt`,
 keeps deleted ids as tombstones, never moves a history row or a brief backwards, and keeps read

@@ -303,14 +303,14 @@ function ConnectorsList() {
   );
 }
 
-/** "Koppla appar": every connector with your own status, as in Grok Bot's Connect apps. */
+/** "Appar": every connector with your own status, as in Grok Bot's Connect apps. */
 export function ConnectorsPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
         <MenuButton />
         <Plug className="hidden size-4 text-text-2 sm:block" aria-hidden />
-        <h1 className="text-[15px] font-semibold">Koppla appar</h1>
+        <h1 className="text-[15px] font-semibold">Appar</h1>
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <Suspense>

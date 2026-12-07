@@ -606,7 +606,7 @@ export class ConnectorService {
         kind: "connector_auth",
         botId,
         title: `${name} behöver loggas in igen`,
-        body: `Kopplingen till ${name} måste loggas in på nytt under Koppla appar innan botarna kan använda den.`,
+        body: `Kopplingen till ${name} måste loggas in på nytt under Appar innan botarna kan använda den.`,
         link: { type: "connector", id: connectorId },
       })
       .catch((err) => console.error("notify connector_auth failed", err));
@@ -1141,7 +1141,7 @@ export class ConnectorService {
 
   /** The text the bot posts in its thread when a connector needs the owner to sign in again. */
   needsAuthText(name: string): string {
-    return `Jag kommer inte åt ${name} just nu: inloggningen behöver förnyas. Gå till Koppla appar och koppla om ditt konto hos ${name}, så kan jag fortsätta.`;
+    return `Jag kommer inte åt ${name} just nu: inloggningen behöver förnyas. Gå till Appar och koppla om ditt konto hos ${name}, så kan jag fortsätta.`;
   }
 
   /** The bot tells its owner in the thread (once per run and connector). */
@@ -1224,7 +1224,7 @@ export class ConnectorService {
         (!isSharedAuth(connector.authMode) && (await this.connection(connector.id, ctx.ownerId))?.status === "needs_auth");
       if (needsAuth) {
         await this.tellOwnerNeedsAuth(ctx, connector.name);
-        throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Koppla appar.`, {
+        throw new ToolError(`${connector.name} kräver att ägaren loggar in igen. Be ägaren koppla om kontot under Appar.`, {
           code: "connector_needs_auth",
         });
       }

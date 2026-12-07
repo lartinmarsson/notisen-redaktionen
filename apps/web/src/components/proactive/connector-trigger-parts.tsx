@@ -323,7 +323,7 @@ export function ConnectorTriggerFacts({ trigger, Fact }: { trigger: ConnectorTri
           <span className="block text-text-2" data-testid="connector-needs-auth">
             Du behöver logga in i {t.connectorName} igen.{" "}
             <Link href="/kopplingar" className="font-medium text-accent-text hover:underline">
-              Koppla appar
+              Appar
             </Link>
           </span>
         )}

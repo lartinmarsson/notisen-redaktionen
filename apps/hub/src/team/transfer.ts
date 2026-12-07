@@ -285,7 +285,7 @@ export class TransferService {
       title: `${admin.name} har flyttat ${moved.name} till dig`,
       body:
         `${moved.name} tillhörde ${from.name}. Boten har kvar sin historik, sitt eget minne, sina skills, rutiner och triggers, ` +
-        "och använder nu dina kopplingar. Koppla de appar den behöver under Koppla appar.",
+        "och använder nu dina kopplingar. Koppla de appar den behöver under Appar.",
       link: { type: "bot", id: moved.id },
     });
     await logActivity(db, {

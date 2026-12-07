@@ -483,7 +483,7 @@ Adding a tool: create it with `defineTool` in `src/gateway/tools/` and add it to
 `builtinTools()`. Adding a mail transport: implement `EmailTransport` in `src/email/` and
 select it in `createEmailTransport`.
 
-## Connectors (milestone 2: "Koppla appar")
+## Connectors (milestone 2: "Appar")
 
 Bots get outside tools by connecting **MCP servers** (client: `@modelcontextprotocol/sdk`).
 An admin adds a connector once; each person connects their own account; a bot only ever calls
@@ -2150,7 +2150,7 @@ The test suite's fake MCP server (`startFakeMcp({triggerTools: true})`) has `lis
 query?)`, which answers `{"messages": [{"id", "subject", "from": {"name", "email"}, "date", "snippet",
 "folder", "webLink"}], "count"}`. With a real mail server, use its own list tool and paths the same way.
 
-1. Add the connector (Koppla appar → admin) and sync its tools.
+1. Add the connector (Appar → admin) and sync its tools.
 2. Review `list_mail` as **read** with no categories (`PATCH /admin/connectors/:id/tools/:toolId`
    `{reviewed: true, toolClass: "read", categories: []}`).
 3. Save the source:

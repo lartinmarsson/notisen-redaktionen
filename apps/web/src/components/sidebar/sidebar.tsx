@@ -142,7 +142,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           }`}
         >
           <Plug className="size-4 shrink-0 text-text-2" aria-hidden />
-          <span className="min-w-0 truncate">Koppla appar</span>
+          <span className="min-w-0 truncate">Appar</span>
           {needsSignIn > 0 && (
             <span
               className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap text-attention"

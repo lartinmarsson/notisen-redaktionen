@@ -42,7 +42,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(form.getByTestId("redirect-url")).toContainText(`${APP_URL}/api/connectors/oauth/callback`);
     await form.getByLabel("Behörigheter (scope, valfritt)").fill("notes");
     await form.getByRole("button", { name: "Lägg till koppling" }).click();
-    await expect(settings.getByTestId("connector-created")).toContainText("Koppla ditt eget konto under Koppla appar");
+    await expect(settings.getByTestId("connector-created")).toContainText("Koppla ditt eget konto under Appar");
     await expect(adminConnector(page, name)).toContainText("verktygen har inte hämtats");
     await page.keyboard.press("Escape");
 
