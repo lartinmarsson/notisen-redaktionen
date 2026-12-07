@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runs } from "../src/db/schema.js";
 import { COMPACT_EVERY, CUT_NOTE, compactTurns, KEEP_RECENT } from "../src/engine/compact.js";
 import { CONTINUE_NOTE, MAX_STEPS, MAX_STEPS_OWNER_TASK } from "../src/engine/engine.js";
+import { GOAL_EVERY_TOOLS, GOAL_NOTE, parseGoalAnswer } from "../src/engine/goal.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -284,5 +285,66 @@ ${"x".repeat(chars)}
     big.turns.push(...page(99, perPage));
     expect(compactTurns(big)).toBe(false);
     expect(JSON.stringify(big.turns.slice(0, -2))).toBe(before);
+  });
+});
+
+describe("long jobs: an answer short of the goal sends the bot back to work", () => {
+  const work = (n: number) => Array.from({ length: n }, () => ({ toolCalls: [{ name: "get_current_time", args: {} }] }));
+  async function withGoalCheck<T>(fn: () => Promise<T>): Promise<T> {
+    const config = t.hub.ctx.config as { goalCheck: boolean };
+    config.goalCheck = true;
+    try {
+      return await fn();
+    } finally {
+      config.goalCheck = false;
+    }
+  }
+  const botTexts = async (botId: string) =>
+    (await martin.get(`/bots/${botId}/messages`)).body.messages
+      .filter((m: { senderType: string }) => m.senderType === "bot")
+      .map((m: { text: string }) => m.text);
+
+  it("short of the goal after much work: asked to go on; the report stays and the real end follows", async () => {
+    const bot = await martin.createBot(t);
+    t.script.push(...work(GOAL_EVERY_TOOLS), { text: "3 av 50 inlagda." }, { text: '{"nått": false}' }, ...work(2), { text: "50 av 50 inlagda." });
+    const run = await withGoalCheck(async () => martin.waitForRun((await martin.send(bot.id, "Lägg in 50 bolag")).runId!, undefined, 30_000));
+    expect(run.status).toBe("completed");
+    expect(t.script.remaining).toBe(0);
+    expect(t.script.requests.at(-1)!.some((m) => m.content === GOAL_NOTE)).toBe(true);
+    // The check read the task and the answer, as data.
+    const check = t.script.requests[GOAL_EVERY_TOOLS + 1]!;
+    expect(check.map((m) => m.content).join("\n")).toMatch(/Lägg in 50 bolag[\s\S]*<botens_svar>\n3 av 50 inlagda\./);
+    expect(await botTexts(bot.id)).toEqual(["3 av 50 inlagda.", "50 av 50 inlagda."]);
+    // The check's cost is on the run; it is not a step.
+    expect(run.timings?.some((x: { kind: string }) => x.kind === "goal")).toBe(true);
+    expect(run.steps).toBe(GOAL_EVERY_TOOLS + 2 + 2);
+  });
+
+  it("goal reached, little work, or the check off: the answer ends the run as before", async () => {
+    const bot = await martin.createBot(t);
+    t.script.push(...work(GOAL_EVERY_TOOLS), { text: "50 av 50." }, { text: '{"nått": true}' });
+    let run = await withGoalCheck(async () => martin.waitForRun((await martin.send(bot.id, "Lägg in 50 bolag")).runId!, undefined, 30_000));
+    expect(run.status).toBe("completed");
+    expect(t.script.remaining).toBe(0);
+
+    // Fewer tool calls than GOAL_EVERY_TOOLS: no check at all.
+    t.script.reset();
+    t.script.push(...work(3), { text: "Klart." });
+    run = await withGoalCheck(async () => martin.waitForRun((await martin.send(bot.id, "Kolla tre saker")).runId!));
+    expect(run.status).toBe("completed");
+    expect(t.script.requests).toHaveLength(4);
+
+    // Switched off (the tests' default): no check.
+    t.script.reset();
+    t.script.push(...work(GOAL_EVERY_TOOLS), { text: "3 av 50." });
+    run = await martin.waitForRun((await martin.send(bot.id, "Lägg in 50 bolag")).runId!, undefined, 30_000);
+    expect(run.status).toBe("completed");
+    expect(t.script.requests).toHaveLength(GOAL_EVERY_TOOLS + 1);
+  });
+
+  it("reads the check's answer", () => {
+    expect(parseGoalAnswer('{"nått": false}')).toBe(false);
+    expect(parseGoalAnswer('Svar: {"NÅTT":true}')).toBe(true);
+    expect(parseGoalAnswer("vet inte")).toBeNull();
   });
 });

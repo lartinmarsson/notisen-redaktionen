@@ -245,10 +245,11 @@ describe("the quick line on its own, next to the real call", () => {
     const r = await martin.waitForRun(runId);
     expect(Date.now() - started).toBeLessThan(2000);
     expect(r).toMatchObject({ status: "completed", modelId: heavy });
-    // The line arrives after the answer: never shown, but its cost still counts.
-    const row = await until(() => dbRun(runId), (x) => (x.timings ?? []).some((y) => y.kind === "ack"));
+    // The line arrives after the answer: never shown, but its cost still counts (the timing is stored just
+    // before the cost, so wait for the cost).
+    const row = await until(() => dbRun(runId), (x) => x.tokensIn === 200);
+    expect(row.timings?.some((y) => y.kind === "ack")).toBe(true);
     expect(row.statusLine).toBeNull();
-    expect(row.tokensIn).toBe(200);
     expect(statusLines(ws.events, runId)).not.toContain("Kollar saken …");
     ws.close();
   });

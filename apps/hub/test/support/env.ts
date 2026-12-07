@@ -23,6 +23,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     // Speed features that add model calls or change the history are off unless a test turns them on
     // (testConfig({ quickAck: true, contextResultMs: … })); the scripted models answer call by call.
     QUICK_ACK: "false",
+    GOAL_CHECK: "false",
     CONTEXT_RESULT_MINUTES: "0",
     TOOL_SEARCH_REMEMBER_HOURS: "0",
     MCP_TOOL_TIMEOUT_MS: "3000",

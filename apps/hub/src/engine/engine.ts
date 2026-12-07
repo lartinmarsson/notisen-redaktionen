@@ -88,6 +88,7 @@ import {
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
 import { isDemoModelId, landQuickCall, quickAckApplies, startQuickAck } from "./ack.js";
 import { compactTurns } from "./compact.js";
+import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
@@ -733,6 +734,11 @@ export class RunEngine implements AgentEngine {
         if (rc.state.steerPending) {
           rc.state.steerPending = false;
           rc.state.turns.push({ role: "user", content: CONTINUE_NOTE });
+          await this.saveState(rc);
+          continue;
+        }
+        if (await this.shortOfGoal(rc, turn.text)) {
+          rc.state.turns.push({ role: "user", content: GOAL_NOTE });
           await this.saveState(rc);
           continue;
         }
@@ -1516,6 +1522,31 @@ export class RunEngine implements AgentEngine {
   private async areaHints(rc: RunCtx, elsewhere: boolean): Promise<AreaHint[]> {
     if (elsewhere || rc.run.trigger !== "message" || rc.run.groupId || !rc.bot.area) return [];
     return this.app.exchanges.areaHints(rc.bot, await this.taskText(rc));
+  }
+
+  /**
+   * Long jobs (goal.ts): true when this answer, after much work, stops short of the task's goal and the bot
+   * should go on. Only the owner's own tasks in the bot's thread; never throws (a failed check ends as usual).
+   */
+  private async shortOfGoal(rc: RunCtx, answer: string): Promise<boolean> {
+    if (!this.app.config.goalCheck || maxSteps(rc.run) !== MAX_STEPS_OWNER_TASK) return false;
+    if ((rc.state.goalChecks ?? 0) >= MAX_GOAL_CHECKS || rc.run.steps >= MAX_STEPS_OWNER_TASK - 2) return false;
+    const tools = rc.state.turns.filter((t) => t.role === "tool").length;
+    if (tools - (rc.state.goalCheckedAt ?? 0) < GOAL_EVERY_TOOLS || !answer.trim()) return false;
+    rc.state.goalCheckedAt = tools;
+    try {
+      const m = await loadUsableModel(this.app, tierModelId(rc.bot, "light"));
+      if (!m || isDemoModel(m)) return false;
+      const { reached, call } = await checkGoal(m, await this.taskText(rc), answer, rc.signal);
+      await recordTiming(this.app.db, rc.run.id, call.timing);
+      await landQuickCall(this.app, rc, call, null, () => this.publishRun(rc));
+      if (reached !== false) return false;
+      rc.state.goalChecks = (rc.state.goalChecks ?? 0) + 1;
+      return true;
+    } catch (err) {
+      if (rc.signal.aborted) throw err;
+      return false;
+    }
   }
 
   private async taskText(rc: RunCtx): Promise<string> {

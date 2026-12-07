@@ -85,6 +85,9 @@ export interface RunState {
    * tool call is the answer to that message, not the end of the task (the loop then asks it to go on).
    */
   steerPending?: boolean;
+  /** Long jobs (goal.ts): checks that sent the bot back to work, and the tool calls the run had at the latest check. */
+  goalChecks?: number;
+  goalCheckedAt?: number;
   /** Long runs: the turns' estimated tokens right after old tool results were last cut (compact.ts). */
   compactedAt?: number;
   /** The run waited for the owner (a card their new message closed): that message is not an interjection in ongoing work. */

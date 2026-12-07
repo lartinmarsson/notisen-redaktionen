@@ -68,6 +68,8 @@ const EnvSchema = z.object({
   TRANSCRIPT_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
   /** Speed: a cheap model writes one line about what the bot is about to do while the answer is prepared. */
   QUICK_ACK: onByDefault,
+  /** Long jobs: an answer after much work is checked against the task's goal; short of it, the bot goes on. */
+  GOAL_CHECK: onByDefault,
   /** Speed: read-only tool calls from the same model turn run at the same time. */
   PARALLEL_TOOLS: onByDefault,
   /**
@@ -211,6 +213,7 @@ export interface Config {
   transcriptRetentionMs: number;
   /** Speed: see QUICK_ACK, PARALLEL_TOOLS, TOOL_SEARCH_REMEMBER_HOURS. */
   quickAck: boolean;
+  goalCheck: boolean;
   parallelTools: boolean;
   toolSearchRememberMs: number;
   webFetchAllowLoopback: boolean;
@@ -408,6 +411,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     contextResultTokens: e.CONTEXT_RESULT_TOKENS,
     transcriptRetentionMs: e.TRANSCRIPT_RETENTION_HOURS * 3600 * 1000,
     quickAck: e.QUICK_ACK,
+    goalCheck: e.GOAL_CHECK,
     parallelTools: e.PARALLEL_TOOLS,
     toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,
     toolSearch: { ...TOOL_SEARCH_DEFAULTS },
