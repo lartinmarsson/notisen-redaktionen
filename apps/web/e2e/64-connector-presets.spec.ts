@@ -38,3 +38,26 @@ test("a ready-made connector fills the form; Google needs a client id before it 
   await expect(form).not.toHaveAttribute("data-preset", /.+/);
   await expect(form.getByLabel("Namn", { exact: true })).toHaveValue("");
 });
+
+test("a ready-made connector already added can be added again under another name (a second account)", async ({ page }) => {
+  await signIn(page, "Martin");
+  // OAuth connectors are saved without contacting the server (tools come with a person's account).
+  const res = await page.request.post("/api/admin/connectors", {
+    data: { name: "Notion", kind: "remote", url: "https://mcp.notion.com/mcp", auth: { mode: "oauth" } },
+  });
+  expect(res.status()).toBe(201);
+  const { connector } = (await res.json()) as { connector: { id: string } };
+  try {
+    const settings = await openConnectorsAdmin(page);
+    const notion = settings.getByTestId("preset-notion");
+    await expect(notion).toHaveAttribute("data-added", "true");
+    await expect(notion).toContainText("Tillagd");
+    await notion.click();
+    const form = settings.getByTestId("connector-form");
+    await expect(form.getByLabel("Namn", { exact: true })).toHaveValue("Notion 2");
+    await expect(form.getByTestId("preset-hint")).toContainText("Notion finns redan");
+    await form.getByRole("button", { name: "Avbryt" }).click();
+  } finally {
+    expect((await page.request.delete(`/api/admin/connectors/${connector.id}`)).ok()).toBe(true);
+  }
+});

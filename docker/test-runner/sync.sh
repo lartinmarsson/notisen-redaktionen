@@ -9,7 +9,7 @@ LIST=$(mktemp)
 git ls-files --cached --others --exclude-standard -z | xargs -0 -I{} sh -c 'test -e "{}" && printf "%s\n" "{}"' > "$LIST"
 tar -cf - -T "$LIST" | "${SSH[@]}" 'mkdir -p /opt/redaktionen-test/src && cd /opt/redaktionen-test/src && tar -xf - && find . -name "*.sh" -not -path "*/node_modules/*" -exec sed -i "s/\r\$//" {} + && echo uppackat'
 # Rensa filer som inte längre finns lokalt
-"${SSH[@]}" 'cd /opt/redaktionen-test/src && find . -type f -not -path "*/node_modules/*" -not -path "./.pnpm-store/*" -not -path "./.testlogs/*" -not -path "*/.next*/*" -not -path "*/.e2e-data/*" -not -path "*/test-results/*" -not -name ".e2e-hub*" -not -path "./.env" | sed "s|^\./||" | sort' > "$LIST.remote"
+"${SSH[@]}" 'cd /opt/redaktionen-test/src && find . -type f -not -path "*/node_modules/*" -not -path "./.pnpm-store/*" -not -path "./.testlogs/*" -not -path "*/.next*/*" -not -path "*/.e2e-data/*" -not -path "*/test-results/*" -not -name ".e2e-hub*" -not -path "./.env" -not -path "./.env.demo" | sed "s|^\./||" | sort' > "$LIST.remote"
 sort "$LIST" > "$LIST.local"
 comm -23 "$LIST.remote" "$LIST.local" > "$LIST.gone"
 if [ -s "$LIST.gone" ]; then

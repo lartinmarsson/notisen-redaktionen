@@ -258,27 +258,38 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
     <div className="flex flex-col gap-3 rounded-lg border border-line p-3" data-testid="connector-presets">
       <div>
         <h4 className="text-[13px] font-medium">Vanliga kopplingar</h4>
-        <p className="text-xs text-text-3">Välj en så fylls formuläret i. Du ser över det och sparar.</p>
+        <p className="text-xs text-text-3">
+          Välj en så fylls formuläret i. Du ser över det och sparar. En tillagd kan läggas till igen under ett annat namn,
+          för ett konto till.
+        </p>
       </div>
       {PRESET_GROUPS.map((group) => (
         <div key={group} className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-text-3">{group}</span>
           <div className="flex flex-wrap gap-2">
             {CONNECTOR_PRESETS.filter((p) => p.group === group).map((p) => {
-              const added = existing.some((c) => sameConnectorUrl(c.url, p.url));
+              const added = existing.filter((c) => sameConnectorUrl(c.url, p.url)).length;
+              // Already added: one more of the same (e.g. Gmail privat), so a person can connect a second account.
+              const pick = added
+                ? {
+                    ...p,
+                    name: `${p.name} ${added + 1}`,
+                    hint: `${p.name} finns redan. Ge den här ett eget namn, t.ex. ${p.name} privat, så kan var och en koppla ett konto till. ${p.hint}`,
+                  }
+                : p;
               return (
                 <button
                   key={p.key}
                   type="button"
-                  onClick={() => onPick(p)}
-                  disabled={added}
-                  title={added ? `${p.name} finns redan` : p.description}
+                  onClick={() => onPick(pick)}
+                  title={added ? `${p.name} finns redan – lägg till en till för ett konto till` : p.description}
                   data-testid={`preset-${p.key}`}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px] hover:bg-surface-2 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-surface"
+                  data-added={added > 0 ? "true" : undefined}
+                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px] hover:bg-surface-2"
                 >
                   <ConnectorIcon icon={{ initial: p.initial, color: p.color }} size={22} />
                   {p.name}
-                  {added && <Badge tone="ok">Tillagd</Badge>}
+                  {added > 0 && <Badge tone="ok">Tillagd</Badge>}
                 </button>
               );
             })}
