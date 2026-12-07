@@ -219,7 +219,8 @@ describe("answering (X-03, X-04)", () => {
     expect(all).not.toContain("Martins hemliga personliga anteckning");
     expect(all).toContain("Ankans egen anteckning");
     // The owner's words as a plain turn, the bot's own mention removed.
-    expect(req.at(-1)).toEqual({ role: "user", content: "vad står på tur?" });
+    // (After the run's start: the hub started the run, so its first turn carries the time, stamps.ts.)
+    expect(req.at(-1)).toEqual({ role: "user", content: expect.stringMatching(/^\[Uppdraget startade .+\]\nvad står på tur\?$/) });
     const [run] = await db
       .select()
       .from(runs)

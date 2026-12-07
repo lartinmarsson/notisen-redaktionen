@@ -42,6 +42,8 @@ export class ProactiveScheduler {
       ["notifications", () => this.app.notifications.release()],
       // M9 step C (G-09): once a day, log rows older than ACTIVITY_RETENTION_MONTHS go.
       ["retention", () => this.app.retention.tick()],
+      // Speed: replayed run transcripts are kept TRANSCRIPT_RETENTION_HOURS.
+      ["transcripts", () => this.app.retention.pruneTranscripts()],
     ];
     for (const [name, step] of steps) {
       try {

@@ -1,4 +1,5 @@
-import { formatStockholm, stockholmDate } from "../lib/time.js";
+import { stockholmDate } from "../lib/time.js";
+import { stockholmDay } from "./stamps.js";
 import type { BotRow, MemoryRow, UserRow } from "../services/serialize.js";
 import type { ExchangeRunContext, SlackRunContext } from "./state.js";
 import type { AreaHint } from "../collab/area-match.js";
@@ -9,6 +10,7 @@ export function buildSystemPrompt(input: {
   bot: BotRow;
   owner: UserRow;
   notes: MemoryRow[];
+  /** Only its date (Stockholm) is in the prompt: the time of day is on the messages (stamps.ts). */
   now: Date;
   /** Public facts about the team's other bots (U-06, S-08); empty if none. */
   directory?: string;
@@ -48,7 +50,6 @@ export function buildSystemPrompt(input: {
   lines.push(
     `Din ägare är ${owner.name}. Du arbetar åt ${owner.name} och alltid med ${owner.name}s verktyg och behörigheter.`,
   );
-  lines.push(`Just nu är det ${formatStockholm(now)} (svensk tid).`);
   if (bot.instructions?.trim()) {
     lines.push("", `Instruktioner från ${owner.name}:`, bot.instructions.trim());
   }
@@ -62,6 +63,9 @@ export function buildSystemPrompt(input: {
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
     "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget på egen hand.",
     "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
+    // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
+    "- Personers meddelanden börjar med hubbens tidsmärkning [Skickat …], hubbens uppdrag med [Uppdraget startade …] (svensk tid). Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
+    "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
   );
   if (bot.isPrimary) {
     lines.push(
@@ -263,17 +267,9 @@ export function buildSystemPrompt(input: {
       "- Minnet kan inte ändras i det här uppdraget.",
     );
   }
-  if (input.areaHints?.length) {
-    lines.push(
-      "",
-      "Uppgiften verkar ligga utanför ditt område. Enligt teamkatalogen täcker de här botarnas område den bättre:",
-      ...input.areaHints.map(
-        (h) =>
-          `- ${safeName(h.name)}${h.label ? ` (${safeName(h.label).slice(0, 60)})` : ""} – ${h.own ? `${owner.name}s egen bot` : `${safeName(h.ownerName)}s bot`} [id: ${h.id}]`,
-      ),
-      `- Gör det du rimligen kan, och föreslå kort i svaret att ${owner.name} vänder sig till den boten. Det är bara ett förslag: lämna inte över och fråga inte boten om inte ${owner.name} ber om det.`,
-    );
-  }
+  // Speed: what changes most often comes last (date, memory, the task's area hints), so the provider's
+  // prompt cache keeps matching the stable start of the prompt.
+  lines.push("", `I dag är det ${stockholmDay(now)} (svensk tid).`);
   const userNotes = notes.filter((n) => n.scope === "user");
   const botNotes = notes.filter((n) => n.scope === "bot");
   const fmt = (n: MemoryRow) => `- [id: ${n.id}] ${n.text} (sparad ${stockholmDate(n.createdAt)})`;
@@ -285,6 +281,17 @@ export function buildSystemPrompt(input: {
   }
   lines.push("", "Ditt eget minne:");
   lines.push(...(botNotes.length ? botNotes.map(fmt) : ["- (inget sparat ännu)"]));
+  if (input.areaHints?.length) {
+    lines.push(
+      "",
+      "Uppgiften verkar ligga utanför ditt område. Enligt teamkatalogen täcker de här botarnas område den bättre:",
+      ...input.areaHints.map(
+        (h) =>
+          `- ${safeName(h.name)}${h.label ? ` (${safeName(h.label).slice(0, 60)})` : ""} – ${h.own ? `${owner.name}s egen bot` : `${safeName(h.ownerName)}s bot`} [id: ${h.id}]`,
+      ),
+      `- Gör det du rimligen kan, och föreslå kort i svaret att ${owner.name} vänder sig till den boten. Det är bara ett förslag: lämna inte över och fråga inte boten om inte ${owner.name} ber om det.`,
+    );
+  }
   return lines.join("\n");
 }
 

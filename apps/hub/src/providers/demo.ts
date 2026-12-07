@@ -1,5 +1,6 @@
 import { sleep } from "../lib/time.js";
 import { TOOL_RESULT_CLOSE } from "../gateway/wrap.js";
+import { unstampMessages } from "../engine/stamps.js";
 import {
   type ChatMessage,
   estimateMessagesTokens,
@@ -18,7 +19,9 @@ import {
 export class DemoProvider implements ModelProvider {
   constructor(private readonly chunkDelayMs = 25) {}
 
-  async streamTurn(req: ModelRequest): Promise<ModelTurn> {
+  async streamTurn(request: ModelRequest): Promise<ModelTurn> {
+    // The hub's time stamps on the person's messages are not part of the commands the demo understands.
+    const req = { ...request, messages: unstampMessages(request.messages) };
     const last = req.messages.at(-1);
     const group = groupInfo(req.messages);
     let turn: { text: string; toolCalls: ModelToolCall[] };

@@ -36,7 +36,8 @@ describe("hub restart", () => {
     expect(mails).toHaveLength(1);
     // The resumed model call received the full conversation from the persisted state.
     const msgs = script.requests[0]!;
-    expect(msgs.some((m) => m.role === "user" && m.content === "Mejla chefen rapporten")).toBe(true);
+    // The person's message carries when it was sent (stamps.ts).
+    expect(msgs.some((m) => m.role === "user" && /^\[Skickat .+\]\nMejla chefen rapporten$/.test(m.content))).toBe(true);
     expect(msgs.some((m) => m.role === "assistant" && m.toolCalls?.[0]?.name === "send_email")).toBe(true);
     expect(msgs.at(-1)).toMatchObject({ role: "tool" });
     const texts = (await martin2.get(`/bots/${bot.id}/messages`)).body.messages.map((m: { text: string }) => m.text);

@@ -91,7 +91,8 @@ describe("engine", () => {
 
     const secondCall = t.script.requests[1]!;
     const injected = secondCall.filter((m) => m.role === "user").map((m) => m.content);
-    expect(injected[0]).toBe("Skriv en lång text");
+    // A person's message carries when it was sent (stamps.ts).
+    expect(injected[0]).toMatch(/^\[Skickat [^\]]+\]\nSkriv en lång text$/);
     expect(injected[1]).toContain("Nytt meddelande från Martin medan du arbetade");
     expect(injected[1]).toContain("Gör den kortare");
     // Injected after the tool result, before the next model call.

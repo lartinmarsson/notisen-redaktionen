@@ -2,6 +2,7 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { stockholmParts } from "../automation/schedule.js";
 import type { AppContext } from "../context.js";
 import { events, triggerPolls, vaultUsage } from "../db/schema.js";
+import { pruneTranscripts } from "../engine/transcripts.js";
 import { stockholmDayStart } from "../proactive/worktime.js";
 import { logActivity } from "./activity.js";
 
@@ -43,6 +44,14 @@ export class RetentionService {
   async tick(): Promise<RetentionResult | null> {
     if (this.months <= 0) return null;
     return this.prune({ oncePerDay: true });
+  }
+
+  /**
+   * Speed: replayed run transcripts (word-for-word tool results: mail, pages) older than TRANSCRIPT_RETENTION_HOURS
+   * go on every scheduler pass. Not a log, so no summary row. Returns how many were deleted.
+   */
+  async pruneTranscripts(): Promise<number> {
+    return pruneTranscripts(this.app.db, new Date(this.app.clock.now().getTime() - this.app.config.transcriptRetentionMs));
   }
 
   async prune(opts: { oncePerDay?: boolean } = {}): Promise<RetentionResult | null> {

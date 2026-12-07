@@ -13,6 +13,7 @@ import {
   messages,
   reflections,
   routines,
+  runTranscripts,
   skills,
   suggestionRules,
   suggestions,
@@ -250,6 +251,8 @@ export class TransferService {
           .returning({ id: botAskEntries.id });
         // The old owner's logins are theirs: the bot loses access to them.
         const vault = await tx.delete(vaultAccess).where(eq(vaultAccess.botId, bot.id)).returning({ loginId: vaultAccess.loginId });
+        // Speed: replayed transcripts hold what the old owner's tools fetched word for word: never replayed for the new one.
+        await tx.delete(runTranscripts).where(eq(runTranscripts.botId, bot.id));
         await this.app.exchanges.reassignOwner(tx, bot.id, to.id);
         closed = { ...closed, askEntriesRemoved: grants.length, vaultAccessRemoved: vault.length };
         return row!;
