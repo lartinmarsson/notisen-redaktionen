@@ -587,7 +587,11 @@ or annotations changed, it drops back to unreviewed and `connector.tool_changed`
 Tools a server stops listing become `available: false` (kept, not offered).
 
 **Per bot.** Access per connector: `off` (default), `read` (only reviewed read tools) or
-`read_write`. Model-facing names are `<slug>__<tool>` (only `[a-zA-Z0-9_-]`, ≤ 64 chars;
+`read_write`. When a person connects their own account (key or OAuth) the connector is set to
+`read_write` for that person's bots that have no stored choice, and a bot created later gets
+the owner's connected connectors the same way; a stored choice, `off` included, is never
+changed, and shared connectors (`none`, `shared_secret`) stay off until chosen. Nothing is
+loosened by it: unreviewed tools still ask. Model-facing names are `<slug>__<tool>` (only `[a-zA-Z0-9_-]`, ≤ 64 chars;
 long or odd names get a short hash). The usual per-tool `enabled`/`rule` applies
 (`PUT /bots/:id/tools/<slug>__<tool>`).
 
@@ -652,8 +656,8 @@ Environment: `OAUTH_REDIRECT_URI`, `CONNECTOR_RETURN_URL` (a URL or a path relat
 5. Review every tool: `PATCH /admin/connectors/:id/tools/:toolId` with `toolClass` and
    `categories` (map anything that moves money, changes security settings or trades securities
    to that category — it is then never executed). Unreviewed tools always ask.
-6. Each person connects their own account the same way and gives their bots access with
-   `PUT /bots/:id/connectors/:connectorId` (`read` or `read_write`).
+6. Each person connects their own account the same way; it is then on for their bots, and
+   `PUT /bots/:id/connectors/:connectorId` (`off`, `read` or `read_write`) changes it per bot.
 
 ## Proactivity (milestone 4: "Proaktivitet")
 

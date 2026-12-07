@@ -533,6 +533,32 @@ export class ConnectorService {
     return null;
   }
 
+  /**
+   * A person who connects an app means to use it: it is turned on (Läs och skriv) for their bots. A choice
+   * already stored for a bot, "Av" included, is never changed. Nothing is loosened by this: a tool no admin
+   * has reviewed still asks on a card before every call, and a reviewed one follows its class and categories.
+   */
+  private async turnOn(connectorIds: string[], botIds: string[]): Promise<void> {
+    if (!connectorIds.length || !botIds.length) return;
+    await this.app.db
+      .insert(botConnectors)
+      .values(connectorIds.flatMap((connectorId) => botIds.map((botId) => ({ botId, connectorId, access: "read_write" as const }))))
+      .onConflictDoNothing();
+  }
+
+  /** A new bot gets the apps its owner has connected, as the owner's other bots did when they were connected. */
+  async turnOnConnectedFor(bot: { id: string; ownerId: string }): Promise<void> {
+    const rows = await this.app.db
+      .select({ id: connectors.id })
+      .from(connectorConnections)
+      .innerJoin(connectors, eq(connectors.id, connectorConnections.connectorId))
+      .where(and(eq(connectorConnections.userId, bot.ownerId), eq(connectorConnections.status, "connected")));
+    await this.turnOn(
+      rows.map((r) => r.id),
+      [bot.id],
+    );
+  }
+
   private async saveConnection(row: ConnectorRow, userId: string, patch: Partial<typeof connectorConnections.$inferInsert>) {
     const now = new Date();
     await this.app.db
@@ -546,6 +572,14 @@ export class ConnectorService {
 
   private async connected(row: ConnectorRow, user: UserRow): Promise<void> {
     await this.log({ type: "user", user }, "connection.connected", row, { userId: user.id }, undefined, user.id);
+    const owned = await this.app.db
+      .select({ id: bots.id })
+      .from(bots)
+      .where(and(eq(bots.ownerId, user.id), eq(bots.archived, false)));
+    await this.turnOn(
+      [row.id],
+      owned.map((b) => b.id),
+    );
     this.publishConnection(row, user.id, "connected", null);
     await this.publishBotsOf(row.id, user.id);
   }

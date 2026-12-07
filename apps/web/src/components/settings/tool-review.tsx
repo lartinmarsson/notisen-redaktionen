@@ -315,12 +315,13 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
             <Button
               size="sm"
               variant="primary"
-              disabled={bulkClass === null || saving.size > 0}
+              disabled={saving.size > 0}
               onClick={() => void save(selectedTools)}
               data-testid="bulk-review"
             >
+              {/* Mixed classes: each tool keeps the class its row shows (the server's suggestion until changed). */}
               {bulkClass === null
-                ? "Valda har olika klass"
+                ? `Godkänn ${selectedTools.length} som de står (${selectedTools.filter((t) => draftOf(t).toolClass === "read").length} Läs, ${selectedTools.filter((t) => draftOf(t).toolClass === "write").length} Skriv)`
                 : `Markera ${selectedTools.length} som godkända (${bulkClass === "read" ? "Läs" : "Skriv"})`}
             </Button>
             <span className="text-xs text-text-3">Varje verktyg sparas med sin klass och sina kategorier.</span>

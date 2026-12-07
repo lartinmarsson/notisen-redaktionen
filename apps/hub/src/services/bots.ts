@@ -372,6 +372,7 @@ export async function createBot(
       });
       return bot!;
     });
+    await ctx.connectors.turnOnConnectedFor(bot);
     await publishBot(ctx, bot.id);
     return bot;
   } catch (err) {

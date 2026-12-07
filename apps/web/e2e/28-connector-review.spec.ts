@@ -6,7 +6,7 @@ import { signIn } from "./helpers";
 const row = (page: Page, tool: string) => page.locator(`[data-testid="review-row"][data-tool="${tool}"]`);
 
 /** Bulk: several selected tools of the same class are marked reviewed at once. */
-test("bulk review: mark several selected tools reviewed; mixed classes cannot be bulk-reviewed", async ({ page }) => {
+test("bulk review: mark several selected tools reviewed; mixed classes are approved as each row stands", async ({ page }) => {
   // verktyg_01…06: read-only except 03 and 06.
   const mcp = await startFakeMcp({ extraTools: 6 });
   try {
@@ -19,11 +19,11 @@ test("bulk review: mark several selected tools reviewed; mixed classes cannot be
     await card.getByTestId("review-tools").click();
     const review = settings.getByTestId("tool-review");
 
-    // A read and a write tool: the bulk button refuses.
+    // A read and a write tool: the button says how many of each, and each keeps the class its row shows.
     await row(page, "verktyg_05").getByRole("checkbox").check();
     await row(page, "verktyg_06").getByRole("checkbox").check();
-    await expect(review.getByTestId("bulk-review")).toBeDisabled();
-    await expect(review.getByTestId("bulk-review")).toHaveText("Valda har olika klass");
+    await expect(review.getByTestId("bulk-review")).toBeEnabled();
+    await expect(review.getByTestId("bulk-review")).toHaveText("Godkänn 2 som de står (1 Läs, 1 Skriv)");
     await row(page, "verktyg_06").getByRole("checkbox").uncheck();
 
     for (const t of ["verktyg_01", "verktyg_02", "verktyg_04"]) await row(page, t).getByRole("checkbox").check();

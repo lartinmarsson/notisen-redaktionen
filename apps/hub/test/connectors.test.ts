@@ -164,6 +164,47 @@ describe("each bot acts with its owner's account", () => {
     expect(offeredNames).toEqual([notesTool]);
     for (const n of offeredNames) expect(n).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
   });
+
+  it("connecting an app turns it on for the person's bots, never over a stored choice; a new bot gets it too", async () => {
+    const connector = await addConnector(martin, keyed, { mode: "user_secret" });
+    const access = async (c: Client, botId: string) =>
+      ((await c.get(`/bots/${botId}/connectors`)).body.connectors as { connector: { id: string }; access: string }[]).find(
+        (x) => x.connector.id === connector.id,
+      )!.access;
+    const before = await martin.createBot(t);
+    const turnedOff = await martin.createBot(t);
+    await martin.put(`/bots/${turnedOff.id}/connectors/${connector.id}`, { access: "off" });
+    const colleagues = await fredrik.createBot(t);
+    expect(await access(martin, before.id)).toBe("off");
+
+    expect((await martin.post(`/connectors/${connector.id}/connect`, { secret: "nyckel-martin" })).status).toBe(200);
+    expect(await access(martin, before.id)).toBe("read_write");
+    // The owner's own "Av" stands, and nobody else's bots are touched.
+    expect(await access(martin, turnedOff.id)).toBe("off");
+    expect(await access(fredrik, colleagues.id)).toBe("off");
+    // Connecting again changes nothing that was chosen since.
+    await martin.put(`/bots/${before.id}/connectors/${connector.id}`, { access: "read" });
+    expect((await martin.post(`/connectors/${connector.id}/connect`, { secret: "nyckel-martin" })).status).toBe(200);
+    expect(await access(martin, before.id)).toBe("read");
+
+    // A bot made afterwards has the owner's connected apps on.
+    const after = await martin.createBot(t, { selfCheck: "off" });
+    expect(await access(martin, after.id)).toBe("read_write");
+    expect(await access(fredrik, (await fredrik.createBot(t)).id)).toBe("off");
+
+    // Nothing is loosened: a tool no admin has reviewed still asks before the call.
+    const notesTool = await modelName(martin, connector.id, "list_notes");
+    const calls = keyed.calls.length;
+    t.script.push(toolCall(notesTool));
+    const runId = (await martin.send(after.id, "Mina anteckningar")).runId!;
+    await martin.waitForRun(runId, ["waiting_approval"]);
+    const card = (await pendingApprovals(martin, after.id))[0]!;
+    expect(card.tool).toBe(notesTool);
+    expect(keyed.calls.length).toBe(calls);
+    t.script.push({ text: "Ok." });
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+    await martin.waitForRun(runId);
+  });
 });
 
 describe("tool changes", () => {
