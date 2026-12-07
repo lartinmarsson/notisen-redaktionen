@@ -58,6 +58,11 @@ export const ModelSchema = z.object({
   promptCaching: z.boolean(),
   /** M6 step C: price per million cached input tokens (null = the ordinary input price). */
   cachedInputPricePerMTok: z.number().nullable(),
+  /**
+   * Speed: how much the model thinks before answering, sent as reasoning_effort. null: the provider's
+   * default (nothing sent). Not every model takes it; one that refuses gets the call again without it.
+   */
+  reasoningEffort: ReasoningEffortSchema.nullable(),
 });
 export type Model = z.infer<typeof ModelSchema>;
 
@@ -137,6 +142,8 @@ export const CreateModelRequestSchema = z.object({
   vendor: ModelVendorSchema.optional(),
   promptCaching: z.boolean().optional(),
   cachedInputPricePerMTok: z.number().min(0).nullable().optional(),
+  /** null: the provider's default. */
+  reasoningEffort: ReasoningEffortSchema.nullable().optional(),
 });
 export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 
@@ -152,6 +159,8 @@ export const UpdateModelRequestSchema = z.object({
   vendor: z.union([ModelVendorSchema, z.literal("auto")]).optional(),
   promptCaching: z.boolean().optional(),
   cachedInputPricePerMTok: z.number().min(0).nullable().optional(),
+  /** null: back to the provider's default. */
+  reasoningEffort: ReasoningEffortSchema.nullable().optional(),
 });
 export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 export const ModelResponseSchema = z.object({ model: ModelSchema });

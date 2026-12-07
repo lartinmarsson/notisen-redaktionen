@@ -13,7 +13,8 @@ export interface OpenAICompatibleOptions {
   apiKey: string | null;
   /**
    * M6 step C: the provider is OpenRouter (decided from the address, see isOpenRouter). Only then is
-   * prompt caching sent and usage.cost / cached tokens read; no other provider gets OpenRouter's fields.
+   * prompt caching sent and usage.cost / cache writes read; no other provider gets OpenRouter's fields.
+   * (Cached tokens, OpenAI's standard prompt_tokens_details.cached_tokens, are read for every provider.)
    */
   openRouter?: boolean;
 }
@@ -163,13 +164,16 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async streamTurn(req: ModelRequest): Promise<ModelTurn> {
-    const body = {
+    const started = Date.now();
+    const body: Record<string, unknown> = {
       model: req.model,
       messages: toWireMessages(req.messages),
       stream: true,
       stream_options: { include_usage: true },
       // M6 step C: OpenRouter's automatic prompt caching (one breakpoint it moves forward itself).
       ...(req.promptCache && this.opts.openRouter ? { cache_control: { type: "ephemeral" } } : {}),
+      // Speed: only when the model has the admin setting; null/absent = the provider's default.
+      ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -180,20 +184,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
         : {}),
     };
 
-    let res: Response;
-    try {
-      res = await fetch(joinUrl(this.opts.baseUrl, "/chat/completions"), {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(body),
-        signal: req.signal,
-      });
-    } catch {
-      if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
-      throw new ProviderError(
-        "network",
-        `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}. Kontrollera adressen och att tjänsten är igång.`,
-      );
+    let res = await this.post(body, req.signal);
+    // A model that does not take reasoning_effort answers 400: once more without it, so a wrong admin
+    // setting never stops the runs. Logged for the admin (the user sees nothing).
+    if (res.status === 400 && "reasoning_effort" in body) {
+      const detail = await errorDetail(res);
+      console.warn(`reasoning_effort refused by ${new URL(this.opts.baseUrl).host} for model ${req.model}; retried without it: ${detail}`);
+      delete body.reasoning_effort;
+      res = await this.post(body, req.signal);
     }
     if (!res.ok) throw httpError(res.status, await errorDetail(res));
     if (!res.body) throw new ProviderError("bad_response", "Modelleverantören skickade ett tomt svar.");
@@ -203,6 +201,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     let lastIndex = -1;
     let usage: ModelUsage | null = null;
     let finished = false;
+    let ttftMs: number | null = null;
 
     const handle = (payload: string) => {
       if (payload === "[DONE]") {
@@ -223,9 +222,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
           inputTokens: chunk.usage.prompt_tokens ?? 0,
           outputTokens: chunk.usage.completion_tokens ?? 0,
         };
+        // OpenAI's standard field: every provider that sends it gets its cached tokens counted.
+        const details = chunk.usage.prompt_tokens_details;
+        if (typeof details?.cached_tokens === "number") u.cachedInputTokens = details.cached_tokens;
         if (this.opts.openRouter) {
-          const details = chunk.usage.prompt_tokens_details;
-          if (typeof details?.cached_tokens === "number") u.cachedInputTokens = details.cached_tokens;
           if (typeof details?.cache_write_tokens === "number") u.cacheWriteTokens = details.cache_write_tokens;
           if (typeof chunk.usage.cost === "number" && Number.isFinite(chunk.usage.cost) && chunk.usage.cost >= 0) u.costUsd = chunk.usage.cost;
         }
@@ -233,6 +233,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }
       for (const choice of chunk.choices ?? []) {
         const delta = choice.delta;
+        // Speed: the first chunk of the answer, text or tool call.
+        if (ttftMs === null && (delta?.content || delta?.tool_calls?.length)) ttftMs = Date.now() - started;
         if (delta?.content) {
           text += delta.content;
           req.onDelta(delta.content);
@@ -293,7 +295,24 @@ export class OpenAICompatibleProvider implements ModelProvider {
       .sort(([a], [b]) => a - b)
       .filter(([, c]) => c.name)
       .map(([i, c]) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || "{}" }));
-    return { text, toolCalls, usage };
+    return { text, toolCalls, usage, ttftMs };
+  }
+
+  private async post(body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+    try {
+      return await fetch(joinUrl(this.opts.baseUrl, "/chat/completions"), {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch {
+      if (signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
+      throw new ProviderError(
+        "network",
+        `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}. Kontrollera adressen och att tjänsten är igång.`,
+      );
+    }
   }
 
   /**

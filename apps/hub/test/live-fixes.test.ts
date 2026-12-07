@@ -301,11 +301,11 @@ describe("items 7c and 8: prompt caching and the provider's own cost (OpenRouter
       expect(turn.usage).toEqual({ inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800, cacheWriteTokens: 0, costUsd: 0.00123 });
       await or.streamTurn(req(false));
       expect(fake.requests.at(-1)!.body).not.toHaveProperty("cache_control");
-      // Any other provider: never OpenRouter's field, and its usage.cost is not read.
+      // Any other provider: never OpenRouter's field, and its usage.cost is not read (cached tokens are: OpenAI's standard field).
       const other = new OpenAICompatibleProvider({ baseUrl: fake.baseUrl, apiKey: "good-key" });
       const plain = await other.streamTurn(req(true));
       expect(fake.requests.at(-1)!.body).not.toHaveProperty("cache_control");
-      expect(plain.usage).toEqual({ inputTokens: 1000, outputTokens: 10 });
+      expect(plain.usage).toEqual({ inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800 });
     } finally {
       await fake.close();
     }

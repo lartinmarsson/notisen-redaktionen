@@ -28,6 +28,8 @@ export class ScriptedProvider implements ModelProvider {
   readonly offeredSpecs: ToolSpec[][] = [];
   /** The model name of each request ("scripted", or another "scripted-…" test model). */
   readonly models: string[] = [];
+  /** The reasoning effort sent with each request (undefined: none). */
+  readonly efforts: (string | undefined)[] = [];
   private counter = 0;
 
   push(...steps: ScriptStep[]): void {
@@ -40,6 +42,7 @@ export class ScriptedProvider implements ModelProvider {
     this.offered.length = 0;
     this.offeredSpecs.length = 0;
     this.models.length = 0;
+    this.efforts.length = 0;
   }
 
   /** Tool names offered with the latest request. */
@@ -54,6 +57,7 @@ export class ScriptedProvider implements ModelProvider {
   async streamTurn(req: ModelRequest): Promise<ModelTurn> {
     this.requests.push(structuredClone(req.messages));
     this.models.push(req.model);
+    this.efforts.push(req.reasoningEffort);
     this.offered.push((req.tools ?? []).map((t) => t.name));
     this.offeredSpecs.push(structuredClone(req.tools ?? []));
     const step = this.queue.shift() ?? { text: "OK." };

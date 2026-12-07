@@ -57,6 +57,7 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
       ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
       promptCaching: input.promptCaching ?? false,
       cachedInputPricePerMTok: input.cachedInputPricePerMTok ?? null,
+      reasoningEffort: input.reasoningEffort ?? null,
     })
     .onConflictDoUpdate({
       target: [models.providerId, models.name],
@@ -72,6 +73,7 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
         ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
         ...(input.promptCaching !== undefined ? { promptCaching: input.promptCaching } : {}),
         ...(input.cachedInputPricePerMTok !== undefined ? { cachedInputPricePerMTok: input.cachedInputPricePerMTok } : {}),
+        ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       },
     })
     .returning();
