@@ -84,6 +84,8 @@ import {
   sameProvider,
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
+import { isDemoModelId, quickAckApplies, startQuickAck } from "./ack.js";
+import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
 
 export const MAX_STEPS = 25;
@@ -105,6 +107,8 @@ interface RunCtx {
   signal: AbortSignal;
   /** The model the loop calls (the tier's; the fallback's once one took over). */
   model?: ResolvedModel;
+  /** Speed: the quick line shown as the status line until the first model call is done (memory only). */
+  ackLine?: string;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -663,6 +667,7 @@ export class RunEngine implements AgentEngine {
           await this.saveState(rc);
         }
         await this.chooseTier(rc);
+        startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
         await logActivity(db, {
           actorType: "bot",
           actorId: bot.id,
@@ -690,7 +695,7 @@ export class RunEngine implements AgentEngine {
       if (rc.run.steps >= MAX_STEPS) {
         throw new RunFailure(`Uppdraget avbröts efter ${MAX_STEPS} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
       }
-      await this.updateRun(rc, { statusLine: "Tänker …" });
+      await this.updateRun(rc, { statusLine: (rc.run.steps === 0 && rc.ackLine) || "Tänker …" });
       const turn = await this.callModel(rc);
 
       if (turn.toolCalls.length === 0) {
@@ -962,12 +967,15 @@ export class RunEngine implements AgentEngine {
   private async chooseTier(rc: RunCtx): Promise<void> {
     const choice = await this.pickTier(rc);
     const modelName = choice.modelId ? await this.modelDisplayName(this.app.db, choice.modelId) : null;
+    // Speed: the classification's quick line is the status line (never on the demo model).
+    if (rc.ackLine && (await isDemoModelId(this.app, choice.modelId))) rc.ackLine = undefined;
     await this.updateRun(rc, {
       tier: choice.tier,
       tierReason: choice.reason,
       tierNote: choice.note,
       modelId: choice.modelId,
       modelName: modelName ?? rc.run.modelName,
+      ...(rc.ackLine ? { statusLine: rc.ackLine } : {}),
     });
   }
 
@@ -1026,13 +1034,15 @@ export class RunEngine implements AgentEngine {
     if (isDemoModel(classifier)) return standard("demo_model", "Demomodellen klassar inte uppgifter, så Standard valdes");
     const text = await this.taskText(rc);
     try {
-      const c = await classifyTask(classifier, text, rc.signal);
+      const c = await classifyTask(classifier, text, rc.signal, quickAckApplies(this.app.config, run));
       await this.updateRun(rc, {
         tokensIn: rc.run.tokensIn + c.usage.inputTokens,
         tokensOut: rc.run.tokensOut + c.usage.outputTokens,
         costUsd: rc.run.costUsd + c.costUsd,
         costEstimated: rc.run.costEstimated || c.estimated,
       });
+      await recordTiming(this.app.db, run.id, c.timing);
+      if (c.line) rc.ackLine = c.line;
       if (!c.tier) return standard("classify_failed", "Klassningen gav inget användbart svar, så Standard valdes");
       return { tier: c.tier, modelId: tierModelId(bot, c.tier), reason: "classified", note: CLASSIFIED_NOTE[c.tier] };
     } catch (err) {
