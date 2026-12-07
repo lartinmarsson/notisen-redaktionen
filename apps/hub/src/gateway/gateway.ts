@@ -191,7 +191,7 @@ export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det h�
  * Speed: the built-in tools that may run alongside others (see ToolGateway.concurrency). Plain reads
  * that touch no shared resource and change nothing in the run; every other built-in runs alone.
  */
-const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "get_current_time", "board_read", "list_files", "read_file"]);
+const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "web_search", "get_current_time", "board_read", "list_files", "read_file"]);
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -246,6 +246,7 @@ export class ToolGateway {
     const forbidden = isForbidden(tool.categories);
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
     const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
+    const searchOff = !!tool.needsSearch && !this.app.config.searchApiKey;
     const offered =
       canReach &&
       eff.enabled &&
@@ -257,7 +258,8 @@ export class ToolGateway {
       !tool.onlyInToolSearch &&
       (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
       !browserOff &&
-      !imageOff;
+      !imageOff &&
+      !searchOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -279,7 +281,9 @@ export class ToolGateway {
         ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar."
         : imageOff
           ? "Ingen bildmodell är vald. En admin väljer den under Inställningar → Admin."
-          : null,
+          : searchOff
+            ? "Sökning är inte inställd. En admin lägger in en söknyckel på servern."
+            : null,
       // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
       ...(tool.connector ? { searchable: offered } : {}),
     };
@@ -512,6 +516,7 @@ export class ToolGateway {
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
+      if (tool.needsSearch && !this.app.config.searchApiKey) continue;
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.

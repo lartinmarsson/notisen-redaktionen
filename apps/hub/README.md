@@ -1000,6 +1000,12 @@ root**, so the sandbox is on.
   (L-08: no tool can on its own). Off: no browser tool is offered and a
   call is refused (`browser_disabled`). Browser tools are never used in scans or when answering
   another bot's question.
+- **Web search** (`web_search`, `gateway/tools/web-search.ts`): Serper (Google's results as JSON) with the key in
+  `SEARCH_API_KEY`; without a key the tool is not offered and the bot's tool list says why. `typ: "webb"` gives
+  hits (title, address, excerpt), `typ: "företag"` local businesses (name, category, address, phone, website),
+  `sida` the next page. A read tool: results are outside content (the run is tainted) and their links count as
+  read, so the bot may fetch a hit without the leak guard asking. Several searches in one turn run at the same
+  time. The search cost is not on the run (the service bills per search).
 - **Fri surfning** (`bots.freeBrowsing`, off by default): only the owner sets it with
   `PATCH /bots/:id { freeBrowsing }` — never `create_bot`/`update_bot` (L-08). On: the leak guard does
   not ask before an address the bot built (`web_fetch`, `browser_open`; a scan or reflection still refuses

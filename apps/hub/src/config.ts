@@ -76,6 +76,9 @@ const EnvSchema = z.object({
    */
   TOOL_SEARCH_REMEMBER_HOURS: z.coerce.number().int().min(0).default(24),
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
+  /** Web search (the tool web_search): a Serper key. Without it the tool is not offered. Never logged. */
+  SEARCH_API_KEY: z.string().min(1).optional(),
+  SEARCH_API_URL: z.url().default("https://google.serper.dev"),
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
   /** Where OAuth providers send people back after sign-in (must be registered with the provider). */
@@ -211,6 +214,9 @@ export interface Config {
   parallelTools: boolean;
   toolSearchRememberMs: number;
   webFetchAllowLoopback: boolean;
+  /** See SEARCH_API_KEY. */
+  searchApiKey: string | null;
+  searchApiUrl: string;
   devAuthAllowRemote: boolean;
   logLevel: string;
   connectors: ConnectorConfig;
@@ -406,6 +412,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,
     toolSearch: { ...TOOL_SEARCH_DEFAULTS },
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
+    searchApiKey: e.SEARCH_API_KEY ?? null,
+    searchApiUrl: e.SEARCH_API_URL,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
