@@ -665,7 +665,9 @@ export class ToolGateway {
           await this.recordImmediate(inv, tool, args, "refused", ADDRESS_IN_SCAN_RESULT, "address_unverified");
           return result(tool.name, `Fel: ${ADDRESS_IN_SCAN_RESULT}`);
         }
-        if (!(await this.freeBrowsing(inv.botId))) return this.park(inv, tool, args, "external_content", addressNote(url));
+        // Not while answering a colleague's bot or a colleague in Slack: the switch is about the owner's own work.
+        const colleague = inv.exchange?.crossOwner === true || inv.slack?.crossOwner === true;
+        if (colleague || !(await this.freeBrowsing(inv.botId))) return this.park(inv, tool, args, "external_content", addressNote(url));
       }
     }
 
@@ -764,7 +766,7 @@ export class ToolGateway {
       tool.addressArg &&
       inv.tainted &&
       !(await this.addressSeen(inv, String(parsed.data[tool.addressArg] ?? ""))) &&
-      (inv.scan || inv.reflection || !(await this.freeBrowsing(inv.botId)))
+      (inv.scan || inv.reflection || inv.exchange?.crossOwner === true || inv.slack?.crossOwner === true || !(await this.freeBrowsing(inv.botId)))
     ) {
       return null;
     }
