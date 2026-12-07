@@ -86,7 +86,7 @@ import {
   sameProvider,
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
-import { isDemoModelId, quickAckApplies, startQuickAck } from "./ack.js";
+import { isDemoModelId, landQuickCall, quickAckApplies, startQuickAck } from "./ack.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
@@ -1058,7 +1058,24 @@ export class RunEngine implements AgentEngine {
     if (isDemoModel(classifier)) return standard("demo_model", "Demomodellen klassar inte uppgifter, så Standard valdes");
     const text = await this.taskText(rc);
     try {
-      const c = await classifyTask(classifier, text, rc.signal, quickAckApplies(this.app.config, run));
+      const withLine = quickAckApplies(this.app.config, run);
+      // Speed: with the quick line the answer is JSON with the tier first. The run goes on as soon as the tier
+      // has streamed; the line (and the call's cost) land when the call ends, next to the run's first model call.
+      let tell: ((tier: ModelTier) => void) | undefined;
+      const early = withLine ? new Promise<ModelTier>((resolve) => (tell = resolve)) : null;
+      const whole = classifyTask(classifier, text, rc.signal, withLine, tell);
+      const first = early ? await Promise.race([early, whole]) : await whole;
+      if (typeof first === "string") {
+        void whole
+          .then(async (c) => {
+            await recordTiming(this.app.db, run.id, c.timing);
+            const line = c.line && !(await isDemoModelId(this.app, rc.run.modelId)) ? c.line : null;
+            await landQuickCall(this.app, rc, c, line, () => this.publishRun(rc), true);
+          })
+          .catch(() => undefined);
+        return { tier: first, modelId: tierModelId(bot, first), reason: "classified", note: CLASSIFIED_NOTE[first] };
+      }
+      const c = first;
       await this.addUsage(rc, c.usage, c.costUsd, c.estimated);
       await recordTiming(this.app.db, run.id, c.timing);
       if (c.line) rc.ackLine = c.line;

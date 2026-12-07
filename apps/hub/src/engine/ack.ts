@@ -4,7 +4,7 @@ import type { AppContext } from "../context.js";
 import { messages, models, providers, runs } from "../db/schema.js";
 import type { BotRow, RunRow } from "../services/serialize.js";
 import { ACK_LINE_RULES, ackLineFromAnswer } from "./ack-line.js";
-import { isDemoModel, loadUsableModel, quickCall, taskMessage } from "./tiers.js";
+import { isDemoModel, loadUsableModel, type QuickCall, quickCall, taskMessage } from "./tiers.js";
 import { DEMO_MODEL_NAME } from "../db/seed.js";
 import { recordTiming } from "./timings.js";
 
@@ -70,7 +70,23 @@ async function quickAck(app: AppContext, rc: AckRun, taskText: () => Promise<str
   rc.signal.throwIfAborted();
   const c = await quickCall(ackModel, [{ role: "system", content: ACK_PROMPT }, taskMessage(text)], rc.signal, "ack");
   await recordTiming(app.db, rc.run.id, c.timing);
-  const line = ackLineFromAnswer(c.text);
+  await landQuickCall(app, rc, c, ackLineFromAnswer(c.text), publish);
+}
+
+/**
+ * A short call that ended while the run already went on: its cost is added and its line shown, if the run
+ * still just thinks. `eager`: the loop is told about the line before the update (the classification's line,
+ * which lands between the loop's own status updates; it must not be followed by "Tänker …").
+ */
+export async function landQuickCall(
+  app: AppContext,
+  rc: AckRun,
+  c: Pick<QuickCall, "usage" | "costUsd" | "estimated">,
+  line: string | null,
+  publish: () => void,
+  eager = false,
+): Promise<void> {
+  if (eager && line && !rc.ackLine && rc.run.steps === 0) rc.ackLine = line;
   // One update: the cost is added in the database (the loop may update the run at the same time), and the
   // line replaces the status line only while the run still just thinks (no answer streamed, no tool, no step).
   const stillThinking = sql`${runs.status} = 'running' and ${runs.steps} = 0 and ${runs.statusLine} = ${THINKING}

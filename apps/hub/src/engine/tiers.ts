@@ -94,6 +94,22 @@ export function costOf(model: ModelRow, usage: { inputTokens: number; outputToke
   return ((usage.inputTokens - cached) * model.inputPricePerMTok + cached * cachedPrice + usage.outputTokens * model.outputPricePerMTok) / 1_000_000;
 }
 
+const TIER_WORDS: Record<string, ModelTier> = {
+  lätt: "light",
+  latt: "light",
+  light: "light",
+  standard: "standard",
+  normal: "standard",
+  tung: "heavy",
+  heavy: "heavy",
+};
+
+/** The tier from the start of a JSON answer still being streamed: only a finished "nivå" field counts. */
+export function tierFromJsonStart(soFar: string): ModelTier | null {
+  const m = soFar.toLocaleLowerCase("sv").match(/"(?:tier|nivå|niva)"\s*:\s*"([a-zåäö]+)"/);
+  return (m && TIER_WORDS[m[1]!]) || null;
+}
+
 /** Reads "lätt" / "standard" / "tung" (or the English names) from a classification answer. */
 export function parseTierAnswer(text: string): ModelTier | null {
   const t = text.trim().toLocaleLowerCase("sv");
@@ -154,16 +170,25 @@ export interface QuickCall {
  * model allows: "low" only when the model's row has a reasoning effort (null = the field must not be sent).
  * Throws on provider errors.
  */
-export async function quickCall(m: ResolvedModel, chat: ChatMessage[], signal: AbortSignal, kind: "classify" | "ack"): Promise<QuickCall> {
+export async function quickCall(
+  m: ResolvedModel,
+  chat: ChatMessage[],
+  signal: AbortSignal,
+  kind: "classify" | "ack",
+  /** Called with the answer so far at every chunk. */
+  onText?: (soFar: string) => void,
+): Promise<QuickCall> {
   const started = Date.now();
   const seen: { first: number | null } = { first: null };
+  let soFar = "";
   const turn = await m.provider.streamTurn({
     model: m.model.name,
     messages: chat,
     tools: [],
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-    onDelta: () => {
+    onDelta: (delta) => {
       seen.first ??= Date.now();
+      if (onText) onText((soFar += delta));
     },
     ...(m.model.reasoningEffort ? { reasoningEffort: "low" as const } : {}),
   });
@@ -196,9 +221,31 @@ export interface Classification {
  * The short classification call on the Lätt model (B-05); with `withLine` the same call also writes the quick
  * line (JSON answer). Throws on provider errors.
  */
-export async function classifyTask(classifier: ResolvedModel, text: string, signal: AbortSignal, withLine = false): Promise<Classification> {
+export async function classifyTask(
+  classifier: ResolvedModel,
+  text: string,
+  signal: AbortSignal,
+  withLine = false,
+  /**
+   * Speed: called once, as soon as the streamed JSON holds the tier (it comes first; the line is still being
+   * written), so the run can start its model without waiting for the line.
+   */
+  onTier?: (tier: ModelTier) => void,
+): Promise<Classification> {
   const chat: ChatMessage[] = [{ role: "system", content: withLine ? CLASSIFY_ACK_PROMPT : CLASSIFY_PROMPT }, taskMessage(text)];
-  const c = await quickCall(classifier, chat, signal, "classify");
+  let told = false;
+  const watch =
+    withLine && onTier
+      ? (soFar: string) => {
+          if (told) return;
+          const tier = tierFromJsonStart(soFar);
+          if (tier) {
+            told = true;
+            onTier(tier);
+          }
+        }
+      : undefined;
+  const c = await quickCall(classifier, chat, signal, "classify", watch);
   return {
     tier: parseTierAnswer(c.text),
     line: withLine ? ackLineFromJson(c.text) : null,

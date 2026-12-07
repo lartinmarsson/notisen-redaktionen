@@ -147,6 +147,33 @@ describe("the quick line with the classification (one call)", () => {
     expect(row.timings?.some((x) => x.kind === "ack")).toBe(false);
   });
 
+  it("the model starts as soon as the tier has streamed; the line and the call's cost land when the call ends", async () => {
+    const bot = await martin.createBot(t, { lightModelId: light, heavyModelId: heavy });
+    const ws = await martin.ws();
+    script.push(
+      { chunks: ['{"nivå": "tung", ', '"rad": "Gör en plan för kvartalet"}'], delayMs: 250 },
+      { chunks: ["Här ", "är planen."], delayMs: 500 },
+    );
+    const runId = await send(bot.id, "Gör en plan i fem steg för nästa kvartal");
+    const r = await martin.waitForRun(runId);
+    expect(r).toMatchObject({ status: "completed", tier: "heavy", tierReason: "classified", modelId: heavy });
+    await ws.waitFor((e) => e.type === "run.updated" && e.run.id === runId && e.run.status === "completed");
+    const lines = statusLines(ws.events, runId);
+    ws.close();
+    // The line came while the model was already working, and "Tänker …" never came back after it.
+    const shown = lines.indexOf("Gör en plan för kvartalet …");
+    expect(shown).toBeGreaterThan(lines.indexOf("Tänker …"));
+    expect(lines.slice(shown + 1)).not.toContain("Tänker …");
+    const row = await until(
+      () => dbRun(runId),
+      (x) => x.tokensIn === 200,
+    );
+    const classify = row.timings!.find((x) => x.kind === "classify")!;
+    const model = row.timings!.find((x) => x.kind === "model")!;
+    expect(Date.parse(model.at)).toBeLessThan(Date.parse(classify.at) + classify.ms);
+    expect(classify.ms).toBeGreaterThanOrEqual(450);
+  });
+
   it("a one-word answer works as before (no line)", async () => {
     const bot = await martin.createBot(t, { lightModelId: light, heavyModelId: heavy });
     const ws = await martin.ws();
