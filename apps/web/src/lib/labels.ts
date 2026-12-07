@@ -427,6 +427,9 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "browser.login_expired": "Inloggningen gick ut",
   "browser.takeover_started": "Du tog över webbläsaren",
   "browser.takeover_ended": "Du lämnade tillbaka webbläsaren",
+  "browser.strong_login_marked": "Inloggad med BankID eller liknande: varje handling på sajten frågar",
+  "browser.site_logged_out": "Du loggade ut från en sajt i webbläsaren",
+  "browser.profile_reset": "Webbläsaren återställdes",
   "vault.login_created": "Inloggning lades till i valvet",
   "vault.login_updated": "Inloggning i valvet ändrades",
   "vault.login_deleted": "Inloggning togs bort ur valvet",
@@ -506,6 +509,9 @@ export const TEAM_EVENT_LABELS: Record<TeamActivityEventType, string> = {
   "substitute.set": "Ersättare valdes",
   "substitute.removed": "Ersättare togs bort",
   "substitute.ended": "Ersättare upphörde",
+  "bot.duplicated": "Boten kopierades till en ny bot",
+  "budget.notified": "Notis om dagsbudgeten skickades",
+  "retention.pruned": "Gamla loggposter rensades",
 };
 
 /** Why the hub refused a sign-in (`auth.login_refused` payload.reason). Unknown reasons fall back. */
@@ -906,6 +912,8 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   improvement: "Förbättringsförslag från veckoreflektionen",
   trigger_paused: "Mejl- och filbevakningar som pausats",
   bot_transferred: "En bot har flyttats till dig",
+  budget_reached: "En bots dagsbudget är slut",
+  budget_warning: "En bot har använt 80 % av dagsbudgeten",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {

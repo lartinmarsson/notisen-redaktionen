@@ -8,6 +8,16 @@ export async function enableBrowser(request: APIRequestContext, botId: string, o
   expect(res.status(), await res.text()).toBe(200);
 }
 
+/**
+ * "Logga ut från sajten" for the signed-in person. Since M8 C a Klar on a login hand-over marks the site in the
+ * database (G-08) until the owner logs out: every later bot action there would ask, in later specs too.
+ * Every test that presses Klar calls this when it ends.
+ */
+export async function logOutOfSite(request: APIRequestContext, site: string): Promise<void> {
+  const res = await request.post("/api/browser/profile/logout", { data: { domain: site } });
+  expect(res.status(), await res.text()).toBe(200);
+}
+
 /** Waits until the bot's run is over (no stop button). */
 export async function settled(page: Page): Promise<void> {
   await expect(page.getByTestId("stop-button")).toBeHidden({ timeout: 30_000 });

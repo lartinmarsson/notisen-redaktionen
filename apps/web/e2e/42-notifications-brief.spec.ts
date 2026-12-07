@@ -140,6 +140,8 @@ test("morning brief: on, a time, Kör brief nu: its own card in the main bot's t
   const empty = page.getByTestId("brief-message").last();
   await expect(empty).toContainText("Inget nytt");
   await expect(empty.getByTestId("brief-text")).toContainText("God morgon!");
+  // Counted from here: the brief is on at 07:00 by default, so a run that passes 07:00 gets a scheduled one too.
+  const briefs = await page.getByTestId("brief-message").count();
   // Its notification too (it can land just after the card), then read.
   await expect(page.getByTestId("notification-count")).toHaveText("1");
   await readAll(page);
@@ -154,7 +156,7 @@ test("morning brief: on, a time, Kör brief nu: its own card in the main bot's t
   await expect(card).toContainText("Skriven av huvudboten", { timeout: 20_000 });
   await expect(lastBotMessage(page)).toContainText("Här är din morgonbrief (demo)", { timeout: 20_000 });
   await idle(page);
-  await expect(page.getByTestId("brief-message")).toHaveCount(3);
+  await expect(page.getByTestId("brief-message")).toHaveCount(briefs + 1);
   await expect(page.getByTestId("notification-count")).toHaveText("1");
   await page.getByTestId("notification-bell").click();
   const note = page.getByTestId("notification").first();

@@ -12,9 +12,15 @@ export async function signIn(page: Page, name: string, opts: { expectNotice?: bo
     await expect(notice).toBeVisible();
     await expect(notice).toContainText("modelleverantör");
   }
-  // The notice is shown once per person and browser.
-  await notice.getByRole("button", { name: "Jag förstår" }).click({ timeout: 5_000 }).catch(() => undefined);
-  await expect(page.getByTestId("chat-title").or(page.getByTestId("pending-list"))).toBeVisible();
+  // The notice is shown once per person and browser, as the app opens. On a slow machine the app can take longer
+  // than any fixed wait, so wait for the app, then ask the browser whether this person has seen the notice.
+  await expect(page.getByTestId("chat-title").or(page.getByTestId("pending-list"))).toBeVisible({ timeout: 30_000 });
+  const me = (await (await page.request.get("/api/auth/me")).json()) as { user: { id: string } };
+  const seen = await page.evaluate((id) => localStorage.getItem(`redaktionen:provider-notice:${id}`) === "1", me.user.id);
+  if (!seen) {
+    await notice.getByRole("button", { name: "Jag förstår" }).click();
+    await expect(notice).toBeHidden();
+  }
 }
 
 export async function newSignedInPage(browser: Browser, name: string, options = {}): Promise<{ context: BrowserContext; page: Page }> {

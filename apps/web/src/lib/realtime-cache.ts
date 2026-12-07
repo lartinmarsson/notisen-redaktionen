@@ -426,6 +426,9 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       void refresh(qc, { queryKey: qk.settings });
       void refresh(qc, { queryKey: qk.admin.settings });
       return;
+    case "browser_profile.updated":
+      // M8 C (G-08): the app has no view of the logged-in sites yet; the live view reads GET /browser.
+      return;
     default:
       event satisfies never;
   }

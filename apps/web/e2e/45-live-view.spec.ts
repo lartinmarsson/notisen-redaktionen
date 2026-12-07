@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { enableBrowser, openInBrowser, settled } from "./browser-helpers";
+import { enableBrowser, logOutOfSite, openInBrowser, settled } from "./browser-helpers";
 import { apiBot } from "./collab-helpers";
 import { FakeSite, SITE } from "./fake-site";
 import { lastBotMessage, openBot, send, signIn } from "./helpers";
@@ -14,6 +14,8 @@ import { HUB_URL } from "./env";
 const site = new FakeSite();
 test.beforeAll(async () => site.start());
 test.afterAll(async () => site.stop());
+// Klar marks the site (G-08, kept in the database since M8 C): log out so later specs start unmarked.
+test.afterEach(async ({ page }) => logOutOfSite(page.request, SITE));
 
 type Sent = { type: string; [k: string]: unknown };
 

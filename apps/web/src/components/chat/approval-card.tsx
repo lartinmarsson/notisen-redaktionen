@@ -339,7 +339,10 @@ export function ApprovalCard({
   // A skill in use makes this tool ask every time; "allow always" would only cover this call.
   const skillAsk = approval.reason === "skill";
   const noteFirst = askedByOther || skillAsk || approval.reason === "external_content";
-  const noAlways = asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal;
+  // G-08: someone logged in through a hand-over (BankID or the like): every browser action asks until the owner
+  // logs out of the site, and the hub counts "allow always" as once, so it is not offered.
+  const strongLogin = approval.reason === "strong_login";
+  const noAlways = asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal || strongLogin;
   const split = noteFirst ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
@@ -624,6 +627,8 @@ export function ApprovalCard({
                 ? "Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”."
                 : addressGuard
                   ? "Godkänn bara om du känner igen adressen. Ett godkännande gäller bara den här adressen, den här gången."
+                  : strongLogin
+                    ? `${browser?.strongLogin?.note ?? "Någon har loggat in på sajten åt boten – varje handling frågar."} Det finns ingen ”Tillåt alltid” så länge inloggningen finns kvar.`
                   : browser?.action === "fill_login"
               ? "Inloggningen är inställd på att fråga varje gång, så det finns ingen ”Tillåt alltid”. Du ändrar det under Valv i inställningarna."
               : browser && !confirmOnly && !askedByOther

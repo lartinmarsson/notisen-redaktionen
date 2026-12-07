@@ -29,6 +29,8 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   improvement: "När veckoreflektionen har lämnat förbättringsförslag.",
   trigger_paused: "När en mejl- eller filbevakning har pausats, efter tre fel i rad eller för att kopplingen inte längre går att kontrollera.",
   bot_transferred: "När en admin har flyttat en bot till dig från en annan person.",
+  budget_reached: "När en bots dagsbudget har tagit slut och boten har slutat arbeta för i dag.",
+  budget_warning: "När en bot har använt 80 % av sin dagsbudget.",
 };
 
 function WorkHoursEditor({
