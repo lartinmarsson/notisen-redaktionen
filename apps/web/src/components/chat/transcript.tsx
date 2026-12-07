@@ -8,6 +8,7 @@ import { Spinner } from "../ui/spinner";
 import { ApprovalCard } from "./approval-card";
 import { MessageItem, type Speaker } from "./message-item";
 import { ToolRow } from "./tool-row";
+import { TOOL_GROUP_MIN, ToolGroup } from "./tool-group";
 import { ThreadLoginCard } from "../browser/thread-login-card";
 import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
@@ -220,6 +221,22 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
         {!loading && !error && items.length === 0 && empty}
         {items.map((item, i) => {
           const prev = items[i - 1];
+          // Many tool rows in a row are gathered under one line (tool-group.tsx): drawn at the first, skipped at the rest.
+          if (item.kind === "tool") {
+            let a = i;
+            while (a > 0 && items[a - 1]!.kind === "tool") a--;
+            let b = i;
+            while (b + 1 < items.length && items[b + 1]!.kind === "tool") b++;
+            if (b - a + 1 >= TOOL_GROUP_MIN) {
+              if (i !== a) return null;
+              const calls = items.slice(a, b + 1).flatMap((x) => (x.kind === "tool" ? [x.toolCall] : []));
+              return (
+                <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
+                  <ToolGroup toolCalls={calls} working={b === items.length - 1 && !hasNewer} />
+                </div>
+              );
+            }
+          }
           const newDay = !prev || !sameDay(prev.at, item.at);
           const continued =
             !newDay &&
