@@ -239,6 +239,13 @@
       "when": 1796659255888,
       "tag": "0033_snabbhet",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796664446091,
+      "tag": "0034_fri_surfning",
+      "breakpoints": true
     }
   ]
 }

@@ -233,6 +233,12 @@ export const bots = pgTable(
     scanEnabled: boolean("scan_enabled").notNull().default(false),
     /** W-02: off until the owner turns it on. */
     browserEnabled: boolean("browser_enabled").notNull().default(false),
+    /**
+     * "Fri surfning": the owner lets the bot open any address and click, type and press keys on any site
+     * without asking (the leak guard and the per-site rule do not ask). Only the owner sets it, never a bot.
+     * A site with a strong login (G-08) still asks, and G-06 is unchanged.
+     */
+    freeBrowsing: boolean("free_browsing").notNull().default(false),
     /** M7 step B: how connector tools reach the model (all | search | auto). */
     toolLoading: text("tool_loading").$type<ToolLoading>().notNull().default("auto"),
     scanSchedule: jsonb("scan_schedule").$type<RoutineSchedule>(),

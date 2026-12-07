@@ -1,0 +1,1 @@
+ALTER TABLE "bots" ADD COLUMN "free_browsing" boolean DEFAULT false NOT NULL;
