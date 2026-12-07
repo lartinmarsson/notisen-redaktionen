@@ -94,7 +94,7 @@ export function buildSystemPrompt(input: {
   }
   // M7 step B: one line, so the model knows its connector tools are found, not listed.
   if (input.toolSearch) {
-    lines.push("", "Kopplingarnas verktyg (Appar) laddas vid behov: sök fram dem med search_tools och anropa sedan de verktyg du hittar.");
+    lines.push("", "Kopplingarnas verktyg (Appar) laddas vid behov: sök fram dem med search_tools och anropa sedan de verktyg du hittar. Kopplingsverktyg som redan står i din verktygslista anropar du direkt, utan att söka.");
   }
   // R-09, R-10: skills are the owner's own ways of doing a task (instructions, not outside content).
   if (input.skill) {

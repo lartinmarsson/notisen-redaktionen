@@ -1,5 +1,5 @@
 import { AdminConnectorSchema, ConnectorSchema } from "@redaktionen/shared";
-import { inArray } from "drizzle-orm";
+import { inArray, isNotNull } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connectors } from "../src/db/schema.js";
 import type { ChatMessage } from "../src/providers/types.js";
@@ -34,6 +34,9 @@ beforeAll(async () => {
   // oldest on that address and so the app: start from clean addresses.
   const urls = [first, second, keyed].flatMap((s) => [s.mcpUrl, `${s.mcpUrl}/`]);
   await t.hub.ctx.db.delete(connectors).where(inArray(connectors.url, urls));
+  // Each test file has its own SECRETS_KEY: a connector another file left with a stored secret cannot be
+  // read here, and the admin list (which this file asks for) would fail on it.
+  await t.hub.ctx.db.delete(connectors).where(isNotNull(connectors.secretsEnc));
 });
 afterAll(async () => {
   for (const id of created) await martin.del(`/admin/connectors/${id}`);

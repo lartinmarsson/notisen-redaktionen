@@ -11,15 +11,12 @@ import { ScriptedProvider, type ScriptStep, type ScriptTurn } from "./support/sc
 
 /** Records whether each request asked for a reasoning effort. */
 class EffortProvider extends ScriptedProvider {
-  readonly efforts: (string | undefined)[] = [];
   readonly hadEffortKey: boolean[] = [];
   override reset(): void {
     super.reset();
-    this.efforts.length = 0;
     this.hadEffortKey.length = 0;
   }
   override streamTurn(req: ModelRequest): Promise<ModelTurn> {
-    this.efforts.push(req.reasoningEffort);
     this.hadEffortKey.push("reasoningEffort" in req);
     return super.streamTurn(req);
   }
