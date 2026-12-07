@@ -89,7 +89,6 @@ import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
 import { concurrentGroup, GROUP_STATUS_LINE, runGroup } from "./parallel-tools.js";
-import { recordTiming } from "./timings.js";
 import { timingOf } from "./model-timing.js";
 
 export const MAX_STEPS = 25;
@@ -1040,12 +1039,7 @@ export class RunEngine implements AgentEngine {
     const text = await this.taskText(rc);
     try {
       const c = await classifyTask(classifier, text, rc.signal, quickAckApplies(this.app.config, run));
-      await this.updateRun(rc, {
-        tokensIn: rc.run.tokensIn + c.usage.inputTokens,
-        tokensOut: rc.run.tokensOut + c.usage.outputTokens,
-        costUsd: rc.run.costUsd + c.costUsd,
-        costEstimated: rc.run.costEstimated || c.estimated,
-      });
+      await this.addUsage(rc, c.usage, c.costUsd, c.estimated);
       await recordTiming(this.app.db, run.id, c.timing);
       if (c.line) rc.ackLine = c.line;
       if (!c.tier) return standard("classify_failed", "Klassningen gav inget användbart svar, så Standard valdes");
@@ -1107,12 +1101,7 @@ export class RunEngine implements AgentEngine {
       const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
       await recordTiming(this.app.db, rc.run.id, timingOf("check", reviewer.model.displayName, started, ended, turn, usage));
       cost = costOf(reviewer.model, usage);
-      await this.updateRun(rc, {
-        tokensIn: rc.run.tokensIn + usage.inputTokens,
-        tokensOut: rc.run.tokensOut + usage.outputTokens,
-        costUsd: rc.run.costUsd + cost,
-        costEstimated: rc.run.costEstimated || turn.usage === null,
-      });
+      await this.addUsage(rc, usage, cost, turn.usage === null);
       verdict = parseReview(turn.text, draft);
       if (!verdict) failure = "Granskningen gav inget användbart svar, så svaret levereras ogranskat.";
     } catch (err) {
@@ -1264,13 +1253,7 @@ export class RunEngine implements AgentEngine {
       const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
       await recordTiming(this.app.db, rc.run.id, timingOf("review", reviewer.model.displayName, started, ended, turn, usage));
       cost = costOf(reviewer.model, usage);
-      await this.updateRun(rc, {
-        tokensIn: rc.run.tokensIn + usage.inputTokens,
-        tokensOut: rc.run.tokensOut + usage.outputTokens,
-        costUsd: rc.run.costUsd + cost,
-        costEstimated: rc.run.costEstimated || turn.usage === null,
-        reviewCostUsd: cost,
-      });
+      await this.addUsage(rc, usage, cost, turn.usage === null, { reviewCostUsd: cost });
       verdict = parseIndependentReview(turn.text);
       if (!verdict) failure = "Granskaren gav inget användbart svar, så svaret levereras utan oberoende granskning.";
     } catch (err) {
@@ -1665,13 +1648,7 @@ export class RunEngine implements AgentEngine {
 
   private async account(rc: RunCtx, model: ModelRow, usage: { inputTokens: number; outputTokens: number }, estimated: boolean): Promise<void> {
     const cost = costOf(model, usage);
-    await this.updateRun(rc, {
-      steps: rc.run.steps + 1,
-      tokensIn: rc.run.tokensIn + usage.inputTokens,
-      tokensOut: rc.run.tokensOut + usage.outputTokens,
-      costUsd: rc.run.costUsd + cost,
-      costEstimated: rc.run.costEstimated || estimated,
-    });
+    await this.addUsage(rc, usage, cost, estimated, {}, 1);
     // G-12: the owner is warned once a day when the bot nears its daily budget.
     if (cost > 0) await checkBudgetWarning(this.app, rc.bot);
   }
@@ -2259,6 +2236,34 @@ export class RunEngine implements AgentEngine {
     if (row) rc.run = row;
     this.publishRun(rc);
     if (botStatus) await publishBot(this.app, rc.bot.id);
+  }
+
+  /**
+   * Adds a model call's tokens and cost to the run. The sums are made in the database, so calls accounted
+   * at the same time (the quick line next to the first model call) never overwrite each other.
+   */
+  private async addUsage(
+    rc: RunCtx,
+    usage: { inputTokens: number; outputTokens: number },
+    costUsd: number,
+    estimated: boolean,
+    patch: Partial<typeof runs.$inferInsert> = {},
+    steps = 0,
+  ): Promise<void> {
+    const [row] = await this.app.db
+      .update(runs)
+      .set({
+        ...patch,
+        tokensIn: sql`${runs.tokensIn} + ${usage.inputTokens}`,
+        tokensOut: sql`${runs.tokensOut} + ${usage.outputTokens}`,
+        costUsd: sql`${runs.costUsd} + ${costUsd}`,
+        ...(estimated ? { costEstimated: true } : {}),
+        ...(steps ? { steps: sql`${runs.steps} + ${steps}` } : {}),
+      })
+      .where(eq(runs.id, rc.run.id))
+      .returning();
+    if (row) rc.run = row;
+    this.publishRun(rc);
   }
 
   private publishRun(rc: RunCtx): void {

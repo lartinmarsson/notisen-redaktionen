@@ -87,11 +87,11 @@ async function quickAck(app: AppContext, rc: AckRun, taskText: () => Promise<str
     .where(eq(runs.id, rc.run.id))
     .returning();
   if (!row) return;
-  // The in-memory run gets the same additions, so the loop's next update (it writes totals) keeps them.
-  rc.run.tokensIn += c.usage.inputTokens;
-  rc.run.tokensOut += c.usage.outputTokens;
-  rc.run.costUsd += c.costUsd;
-  rc.run.costEstimated ||= c.estimated;
+  // The in-memory run follows the database (every sum is made there; the loop may have read a newer row meanwhile).
+  rc.run.tokensIn = Math.max(rc.run.tokensIn, row.tokensIn);
+  rc.run.tokensOut = Math.max(rc.run.tokensOut, row.tokensOut);
+  rc.run.costUsd = Math.max(rc.run.costUsd, row.costUsd);
+  rc.run.costEstimated ||= row.costEstimated;
   if (row.updatedAt > rc.run.updatedAt) rc.run.updatedAt = row.updatedAt;
   if (line && row.statusLine === line && rc.run.statusLine === THINKING) {
     rc.run.statusLine = line;
