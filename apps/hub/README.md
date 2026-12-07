@@ -1000,6 +1000,12 @@ root**, so the sandbox is on.
   (L-08: no tool can on its own). Off: no browser tool is offered and a
   call is refused (`browser_disabled`). Browser tools are never used in scans or when answering
   another bot's question.
+- **Fri surfning** (`bots.freeBrowsing`, off by default): only the owner sets it with
+  `PATCH /bots/:id { freeBrowsing }` — never `create_bot`/`update_bot` (L-08). On: the leak guard does
+  not ask before an address the bot built (`web_fetch`, `browser_open`; a scan or reflection still refuses
+  it), and click/type/key go through on every site as with a site rule. A strong login (G-08) still asks,
+  a block rule still blocks, G-06 and the password/BankID guards are unchanged. A copy and a bot moved to
+  another owner start with it off.
 - **Tools** (few, short results): `browser_open {url}`, `browser_read {}` (title, address, the
   page as an accessibility outline with refs like `e12`), `browser_click {ref}`,
   `browser_type {ref, text, submit?}`, `browser_key {key}` (named keys only, never characters),

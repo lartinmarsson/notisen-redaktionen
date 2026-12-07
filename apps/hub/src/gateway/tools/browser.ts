@@ -10,7 +10,7 @@ import { type ApprovalPolicy, defineTool, type RegisteredTool, type ToolContext,
 /**
  * The browser tools (W-01, W-02, W-07, W-08) and the vault's fill (A-03). Few tools, short
  * results. Everything read from a page is outside content (the run is tainted, G-07).
- * Click, type and key ask every time by default; a site rule (bot + domain) lets them through.
+ * Click, type and key ask every time by default; a site rule (bot + domain), or the bot's Fri surfning, lets them through.
  */
 
 const SUBMIT_HINT = "Läs sidan igen med browser_read för att se vad som hände.";
@@ -37,6 +37,18 @@ async function hasSiteRule(ctx: ToolContext, domain: string): Promise<boolean> {
     .from(browserSiteRules)
     .where(and(eq(browserSiteRules.botId, ctx.botId), eq(browserSiteRules.domain, domain)));
   return !!row;
+}
+
+/** Fri surfning: the owner lets the bot click, type and press keys on every site (strong logins still ask). */
+async function freeBrowsing(ctx: ToolContext): Promise<boolean> {
+  const [bot] = await ctx.app.db.select({ on: bots.freeBrowsing }).from(bots).where(eq(bots.id, ctx.botId));
+  return bot?.on === true;
+}
+
+/** The site may be acted on without a card: a site rule for it, or Fri surfning. */
+async function siteAllowed(ctx: ToolContext, domain: string): Promise<boolean> {
+  if (!domain) return false;
+  return (await freeBrowsing(ctx)) || (await hasSiteRule(ctx, domain));
 }
 
 async function storeScreenshot(ctx: ToolContext, purpose: "approval" | "model", data: Buffer): Promise<string> {
@@ -90,7 +102,7 @@ async function verifyBeforeAction(ctx: ToolContext, s: BrowserSession, facts: El
     });
   }
   if (ctx.siteRuleDomain !== null) {
-    if (s.domain() !== ctx.siteRuleDomain || !(await hasSiteRule(ctx, ctx.siteRuleDomain))) {
+    if (s.domain() !== ctx.siteRuleDomain || !(await siteAllowed(ctx, ctx.siteRuleDomain))) {
       throw new ToolError("Sidan har bytt sajt. Inget gjordes. Läs sidan igen.", { code: "browser_page_changed" });
     }
   }
@@ -112,11 +124,12 @@ async function strongLoginPolicy(ctx: ToolContext, s: BrowserSession): Promise<A
   return mark ? { mode: "ask", reason: "strong_login", note: mark.note } : null;
 }
 
+/** Click/type/key: a strong login asks first (G-08), then a site rule or Fri surfning lets it through. */
 async function sitePolicy(ctx: ToolContext, s: BrowserSession): Promise<ApprovalPolicy> {
   const strong = await strongLoginPolicy(ctx, s);
   if (strong) return strong;
   const domain = s.domain();
-  return (await hasSiteRule(ctx, domain)) ? { mode: "allow", domain } : { mode: "rule" };
+  return (await siteAllowed(ctx, domain)) ? { mode: "allow", domain } : { mode: "rule" };
 }
 
 async function card(

@@ -116,6 +116,14 @@ export const BotSchema = z.object({
    * (PATCH /bots/:id { browserEnabled }) — no tool can (L-08). Off: no browser tools are offered.
    */
   browserEnabled: z.boolean(),
+  /**
+   * Fri surfning: the leak guard no longer asks before an address the bot built itself (web_fetch,
+   * browser_open; a scan or reflection still refuses), and browser click/type/key go through on every
+   * site as if it had a site rule — except sites with a strong login (G-08), which still ask. Off by
+   * default; only the owner sets it (PATCH /bots/:id { freeBrowsing }) — no tool can (L-08). A copy
+   * starts with it off.
+   */
+  freeBrowsing: z.boolean(),
   /** M7 step B: see ToolLoadingSchema; the mode in effect is in GET /bots/:id/tools (toolLoading). */
   toolLoading: ToolLoadingSchema,
   notifications: z.boolean(),
@@ -182,6 +190,8 @@ export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   modelId: IdSchema.optional(),
   /** Only the owner (this route); see BotSchema.browserEnabled. */
   browserEnabled: z.boolean().optional(),
+  /** Only the owner (this route); see BotSchema.freeBrowsing. */
+  freeBrowsing: z.boolean().optional(),
 });
 export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
 

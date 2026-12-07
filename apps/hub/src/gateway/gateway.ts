@@ -295,6 +295,12 @@ export class ToolGateway {
     return bot?.on === true;
   }
 
+  /** Fri surfning: the owner lets the leak guard through for this bot (asked only when the guard would ask). */
+  private async freeBrowsing(botId: string): Promise<boolean> {
+    const [bot] = await this.app.db.select({ on: bots.freeBrowsing }).from(bots).where(eq(bots.id, botId));
+    return bot?.on === true;
+  }
+
   /** Why a browser tool may not run in this call (W-02), or null. */
   private async browserRefusal(inv: Invocation): Promise<string | null> {
     if (!(await this.browserEnabled(inv.botId))) return "Webbläsaren är avstängd för den här boten. Bara ägaren kan slå på den.";
@@ -651,6 +657,7 @@ export class ToolGateway {
     }
 
     // Leak guard: after outside content, an address the bot built itself asks (a scan refuses).
+    // Fri surfning: the owner has chosen speed over this card for the bot; a scan or reflection still refuses.
     if (tool.addressArg && inv.tainted) {
       const url = String(args[tool.addressArg] ?? "");
       if (!(await this.addressSeen(inv, url))) {
@@ -658,7 +665,7 @@ export class ToolGateway {
           await this.recordImmediate(inv, tool, args, "refused", ADDRESS_IN_SCAN_RESULT, "address_unverified");
           return result(tool.name, `Fel: ${ADDRESS_IN_SCAN_RESULT}`);
         }
-        return this.park(inv, tool, args, "external_content", addressNote(url));
+        if (!(await this.freeBrowsing(inv.botId))) return this.park(inv, tool, args, "external_content", addressNote(url));
       }
     }
 
@@ -753,7 +760,14 @@ export class ToolGateway {
     if (rawArgs === null) return null;
     const parsed = validateToolArgs(tool, rawArgs);
     if (!parsed.ok) return null;
-    if (tool.addressArg && inv.tainted && !(await this.addressSeen(inv, String(parsed.data[tool.addressArg] ?? "")))) return null;
+    if (
+      tool.addressArg &&
+      inv.tainted &&
+      !(await this.addressSeen(inv, String(parsed.data[tool.addressArg] ?? ""))) &&
+      (inv.scan || inv.reflection || !(await this.freeBrowsing(inv.botId)))
+    ) {
+      return null;
+    }
     return { lane: tool.connector ? `connector:${tool.connector.id}` : `call:${call.id}`, taints: tool.returnsExternalContent };
   }
 

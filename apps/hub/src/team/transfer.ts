@@ -74,6 +74,7 @@ function folderName(name: string, botId: string): string {
  *   bot can no longer read it (a bot reads its owner's user notes, now the new owner's);
  * - the old owner's per-person secrets: vault access entries for the bot are deleted (the logins stay the old
  *   owner's), the browser profile and its sessions are the person's and stay; screenshots stay the old owner's;
+ * - Fri surfning (bots.freeBrowsing): turned off, since it was the old owner's call on their own data;
  * - open suggestions (built from the old owner's accounts): dismissed; the old owner's group chats: the bot leaves;
  *   its own substitute (G-04, chosen by the old owner): removed;
  * - the activity log (G-09): entries keep the owner they were written for.
@@ -217,7 +218,8 @@ export class TransferService {
         if (!locked || locked.ownerId !== from.id) throw conflict("Boten har redan flyttats eller raderats.");
         const [row] = await tx
           .update(bots)
-          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, updatedAt: new Date() })
+          // Fri surfning risks the owner's own data: the new owner turns it on themselves if they want it.
+          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, updatedAt: new Date() })
           .where(eq(bots.id, bot.id))
           .returning();
         const own = { ownerId: to.id };
