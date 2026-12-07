@@ -53,6 +53,8 @@ export interface FakeMail {
   snippet: string;
   folder: string;
   webLink?: string;
+  /** M8 step B: only when a test maps it (paths.attachments). */
+  hasAttachments?: boolean;
 }
 
 /** M7 step C: a file in the fake drive (what list_files returns). */
@@ -63,6 +65,8 @@ export interface FakeFile {
   owner: string;
   folder: string;
   url?: string;
+  /** M8 step B: only when a test maps it (paths.mime). */
+  mimeType?: string;
 }
 
 /**

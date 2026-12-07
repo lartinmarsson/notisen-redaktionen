@@ -18,6 +18,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  bots,
   connectorTriggerItems,
   connectorTriggers,
   connectorTriggerWritten,
@@ -28,7 +29,18 @@ import {
   triggerPolls,
 } from "../src/db/schema.js";
 import { idsInResult } from "../src/automation/connector-triggers.js";
-import { extractItems, fillPlaceholders, getPath, globMatches, resultJson } from "../src/automation/trigger-sources.js";
+import {
+  attachmentsOf,
+  type ExtractedItem,
+  extractItems,
+  fileTypeMatches,
+  fillPlaceholders,
+  filterMatches,
+  getPath,
+  globMatches,
+  normalizeFilter,
+  resultJson,
+} from "../src/automation/trigger-sources.js";
 import { ProviderError } from "../src/providers/types.js";
 import { addConnector, enable, modelName, review } from "./support/connectors.js";
 import { type FakeMail, type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -79,6 +91,7 @@ function mail(subject: string, opts: Partial<FakeMail> & { minutesAgo?: number }
     snippet: opts.snippet ?? `Hej! Här kommer ${subject.toLowerCase()}.`,
     folder: opts.folder ?? "INBOX",
     webLink: opts.webLink ?? `https://mail.example.com/m/${opts.id ?? subject.length}`,
+    ...(opts.hasAttachments !== undefined ? { hasAttachments: opts.hasAttachments } : {}),
   };
   fake.mailbox.push(m);
   return m;
@@ -885,5 +898,147 @@ describe("routes and the contract", () => {
     expect((await martin.post(`/bots/${bot.id}/connector-triggers`, { connectorId: connector.id, kind: "mail", name: "X", task: "Y" })).status).toBe(
       409,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("M8 step B: attachment and file type filters, the message's event, why a trigger is inactive", () => {
+  it("pure: attachments as boolean, count, list or text; file types by group, mime and extension", () => {
+    expect([true, 2, [{}], "ja", "true", "3"].map(attachmentsOf)).toEqual([true, true, true, true, true, true]);
+    expect([false, 0, [], "nej", "false", "0"].map(attachmentsOf)).toEqual([false, false, false, false, false, false]);
+    expect([null, undefined, "kanske", {}].map(attachmentsOf)).toEqual([null, null, null, null]);
+
+    const item = (title: string | null, mime: string | null, hasAttachment: boolean | null = null): ExtractedItem => ({
+      externalId: "x",
+      title,
+      from: null,
+      time: null,
+      link: null,
+      snippet: null,
+      folder: null,
+      hasAttachment,
+      mime,
+    });
+    expect(fileTypeMatches(["pdf"], item("Avtal.PDF", null))).toBe(true);
+    expect(fileTypeMatches(["pdf"], item("avtal", "application/pdf"))).toBe(true);
+    expect(fileTypeMatches(["spreadsheet"], item("budget.xlsx", null))).toBe(true);
+    expect(fileTypeMatches(["image/*"], item("bild", "image/png"))).toBe(true);
+    expect(fileTypeMatches([".docx"], item("brev.docx", null))).toBe(true);
+    expect(fileTypeMatches(["pdf", "image"], item("brev.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))).toBe(
+      false,
+    );
+    expect(fileTypeMatches(["pdf"], item(null, null))).toBe(false);
+
+    const filter = normalizeFilter({ hasAttachment: true });
+    expect(filter).toMatchObject({ hasAttachment: true, fileTypes: [] });
+    expect(filterMatches(filter, item("a", null, true), false)).toBe(true);
+    expect(filterMatches(filter, item("a", null, false), false)).toBe(false);
+    // Unknown (the source does not say) never matches a yes or a no.
+    expect(filterMatches(filter, item("a", null, null), false)).toBe(false);
+    expect(filterMatches(normalizeFilter({ hasAttachment: false }), item("a", null, null), false)).toBe(false);
+    expect(filterMatches(normalizeFilter({ hasAttachment: null }), item("a", null, null), false)).toBe(true);
+    expect(normalizeFilter({ fileTypes: ["PDF", "pdf", ".DOCX"] }).fileTypes).toEqual(["pdf", ".docx"]);
+  });
+
+  it("mail with attachments and files by type fire; the message carries the event id; inactiveReason follows the bot and owner", async () => {
+    const mailPaths = { ...MAIL_SOURCE, paths: { ...MAIL_SOURCE.paths, attachments: "hasAttachments" } };
+    const filePaths = { ...FILE_SOURCE, paths: { ...FILE_SOURCE.paths, mime: "mimeType" } };
+    expect((await martin.put(`/admin/connectors/${connector.id}/trigger-sources/mail`, mailPaths)).status).toBe(200);
+    expect((await martin.put(`/admin/connectors/${connector.id}/trigger-sources/file`, filePaths)).status).toBe(200);
+    try {
+      // Mail: only with an attachment.
+      const { bot, trigger } = await watching({ filter: { hasAttachment: true } });
+      expect(trigger.filter).toMatchObject({ hasAttachment: true, fileTypes: [] });
+      expect(trigger.inactiveReason).toBeNull();
+      advance(15);
+      mail("Utan bilaga", { hasAttachments: false });
+      const withFile = mail("Med bilaga", { hasAttachments: true });
+      t.script.push({ text: "Klart." });
+      await tick();
+      const [event] = await eventsOf(trigger.id);
+      expect(event!.items.map((i) => i.title)).toEqual([withFile.subject]);
+      expect(turnText()).toContain("Bilagor: ja");
+      const page = MessagesResponseSchema.parse((await martin.get(`/bots/${bot.id}/messages`)).body);
+      expect(page.messages.find((x) => x.kind === "connector_trigger")).toMatchObject({
+        connectorTriggerId: trigger.id,
+        connectorTriggerEventId: event!.id,
+      });
+
+      // Files: PDFs and spreadsheets, by mime type or by name.
+      const fileBot = await newBot();
+      const fileTrigger = await create(fileBot.id, { kind: "file", name: `Filer ${uniq()}`, filter: { fileTypes: ["pdf", "spreadsheet"] } });
+      expect(fileTrigger.filter.fileTypes).toEqual(["pdf", "spreadsheet"]);
+      await tick();
+      advance(15);
+      const at = new Date(clock.t.getTime() - 60_000).toISOString();
+      fake.files.push(
+        { fileId: `f-${uniq()}`, name: "Avtal", modifiedTime: at, owner: "Anna", folder: "Delat", mimeType: "application/pdf" },
+        { fileId: `f-${uniq()}`, name: "Budget.xlsx", modifiedTime: at, owner: "Anna", folder: "Delat" },
+        { fileId: `f-${uniq()}`, name: "Bild.png", modifiedTime: at, owner: "Anna", folder: "Delat", mimeType: "image/png" },
+      );
+      t.script.push({ text: "Ok." });
+      await tick();
+      const [fileEvent] = await eventsOf(fileTrigger.id);
+      expect(fileEvent!.items.map((i) => i.title).sort()).toEqual(["Avtal", "Budget.xlsx"]);
+      expect(turnText(t.script.requests.length - 1)).toContain("Filtyp: application/pdf");
+
+      // inactiveReason: the trigger's own pause, then the bot's state and the owner's, which win.
+      await martin.post(`/connector-triggers/${trigger.id}/pause`);
+      expect((await triggerOf(trigger.id)).inactiveReason).toBe("trigger_paused");
+      await martin.post(`/connector-triggers/${trigger.id}/resume`);
+      expect((await triggerOf(trigger.id)).inactiveReason).toBeNull();
+      await martin.post(`/bots/${bot.id}/pause`);
+      expect((await triggerOf(trigger.id)).inactiveReason).toBe("bot_paused");
+      await martin.post(`/bots/${bot.id}/resume`);
+      // No model (any other block: emergency stop, the daily budget) → bot_blocked.
+      await t.hub.ctx.db.update(bots).set({ modelId: null }).where(eq(bots.id, bot.id));
+      expect((await triggerOf(trigger.id)).inactiveReason).toBe("bot_blocked");
+      await t.hub.ctx.db.update(bots).set({ modelId: t.scriptedModelId }).where(eq(bots.id, bot.id));
+      await martin.post(`/bots/${bot.id}/archive`);
+      expect((await triggerOf(trigger.id)).inactiveReason).toBe("bot_archived");
+      const list = ConnectorTriggersResponseSchema.parse((await martin.get(`/bots/${bot.id}/connector-triggers`)).body).triggers;
+      expect(list[0]!.inactiveReason).toBe("bot_archived");
+      await martin.post(`/bots/${bot.id}/unarchive`);
+
+      const theirs = await watching({}, fredrik);
+      expect((await martin.patch(`/admin/users/${fredrik.user.id}`, { active: false })).status).toBe(200);
+      const [row] = await t.hub.ctx.db.select().from(connectorTriggers).where(eq(connectorTriggers.id, theirs.trigger.id));
+      expect((await t.hub.ctx.connectorTriggers.view(row!)).inactiveReason).toBe("owner_deactivated");
+      expect((await martin.patch(`/admin/users/${fredrik.user.id}`, { active: true })).status).toBe(200);
+      fredrik = await t.login("Fredrik");
+    } finally {
+      expect((await martin.put(`/admin/connectors/${connector.id}/trigger-sources/mail`, MAIL_SOURCE)).status).toBe(200);
+      expect((await martin.put(`/admin/connectors/${connector.id}/trigger-sources/file`, FILE_SOURCE)).status).toBe(200);
+    }
+  });
+  it("M8 step C: a poll kept back by the daily budget tells the owner (budget_reached, once a day)", async () => {
+    const { bot, trigger } = await watching();
+    await martin.patch(`/bots/${bot.id}`, { dailyBudgetUsd: 0.5 });
+    advance(15);
+    mail("Dyr faktura");
+    t.script.push({ text: "Klart.", usage: { inputTokens: 1_000_000, outputTokens: 0 } });
+    await tick();
+    expect(await eventsOf(trigger.id)).toHaveLength(1);
+    // Start the day over: the engine did not stop anything, so the poll is the first to be kept back.
+    await t.hub.ctx.db.delete(notifications).where(eq(notifications.botId, bot.id));
+    await t.hub.ctx.db.update(bots).set({ budgetNotifiedOn: null }).where(eq(bots.id, bot.id));
+    expect((await triggerOf(trigger.id)).inactiveReason).toBe("bot_blocked");
+    advance(15);
+    mail("Ännu en");
+    const calls = fake.calls.length;
+    await tick();
+    expect(fake.calls.length).toBe(calls);
+    const notes = await t.hub.ctx.db.select().from(notifications).where(eq(notifications.botId, bot.id));
+    expect(notes.map((n) => n.kind)).toEqual(["budget_reached"]);
+    advance(15);
+    await tick();
+    expect((await martin.post(`/connector-triggers/${trigger.id}/run`)).status).toBe(409);
+    expect(await t.hub.ctx.db.select().from(notifications).where(eq(notifications.botId, bot.id))).toHaveLength(1);
+    const [logged] = await t.hub.ctx.db
+      .select()
+      .from(events)
+      .where(and(eq(events.botId, bot.id), eq(events.type, "budget.notified")));
+    expect(logged!.payload).toMatchObject({ kind: "budget_reached", blocked: "connector_trigger" });
   });
 });

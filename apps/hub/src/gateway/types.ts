@@ -59,6 +59,9 @@ export interface ApprovalPolicy {
   mode: "allow" | "ask" | "rule";
   /** allow: the domain the site rule covers. */
   domain?: string;
+  /** ask: why, when not a plain confirm (G-08: strong_login), and the card's first line. */
+  reason?: "strong_login";
+  note?: string;
 }
 
 /** Browser / vault hooks (milestone 5), shared by defineTool and the registry. */

@@ -1,6 +1,11 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserSiteRules, toolCalls } from "../src/db/schema.js";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { BrowserProfileResponseSchema } from "@redaktionen/shared";
+import type { BrowserContext } from "playwright-core";
+import { siteKeyOf } from "../src/browser/page.js";
+import { browserSiteRules, browserStrongLogins, events, toolCalls } from "../src/db/schema.js";
 import { browserBot, lastTool, refOf, startBrowserHub, waitUntil } from "./support/browser.js";
 import { type FakeSite, startFakeSite } from "./support/fake-site.js";
 import type { Client, TestHub } from "./support/harness.js";
@@ -17,6 +22,8 @@ describe("browser: tools, approvals and site rules", () => {
     martin = await t.login("Martin");
   });
   afterAll(async () => {
+    // Marks are stored: none may reach the next file's tests.
+    await t.hub.ctx.db.delete(browserStrongLogins);
     await t.close();
     await site.close();
   });
@@ -287,5 +294,181 @@ describe("browser: tools, approvals and site rules", () => {
     t.script.push({ text: "Ok." });
     await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
     expect((await martin.waitForRun(runId, undefined, 20000)).status).toBe("completed");
+  });
+  it("G-08: site keys", () => {
+    expect(siteKeyOf("https://www.privat.bank.se/konto?x=1")).toBe("bank.se");
+    expect(siteKeyOf("login.bank.se:8443")).toBe("bank.se");
+    expect(siteKeyOf("http://127.0.0.1:4321/")).toBe("127.0.0.1");
+    expect(siteKeyOf("localhost:4321")).toBe("localhost");
+    expect(siteKeyOf("about:blank")).toBe("");
+    expect(siteKeyOf("")).toBe("");
+  });
+
+  it("G-08: after a login hand-over every action on that site asks, across idle closes and restarts, until logout or reset", async () => {
+    const bot = await browserBot(t, martin);
+    const host = new URL(site.origin).host;
+    const altHost = new URL(site.altOrigin).host;
+    await t.hub.ctx.db.insert(browserSiteRules).values([
+      { botId: bot.id, domain: host, createdBy: martin.user.id },
+      { botId: bot.id, domain: altHost, createdBy: martin.user.id },
+    ]);
+    const clickHej = (m: Parameters<typeof refOf>[0]) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Säg hej") } }] });
+    const clickOn = (origin: string, text: string) =>
+      t.script.push(
+        { toolCalls: [{ name: "browser_open", args: { url: `${origin}/` } }] },
+        { toolCalls: [{ name: "browser_read", args: {} }] },
+        clickHej,
+        { text },
+      );
+    const cardFor = (runId: string, tool = "browser_click") =>
+      waitUntil(
+        async () => {
+          const res = await martin.get(`/approvals?status=pending`);
+          return res.body.approvals.find((a: { runId: string; tool: string }) => a.runId === runId && a.tool === tool);
+        },
+        20000,
+        `the ${tool} card`,
+      );
+    /** A click on a site with a site rule: completes without a card unless the site is marked. */
+    const clickWithoutCard = async (origin: string) => {
+      clickOn(origin, "Klickat.");
+      const run = await martin.waitForRun((await martin.send(bot.id, "Klicka")).runId!, undefined, 20000);
+      expect(run.status).toBe("completed");
+      expect(lastTool(t.script.requests.at(-1)!)).toContain("Klickade på button");
+    };
+    const clickAsks = async (origin: string) => {
+      clickOn(origin, "Nekad.");
+      const { runId } = await martin.send(bot.id, "Klicka");
+      const card = await cardFor(runId!);
+      expect(card).toMatchObject({ reason: "strong_login" });
+      expect(card.summary).toMatch(/^Inloggad med BankID av Martin – varje handling frågar\.\n/);
+      await martin.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+      await martin.waitForRun(runId!, undefined, 20000);
+    };
+    const profiles = () =>
+      t.hub.ctx.browser as unknown as { profiles: Map<string, { context: BrowserContext | null }>; closeIfIdle(p: unknown): Promise<void> };
+    const cookieDomains = async () => ((await profiles().profiles.get(martin.user.id)!.context?.cookies()) ?? []).map((c) => c.domain).sort();
+
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_request_login", args: { reason: "Sidan vill ha BankID" } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      clickHej,
+      { text: "Klar." },
+    );
+    const { runId } = await martin.send(bot.id, "Logga in och klicka");
+    await martin.waitForRun(runId!, ["waiting_approval"], 20000);
+    const login = (await martin.get("/browser/logins?status=pending")).body.logins.find((l: { runId: string }) => l.runId === runId);
+    expect((await martin.get("/browser/profile")).body.profile.strongLogins).toEqual([]);
+    const ws = await martin.ws();
+    expect((await martin.post(`/browser/logins/${login.id}/done`)).status).toBe(200);
+    const profile = BrowserProfileResponseSchema.parse((await martin.get("/browser/profile")).body).profile;
+    expect(profile.strongLogins).toEqual([
+      expect.objectContaining({
+        byUserId: martin.user.id,
+        byName: "Martin",
+        domain: "127.0.0.1",
+        bankId: true,
+        note: "Inloggad med BankID av Martin – varje handling frågar.",
+      }),
+    ]);
+    await ws.waitFor((e) => e.type === "browser_profile.updated" && e.profile.strongLogins.length === 1);
+    ws.close();
+    expect((await martin.get("/browser")).body.browser.strongLogin).toMatchObject({ domain: "127.0.0.1" });
+    const fredrik = await t.login("Fredrik");
+    expect((await fredrik.get("/browser/profile")).body.profile.strongLogins).toEqual([]);
+
+    // The site rule would let the click through; now it asks, and the card says why.
+    const card = await cardFor(runId!);
+    expect(card).toMatchObject({ tool: "browser_click", reason: "strong_login" });
+    expect(card.browser.strongLogin).toMatchObject({ byName: "Martin", bankId: true, domain: "127.0.0.1" });
+    // "Allow always" counts once and stores nothing new.
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "allow_always" });
+    expect((await martin.waitForRun(runId!, undefined, 20000)).status).toBe("completed");
+    expect(lastTool(t.script.requests.at(-1)!)).toContain("Klickade på button");
+    expect((await martin.get(`/approvals/${card.id}`)).body.approval.resolutionNote).toMatch(
+      /efter en inloggning i webbläsaren frågar varje handling/,
+    );
+    expect(await t.hub.ctx.db.select().from(browserSiteRules).where(eq(browserSiteRules.botId, bot.id))).toHaveLength(2);
+
+    // Another bot of the same owner, and the key tool: they ask too (it is the owner's profile).
+    const other = await browserBot(t, martin);
+    await t.hub.ctx.db.insert(browserSiteRules).values({ botId: other.id, domain: host, createdBy: martin.user.id });
+    t.script.push({ toolCalls: [{ name: "browser_key", args: { key: "Tab" } }] }, { text: "Nej." });
+    const second = await martin.send(other.id, "Tryck Tab");
+    const keyCard = await cardFor(second.runId!, "browser_key");
+    expect(keyCard).toMatchObject({ reason: "strong_login" });
+    await martin.post(`/approvals/${keyCard.id}/decision`, { decision: "deny" });
+    await martin.waitForRun(second.runId!, undefined, 20000);
+
+    // Only that site: the other host (its own site rule) is not forced.
+    await clickWithoutCard(site.altOrigin);
+
+    // The browser closes when idle and opens again: still asks.
+    await t.hub.ctx.engine.idle();
+    await profiles().closeIfIdle(profiles().profiles.get(martin.user.id));
+    expect(profiles().profiles.get(martin.user.id)!.context).toBeNull();
+    await clickAsks(site.origin);
+
+    // The hub restarts (a new app instance, the same database and profile directory): still asks.
+    await t.hub.ctx.engine.idle();
+    const dataDir = t.hub.ctx.config.dataDir;
+    await t.close();
+    t = await startBrowserHub(site, { config: { dataDir } });
+    martin = await t.login("Martin");
+    const fredrik2 = await t.login("Fredrik");
+    expect((await martin.get("/browser/profile")).body.profile.strongLogins).toHaveLength(1);
+    await clickAsks(site.origin);
+
+    // Logout of the site: its cookies go (the other site's stay), the mark goes, the site rule works again.
+    await t.hub.ctx.engine.idle();
+    const ctxNow = profiles().profiles.get(martin.user.id)!.context!;
+    await ctxNow.addCookies([
+      { name: "sess", value: "x", domain: "127.0.0.1", path: "/" },
+      { name: "annan", value: "y", domain: "localhost", path: "/" },
+    ]);
+    expect(await cookieDomains()).toEqual(expect.arrayContaining(["127.0.0.1", "localhost"]));
+    expect((await fredrik2.post("/browser/profile/logout", { domain: "127.0.0.1" })).body.profile.strongLogins).toEqual([]);
+    expect((await martin.get("/browser/profile")).body.profile.strongLogins).toHaveLength(1);
+    expect((await martin.post("/browser/profile/logout", { domain: "" })).status).toBe(400);
+    const out = await martin.post("/browser/profile/logout", { domain: site.origin });
+    expect(out.status).toBe(200);
+    expect(out.body.profile.strongLogins).toEqual([]);
+    expect(await cookieDomains()).toEqual(["localhost"]);
+    await clickWithoutCard(site.origin);
+    const loggedOut = await t.hub.ctx.db
+      .select()
+      .from(events)
+      .where(and(eq(events.ownerId, martin.user.id), eq(events.type, "browser.site_logged_out")));
+    expect(loggedOut.at(-1)!.payload).toMatchObject({ domain: "127.0.0.1", hadMark: true });
+
+    // Reset: the whole profile and every mark go.
+    await t.hub.ctx.db.insert(browserStrongLogins).values([
+      {
+        ownerId: martin.user.id,
+        domain: "127.0.0.1",
+        byUserId: martin.user.id,
+        byName: "Martin",
+        bankId: true,
+        note: "Inloggad med BankID av Martin – varje handling frågar.",
+        since: new Date(),
+      },
+      {
+        ownerId: martin.user.id,
+        domain: "localhost",
+        byUserId: martin.user.id,
+        byName: "Martin",
+        bankId: false,
+        note: "Inloggad av Martin – varje handling frågar.",
+        since: new Date(),
+      },
+    ]);
+    await t.hub.ctx.engine.idle();
+    const reset = await martin.post("/browser/profile/reset");
+    expect(reset.status).toBe(200);
+    expect(reset.body.profile).toEqual({ state: "closed", strongLogins: [] });
+    expect(existsSync(path.join(dataDir, "browser-profiles", martin.user.id))).toBe(false);
+    await clickWithoutCard(site.origin);
+    await t.hub.ctx.engine.idle();
   });
 });

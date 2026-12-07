@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { BrowserLiveClientMessage, BrowserLiveServerMessage, BrowserProfileStatus, BrowserQueueEntry } from "@redaktionen/shared";
 import { inArray } from "drizzle-orm";
@@ -6,9 +6,11 @@ import { type BrowserContext, type CDPSession, chromium, type Frame, type Locato
 import type { AppContext } from "../context.js";
 import { browserBlockedDomains, runs } from "../db/schema.js";
 import { ToolError, ToolRefusal } from "../gateway/types.js";
+import { conflict } from "../lib/errors.js";
 import { type HubAddress, BrowserNetLock } from "./net.js";
 import {
   CARD_MASK_SELECTOR,
+  cookieOnSite,
   domainOf,
   indexRefs,
   MAX_READ_CHARS,
@@ -17,11 +19,14 @@ import {
   REF_PATTERN,
   type RefInfo,
   scrubSecrets,
+  siteKeyOf,
   siteMatches,
 } from "./page.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const ACTIVE = ["queued", "running", "waiting_approval"];
+/** "Logga ut från sajt": every kind of site storage CDP's Storage.clearDataForOrigin knows, except cookies. */
+const SITE_STORAGE_TYPES = "file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage,interest_groups,shared_storage,storage_buckets";
 
 export interface BrowserHolder {
   runId: string;
@@ -69,6 +74,13 @@ export interface BrowserService {
   rememberSecret(ownerId: string, secret: string): void;
   openLive(ownerId: string, userId: string, viewer: LiveViewer): Promise<LiveHandle>;
   refreshBlockedDomains(): Promise<void>;
+  /**
+   * M8 step C (G-08): "Logga ut från sajten" — clears the site's cookies and storage in the owner's profile (the
+   * site key, see siteKeyOf). Starts the browser for it when the profile exists on disk but is closed.
+   */
+  clearSite(ownerId: string, siteKey: string): Promise<void>;
+  /** M8 step C: "Återställ webbläsaren" — closes the browser and deletes the whole profile from disk. 409 while a bot uses it. */
+  resetProfile(ownerId: string): Promise<void>;
   shutdown(): Promise<void>;
 }
 
@@ -323,7 +335,7 @@ export class PlaywrightBrowserService implements BrowserService {
     }
     await this.loadBlocked();
     await this.net.start();
-    const dir = path.join(this.app.config.dataDir, "browser-profiles", p.ownerId);
+    const dir = this.profileDir(p.ownerId);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       const context = await chromium.launchPersistentContext(dir, {
@@ -358,6 +370,7 @@ export class PlaywrightBrowserService implements BrowserService {
         this.publish(p);
       });
       context.on("close", () => {
+        if (p.context !== context) return;
         p.context = null;
         p.page = null;
         p.cdp = null;
@@ -401,6 +414,71 @@ export class PlaywrightBrowserService implements BrowserService {
     p.cdp = null;
     p.refs.clear();
     await ctx.close().catch(() => undefined);
+    this.publish(p);
+  }
+
+  private profileDir(ownerId: string): string {
+    return path.join(this.app.config.dataDir, "browser-profiles", ownerId);
+  }
+
+  async clearSite(ownerId: string, siteKey: string): Promise<void> {
+    if (!siteKey) return;
+    const p = this.profile(ownerId);
+    // Nothing on disk and nothing open: there is nothing to clear.
+    if (!p.context && !existsSync(this.profileDir(ownerId))) return;
+    await this.ensureLaunched(p);
+    const context = p.context!;
+    // The open page on that site goes blank first, so nothing in it writes the session back.
+    if (p.page && !p.page.isClosed() && siteKeyOf(p.page.url()) && cookieOnSite(siteKeyOf(p.page.url()), siteKey)) {
+      await p.page.goto("about:blank").catch(() => undefined);
+      p.refs.clear();
+    }
+    const state = await context.storageState().catch(() => ({ cookies: [] as { domain: string }[], origins: [] as { origin: string }[] }));
+    const origins = new Set<string>([`https://${siteKey}`, `http://${siteKey}`, `https://www.${siteKey}`, `http://www.${siteKey}`]);
+    for (const c of state.cookies) {
+      if (!cookieOnSite(c.domain, siteKey)) continue;
+      const host = c.domain.replace(/^\./, "");
+      origins.add(`https://${host}`);
+      origins.add(`http://${host}`);
+    }
+    for (const o of state.origins) {
+      const key = siteKeyOf(o.origin);
+      if (key && cookieOnSite(key, siteKey)) origins.add(o.origin);
+    }
+    const escaped = siteKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    await context.clearCookies({ domain: new RegExp(`^\\.?(.*\\.)?${escaped}$`, "i") });
+    const page = p.page && !p.page.isClosed() ? p.page : null;
+    if (page) {
+      const cdp = await context.newCDPSession(page).catch(() => null);
+      if (cdp) {
+        // Storage only: the cookies went above, by domain. Chromium's "cookies" type here matches by registrable
+        // domain, and hosts without one (an IP address, localhost) would take every such host's cookies with it.
+        for (const origin of origins) {
+          await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: SITE_STORAGE_TYPES }).catch(() => undefined);
+        }
+        await cdp.detach().catch(() => undefined);
+      }
+    }
+    this.touch(p);
+    this.publish(p);
+  }
+
+  async resetProfile(ownerId: string): Promise<void> {
+    const p = this.profile(ownerId);
+    if (p.holder || p.queue.length) {
+      throw conflict("Webbläsaren används av en bot just nu. Försök igen när uppdraget är klart, eller stoppa det.");
+    }
+    if (p.launching) await p.launching.catch(() => undefined);
+    if (p.idleTimer) clearTimeout(p.idleTimer);
+    const ctx = p.context;
+    p.context = null;
+    p.page = null;
+    p.cdp = null;
+    p.refs.clear();
+    p.secrets.clear();
+    p.blocked = [];
+    if (ctx) await ctx.close().catch(() => undefined);
+    rmSync(this.profileDir(ownerId), { recursive: true, force: true });
     this.publish(p);
   }
 

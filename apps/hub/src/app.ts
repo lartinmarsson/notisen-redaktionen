@@ -50,6 +50,8 @@ import { SuggestionService } from "./proactive/suggestions.js";
 import { registerProactiveRoutes } from "./routes/proactive.js";
 
 import { BrowserLoginService } from "./browser/logins.js";
+import { BrowserProfileService } from "./browser/profile.js";
+import { RetentionService } from "./services/retention.js";
 import { hubAddressOf, PlaywrightBrowserService } from "./browser/service.js";
 import { VaultService } from "./browser/vault.js";
 import { SkillService } from "./skills/service.js";
@@ -112,6 +114,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.connectorTriggers = new ConnectorTriggerService(ctx);
   ctx.proactive = new ProactiveScheduler(ctx);
   ctx.browserLogins = new BrowserLoginService(ctx);
+  ctx.browserProfile = new BrowserProfileService(ctx);
+  ctx.retention = new RetentionService(ctx);
   ctx.vault = new VaultService(ctx);
   ctx.skills = new SkillService(ctx);
   ctx.reflections = new ReflectionService(ctx);

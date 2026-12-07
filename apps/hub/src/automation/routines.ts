@@ -25,6 +25,7 @@ import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { assertUsableModel, type BlockReason, botBlockReason, findBot, privateThreadId, publishBot } from "../services/bots.js";
+import { notifyBudgetReached } from "../services/budget-notify.js";
 import { groupOf } from "../lib/group.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
@@ -510,6 +511,12 @@ export class RoutineService {
     return { rr: rr!, routine: updated!, started: { threadId, bot, message } };
   }
 
+  /** G-12: the daily budget kept a routine from running; the owner hears once a day. */
+  private async budgetBlocked(botId: string): Promise<void> {
+    const bot = await findBot(this.app.db, botId);
+    if (bot) await notifyBudgetReached(this.app, bot, "routine");
+  }
+
   private async afterStart(out: Awaited<ReturnType<RoutineService["startInTx"]>>): Promise<RoutineRun> {
     const { rr, routine, started } = out;
     if (started) {
@@ -518,6 +525,7 @@ export class RoutineService {
       await this.app.engine.drain(started.threadId);
     } else {
       await this.log(routine, "system", "routine.run_skipped", { routineRunId: rr.id, reason: rr.skipReason, trigger: rr.trigger });
+      if (rr.skipReason === "budget") await this.budgetBlocked(routine.botId);
     }
     await this.publishRun(rr.id);
     const [fresh] = await this.app.db.select().from(routineRuns).where(eq(routineRuns.id, rr.id));

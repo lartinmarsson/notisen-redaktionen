@@ -515,6 +515,35 @@ describe("G-04: substitutes", () => {
     }
   });
 
+  it("whoever decides second, owner or substitute, is told the card is already decided (409), in both orders", async () => {
+    const owner = await person();
+    const sub = await person();
+    const bot = await owner.createBot(t);
+    const set = (await owner.put("/substitutes", { botId: bot.id, substituteId: sub.user.id })).body.substitute as { id: string };
+    for (const [first, second] of [
+      [owner, sub],
+      [sub, owner],
+    ] as const) {
+      const card = await parkedCard(owner, bot.id);
+      const won = await first.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+      expect(won.status).toBe(200);
+      const late = await second.post(`/approvals/${card.id}/decision`, { decision: "allow_once" });
+      expect(late.status).toBe(409);
+      expect(late.body.error.code).toBe("conflict");
+      // Even "allow always" from a late substitute is "already decided", not a rights error.
+      if (second === sub) expect((await sub.post(`/approvals/${card.id}/decision`, { decision: "allow_always" })).status).toBe(409);
+      const [row] = await db().select().from(approvals).where(eq(approvals.id, card.id));
+      expect(row).toMatchObject({ status: "denied", decidedBy: first.user.id, decidedAsSubstitute: first === sub });
+      await owner.waitForRun(card.runId);
+    }
+    // Once the substitution is removed, the former substitute gets 404 again (not 409) on a decided card.
+    const card = await parkedCard(owner, bot.id);
+    await owner.post(`/approvals/${card.id}/decision`, { decision: "deny" });
+    await owner.waitForRun(card.runId);
+    expect((await owner.del(`/substitutes/${set.id}`)).status).toBe(200);
+    expect((await sub.post(`/approvals/${card.id}/decision`, { decision: "allow_once" })).status).toBe(404);
+  });
+
   it("memory and browser cards never go to a substitute; a bot's own substitute replaces the general one", async () => {
     const owner = await person();
     const general = await person();

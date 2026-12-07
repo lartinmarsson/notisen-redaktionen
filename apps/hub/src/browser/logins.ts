@@ -120,6 +120,8 @@ export class BrowserLoginService {
     await this.loadOwn(user, id);
     const row = await this.close(id, outcome);
     if (!row) throw conflict("Inloggningen är redan avslutad.");
+    // G-08: the site is marked (stored) before the run goes on, so its next action already asks.
+    const strong = outcome === "done" ? await this.app.browserProfile.mark(user, row) : null;
     await logActivity(this.app.db, {
       actorType: "user",
       actorId: user.id,
@@ -128,7 +130,7 @@ export class BrowserLoginService {
       objectId: row.id,
       botId: row.botId,
       ownerId: row.ownerId,
-      payload: { runId: row.runId, domain: row.domain },
+      payload: { runId: row.runId, domain: row.domain, ...(strong ? { strongLogin: true, bankId: strong.bankId } : {}) },
     });
     this.app.engine.resume(row.runId, row.botId);
     return row;

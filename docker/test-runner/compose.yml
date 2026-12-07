@@ -1,0 +1,44 @@
+# Testmiljö för Redaktionens hubb på furulabs. Egen projektmapp /opt/redaktionen-test,
+# eget nät, inga öppna portar, tak på CPU och minne så att övriga tjänster inte påverkas.
+# Används när datorn saknar Linux/PostgreSQL (Windows utan WSL):
+#   1. Lägg Dockerfile och compose.yml i /opt/redaktionen-test på servern, skicka koden med sync.sh.
+#   2. docker compose up -d --build
+#      docker compose exec -T runner pnpm install --frozen-lockfile
+#   3. Hubben: docker compose exec -T runner sh -c "cd apps/hub && pnpm test"   (tre gånger i rad före sammanslagning)
+#   4. Appens e2e kräver en .env i src-roten med SECRETS_KEY (skapa den på servern; sync.sh rör den inte):
+#      docker compose exec -T runner sh -c "cd apps/web && PW_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm test:e2e"
+#      (E2E_SKIP_BUILD=1 när appen redan är byggd)
+name: redaktionen-test
+services:
+  pg:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: redaktionen
+      POSTGRES_PASSWORD: redaktionen
+      POSTGRES_DB: redaktionen_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redaktionen -d redaktionen_test"]
+      interval: 3s
+      retries: 30
+    cpus: 0.5
+    mem_limit: 1g
+  runner:
+    build: .
+    image: redaktionen-test-runner
+    command: ["sleep", "infinity"]
+    init: true
+    working_dir: /src
+    volumes:
+      - ./src:/src
+    # Samma nät som pg: 127.0.0.1:5432 är databasen, som testerna och e2e-skripten förväntar sig.
+    network_mode: "service:pg"
+    environment:
+      TEST_DATABASE_URL: postgres://redaktionen:redaktionen@127.0.0.1:5432/redaktionen_test
+    shm_size: "1gb"
+    cpus: 1.2
+    mem_limit: 3g
+    depends_on:
+      pg:
+        condition: service_healthy

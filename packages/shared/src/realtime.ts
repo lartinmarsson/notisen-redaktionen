@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { IdSchema } from "./common.js";
 import { ApprovalSchema } from "./approvals.js";
-import { BrowserLoginRequestSchema, BrowserProfileStatusSchema, BrowserSiteRuleSchema, VaultLoginSchema, VaultUsageSchema } from "./browser.js";
+import {
+  BrowserLoginRequestSchema,
+  BrowserProfileSchema,
+  BrowserProfileStatusSchema,
+  BrowserSiteRuleSchema,
+  VaultLoginSchema,
+  VaultUsageSchema,
+} from "./browser.js";
 import { BotPublicSchema, BotSchema } from "./bots.js";
 import { BoardCommentSchema, BoardPostSchema } from "./board.js";
 import { ExchangeSchema } from "./collaboration.js";
@@ -157,6 +164,8 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("connector_trigger.polled"), botId: IdSchema, poll: ConnectorTriggerPollSchema }),
   /** Milestone 5: your browser profile changed (holder, queue, takeover, address). */
   z.object({ type: z.literal("browser.updated"), browser: BrowserProfileStatusSchema }),
+  /** M8 step C (G-08): your browser profile's logged-in sites changed (a hand-over, a logout, a reset). */
+  z.object({ type: z.literal("browser_profile.updated"), profile: BrowserProfileSchema }),
   /** A "Logga in åt mig" request was created or changed (also in the inbox while pending). */
   z.object({ type: z.literal("browser_login.updated"), botId: IdSchema, login: BrowserLoginRequestSchema }),
   /** A site rule was stored ("Tillåt alltid på den här sajten") or deleted. */

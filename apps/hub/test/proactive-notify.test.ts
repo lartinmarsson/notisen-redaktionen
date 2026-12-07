@@ -201,6 +201,7 @@ describe("notifications (N-01, N-02)", () => {
     expect(settings.mandatoryKinds.sort()).toEqual([
       "approval",
       "browser_login",
+      "budget_reached",
       "proactive_budget",
       "routine_paused",
       "run_failed",

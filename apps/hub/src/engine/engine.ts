@@ -29,6 +29,7 @@ import {
   type ModelTurn,
 } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
+import { checkBudgetWarning, notifyBudgetReached } from "../services/budget-notify.js";
 import {
   type BlockReason,
   botBlockReason,
@@ -50,6 +51,7 @@ import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
 import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
+import type { AreaHint } from "../collab/area-match.js";
 import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
@@ -595,6 +597,7 @@ export class RunEngine implements AgentEngine {
         ownerId: bot.ownerId,
         payload: { dailyBudgetUsd: bot.dailyBudgetUsd, blocked: "new_run" },
       });
+      await notifyBudgetReached(this.app, bot, "new_run");
     }
   }
 
@@ -1424,6 +1427,12 @@ export class RunEngine implements AgentEngine {
   }
 
   /** The person's message that started the run (for classification). */
+  /** S-08: only for a message in the bot's own DM (not a group, a question from a bot, or Slack). */
+  private async areaHints(rc: RunCtx, elsewhere: boolean): Promise<AreaHint[]> {
+    if (elsewhere || rc.run.trigger !== "message" || rc.run.groupId || !rc.bot.area) return [];
+    return this.app.exchanges.areaHints(rc.bot, await this.taskText(rc));
+  }
+
   private async taskText(rc: RunCtx): Promise<string> {
     if (rc.run.triggerMessageId) {
       const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, rc.run.triggerMessageId));
@@ -1532,6 +1541,7 @@ export class RunEngine implements AgentEngine {
       skill: rc.state.skill ?? null,
       slack,
       toolSearch: runTools.search,
+      areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
@@ -1623,6 +1633,8 @@ export class RunEngine implements AgentEngine {
       costUsd: rc.run.costUsd + cost,
       costEstimated: rc.run.costEstimated || estimated,
     });
+    // G-12: the owner is warned once a day when the bot nears its daily budget.
+    if (cost > 0) await checkBudgetWarning(this.app, rc.bot);
   }
 
   /**
@@ -1985,6 +1997,7 @@ export class RunEngine implements AgentEngine {
         ownerId: bot.ownerId,
         payload: { dailyBudgetUsd: bot.dailyBudgetUsd, stoppedRunId: run.id },
       });
+      await notifyBudgetReached(this.app, bot, "run");
     }
     if (kind === "proactive_budget") await this.app.scans.budgetReached(bot);
   }

@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { browserLogins, notifications, toolCalls } from "../src/db/schema.js";
+import { browserLogins, browserStrongLogins, notifications, toolCalls } from "../src/db/schema.js";
 import { browserBot, lastTool, startBrowserHub, waitUntil } from "./support/browser.js";
 import { type FakeSite, startFakeSite } from "./support/fake-site.js";
 import type { Client, TestHub } from "./support/harness.js";
@@ -55,6 +55,8 @@ describe("browser: live view, take over and 'Logga in åt mig'", () => {
     martin = await t.login("Martin");
   });
   afterAll(async () => {
+    // M8 step C: hand-overs store strong-login marks; none may reach the next file's tests.
+    await t.hub.ctx.db.delete(browserStrongLogins);
     await t.close();
     await site.close();
   });
@@ -262,6 +264,8 @@ describe("browser: 'Logga in åt mig' survives a restart, and so does the profil
       expect(req.some((m) => m.role === "tool" && m.content.includes("Ägaren har loggat in"))).toBe(true);
       expect(lastTool(req)).toContain("besok=1");
     } finally {
+      // Klar stored a strong-login mark (M8 step C); the first describe's afterAll ran before this one.
+      await second.hub.ctx.db.delete(browserStrongLogins);
       await second.close();
       await site.close();
     }

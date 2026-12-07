@@ -86,6 +86,39 @@ export function domainOf(url: string): string {
   }
 }
 
+/**
+ * M8 step C (G-08): the key a strong-login mark is stored under — the host without port, cut to its last two
+ * labels ("www.privat.bank.se" → "bank.se"); an IP address or a one-label host as it is. Without a public-suffix
+ * list this can be broader than the registrable domain (e.g. "co.uk"), never narrower: broader only means more
+ * actions ask and a logout clears more. Accepts an address, a host or a key; "" when there is none.
+ */
+export function siteKeyOf(value: string): string {
+  let host = value.trim().toLowerCase();
+  if (!host) return "";
+  if (host.includes("/")) {
+    try {
+      host = new URL(host).hostname;
+    } catch {
+      return "";
+    }
+  } else if (host.startsWith("[")) {
+    host = host.slice(0, host.indexOf("]") + 1);
+  } else {
+    host = host.replace(/:\d+$/, "");
+  }
+  host = host.replace(/\.$/, "");
+  if (!host || host === "about:blank") return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return host;
+  const labels = host.split(".").filter(Boolean);
+  return labels.slice(-2).join(".");
+}
+
+/** True when a cookie's domain (".bank.se", "www.bank.se") belongs to the site key. */
+export function cookieOnSite(cookieDomain: string, key: string): boolean {
+  const d = cookieDomain.replace(/^\./, "").toLowerCase();
+  return d === key || d.endsWith(`.${key}`);
+}
+
 /** The site rule / vault site key for a URL: the host (with port when it is not the default). */
 export function siteMatches(url: string, site: string): boolean {
   let u: URL;

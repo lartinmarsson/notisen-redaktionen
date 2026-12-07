@@ -111,6 +111,7 @@ export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comm
     briefId: m.briefId,
     boardTriggerId: m.boardTriggerId,
     connectorTriggerId: m.connectorTriggerId ?? null,
+    connectorTriggerEventId: m.connectorTriggerEventId ?? null,
     addressing: m.addressedReason ? { botIds: m.addressedBotIds ?? [], reason: m.addressedReason } : null,
     files: m.files ?? [],
     slack: m.slack ?? null,

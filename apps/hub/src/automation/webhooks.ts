@@ -17,6 +17,7 @@ import { AppError, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { botBlockReason, findBot, privateThreadId } from "../services/bots.js";
+import { notifyBudgetReached } from "../services/budget-notify.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { type AutomationRunEnd, excerpt, liveStatus, SKIP_FOR_BLOCK } from "./routines.js";
@@ -404,6 +405,10 @@ export class WebhookService {
         throw err;
       });
     if (out.kind !== "event") return out;
+    if (out.event.skipReason === "budget") {
+      const bot = await findBot(this.app.db, out.event.botId);
+      if (bot) await notifyBudgetReached(this.app, bot, "webhook");
+    }
     const s = started as { threadId: string; bot: BotRow; message: MessageRow } | null;
     const hook = hookRow as WebhookRow | null;
     if (hook) {

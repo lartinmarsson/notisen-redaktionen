@@ -1,0 +1,82 @@
+import { and, eq, gte, lt, sql } from "drizzle-orm";
+import { stockholmParts } from "../automation/schedule.js";
+import type { AppContext } from "../context.js";
+import { events, triggerPolls, vaultUsage } from "../db/schema.js";
+import { stockholmDayStart } from "../proactive/worktime.js";
+import { logActivity } from "./activity.js";
+
+/**
+ * The pure log tables retention applies to. Each is append-only in the database (migrations 0001 and 0030):
+ * no UPDATE, no TRUNCATE, and DELETE only from this job (and, for trigger_polls and vault_usage, their foreign
+ * keys' referential actions). Tables that hold history other rows point at (runs, messages, approvals,
+ * notifications, webhook/board/connector trigger events, routine runs, Slack events) are not logs and are kept.
+ */
+export const RETAINED_LOGS = ["events", "trigger_polls", "vault_usage"] as const;
+export type RetainedLog = (typeof RETAINED_LOGS)[number];
+
+export interface RetentionResult {
+  months: number;
+  cutoff: string;
+  deleted: Record<RetainedLog, number>;
+  total: number;
+  summary: string;
+}
+
+/** Serialises the job across hub processes sharing one database. */
+const RETENTION_LOCK = 0x52_45_54_4e; // "RETN"
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * G-09 (milestone 9 step C): once a Stockholm day, rows older than ACTIVITY_RETENTION_MONTHS months are deleted
+ * from the log tables, and one summary row ("rensade N poster äldre än …") is appended to the activity log.
+ * ACTIVITY_RETENTION_MONTHS=0 keeps everything forever.
+ */
+export class RetentionService {
+  constructor(private readonly app: AppContext) {}
+
+  get months(): number {
+    return this.app.config.activityRetentionMonths;
+  }
+
+  /** The scheduler's daily step: prunes unless retention is off or today's run is already logged. */
+  async tick(): Promise<RetentionResult | null> {
+    if (this.months <= 0) return null;
+    return this.prune({ oncePerDay: true });
+  }
+
+  async prune(opts: { oncePerDay?: boolean } = {}): Promise<RetentionResult | null> {
+    const months = this.months;
+    if (months <= 0) return null;
+    const now = this.app.clock.now();
+    return this.app.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${RETENTION_LOCK})`);
+      if (opts.oncePerDay) {
+        const [done] = await tx
+          .select({ id: events.id })
+          .from(events)
+          .where(and(eq(events.type, "retention.pruned"), gte(events.createdAt, stockholmDayStart(now))))
+          .limit(1);
+        if (done) return null;
+      }
+      const res = await tx.execute(sql`select to_json(${now.toISOString()}::timestamptz - make_interval(months => ${months}))#>>'{}' as cutoff`);
+      const cutoffText = (res.rows[0] as { cutoff: string }).cutoff;
+      const cutoff = new Date(cutoffText);
+      // Only inside this transaction: the database lets the job delete rows created before this instant.
+      await tx.execute(sql`select set_config('redaktionen.retention_before', ${cutoff.toISOString()}, true)`);
+      const deleted: Record<RetainedLog, number> = {
+        events: (await tx.delete(events).where(lt(events.createdAt, cutoff)).returning({ id: events.id })).length,
+        trigger_polls: (await tx.delete(triggerPolls).where(lt(triggerPolls.createdAt, cutoff)).returning({ id: triggerPolls.id })).length,
+        vault_usage: (await tx.delete(vaultUsage).where(lt(vaultUsage.createdAt, cutoff)).returning({ id: vaultUsage.id })).length,
+      };
+      await tx.execute(sql`select set_config('redaktionen.retention_before', '', true)`);
+      const total = deleted.events + deleted.trigger_polls + deleted.vault_usage;
+      const p = stockholmParts(cutoff);
+      const day = `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+      const summary = `rensade ${total} ${total === 1 ? "post" : "poster"} äldre än ${day}`;
+      const result: RetentionResult = { months, cutoff: cutoff.toISOString(), deleted, total, summary };
+      await logActivity(tx, { actorType: "system", type: "retention.pruned", objectType: "retention", payload: { ...result } });
+      return result;
+    });
+  }
+}

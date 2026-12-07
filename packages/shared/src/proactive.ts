@@ -237,8 +237,15 @@ export const NotificationKindSchema = z.enum([
   "trigger_paused",
   /** M8 step A (U-08): an admin moved a bot to you (link: the bot). */
   "bot_transferred",
+  /** M8 step B (G-12): a bot's daily budget stopped its work today (mandatory; link: the bot, where the budget is set). */
+  "budget_reached",
+  /** M8 step B (G-12): a bot has used 80 % of its daily budget today (not mandatory; link: the bot). */
+  "budget_warning",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
+
+/** M8 step B (G-12): the share of a bot's daily budget at which its owner is warned (once per day). */
+export const BUDGET_WARNING_SHARE = 0.8;
 
 /** N-02: approvals and errors always notify; these cannot be turned off. */
 export const MANDATORY_NOTIFICATION_KINDS = [
@@ -248,6 +255,7 @@ export const MANDATORY_NOTIFICATION_KINDS = [
   "proactive_budget",
   "browser_login",
   "trigger_paused",
+  "budget_reached",
 ] as const satisfies readonly NotificationKind[];
 
 export const NotificationLinkSchema = z.object({

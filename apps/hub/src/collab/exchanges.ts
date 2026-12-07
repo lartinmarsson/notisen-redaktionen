@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DecideExchangePermissionRequest, Exchange, ExchangeStatus, InboxItem, ToolCallErrorCode, ToolCallOutcome } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
+import { type AreaHint, areaHints } from "./area-match.js";
 import type { DbOrTx } from "../db/client.js";
 import {
   approvals,
@@ -1081,6 +1082,20 @@ export class ExchangeService {
     if (out.length === 0) return "";
     if (skipped) out.push(`- (och ${skipped} till som inte får plats här)`);
     return out.join("\n");
+  }
+
+  /**
+   * S-08 (milestone 8 step B): bots whose area covers a DM task much better than this bot's own (at most two),
+   * from the same public directory (not archived, owner active). Deterministic; no model call.
+   */
+  async areaHints(bot: BotRow, task: string): Promise<AreaHint[]> {
+    if (!bot.area?.trim() || !task.trim()) return [];
+    const rows = await this.app.db
+      .select({ id: bots.id, name: bots.name, label: bots.label, area: bots.area, ownerId: bots.ownerId, ownerName: users.name })
+      .from(bots)
+      .innerJoin(users, eq(users.id, bots.ownerId))
+      .where(and(eq(bots.archived, false), isNull(users.deactivatedAt)));
+    return areaHints(bot, task, rows);
   }
 
   // ------------------------------------------------------------------ helpers

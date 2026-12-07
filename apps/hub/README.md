@@ -2370,6 +2370,200 @@ Routes: `GET /substitutes` → `{mine, forMe}`, `PUT /substitutes` `{botId|null,
 - The bot's per-bot notification settings move with it (they are bot settings), so the new owner may want to check
   them.
 
+## Milestone 8 step B: copies, templates, budget notices, BankID sessions, area hints (R-08, B-14, B-02, G-12, G-08, S-08)
+
+### Connector trigger gaps (R-08)
+
+- **Mail with attachments.** The filter `hasAttachment: true | false | null` matches only items whose source says
+  so. The admin maps it with `paths.attachments`, which may point at a boolean, a count, a list (non-empty means
+  yes) or a text ("true", "ja", "2"). An item whose source does not say never matches a yes or a no.
+- **Files by type.** `fileTypes` holds up to 10 entries. Each entry is a group (`pdf`, `document`, `spreadsheet`,
+  `presentation`, `image`, `text`, `archive`, `audio`, `video`; see `FILE_TYPE_GROUPS` in shared), a mime type
+  (`application/pdf`, `image/*`) or an extension (`.docx`). A file matches when any entry matches its mime type
+  (`paths.mime`) or its name's extension, so it works without a mime path too.
+- The run's turn lists `Bilagor: ja/nej` and `Filtyp` when known. Items of sources without these paths look as
+  before.
+- **`Message.connectorTriggerEventId`**: the system line that starts a connector trigger's run links to its event.
+- **`ConnectorTrigger.inactiveReason`** is computed and never stored. It is the first that applies of:
+  `owner_deactivated`, `bot_archived`, `bot_paused`, `bot_blocked` (emergency stop, no model, the daily budget) and
+  `trigger_paused` (the trigger's own pause, whatever its reason). It is null when the trigger runs.
+
+### Duplicate a bot (B-14)
+
+`POST /bots/:id/duplicate {name?}` → 201 `{bot, sourceBotId, copied}`, owner only (403). Without a name, the copy is
+called "<namn> (kopia)", numbered when taken. A given name that is taken is 409 `bot_name_taken` with a suggestion,
+and the bot cap gives 409 `bot_limit_reached`.
+
+What is copied:
+
+- profile, instructions, model, tiers, fallbacks and lock;
+- budgets, self-check, review, notification, browser and tool-loading settings;
+- tool rules and connector access;
+- skills (each as version 1 of a new skill), with routines and triggers pointing at the copies;
+- suggestion rules;
+- routines (paused with reason `owner`; a Slack delivery becomes the thread);
+- webhooks (new id, so a new address; a new secret that is never returned; paused; "Rotera" shows one);
+- board triggers (paused);
+- connector triggers (paused, and a fresh baseline when resumed).
+
+The scan and the weekly reflection start off, like routines.
+
+What is not copied: memory, history, files, runs, Slack connections, vault access, browser site rules, ask entries,
+groups and the substitute. The new bot's thread starts with the system line "Skapad som kopia av X. Rutiner och
+triggers är pausade tills du slår på dem." The activity log gets `bot.duplicated` (payload: the source and the
+counts).
+
+### Instruction template (B-02)
+
+`GET /bots/instruction-template?area=&label=&name=` → `{instructions}`. It is a plain Swedish starting point built
+by a fixed template (`services/instruction-template.ts`), with no model call: the same input always gives the
+same text. Nothing is stored; the app puts it in the instruction field for the person to edit.
+
+### Budget notices (G-12)
+
+- **`budget_reached`** (mandatory) is sent when a bot's daily budget stops work: a new task, a run mid-way, a
+  routine, a webhook or a board trigger. It comes once per bot and Stockholm day.
+- **`budget_warning`** (can be turned off) is sent when today's spend passes 80 % (`BUDGET_WARNING_SHARE`) of the
+  daily budget, checked after each model call. It comes once per bot and day.
+- Both link to the bot (`{type: "bot"}`), where the budget is set.
+- "Once" is a conditional update of `bots.budget_notified_on` / `budget_warned_on`, so two runs that hit the limit
+  at once notify one time.
+- Activity: `budget.notified {kind, dailyBudgetUsd, spentTodayUsd, blocked?}`.
+- The proactive budget keeps its own `proactive_budget` notice.
+
+### Logged-in browser sessions (G-08)
+
+When the owner presses Klar on a login hand-over (`browser_request_login`), the browser session is marked as
+logged in by that person (`BrowserService.markStrongLogin`, in memory per profile). Until the session ends, every
+`browser_click`, `browser_type` (including submit) and `browser_key`, and every `browser_fill_login`, asks, even on
+a site with a site rule and for a vault login that does not ask. This applies to all the owner's bots, since it is
+the owner's browser.
+
+- The session ends when the browser closes when idle, at shutdown or restart, or if the context closes.
+- The card has `reason: "strong_login"`, and its first line is "Inloggad med BankID av <person> – varje handling
+  frågar." (or "Inloggad av <person> – …" when neither the request nor the site said BankID).
+- `approval.browser.strongLogin` and `GET /browser`'s `browser.strongLogin` carry `{byUserId, byName, domain,
+  bankId, since, note}`.
+- "Tillåt alltid" counts once and stores no site rule.
+- A block rule still blocks. G-06 and the BankID refusal are unchanged.
+- Downloads stay off (`acceptDownloads: false`) and uploads stay off, so there is no download-then-send path.
+
+### Area hint in a DM (S-08)
+
+The prompt has a standing rule: when a task in the owner's DM is clearly outside the bot's area, the bot says so
+and suggests a bot from the directory. This is a suggestion in the reply, never a hand-off on its own initiative.
+
+For a message in the bot's own DM (not a group, a bot's question or Slack), the hub also runs a deterministic
+matcher (`collab/area-match.ts`), with no model call:
+
+- The task's words, without stop words and words under four letters, are cut to five-letter stems.
+- The stems are counted against each other bot's area and label. Candidates are the same public directory: not
+  archived, owner active.
+- A bot is listed when it covers at least two of the task's words and more than twice as many as the bot's own
+  area. At most two are listed, the best first.
+- The prompt then gets a short block naming them ("Martins egen bot" / "Fredriks bot"), telling the bot to suggest
+  them and not to hand over or ask unless the owner wants it.
+- A bot without an area gets no hint.
+
+### Contract additions (shared)
+
+- `ConnectorTriggerFilter.hasAttachment`, `.fileTypes`; `TriggerSourcePaths.attachments`, `.mime`;
+  `FILE_TYPE_GROUPS`; `ConnectorTrigger.inactiveReason`.
+- `Message.connectorTriggerEventId`.
+- `DuplicateBotRequest/Response`, `InstructionTemplateQuery/Response`.
+- Notification kinds `budget_reached` (mandatory) and `budget_warning`; `BUDGET_WARNING_SHARE`.
+- `ApprovalReason` `strong_login`; `BrowserStrongLogin`; `BrowserApproval.strongLogin`;
+  `BrowserProfileStatus.strongLogin`.
+- Activity `bot.duplicated`, `budget.notified`.
+- Migration `0028_m8b_budget_notify_trigger_event`: `bots.budget_notified_on`, `bots.budget_warned_on`,
+  `messages.connector_trigger_event_id`.
+
+### Gaps (step B)
+
+- **There is no owner-wide total budget**: only each bot's daily budget exists. G-12 notifies on that, and a total
+  budget per person would be a new setting.
+- The strong-login mark lives in the hub's memory. It ends when the browser context closes, but the persistent
+  profile may keep a site's long-lived cookies after that, and there is no "reset profile" action yet.
+- The area matcher is word-based: synonyms and inflections beyond the five-letter stem are not matched.
+
+## Milestone 8 step C: logged-in sites that survive restarts (G-08), budget notices for connector triggers (G-12)
+
+### Logged-in sites (G-08)
+
+The browser profile keeps its cookies on disk. A site someone logged in to by hand can therefore stay logged in
+after an idle close, a restart or a crash. So the step B mark is now stored, in `browser_strong_logins`, one row per
+owner and site.
+
+- **Site key:** the host without port, cut to its last two labels ("www.privat.bank.se" becomes "bank.se"); an IP
+  address or a one-label host stays as it is (`siteKeyOf` in `browser/page.ts`). Without a public-suffix list the
+  key can be broader than the registrable domain, never narrower. Broader only means more actions ask and a logout
+  clears more.
+- **Marking:** Klar on a hand-over marks the request's site and, if different, the site the browser shows at that
+  moment (a login may end on another domain).
+- **What asks:** while the page's site has a mark, every `browser_click`, `browser_type`, `browser_key` and
+  `browser_fill_login` asks, for all the owner's bots. A page without a site (blank, unreadable address) falls back
+  to any mark of the owner.
+- **No expiry.** A mark that ran out while the cookies still worked would let the bots act unasked. A mark ends only
+  in one of two ways:
+  - `POST /browser/profile/logout {domain}` ("Logga ut från sajten"; a key, host or address). It clears the site's
+    cookies, and its storage through `Storage.clearDataForOrigin`, in the owner's profile, then removes the mark.
+    If the profile exists on disk but the browser is closed, it starts the browser to clear them. If the clearing
+    fails, the mark stays.
+  - `POST /browser/profile/reset` ("Återställ webbläsaren"). It closes the browser, deletes the whole profile
+    directory and every mark. While a bot holds or waits for the browser it is 409.
+- `GET /browser/profile` → `{profile: {state, strongLogins}}`. Everything is the caller's own.
+- `GET /browser` adds `strongLogin` for the open page's site.
+- Realtime `browser_profile.updated {profile}` (owner).
+- Activity `browser.strong_login_marked {domain, bankId, loginId}`, `browser.site_logged_out {domain, hadMark}` and
+  `browser.profile_reset {marks}`.
+- Migration `0029_m8c_browser_strong_logins`.
+
+### Budget notices for connector triggers (G-12)
+
+A connector trigger poll, scheduled or "Kör nu", that the daily budget keeps back now sends `budget_reached`. It
+shares the once-per-bot-and-day rule (activity `budget.notified` with `blocked: "connector_trigger"`). "Kör nu" still
+answers 409 with the reason.
+
+### Gaps (step C)
+
+- The site key is a heuristic. A login on one registrable domain that sets cookies for an unrelated domain (a
+  third-party identity provider) is only covered if the browser showed that domain when Klar was pressed.
+- `Storage.clearDataForOrigin` needs an origin. The hub clears the http/https origins of the site key, its `www.`
+  host, every host it has cookies for, and the origins the profile's storage state lists for the site. Storage on
+  other subdomains without cookies or listed storage may stay. "Återställ webbläsaren" removes everything.
+
+## Milestone 9 step C: retention of the log tables (G-09)
+
+The activity log and the other pure log tables are kept for `ACTIVITY_RETENTION_MONTHS` months (default `12`;
+`0` keeps everything forever). Once a Stockholm day the proactive scheduler's `retention` step
+(`src/services/retention.ts`) deletes rows created before *now − N months* and appends one summary row to the
+activity log: `retention.pruned`, actor `system`, payload `months`, `cutoff`, `deleted` per table, `total` and
+`summary` ("rensade N poster äldre än ÅÅÅÅ-MM-DD"). A run that finds today's summary row does nothing, and an
+advisory lock keeps several hubs from running it at once.
+
+| Table | What it is |
+| --- | --- |
+| `events` | the activity log |
+| `trigger_polls` | one row per connector-trigger poll |
+| `vault_usage` | one row per vault login filled, denied or refused |
+
+Retention is the only way rows leave these tables. The database enforces it (migrations `0001` and `0030`):
+UPDATE and TRUNCATE are always rejected, and DELETE only inside the job's transaction, which sets
+`redaktionen.retention_before` with `set_config(..., true)` and may then delete rows created before that instant.
+`trigger_polls` and `vault_usage` also follow their foreign keys (a deleted trigger or person takes its rows,
+a deleted bot leaves `vault_usage.bot_id` empty). Not covered, because other rows point at them or they are not
+logs: runs, messages, tool calls, approvals, notifications, webhook/board/connector trigger events, routine runs
+and Slack events.
+
+The guard is against the application and mistakes, not against someone with SQL access to the database: such a
+person can set the same setting or drop the triggers.
+
+### Substitute decisions (G-04 fix)
+
+A substitute's decision no longer depends on the card still being pending: when the owner decided first, the
+substitute is told 409 "already decided", as the owner is in the opposite order. A person who is not (or no
+longer) the substitute still gets 404.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

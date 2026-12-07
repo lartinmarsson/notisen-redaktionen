@@ -5,6 +5,8 @@ import {
   type BrowserLoginResponse,
   BrowserLoginsQuerySchema,
   type BrowserLoginsResponse,
+  BrowserProfileLogoutRequestSchema,
+  type BrowserProfileResponse,
   type BrowserSiteRulesResponse,
   type BrowserStatusResponse,
   CreateBlockedDomainRequestSchema,
@@ -20,6 +22,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireAdmin, requireUser, sessionToken, userFromToken } from "../auth/sessions.js";
 import { toBrowserLogin, toSiteRule } from "../browser/logins.js";
+import { siteKeyOf } from "../browser/page.js";
 import type { AppContext } from "../context.js";
 import { browserBlockedDomains, browserScreenshots, browserSiteRules } from "../db/schema.js";
 import { conflict, notFound } from "../lib/errors.js";
@@ -38,7 +41,30 @@ export function registerBrowserRoutes(app: FastifyInstance, ctx: AppContext): vo
 
   app.get("/browser", async (req): Promise<BrowserStatusResponse> => {
     const user = requireUser(req);
-    return { browser: ctx.browser.status(user.id) };
+    const browser = ctx.browser.status(user.id);
+    // G-08: the mark for the open page's site (null when it has none, or nothing is open).
+    const strongLogin = browser.url ? await ctx.browserProfile.markFor(user.id, browser.url) : null;
+    return { browser: { ...browser, strongLogin: browser.url && siteKeyOf(browser.url) ? strongLogin : null } };
+  });
+
+  // ------------------------------------------------------------------ M8 step C (G-08): logged-in sites, logout, reset
+
+  app.get("/browser/profile", async (req): Promise<BrowserProfileResponse> => {
+    const user = requireUser(req);
+    return { profile: await ctx.browserProfile.view(user.id) };
+  });
+
+  /** "Logga ut från <sajt>": clears the site's cookies and storage in your profile, and its mark. */
+  app.post("/browser/profile/logout", async (req): Promise<BrowserProfileResponse> => {
+    const user = requireUser(req);
+    const { domain } = parse(BrowserProfileLogoutRequestSchema, req.body);
+    return { profile: await ctx.browserProfile.logout(user, domain) };
+  });
+
+  /** "Återställ webbläsaren": deletes your whole browser profile (every login and cookie) and every mark. */
+  app.post("/browser/profile/reset", async (req): Promise<BrowserProfileResponse> => {
+    const user = requireUser(req);
+    return { profile: await ctx.browserProfile.reset(user) };
   });
 
   /** A card's or the model's screenshot: only its owner. */

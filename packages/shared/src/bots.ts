@@ -185,6 +185,51 @@ export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
 });
 export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
 
+/**
+ * POST /bots/:id/duplicate (B-14, M8 step B) — the owner copies one of their bots. Without `name` the copy is
+ * called "<namn> (kopia)" (numbered if taken). The name must be free among the owner's bots (409 `bot_name_taken`
+ * with `error.nameConflicts` and a suggestion) and the bot cap applies (409 `bot_limit_reached`).
+ */
+export const DuplicateBotRequestSchema = z.object({ name: BotNameSchema.optional() });
+export type DuplicateBotRequest = z.infer<typeof DuplicateBotRequestSchema>;
+
+/**
+ * What was copied. Copied: profile, instructions, model and tier settings, budgets, tool rules, connector access,
+ * skills (each as version 1), routines, webhooks (new address and secret), board and connector triggers, suggestion
+ * rules, notification, self-check, review and reflection settings. Routines and triggers start paused; a copied
+ * webhook gets a new secret that is never shown — rotate it (POST /webhooks/:id/rotate) to get one. Not copied:
+ * memory, history, files, runs, Slack, vault access, browser site rules, ask entries, groups, substitutes.
+ */
+export const DuplicateBotResponseSchema = z.object({
+  bot: BotSchema,
+  sourceBotId: IdSchema,
+  copied: z.object({
+    skills: z.number().int(),
+    routines: z.number().int(),
+    webhooks: z.number().int(),
+    boardTriggers: z.number().int(),
+    connectorTriggers: z.number().int(),
+    toolRules: z.number().int(),
+    connectors: z.number().int(),
+    suggestionRules: z.number().int(),
+  }),
+});
+export type DuplicateBotResponse = z.infer<typeof DuplicateBotResponseSchema>;
+
+/**
+ * GET /bots/instruction-template?area=…&label=… (B-02, M8 step B) — a suggested Swedish instruction built from the
+ * area and label by a fixed template (no model call). Plain text the person edits before saving.
+ */
+export const InstructionTemplateQuerySchema = z.object({
+  area: z.string().trim().max(300).optional(),
+  label: z.string().trim().max(60).optional(),
+  /** The bot's name, if chosen (used in the first line). */
+  name: z.string().trim().max(30).optional(),
+});
+export type InstructionTemplateQuery = z.infer<typeof InstructionTemplateQuerySchema>;
+export const InstructionTemplateResponseSchema = z.object({ instructions: z.string() });
+export type InstructionTemplateResponse = z.infer<typeof InstructionTemplateResponseSchema>;
+
 /** DELETE /bots/:id — the bot's exact name is required as confirmation. */
 export const DeleteBotRequestSchema = z.object({ confirmName: z.string() });
 export type DeleteBotRequest = z.infer<typeof DeleteBotRequestSchema>;
