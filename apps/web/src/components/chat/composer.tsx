@@ -1,14 +1,14 @@
 "use client";
 
 import type { Message, ModelTier } from "@redaktionen/shared";
-import { ArrowUp, Check, ChevronDown, Flag, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Flag, Paperclip, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
 import { errorMessage, UPLOAD_MAX_BYTES, uploadWorkspaceFile } from "@/lib/api";
 import { formatBytes } from "@/lib/skills-queries";
 import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
-import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 
 export type ComposerHandle = { focus: () => void; addFiles: (files: File[]) => void };
 
@@ -339,17 +339,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
             {importantChoice && <ImportantToggle on={important} onChange={setImportant} />}
             {working && (
-              <Button
-                variant="secondary"
-                className="h-9"
+              // A quiet grey spinner rather than a labelled button (Martin 2026-12-07): it shows that the bot
+              // works, and a click stops the task.
+              <button
+                type="button"
                 onClick={onStop}
                 disabled={stopping}
                 aria-label={stopLabel}
+                title={stopLabel}
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-text-3 transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-50"
                 data-testid="stop-button"
               >
-                <Square className="size-3 fill-current" aria-hidden />
-                Stopp
-              </Button>
+                <Spinner className="size-4.5" />
+              </button>
             )}
             <button
               type="button"
