@@ -60,6 +60,14 @@ const EnvSchema = z.object({
   /** Where the hub sends the browser after the OAuth callback. */
   /** Absolute URL, or a path relative to WEB_ORIGIN (default /kopplingar). */
   CONNECTOR_RETURN_URL: z.union([z.url(), z.string().regex(/^\/(?!\/)/, "ska vara en URL eller en sökväg som börjar med /")]).optional(),
+  /**
+   * A person who connects an app gets it turned on for their bots, and their new bots get their connected apps.
+   * false: access is given per bot only.
+   */
+  CONNECTOR_AUTO_ACCESS: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((v) => v === "true" || v === "1"),
   /** Command (stdio) connectors start processes on the hub's machine: off unless enabled. */
   CONNECTOR_COMMANDS_ENABLED: boolFromEnv,
   MCP_TOOL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
@@ -257,6 +265,8 @@ export interface ConnectorConfig {
   oauthRedirectUri: string;
   returnUrl: string;
   commandsEnabled: boolean;
+  /** See CONNECTOR_AUTO_ACCESS. */
+  autoAccess: boolean;
   toolTimeoutMs: number;
   connectTimeoutMs: number;
   sessionIdleMs: number;
@@ -395,6 +405,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       oauthRedirectUri: e.OAUTH_REDIRECT_URI ?? `${e.WEB_ORIGIN.replace(/\/$/, "")}/api/connectors/oauth/callback`,
       returnUrl: new URL(e.CONNECTOR_RETURN_URL ?? "/kopplingar", e.WEB_ORIGIN).href,
       commandsEnabled: e.CONNECTOR_COMMANDS_ENABLED,
+      autoAccess: e.CONNECTOR_AUTO_ACCESS,
       toolTimeoutMs: e.MCP_TOOL_TIMEOUT_MS,
       connectTimeoutMs: e.MCP_CONNECT_TIMEOUT_MS,
       sessionIdleMs: e.MCP_SESSION_IDLE_MS,

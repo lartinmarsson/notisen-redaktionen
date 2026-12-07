@@ -591,7 +591,8 @@ Tools a server stops listing become `available: false` (kept, not offered).
 `read_write` for that person's bots that have no stored choice, and a bot created later gets
 the owner's connected connectors the same way; a stored choice, `off` included, is never
 changed, and shared connectors (`none`, `shared_secret`) stay off until chosen. Nothing is
-loosened by it: unreviewed tools still ask. Model-facing names are `<slug>__<tool>` (only `[a-zA-Z0-9_-]`, ≤ 64 chars;
+loosened by it: unreviewed tools still ask. `CONNECTOR_AUTO_ACCESS=false` turns it off (access
+per bot only; the hub's and the app's tests run that way). Model-facing names are `<slug>__<tool>` (only `[a-zA-Z0-9_-]`, ≤ 64 chars;
 long or odd names get a short hash). The usual per-tool `enabled`/`rule` applies
 (`PUT /bots/:id/tools/<slug>__<tool>`).
 
@@ -638,7 +639,7 @@ connector; the summary shows the arguments), `ToolCall.connectorId`/`connectorNa
 connector's slug and counts — never secrets.
 
 Environment: `OAUTH_REDIRECT_URI`, `CONNECTOR_RETURN_URL` (a URL or a path relative to `WEB_ORIGIN`; default `/kopplingar`),
-`CONNECTOR_COMMANDS_ENABLED` (default false), `MCP_TOOL_TIMEOUT_MS` (60000),
+`CONNECTOR_COMMANDS_ENABLED` (default false), `CONNECTOR_AUTO_ACCESS` (default true), `MCP_TOOL_TIMEOUT_MS` (60000),
 `MCP_CONNECT_TIMEOUT_MS` (15000), `MCP_SESSION_IDLE_MS` (300000), `MCP_RESULT_MAX_CHARS` (20000).
 
 ### Adding a remote MCP server with OAuth (admin)

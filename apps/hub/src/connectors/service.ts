@@ -539,7 +539,8 @@ export class ConnectorService {
    * has reviewed still asks on a card before every call, and a reviewed one follows its class and categories.
    */
   private async turnOn(connectorIds: string[], botIds: string[]): Promise<void> {
-    if (!connectorIds.length || !botIds.length) return;
+    // CONNECTOR_AUTO_ACCESS=false: access is given per bot only.
+    if (!this.app.config.connectors.autoAccess || !connectorIds.length || !botIds.length) return;
     await this.app.db
       .insert(botConnectors)
       .values(connectorIds.flatMap((connectorId) => botIds.map((botId) => ({ botId, connectorId, access: "read_write" as const }))))

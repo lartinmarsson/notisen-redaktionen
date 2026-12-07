@@ -18,6 +18,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     PROVIDERS_FILE: path.join(tmpdir(), "does-not-exist-providers.json"),
     WEB_FETCH_ALLOW_LOOPBACK: "true",
     CONNECTOR_COMMANDS_ENABLED: "true",
+    // Tests give access per bot; connector-auto-access.test.ts turns the default on.
+    CONNECTOR_AUTO_ACCESS: "false",
     MCP_TOOL_TIMEOUT_MS: "3000",
     MCP_CONNECT_TIMEOUT_MS: "5000",
     PROVIDER_RETRY_DELAY_MS: "20",

@@ -23,6 +23,8 @@ export DATA_DIR="$(pwd)/apps/web/.e2e-data"
 export LOG_LEVEL=warn
 # The command-connector test starts e2e/fake-mcp-stdio.mjs through the hub.
 export CONNECTOR_COMMANDS_ENABLED=true
+# The specs give access per bot (the hub's own tests cover the default, on).
+export CONNECTOR_AUTO_ACCESS=false
 # The browser tests (milestone 5): the hub's Chromium is the one already on this machine (never
 # downloaded), and its network lock lets through only the fake site from e2e/fake-site.ts.
 export BROWSER_EXECUTABLE_PATH="${PW_CHROMIUM_PATH:-/opt/pw-browsers/chromium}"

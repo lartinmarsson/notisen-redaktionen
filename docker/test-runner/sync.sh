@@ -13,7 +13,8 @@ tar -cf - -T "$LIST" | "${SSH[@]}" 'mkdir -p /opt/redaktionen-test/src && cd /op
 sort "$LIST" > "$LIST.local"
 comm -23 "$LIST.remote" "$LIST.local" > "$LIST.gone"
 if [ -s "$LIST.gone" ]; then
-  echo "tar bort $(wc -l < "$LIST.gone") filer på servern"
+  echo "tar bort $(wc -l < "$LIST.gone") filer på servern:"
+  head -20 "$LIST.gone" | sed "s/^/  /"
   "${SSH[@]}" 'cd /opt/redaktionen-test/src && xargs -d "\n" rm -f' < "$LIST.gone"
 fi
 rm -f "$LIST" "$LIST.remote" "$LIST.local" "$LIST.gone"
