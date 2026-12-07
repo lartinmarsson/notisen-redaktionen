@@ -87,6 +87,7 @@ import {
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
 import { isDemoModelId, landQuickCall, quickAckApplies, startQuickAck } from "./ack.js";
+import { compactTurns } from "./compact.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
@@ -94,6 +95,22 @@ import { concurrentGroup, GROUP_STATUS_LINE, runGroup } from "./parallel-tools.j
 import { timingOf } from "./model-timing.js";
 
 export const MAX_STEPS = 25;
+/**
+ * A task the owner gave the bot in its own thread may be a long job (hundreds of pages): it gets many more
+ * steps. The bot's daily budget and the stop button still end it. Everything else keeps MAX_STEPS.
+ */
+export const MAX_STEPS_OWNER_TASK = 200;
+
+function maxSteps(run: Pick<RunRow, "trigger" | "groupId">): number {
+  return run.trigger === "message" && run.groupId === null ? MAX_STEPS_OWNER_TASK : MAX_STEPS;
+}
+
+/** Put after the bot's answer to a message the owner wrote while it worked (RunState.steerPending). */
+export const CONTINUE_NOTE =
+  "[Hubbens anteckning] Du har svarat på det ägaren skrev medan du arbetade. Uppdraget du höll på med är inte avslutat för det: fortsätt nu där du var genom att anropa nästa verktyg, och ta med det ägaren skrev. Skriv inget om att du fortsätter. Bara om hela uppdraget redan är klart, eller ägaren bad dig sluta, svarar du med en kort slutredovisning.";
+
+/** A message that starts like this asks the bot to stop, not to do something more. */
+const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
 
 const ACTIVE = [...ACTIVE_RUN_STATUSES];
 
@@ -698,14 +715,24 @@ export class RunEngine implements AgentEngine {
       rc.signal.throwIfAborted();
       await this.injectUserMessages(rc);
       await this.checkLimits(rc);
-      if (rc.run.steps >= MAX_STEPS) {
-        throw new RunFailure(`Uppdraget avbröts efter ${MAX_STEPS} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
+      const cap = maxSteps(rc.run);
+      if (rc.run.steps >= cap) {
+        throw new RunFailure(`Uppdraget avbröts efter ${cap} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
       }
+      if (compactTurns(rc.state)) await this.saveState(rc);
       await this.updateRun(rc, { statusLine: (rc.run.steps === 0 && rc.ackLine) || "Tänker …" });
       const turn = await this.callModel(rc);
 
       if (turn.toolCalls.length === 0) {
         rc.state.turns.push({ role: "assistant", content: turn.text });
+        // The owner wrote while the bot worked and this answers that: the task itself is not done because
+        // of it. Asked once to go on; an answer without a tool call after that is the task's end.
+        if (rc.state.steerPending) {
+          rc.state.steerPending = false;
+          rc.state.turns.push({ role: "user", content: CONTINUE_NOTE });
+          await this.saveState(rc);
+          continue;
+        }
         // L-01: the draft is reviewed first; problems start one correction round (B-06).
         if (await this.selfCheck(rc, turn.text)) continue;
         // L-02: then an important task's answer is reviewed by a model from another provider.
@@ -714,6 +741,7 @@ export class RunEngine implements AgentEngine {
         continue; // a steering message arrived; give it to the model
       }
       rc.state.turns.push({ role: "assistant", content: turn.text || null, toolCalls: turn.toolCalls });
+      rc.state.steerPending = false; // it acts on what the owner wrote: the work goes on
       await this.saveState(rc);
       if (await this.runTools(rc, turn.toolCalls, 0)) return; // parked
     }
@@ -939,6 +967,12 @@ export class RunEngine implements AgentEngine {
       .orderBy(messages.createdAt);
     const fresh = rows.filter((m) => !rc.state.injectedMessageIds.includes(m.id));
     if (fresh.length === 0) return;
+    // In the middle of the work: the bot's latest turn called tools (not an answer it already gave), in its
+    // own thread (a group turn ends with its answer as before), and it was working, not waiting on a card.
+    const lastOwn = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
+    const midWork =
+      rc.run.groupId === null && !rc.state.cardClosedByMessage && lastOwn?.role === "assistant" && (lastOwn.toolCalls?.length ?? 0) > 0;
+    rc.state.cardClosedByMessage = false;
     for (const m of fresh) {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
       const prefix = m.id === rc.run.triggerMessageId ? "" : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
@@ -946,6 +980,11 @@ export class RunEngine implements AgentEngine {
       rc.state.turns.push({ role: "user", content: stampPersonText(m.createdAt, `${prefix}${quote}${withFileNote(m.text, m.files ?? [], true)}`) });
       rc.state.injectedMessageIds.push(m.id);
       rc.state.humanSourceMessageId = m.id;
+      // Written while the bot was in the middle of the work: see steerPending.
+      // "Stopp" and the like mean stop: the answer to that ends the run as before.
+      if (m.id !== rc.run.triggerMessageId && midWork) {
+        rc.state.steerPending = !STOP_WORDS.test(m.text);
+      }
     }
     await this.saveState(rc);
   }
@@ -1974,6 +2013,7 @@ export class RunEngine implements AgentEngine {
     if (out.kind === "result" && out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
     if (out.kind === "result" && out.approvedOnceTool) rc.state.approvedOnceTools.push(out.approvedOnceTool);
     rc.state.pending = null;
+    if (approval.closedByMessage) rc.state.cardClosedByMessage = true;
     await this.saveState(rc);
     if (out.kind === "result" && out.endsRun) return this.endAfterDecline(rc, pending.calls, pending.index);
     return this.runTools(rc, pending.calls, pending.index + 1);

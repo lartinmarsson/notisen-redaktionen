@@ -1,7 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runs } from "../src/db/schema.js";
-import { MAX_STEPS } from "../src/engine/engine.js";
+import { COMPACT_EVERY, CUT_NOTE, compactTurns, KEEP_RECENT } from "../src/engine/compact.js";
+import { CONTINUE_NOTE, MAX_STEPS, MAX_STEPS_OWNER_TASK } from "../src/engine/engine.js";
+import type { ChatMessage } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 let t: TestHub;
@@ -68,8 +70,9 @@ describe("engine", () => {
     const gate = new Promise<void>((r) => (release = r));
     const inFirstCall = new Promise<void>((r) => (entered = r));
     t.script.push({ toolCalls: [{ name: "get_current_time", args: {} }], delayMs: 0 });
-    // The second model call happens after the steering message was stored.
+    // The second model call happens after the steering message was stored; the third is the task's end.
     t.script.push(() => ({ text: "Uppfattat, kortare." }));
+    t.script.push({ text: "Här är den korta texten." });
     const origStream = t.script.streamTurn.bind(t.script);
     let calls = 0;
     t.script.streamTurn = async (req) => {
@@ -99,6 +102,75 @@ describe("engine", () => {
     expect(secondCall.at(-1)!.role).toBe("user");
     const allRuns = await t.hub.ctx.db.select().from(runs).where(eq(runs.botId, bot.id));
     expect(allRuns).toHaveLength(1);
+  });
+
+  /** Runs a bot that is in the middle of a tool job when Martin writes `interjection`; returns the run id. */
+  async function interject(botId: string, interjection: string, afterwards: Parameters<typeof t.script.push>): Promise<string> {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const inFirstCall = new Promise<void>((r) => (entered = r));
+    t.script.push({ toolCalls: [{ name: "get_current_time", args: {} }], delayMs: 0 });
+    t.script.push(...afterwards);
+    const origStream = t.script.streamTurn.bind(t.script);
+    let calls = 0;
+    t.script.streamTurn = async (req) => {
+      calls += 1;
+      if (calls === 1) {
+        entered();
+        await gate;
+      }
+      return origStream(req);
+    };
+    const first = await martin.send(botId, "Leta fram 300 bolag");
+    await inFirstCall;
+    await martin.send(botId, interjection);
+    release();
+    await martin.waitForRun(first.runId!);
+    t.script.streamTurn = origStream;
+    return first.runId!;
+  }
+
+  it("answering what the owner wrote in the middle of the work does not end the run: the bot is asked to go on", async () => {
+    const bot = await martin.createBot(t);
+    const runId = await interject(bot.id, "Hur många har du hittills?", [
+      { text: "1 av 300 hittills." },
+      { toolCalls: [{ name: "get_current_time", args: {} }] },
+      { text: "Klart: 300 bolag." },
+    ]);
+    const detail = (await martin.get(`/runs/${runId}`)).body;
+    expect(detail.run.status).toBe("completed");
+    // The work went on after the answer: a second tool call, then the real end.
+    expect(detail.toolCalls).toHaveLength(2);
+    expect(t.script.requests).toHaveLength(4);
+    expect(t.script.requests[2]!.at(-1)).toEqual({ role: "user", content: CONTINUE_NOTE });
+    // Asked once: the last call has the note once.
+    expect(t.script.requests[3]!.filter((m) => m.content === CONTINUE_NOTE)).toHaveLength(1);
+    const texts = (await martin.get(`/bots/${bot.id}/messages`)).body.messages
+      .filter((m: { senderType: string }) => m.senderType === "bot")
+      .map((m: { text: string }) => m.text);
+    expect(texts).toEqual(["1 av 300 hittills.", "Klart: 300 bolag."]);
+  });
+
+  it("a bot that acts on the interjection with a tool is not asked to go on", async () => {
+    const bot = await martin.createBot(t);
+    const runId = await interject(bot.id, "Ta med omsättning också", [
+      { toolCalls: [{ name: "get_current_time", args: {} }] },
+      { text: "Klart, med omsättning." },
+    ]);
+    expect((await martin.get(`/runs/${runId}`)).body.run.status).toBe("completed");
+    expect(t.script.requests).toHaveLength(3);
+    expect(t.script.requests.flat().some((m) => m.content === CONTINUE_NOTE)).toBe(false);
+  });
+
+  it("'stopp' in the middle of the work ends the run with the bot's answer", async () => {
+    const bot = await martin.createBot(t);
+    const runId = await interject(bot.id, "Stopp! Det räcker.", [{ text: "Jag stannar här." }]);
+    const detail = (await martin.get(`/runs/${runId}`)).body;
+    expect(detail.run.status).toBe("completed");
+    expect(detail.toolCalls).toHaveLength(1);
+    expect(t.script.requests).toHaveLength(2);
+    expect(t.script.requests.flat().some((m) => m.content === CONTINUE_NOTE)).toBe(false);
   });
 
   it("a steering message arriving as the model finishes still gets answered in the same run", async () => {
@@ -138,13 +210,13 @@ describe("engine", () => {
     expect(active).toHaveLength(0);
   });
 
-  it(`fails the run after ${MAX_STEPS} steps`, async () => {
+  it(`the owner's own task goes on past ${MAX_STEPS} steps and fails after ${MAX_STEPS_OWNER_TASK}`, { timeout: 120_000 }, async () => {
     const bot = await martin.createBot(t);
-    for (let i = 0; i < MAX_STEPS + 2; i++) t.script.push({ toolCalls: [{ name: "get_current_time", args: {} }] });
-    const run = await martin.waitForRun((await martin.send(bot.id, "Loopa")).runId!, undefined, 15000);
+    for (let i = 0; i < MAX_STEPS_OWNER_TASK + 2; i++) t.script.push({ toolCalls: [{ name: "get_current_time", args: {} }] });
+    const run = await martin.waitForRun((await martin.send(bot.id, "Loopa")).runId!, undefined, 110_000);
     expect(run.status).toBe("failed");
-    expect(run.steps).toBe(MAX_STEPS);
-    expect(run.error).toMatch(/efter 25 steg/);
+    expect(run.steps).toBe(MAX_STEPS_OWNER_TASK);
+    expect(run.error).toMatch(/efter 200 steg/);
     expect((await martin.get(`/bots/${bot.id}`)).body.bot.status).toBe("error");
   });
 
@@ -178,5 +250,39 @@ describe("engine", () => {
     );
     expect(counts.rows[0]).toMatchObject({ threads: 0, messages: 0, notes: 0, rules: 0 });
     expect(counts.rows[0].events).toBeGreaterThan(3);
+  });
+});
+
+describe("long runs: old tool results are cut in steps", () => {
+  const page = (i: number, chars: number): ChatMessage[] => [
+    { role: "assistant", content: null, toolCalls: [{ id: `c${i}`, name: "web_fetch", arguments: `{"url":"https://exempel.se/${i}"}` }] },
+    { role: "tool", toolCallId: `c${i}`, content: `<verktygsresultat verktyg="web_fetch">
+OBS
+${"x".repeat(chars)}
+</verktygsresultat>` },
+  ];
+
+  it("nothing is cut below the threshold; above it, all but the latest results are cut to their start", () => {
+    const small = { turns: [{ role: "user", content: "Leta" } as ChatMessage, ...page(1, 4000), ...page(2, 4000)] };
+    expect(compactTurns(small)).toBe(false);
+    expect(small.turns.some((m) => (m.content ?? "").endsWith(CUT_NOTE))).toBe(false);
+
+    const n = 12;
+    const perPage = Math.ceil((COMPACT_EVERY * 4) / n) + 400;
+    const big: { turns: ChatMessage[]; compactedAt?: number } = { turns: [{ role: "user", content: "Leta" }] };
+    for (let i = 0; i < n; i++) big.turns.push(...page(i, perPage));
+    expect(compactTurns(big)).toBe(true);
+    const results = big.turns.filter((m) => m.role === "tool");
+    const cut = results.filter((m) => (m.content as string).endsWith(CUT_NOTE));
+    expect(cut).toHaveLength(n - KEEP_RECENT);
+    // The wrapper is closed before the hub's note, and the calls keep their arguments.
+    expect(cut[0]!.content).toMatch(/^<verktygsresultat verktyg="web_fetch">\nOBS\nx+\n<\/verktygsresultat>\n\[Hubbens anteckning\]/);
+    expect(results.slice(-KEEP_RECENT).every((m) => (m.content as string).length > perPage)).toBe(true);
+    expect(big.turns.filter((m) => m.role === "assistant")).toHaveLength(n);
+    // In steps: the next page alone does not cut again (the cache holds until the turns have grown a whole step).
+    const before = JSON.stringify(big.turns);
+    big.turns.push(...page(99, perPage));
+    expect(compactTurns(big)).toBe(false);
+    expect(JSON.stringify(big.turns.slice(0, -2))).toBe(before);
   });
 });

@@ -67,6 +67,7 @@ export function buildSystemPrompt(input: {
     "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- Personers meddelanden börjar med hubbens tidsmärkning [Skickat …], hubbens uppdrag med [Uppdraget startade …] (svensk tid). Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
+    "- Större uppdrag: skriv först en kort plan (var underlaget finns, i vilka omgångar du arbetar, vad som räknas som klart) och anropa första verktyget i samma svar. Ger ett sätt lite, byt sätt. Ett svar utan verktygsanrop avslutar uppdraget: skriv aldrig att du fortsätter eller återkommer och stanna inte för att lägesrapportera – arbeta tills det är klart eller du behöver ägarens besked.",
     "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
   );
   if (bot.isPrimary) {

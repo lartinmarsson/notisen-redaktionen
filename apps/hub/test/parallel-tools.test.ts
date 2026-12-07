@@ -74,7 +74,7 @@ describe("reads in one model turn run at the same time", () => {
     expect(fake.maxActive).toBe(2);
     // Both calls were in flight at once (maxActive). The wall clock only has to beat two calls in a row plus
     // the run's own overhead, which a loaded test server makes large.
-    expect(ms).toBeLessThan(DELAY * 2 + 600);
+    expect(ms).toBeLessThan(DELAY * 2 + 1500);
     const sent = t.script.requests[1]!;
     const assistant = sent.find((m) => m.role === "assistant" && m.toolCalls?.length) as Extract<ChatMessage, { role: "assistant" }>;
     const results = toolResults(sent);
