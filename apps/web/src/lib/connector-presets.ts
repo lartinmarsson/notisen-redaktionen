@@ -144,8 +144,8 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
   {
     key: "crm",
     group: "Notisen",
-    name: "CRM",
-    description: "Kunder, affärer och kontaktlogg i Notisens CRM.",
+    name: "Notisen CRM",
+    description: "Bolag, arbetslistan, affärer, fakturor och utskick. Kan logga kontakter och lägga upp affärer.",
     initial: "C",
     color: "#0F766E",
     url: "https://crm.notisenmedia.se/api/mcp",
