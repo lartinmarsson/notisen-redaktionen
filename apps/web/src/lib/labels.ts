@@ -74,6 +74,8 @@ const TOOL_NAMES: Record<string, string> = {
   propose_routine: "Föreslå en rutin",
   create_suggestion: "Lämna ett förslag",
   team_overview: "Överblick över dina bots",
+  create_bot: "Skapa bot",
+  update_bot: "Ändra en bots inställningar",
   browser_open: "Öppna webbsida",
   browser_read: "Läs sidan",
   browser_click: "Klicka på sidan",
@@ -100,9 +102,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   read_file: "Läser en fil i din arbetsyta.",
   write_file: "Skapar eller skriver över en fil i din arbetsyta.",
   delete_file: "Raderar en fil i din arbetsyta.",
+  create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
   send_email: "Skickar e-post i ditt namn.",
   ask_bot:
-  create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
   hand_off:
@@ -119,7 +121,10 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
     "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
   create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
   team_overview:
-    "Ger huvudboten en överblick över dina bots: status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
+    "Ger huvudboten en överblick över dina bots: modell, webbläsare, status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
+  create_bot: "Huvudboten föreslår en ny bot när du ber om det. Du får alltid ett kort och boten skapas först när du säger ja.",
+  update_bot:
+    "Huvudboten föreslår en ändring av en av dina bots, eller av sig själv: namn, etikett, område, instruktion, modell, webbläsare och appar. Du får alltid ett kort och inget ändras förrän du säger ja.",
   browser_open: "Öppnar en webbsida i din webbläsare. Sidans innehåll behandlas som data, aldrig som order.",
   browser_read: "Läser sidan som är öppen: rubrik, adress och vad som går att klicka på eller skriva i.",
   browser_click: "Klickar på något på sidan. Frågar dig först, om inte sajten är tillåten.",
@@ -196,13 +201,13 @@ const ARG_LABELS: Record<string, string> = {
   subject: "Ämne",
   body: "Text",
   path: "Fil",
+  prompt: "Beskrivning",
+  format: "Format",
   content: "Innehåll",
   url: "Adress",
   text: "Text",
   scope: "Gäller",
   noteId: "Anteckning",
-  prompt: "Beskrivning",
-  format: "Format",
   replaces: "Ersätter",
   recipient: "Till boten",
   question: "Fråga",
@@ -228,6 +233,13 @@ const ARG_LABELS: Record<string, string> = {
   key: "Tangent",
   submit: "Tryck Enter efteråt",
   login: "Inloggning",
+  bot: "Bot",
+  name: "Namn",
+  label: "Etikett",
+  instructions: "Instruktion",
+  model: "Modell",
+  browser: "Webbläsare",
+  apps: "Appar",
 };
 
 export function argLabel(key: string): string {

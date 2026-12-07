@@ -5,7 +5,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
-import { recordCreatedInstructions } from "../improvement/instructions.js";
+import { recordCreatedInstructions, setInstructions } from "../improvement/instructions.js";
 import { logActivity } from "./activity.js";
 import { type BotRow, toBot, toBotPublic, type UserRow } from "./serialize.js";
 import { getSettings } from "./settings.js";
@@ -379,6 +379,61 @@ export async function createBot(
     if (isUniqueViolation(err)) throw conflict(`Du har redan en bot som heter "${name}".`);
     throw err;
   }
+}
+
+/**
+ * The owner changes a bot: PATCH /bots/:id, and update_bot once the owner has said yes on its card (`viaBotId` is
+ * then the main bot that asked; the change is still the owner's).
+ */
+export async function updateBot(
+  ctx: AppContext,
+  user: UserRow,
+  bot: BotRow,
+  input: UpdateBotRequest,
+  viaBotId: string | null = null,
+): Promise<BotRow> {
+  const { db } = ctx;
+  if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
+  await assertTierSettings(db, input);
+  // One lock at a time: setting one clears the other.
+  if (input.lockedTier) input.lockedModelId = null;
+  if (input.lockedModelId) input.lockedTier = null;
+  let updated: BotRow;
+  try {
+    updated = await db.transaction(async (tx) => {
+      if (input.isPrimary) await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, bot.ownerId));
+      // L-06: every change of the instruction is a version (who, when; can be restored).
+      const { instructions, ...rest } = input;
+      if (instructions !== undefined) await setInstructions(tx, bot.id, instructions, { change: "updated", authorId: user.id });
+      const [row] = await tx
+        .update(bots)
+        .set({ ...rest, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
+        .where(eq(bots.id, bot.id))
+        .returning();
+      return row!;
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw conflict(`Du har redan en bot som heter "${input.name}".`);
+    throw err;
+  }
+  const log = (type: "bot.model_changed" | "bot.updated", payload: Record<string, unknown>) =>
+    logActivity(db, {
+      actorType: "user",
+      actorId: user.id,
+      type,
+      objectType: "bot",
+      objectId: bot.id,
+      botId: bot.id,
+      ownerId: bot.ownerId,
+      payload: viaBotId ? { ...payload, viaBotId } : payload,
+    });
+  // Changing the model only changes which model future runs use; memory and history stay.
+  if (input.modelId && input.modelId !== bot.modelId) await log("bot.model_changed", { from: bot.modelId, to: input.modelId });
+  await log("bot.updated", { fields: Object.keys(input) });
+  await publishBot(ctx, bot.id);
+  // Step E: an accepted instruction proposal can no longer be undone once the instruction changed.
+  if (input.instructions !== undefined) await ctx.improvements.refreshUndo(bot.id);
+  return updated;
 }
 
 /** On a user's first login: create the primary bot "Redaktören". */

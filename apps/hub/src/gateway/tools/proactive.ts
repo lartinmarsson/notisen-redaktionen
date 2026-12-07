@@ -3,6 +3,7 @@ import { z } from "zod";
 import { approvals, bots, routines, runs } from "../../db/schema.js";
 import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
+import { listModels } from "../../services/providers.js";
 import { defineTool, type RegisteredTool, ToolError } from "../types.js";
 
 /**
@@ -78,7 +79,7 @@ export const teamOverviewTool: RegisteredTool = {
   ...defineTool({
     name: "team_overview",
     description:
-      "Överblick över din ägares egna bots: status, senaste uppdrag, öppna godkännanden, rutiner och förslag. " +
+      "Överblick över din ägares egna bots: modell, webbläsare, status, senaste uppdrag, öppna godkännanden, rutiner och förslag. " +
       "Bara huvudboten har verktyget. Fördela arbete med hand_off eller ask_bot.",
     schema: z.object({}),
     toolClass: "read",
@@ -102,6 +103,7 @@ export const teamOverviewTool: RegisteredTool = {
           .where(and(inArray(approvals.botId, ids), eq(approvals.status, "pending"))),
         db.select().from(routines).where(inArray(routines.botId, ids)),
       ]);
+      const modelNames = new Map((await listModels(db, { onlyUsable: false })).map((m) => [m.id, m.displayName]));
       const lines = [`Din ägares bots (${own.length}):`];
       for (const b of own) {
         const [last] = await db.select().from(runs).where(eq(runs.botId, b.id)).orderBy(desc(runs.createdAt)).limit(1);
@@ -112,6 +114,7 @@ export const teamOverviewTool: RegisteredTool = {
         lines.push(
           [
             `- ${b.name}${b.id === self.id ? " (du)" : ""}${b.label ? ` – ${b.label}` : ""}${b.area ? ` – område: ${b.area}` : ""}`,
+            `  Modell: ${(b.modelId && modelNames.get(b.modelId)) || "ingen"}. Webbläsare: ${b.browserEnabled ? "på" : "av"}`,
             `  Status: ${b.paused ? "pausad" : (STATUS[b.status] ?? b.status)}`,
             `  Senaste uppdrag: ${last ? `${TRIGGER[last.trigger] ?? last.trigger}, ${last.status}${last.endedAt ? `, ${formatStockholm(last.endedAt)}` : ""}` : "inga ännu"}`,
             `  Öppna godkännanden: ${cards.length}${cards.length ? ` (${cards.map((c) => c.summary.split("\n")[0]).join("; ")})` : ""}`,

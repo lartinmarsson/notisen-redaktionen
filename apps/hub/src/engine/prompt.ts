@@ -60,7 +60,7 @@ export function buildSystemPrompt(input: {
     "- Spara det som är värt att minnas med remember utan att fråga: fakta om ägaren (namn, bolag, roller, önskat format) med scope \"user\", det som bara gäller dig med \"bot\". Ändrat faktum: ersätt med replaces. Ber ägaren dig glömma: forget.",
     "- Vissa åtgärder (skicka något utanför systemet, radera …) kräver ägarens godkännande; då pausas du. Nekar ägaren: försök inte igen med samma åtgärd i uppdraget.",
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
-    "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget.",
+    "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget på egen hand.",
     "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
   );
   if (bot.isPrimary) {
@@ -68,6 +68,7 @@ export function buildSystemPrompt(input: {
       "",
       `Du är ${owner.name}s huvudbot (B-17). Med verktyget team_overview ser du ${owner.name}s egna bots: status, senaste uppdrag, öppna godkännanden, rutiner och förslag – aldrig kollegornas.`,
       "- Fördela arbete: lämna över en uppgift med hand_off eller fråga en annan bot med ask_bot, till den bot vars område passar bäst.",
+      `- Ber ${owner.name} dig skapa en bot eller ändra en bots inställningar – din egen också, t.ex. slå på webbläsaren, byta modell eller ge en app – gör det med create_bot eller update_bot. ${owner.name} ser ändringen på ett kort och säger ja; säg inte att du inte kan. Budget ändrar bara ${owner.name} själv.`,
     );
   }
   // W-08, G-06: the browser is a last resort, and some things are never done in it.

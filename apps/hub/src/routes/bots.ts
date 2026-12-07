@@ -21,15 +21,12 @@ import { requireUser } from "../auth/sessions.js";
 import { ruleAllowed } from "../gateway/gateway.js";
 import type { AppContext } from "../context.js";
 import { bots, threadParticipants, threads, users } from "../db/schema.js";
-import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { AppError, badRequest, forbidden, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import {
   activeBotCount,
-  assertTierSettings,
-  assertUsableModel,
   createBot,
-  isUniqueViolation,
   loadBot,
   loadOwnedBot,
   markThreadRead,
@@ -37,9 +34,9 @@ import {
   publishBot,
   setBotStatus,
   toBotView,
+  updateBot,
 } from "../services/bots.js";
 import { getSettings } from "../services/settings.js";
-import { setInstructions } from "../improvement/instructions.js";
 import { type BotRow, toBotPublic, type UserRow } from "../services/serialize.js";
 import { duplicateBot } from "../services/duplicate.js";
 import { instructionTemplate } from "../services/instruction-template.js";
@@ -112,38 +109,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const input = parse(UpdateBotRequestSchema, req.body);
-    if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
-    await assertTierSettings(db, input);
-    // One lock at a time: setting one clears the other.
-    if (input.lockedTier) input.lockedModelId = null;
-    if (input.lockedModelId) input.lockedTier = null;
-    let updated: BotRow;
-    try {
-      updated = await db.transaction(async (tx) => {
-        if (input.isPrimary) await tx.update(bots).set({ isPrimary: false }).where(eq(bots.ownerId, user.id));
-        // L-06: every change of the instruction is a version (who, when; can be restored).
-        const { instructions, ...rest } = input;
-        if (instructions !== undefined) await setInstructions(tx, bot.id, instructions, { change: "updated", authorId: user.id });
-        const [row] = await tx
-          .update(bots)
-          .set({ ...rest, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
-          .where(eq(bots.id, bot.id))
-          .returning();
-        return row!;
-      });
-    } catch (err) {
-      if (isUniqueViolation(err)) throw conflict(`Du har redan en bot som heter "${input.name}".`);
-      throw err;
-    }
-    // Changing the model only changes which model future runs use; memory and history stay.
-    if (input.modelId && input.modelId !== bot.modelId) {
-      await log(user, updated, "bot.model_changed", { from: bot.modelId, to: input.modelId });
-    }
-    await log(user, updated, "bot.updated", { fields: Object.keys(input) });
-    await publishBot(ctx, bot.id);
-    // Step E: an accepted instruction proposal can no longer be undone once the instruction changed.
-    if (input.instructions !== undefined) await ctx.improvements.refreshUndo(bot.id);
-    return { bot: await toBotView(db, updated) };
+    return { bot: await toBotView(db, await updateBot(ctx, user, bot, input)) };
   });
 
   /** Owner or admin (admins may pause any bot, but never read it). */

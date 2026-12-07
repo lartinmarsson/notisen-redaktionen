@@ -913,9 +913,24 @@ chain is skipped with `skipReason "loop"`. Realtime `board_trigger.updated`, `.d
 ### Main bot (B-17)
 
 Only the person's main bot (`isPrimary`) is offered `team_overview`: the owner's own bots with
-status, last task, open approvals, routines and open suggestions, never colleagues' bots (refused
-elsewhere with `primary_only`). Its system text tells it to share out work with `hand_off` and
-`ask_bot`.
+model, browser on or off, status, last task, open approvals, routines and open suggestions, never
+colleagues' bots (refused elsewhere with `primary_only`). Its system text tells it to share out
+work with `hand_off` and `ask_bot`.
+
+The main bot also sets up its owner's bots when asked, with two tools only it has:
+
+- **`create_bot {name, label?, area?, instructions?, model?, browser?, apps?}`** makes a new bot
+  for the owner (the bot cap and the name rule apply).
+- **`update_bot {bot, name?, label?, area?, instructions?, model?, browser?, apps?}`** changes
+  one of the owner's bots, the main bot itself included. `bot` and `model` are names (any case);
+  `apps` is `[{app, access: off | read | read_write}]` by connector name or slug.
+
+Both only propose (`alwaysAsk`, reason `confirm`): the owner gets a card that lists exactly what
+will change and says yes each time; "allow always" stores no rule. An unknown bot, model or app,
+a taken name or nothing to change goes back to the bot without a card. They are never offered in
+scans, reflections or when working for another owner. The change is logged as the owner's
+(`bot.updated` with `viaBotId`). Budgets cannot be changed this way. This is how L-08 holds: a
+bot never gives itself a tool, a permission or a setting on its own — the owner does, on the card.
 
 ### Demo commands (no key needed)
 
@@ -962,7 +977,8 @@ root**, so the sandbox is on.
   "Väntar på webbläsaren – <bot> använder den (plats N i kön)". After
   `BROWSER_QUEUE_TIMEOUT_MS` (10 min) the waiting call fails with `browser_busy`.
 - **Off per bot by default** (`bots.browserEnabled`); only the owner turns it on with
-  `PATCH /bots/:id { browserEnabled }`. No tool can (L-08). Off: no browser tool is offered and a
+  `PATCH /bots/:id { browserEnabled }`, or by saying yes on the main bot's `update_bot` card
+  (L-08: no tool can on its own). Off: no browser tool is offered and a
   call is refused (`browser_disabled`). Browser tools are never used in scans or when answering
   another bot's question.
 - **Tools** (few, short results): `browser_open {url}`, `browser_read {}` (title, address, the
@@ -1215,6 +1231,15 @@ Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; out
   run). In groups files are refused (400): the others cannot open the sender's workspace.
 - **`share_file {path, message?}`** posts a bot message with the file attached, only in the bot's
   own thread with its owner (refused when answering another bot). Class write: never in scans.
+- **`create_image {prompt, format?}`** asks the image model chosen in the settings
+  (`Settings.imageModelId`, admin only) for one picture through `POST /images/generations` and
+  takes it from `data[0].b64_json` (an address in the answer is never fetched). `format` is
+  `square`, `landscape` or `portrait`. The file is written to `bilder/<date>-<slug>-<4 hex>.<ext>`
+  and, in the bot's own thread with its owner, posted as a bot message. A model is an image model
+  when `Model.purpose` is `image` (guessed from the name when it is added, changed with
+  `PATCH /admin/models/:id`); such a model is never a bot's model, the default model or a tier's
+  model, and `GET /models` lists chat models only. No image model chosen: the tool is not
+  offered, and the bot's tool list says why. Class write: never in scans. Pictures are not priced.
 - The app downloads a message's file with `GET /workspace/file?path=<file.path>` — always the
   requester's own workspace, which in a private thread is the bot owner's.
 
@@ -1235,15 +1260,6 @@ Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; out
 - `run_code`: QuickJS is a separate interpreter in WebAssembly in a worker, not an OS sandbox. A
   bug in QuickJS or in the WebAssembly engine could escape it; it shares the hub's process.
 
-- **`create_image {prompt, format?}`** asks the image model chosen in the settings
-  (`Settings.imageModelId`, admin only) for one picture through `POST /images/generations` and
-  takes it from `data[0].b64_json` (an address in the answer is never fetched). `format` is
-  `square`, `landscape` or `portrait`. The file is written to `bilder/<date>-<slug>-<4 hex>.<ext>`
-  and, in the bot's own thread with its owner, posted as a bot message. A model is an image model
-  when `Model.purpose` is `image` (guessed from the name when it is added, changed with
-  `PATCH /admin/models/:id`); such a model is never a bot's model, the default model or a tier's
-  model, and `GET /models` lists chat models only. No image model chosen: the tool is not
-  offered, and the bot's tool list says why. Class write: never in scans. Pictures are not priced.
 ## Milestone 5 step C: flaky tests, groups, the automation overview and small additions
 
 ### Two sporadic failures, fixed at the cause

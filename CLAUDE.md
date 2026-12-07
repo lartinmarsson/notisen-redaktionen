@@ -64,7 +64,9 @@ Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits d
   och datum. Ändrat faktum ersätter det gamla (M-05).
 - **En bot agerar alltid med sin ägares verktyg och behörigheter**, aldrig frågarens (S-05), och
   godkännanden går alltid till botens ägare (S-12).
-- **En bot kan aldrig ge sig själv verktyg, behörighet eller budget** (L-08).
+- **En bot kan aldrig ge sig själv verktyg, behörighet eller budget** (L-08). Huvudboten får föreslå en ny bot
+  eller ändrade inställningar (`create_bot`, `update_bot`) när ägaren ber om det, men ägaren säger ja på ett kort
+  varje gång, och budget går aldrig att ändra den vägen.
 - **Hemligheter** (API-nycklar, tokens) lagras krypterade och returneras aldrig i klartext av API:t (G-10).
 - **Händelseloggen** kan bara fyllas på, aldrig ändras (G-09).
 - **Kollegor ser** en bots namn, etikett, område och status — aldrig DM, minne eller instruktioner (U-04).
