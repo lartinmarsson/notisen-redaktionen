@@ -182,6 +182,17 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     return { connectors: await svc.botConnectors(bot) };
   });
 
+  /**
+   * Speed: the owner opens the bot's thread or starts writing; the hub opens the bot's connector sessions
+   * in the background (see ConnectorService.warmBot). Answers at once; throttled; never fails visibly.
+   */
+  app.post("/bots/:id/warm", async (req, reply) => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(ctx.db, paramId(req.params, "Boten"), user);
+    void svc.warmBot(bot).catch(() => undefined);
+    return reply.code(204).send();
+  });
+
   app.put("/bots/:id/connectors/:connectorId", async (req): Promise<BotConnectorResponse> => {
     const user = requireUser(req);
     const bot = await loadOwnedBot(ctx.db, paramId(req.params, "Boten"), user);

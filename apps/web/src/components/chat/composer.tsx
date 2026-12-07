@@ -62,11 +62,13 @@ type Props = {
   onStop: () => void;
   stopping: boolean;
   error: string | null;
+  /** Called on every edit of the text (a bot's DM warms the bot's connectors; it throttles itself). */
+  onTyping?: () => void;
 };
 
 /** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -303,6 +305,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               onChange={(e) => {
                 setText(e.target.value);
                 findMention(e.target.value, e.target.selectionStart);
+                onTyping?.();
               }}
               onClick={(e) => findMention(e.currentTarget.value, e.currentTarget.selectionStart)}
               onBlur={() => setMention(null)}

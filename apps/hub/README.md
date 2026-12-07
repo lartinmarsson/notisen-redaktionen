@@ -647,6 +647,7 @@ they connect again, gone when they disconnect, and only ever returned to that pe
 | GET | `/connectors/oauth/callback` | `?code&state` (or `error`) → 302 to `CONNECTOR_RETURN_URL` | The browser, from the provider |
 | GET | `/bots/:id/connectors` | → `BotConnectorsResponse` | Owner: every connector with access, your status and the tools with the bot's rules |
 | PUT | `/bots/:id/connectors/:connectorId` | `UpdateBotConnectorRequest` (`{access}`) → `BotConnectorResponse` | Owner |
+| POST | `/bots/:id/warm` | → 204 | Owner. Speed: opens the MCP sessions of the bot's connectors (access on, connector on, owner connected) in the background while the owner writes. No tool call, no log entry, errors swallowed, a rejected sign-in leaves the status alone. At most once a minute per bot. |
 | GET | `/bots/:id/tools` | → `BotToolsResponse` | Owner. Now also `connectors` (same grouping as above); `tools` still lists the built-in tools. `BotTool` gained `connectorId`, `connectorName`, `reviewed`, `title` (server's title or null) and `offered` (the model gets the tool right now: enabled, not blocked or forbidden, and for connector tools the connector is on, the tool listed, the owner connected and the access covers it — under `read` only reviewed read tools). `description` is the server's text; only the model sees `[Connector name] ` in front of it. |
 
 Other additive fields: `Approval.connectorId`/`connectorName`/`title` (the card names the

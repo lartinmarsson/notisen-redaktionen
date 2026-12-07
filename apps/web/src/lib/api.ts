@@ -307,6 +307,8 @@ export const api = {
   unarchiveBot: (id: string) => post<BotResponse>(`/bots/${id}/unarchive`),
   deleteBot: (id: string, confirmName: string) => del<OkResponse>(`/bots/${id}`, { confirmName }),
   markRead: (id: string) => post<OkResponse>(`/bots/${id}/read`),
+  /** Speed: the hub opens the bot's connector sessions while you write (204, no body). */
+  warmBot: (id: string) => post<null>(`/bots/${id}/warm`),
   tools: (id: string) => get<BotToolsResponse>(`/bots/${id}/tools`),
   updateTool: (id: string, tool: string, body: UpdateToolRuleRequest) =>
     put<BotToolResponse>(`/bots/${id}/tools/${encodeURIComponent(tool)}`, body),

@@ -8,16 +8,25 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ConnectorConfig } from "../config.js";
 import { ConnectorUnavailableError, type ConnectorRow, NeedsAuthError } from "./types.js";
 
+/** passive: a warm-up (no one is waiting for a tool) — a failed sign-in must not change the connection's status. */
+export interface CredentialOpts {
+  passive?: boolean;
+}
+
 export interface PoolDeps {
   loadConnector(id: string): Promise<ConnectorRow>;
   /** Headers (remote) or extra environment (command) for this person. Throws NeedsAuthError. */
-  credentials(connector: ConnectorRow, userId: string): Promise<{ headers: Record<string, string>; env: Record<string, string> }>;
+  credentials(
+    connector: ConnectorRow,
+    userId: string,
+    opts?: CredentialOpts,
+  ): Promise<{ headers: Record<string, string>; env: Record<string, string> }>;
   /**
    * The server answered 401. Resolves only when fresh credentials were obtained (the request
-   * is retried once); otherwise marks the connection needs_auth and throws NeedsAuthError
-   * (or ConnectorUnavailableError for a shared secret). Always throws when alreadyRetried.
+   * is retried once); otherwise marks the connection needs_auth (not when passive) and throws
+   * NeedsAuthError (or ConnectorUnavailableError for a shared secret). Always throws when alreadyRetried.
    */
-  onUnauthorized(connector: ConnectorRow, userId: string, alreadyRetried: boolean): Promise<void>;
+  onUnauthorized(connector: ConnectorRow, userId: string, alreadyRetried: boolean, opts?: CredentialOpts): Promise<void>;
   /** The server announced a changed tool list. */
   onToolsChanged(connectorId: string, userId: string, tools: Tool[]): void;
   onTransportDetected(connectorId: string, transport: "streamable_http" | "sse"): void;
@@ -43,7 +52,7 @@ const CLIENT_INFO = { name: "redaktionen-hub", version: "0.1.0" };
  */
 export class McpPool {
   private readonly sessions = new Map<string, Session>();
-  private readonly connecting = new Map<string, Promise<Session>>();
+  private readonly connecting = new Map<string, { promise: Promise<Session>; passive: boolean }>();
   private readonly sweeper: NodeJS.Timeout;
 
   constructor(
@@ -97,6 +106,16 @@ export class McpPool {
     );
   }
 
+  /**
+   * Speed: opens the session ahead of a run (while the owner writes) without calling a tool. The
+   * session is then like any other: used by the next call, closed after `sessionIdleMs` idle.
+   * Passive: a rejected sign-in throws but does not mark the connection needs_auth.
+   */
+  async warm(connectorId: string, userId: string): Promise<void> {
+    const session = await this.session(connectorId, userId, true);
+    session.lastUsed = Date.now();
+  }
+
   /** Closes sessions matching the filter (all when empty). */
   async close(filter: { connectorId?: string; userId?: string } = {}): Promise<void> {
     const victims = [...this.sessions.values()].filter(
@@ -141,7 +160,7 @@ export class McpPool {
     }
   }
 
-  private async session(connectorId: string, userId: string): Promise<Session> {
+  private async session(connectorId: string, userId: string, passive = false): Promise<Session> {
     const key = `${connectorId}:${userId}`;
     const connector = await this.deps.loadConnector(connectorId);
     if (!connector.enabled) throw new ConnectorUnavailableError(`Kopplingen ${connector.name} är avstängd.`, "connector_disabled");
@@ -149,14 +168,20 @@ export class McpPool {
     if (existing && !existing.closed && existing.configVersion === connector.configVersion) return existing;
     if (existing) await this.drop(existing);
     let pending = this.connecting.get(key);
-    if (!pending) {
-      pending = this.open(connector, userId).finally(() => this.connecting.delete(key));
-      this.connecting.set(key, pending);
+    // A real call never takes a warm-up's failure as its own (that one did not record a rejected sign-in).
+    if (pending?.passive && !passive) {
+      const warmed = await pending.promise.catch(() => null);
+      return warmed && !warmed.closed ? warmed : this.session(connectorId, userId);
     }
-    return pending;
+    if (!pending) {
+      const entry = { promise: this.open(connector, userId, passive).finally(() => this.connecting.delete(key)), passive };
+      this.connecting.set(key, entry);
+      pending = entry;
+    }
+    return pending.promise;
   }
 
-  private async open(connector: ConnectorRow, userId: string): Promise<Session> {
+  private async open(connector: ConnectorRow, userId: string, passive = false): Promise<Session> {
     const key = `${connector.id}:${userId}`;
     const session: Session = {
       key,
@@ -182,8 +207,10 @@ export class McpPool {
         },
       });
 
+    // Passive only while a warm-up connects; the session's later calls are ordinary ones.
+    const mode: CredentialOpts = { passive };
     if (connector.kind === "command") {
-      const creds = await this.deps.credentials(connector, userId);
+      const creds = await this.deps.credentials(connector, userId, mode);
       const client = makeClient();
       const transport = new StdioClientTransport({
         command: connector.command!,
@@ -197,7 +224,7 @@ export class McpPool {
 
     if (!connector.url) throw new ConnectorUnavailableError(`Kopplingen ${connector.name} saknar adress.`);
     const url = new URL(connector.url);
-    const fetchFn = this.authFetch(connector, userId);
+    const fetchFn = this.authFetch(connector, userId, mode);
     const order: ("streamable_http" | "sse")[] =
       connector.transport === "auto"
         ? connector.detectedTransport === "sse"
@@ -216,6 +243,7 @@ export class McpPool {
         if (connector.transport === "auto" && connector.detectedTransport !== kind) {
           this.deps.onTransportDetected(connector.id, kind);
         }
+        mode.passive = false;
         return this.register(session);
       } catch (err) {
         lastError = err;
@@ -259,10 +287,12 @@ export class McpPool {
   }
 
   /** fetch for the transports: adds this person's credentials and handles 401 (refresh once). */
-  private authFetch(connector: ConnectorRow, userId: string): typeof fetch {
+  private authFetch(connector: ConnectorRow, userId: string, mode: CredentialOpts = {}): typeof fetch {
     return async (input, init) => {
+      // Read per request: a warm-up's session turns ordinary once connected.
+      const opts = { passive: mode.passive === true };
       const send = async () => {
-        const { headers } = await this.deps.credentials(connector, userId);
+        const { headers } = await this.deps.credentials(connector, userId, opts);
         const h = new Headers(init?.headers);
         for (const [k, v] of Object.entries(headers)) h.set(k, v);
         return fetch(input, { ...init, headers: h });
@@ -270,11 +300,11 @@ export class McpPool {
       let res = await send();
       if (res.status === 401 && connector.authMode !== "none") {
         await res.body?.cancel().catch(() => undefined);
-        await this.deps.onUnauthorized(connector, userId, false);
+        await this.deps.onUnauthorized(connector, userId, false, opts);
         res = await send();
         if (res.status === 401) {
           await res.body?.cancel().catch(() => undefined);
-          await this.deps.onUnauthorized(connector, userId, true);
+          await this.deps.onUnauthorized(connector, userId, true, opts);
           throw new NeedsAuthError(connector.id, userId, `${connector.name} godtog inte inloggningen.`);
         }
       }
