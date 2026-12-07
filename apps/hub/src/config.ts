@@ -10,6 +10,11 @@ const boolFromEnv = z
   .default("false")
   .transform((v) => v === "true" || v === "1");
 
+const onByDefault = z
+  .enum(["true", "false", "1", "0"])
+  .default("true")
+  .transform((v) => v === "true" || v === "1");
+
 const EnvSchema = z.object({
   NODE_ENV: z.string().default("development"),
   HOST: z.string().default("127.0.0.1"),
@@ -52,6 +57,24 @@ const EnvSchema = z.object({
   CONTEXT_HISTORY_TOKENS: z.coerce.number().int().positive().default(8000),
   /** M6 step C: how many of the latest earlier runs in the history carry their tool trace (0 = none). */
   CONTEXT_TOOL_TRACE_RUNS: z.coerce.number().int().min(0).default(5),
+  /**
+   * Speed: a finished run's turns (what it fetched included) are replayed word for word in the thread's next
+   * runs for this many minutes (0 = never, the history carries only the short tool trace).
+   */
+  CONTEXT_RESULT_MINUTES: z.coerce.number().int().min(0).default(30),
+  /** Speed: at most this many tokens of replayed runs; older ones fall back to the short trace. */
+  CONTEXT_RESULT_TOKENS: z.coerce.number().int().min(0).default(12_000),
+  /** Speed: stored run transcripts are deleted after this many hours. */
+  TRANSCRIPT_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
+  /** Speed: a cheap model writes one line about what the bot is about to do while the answer is prepared. */
+  QUICK_ACK: onByDefault,
+  /** Speed: read-only tool calls from the same model turn run at the same time. */
+  PARALLEL_TOOLS: onByDefault,
+  /**
+   * Speed: in search mode, connector tools the bot used in the thread during the last hours are offered
+   * from the start, without a search_tools round (0 = off).
+   */
+  TOOL_SEARCH_REMEMBER_HOURS: z.coerce.number().int().min(0).default(24),
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
@@ -179,6 +202,14 @@ export interface Config {
   contextHistoryTokens: number;
   /** M6 step C: the latest earlier runs whose answers carry their tool calls in the history. */
   contextToolTraceRuns: number;
+  /** Speed: see CONTEXT_RESULT_MINUTES, CONTEXT_RESULT_TOKENS, TRANSCRIPT_RETENTION_HOURS (0 minutes = no replay). */
+  contextResultMs: number;
+  contextResultTokens: number;
+  transcriptRetentionMs: number;
+  /** Speed: see QUICK_ACK, PARALLEL_TOOLS, TOOL_SEARCH_REMEMBER_HOURS. */
+  quickAck: boolean;
+  parallelTools: boolean;
+  toolSearchRememberMs: number;
   webFetchAllowLoopback: boolean;
   devAuthAllowRemote: boolean;
   logLevel: string;
@@ -367,6 +398,12 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     approvalTtlMs: e.APPROVAL_TTL_HOURS * 3600 * 1000,
     contextHistoryTokens: e.CONTEXT_HISTORY_TOKENS,
     contextToolTraceRuns: e.CONTEXT_TOOL_TRACE_RUNS,
+    contextResultMs: e.CONTEXT_RESULT_MINUTES * 60_000,
+    contextResultTokens: e.CONTEXT_RESULT_TOKENS,
+    transcriptRetentionMs: e.TRANSCRIPT_RETENTION_HOURS * 3600 * 1000,
+    quickAck: e.QUICK_ACK,
+    parallelTools: e.PARALLEL_TOOLS,
+    toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,
     toolSearch: { ...TOOL_SEARCH_DEFAULTS },
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,

@@ -20,6 +20,11 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     CONNECTOR_COMMANDS_ENABLED: "true",
     // Tests give access per bot; connector-auto-access.test.ts turns the default on.
     CONNECTOR_AUTO_ACCESS: "false",
+    // Speed features that add model calls or change the history are off unless a test turns them on
+    // (testConfig({ quickAck: true, contextResultMs: … })); the scripted models answer call by call.
+    QUICK_ACK: "false",
+    CONTEXT_RESULT_MINUTES: "0",
+    TOOL_SEARCH_REMEMBER_HOURS: "0",
     MCP_TOOL_TIMEOUT_MS: "3000",
     MCP_CONNECT_TIMEOUT_MS: "5000",
     PROVIDER_RETRY_DELAY_MS: "20",

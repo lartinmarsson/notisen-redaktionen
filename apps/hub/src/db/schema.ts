@@ -16,6 +16,7 @@ import type {
   MemoryScope,
   MessageStatus,
   ModelPurpose,
+  ReasoningEffort,
   ProviderKind,
   Role,
   RunStatus,
@@ -80,6 +81,7 @@ import type {
   SlackRequestStatus,
 } from "@redaktionen/shared";
 import type { RunState } from "../engine/state.js";
+import type { ChatMessage } from "../providers/types.js";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -184,6 +186,8 @@ export const models = pgTable(
     /** M6 step C: prompt caching (OpenRouter only), default off; price per million cached input tokens. */
     promptCaching: boolean("prompt_caching").notNull().default(false),
     cachedInputPricePerMTok: money("cached_input_price_per_mtok"),
+    /** Speed: how much the model thinks before answering (sent as reasoning_effort); null = the provider's default, nothing sent. */
+    reasoningEffort: text("reasoning_effort").$type<ReasoningEffort>(),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("models_provider_name_uq").on(t.providerId, t.name)],
@@ -272,6 +276,11 @@ export const threads = pgTable("threads", {
   /** scan: a bot's hidden scan thread (never shown as its DM). */
   type: text("type").$type<"private" | "group" | "bot_to_bot" | "scan" | "reflection" | "slack">().notNull(),
   title: text("title"),
+  /**
+   * Speed: where the history given to the model starts. It only moves forward, in large steps, so the
+   * start of the context stays the same between runs (the provider's prompt cache keeps hitting).
+   */
+  historyAnchorAt: ts("history_anchor_at"),
   createdAt: createdAt(),
 });
 
@@ -362,6 +371,8 @@ export const runs = pgTable(
     fallbackFromModelName: text("fallback_from_model_name"),
     /** M7 step B: how the latest model call got connector tools: "all" or "search"; null before any call. */
     toolLoading: text("tool_loading").$type<"all" | "search">(),
+    /** Speed: how long each model call of the run took (see RunTiming); null on runs from before it was measured. */
+    timings: jsonb("timings").$type<RunTiming[]>(),
     /** Self-check before delivery (L-01, B-06): outcome, the problems found, its cost, the correction's tier. */
     checkStatus: text("check_status").$type<SelfCheckStatus>(),
     checkNote: text("check_note"),
@@ -2006,4 +2017,54 @@ export const approvalSubstitutes = pgTable(
       .where(sql`${t.botId} is not null`),
     index("approval_substitutes_substitute_idx").on(t.substituteId),
   ],
+);
+
+/** Speed: one model call of a run, as measured by the hub. */
+export interface RunTiming {
+  kind: "classify" | "ack" | "model" | "check" | "review";
+  /** The model's display name. */
+  model: string | null;
+  /** When the call started (ISO). */
+  at: string;
+  /** The whole call, in milliseconds. */
+  ms: number;
+  /** Until the first text or tool-call chunk arrived; null when nothing was streamed. */
+  ttftMs: number | null;
+  tokensIn: number;
+  /** Input tokens the provider read from its prompt cache; null when it did not say. */
+  cachedIn: number | null;
+  tokensOut: number;
+  /** How many tool calls the turn asked for. */
+  toolCalls: number;
+}
+
+/**
+ * Speed: what a finished run said and fetched, word for word (RunState.turns). The next runs in the same
+ * thread replay it for a while, so the bot still has the mail it just read and the provider's prompt cache
+ * hits. Deleted after TRANSCRIPT_RETENTION_HOURS.
+ */
+export const runTranscripts = pgTable(
+  "run_transcripts",
+  {
+    runId: uuid("run_id")
+      .primaryKey()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    turns: jsonb("turns").$type<ChatMessage[]>().notNull(),
+    /** The thread's message rows whose words are already in `turns` (the person's messages given to the run). */
+    messageIds: jsonb("message_ids").$type<string[]>().notNull().default([]),
+    /** The run read outside content (G-07): a run that replays it starts tainted. */
+    tainted: boolean("tainted").notNull().default(false),
+    /** Addresses the run had read (the leak guard's list), carried over with the replay. */
+    seenUrls: jsonb("seen_urls").$type<string[]>().notNull().default([]),
+    /** Rough size of `turns` in tokens (estimateMessagesTokens). */
+    tokens: integer("tokens").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("run_transcripts_thread_idx").on(t.threadId, t.createdAt)],
 );

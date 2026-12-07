@@ -24,6 +24,10 @@ export type Provider = z.infer<typeof ProviderSchema>;
 export const ModelPurposeSchema = z.enum(["chat", "image"]);
 export type ModelPurpose = z.infer<typeof ModelPurposeSchema>;
 
+/** Speed: how much a model thinks before it answers (the provider's reasoning_effort). */
+export const ReasoningEffortSchema = z.enum(["minimal", "low", "medium", "high"]);
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+
 export const ModelSchema = z.object({
   id: IdSchema,
   providerId: IdSchema,

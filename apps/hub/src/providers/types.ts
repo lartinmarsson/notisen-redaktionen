@@ -37,6 +37,11 @@ export interface ModelRequest {
   onDelta: (delta: string) => void;
   /** M6 step C: the model has prompt caching on (only an OpenRouter provider acts on it). */
   promptCache?: boolean;
+  /**
+   * Speed: how much the model should think before answering. Only sent when given; the engine gives it only
+   * for a model whose admin setting (models.reasoning_effort) is set, since some models refuse the field.
+   */
+  reasoningEffort?: import("@redaktionen/shared").ReasoningEffort;
 }
 
 export interface ModelUsage {
