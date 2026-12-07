@@ -395,6 +395,51 @@ export class ToolGateway {
     };
   }
 
+  /**
+   * Speed (search mode): a new run in a thread starts with the connector tools the bot called there with
+   * success within `toolSearchRememberMs`, most recent first — as if search_tools had found them, so the
+   * model skips a search round. Only names this run may be offered now (catalogFor: access, connector on,
+   * rules, filters); toolsForRun and invoke check again on every call. Not for scans, briefs, reflections.
+   */
+  async rememberedTools(
+    run: { botId: string; threadId: string; trigger: string },
+    ownerId: string,
+    state: { exchange?: ExchangeRunContext | null; slack?: SlackRunContext | null; memoryBlocked?: boolean },
+  ): Promise<string[]> {
+    const ms = this.app.config.toolSearchRememberMs;
+    if (ms <= 0 || ["scan", "brief", "reflection", "group_routing"].includes(run.trigger)) return [];
+    const last = sql<Date>`max(${toolCalls.createdAt})`;
+    const rows = await this.app.db
+      .select({ tool: toolCalls.tool })
+      .from(toolCalls)
+      .innerJoin(runs, eq(runs.id, toolCalls.runId))
+      .where(
+        and(
+          eq(runs.threadId, run.threadId),
+          eq(toolCalls.botId, run.botId),
+          eq(toolCalls.outcome, "ok"),
+          sql`${toolCalls.connectorId} is not null`,
+          sql`${toolCalls.createdAt} > now() - make_interval(secs => ${ms / 1000}::double precision)`,
+        ),
+      )
+      .groupBy(toolCalls.tool)
+      .orderBy(sql`${last} desc`)
+      .limit(20); // a handful in practice; the cap keeps the first call's tool list small
+    if (!rows.length) return [];
+    const exchange = state.exchange ?? null;
+    const offered = new Set(
+      (
+        await this.catalogFor(run.botId, ownerId, {
+          exchange: exchange !== null || state.slack?.crossOwner === true,
+          memoryBlocked: state.memoryBlocked === true,
+          handoff: exchange?.kind === "handoff",
+          crossOwner: exchange?.crossOwner === true || state.slack?.crossOwner === true,
+        })
+      ).map((e) => e.name),
+    );
+    return rows.map((r) => r.tool).filter((name) => offered.has(name));
+  }
+
   /** M7 step B: the bot's setting and the mode an ordinary run of it uses now (GET /bots/:id/tools). */
   async toolLoadingFor(botId: string, ownerId: string): Promise<BotToolLoading> {
     const offered = await this.offeredTools(botId, ownerId, {});
