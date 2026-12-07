@@ -136,6 +136,22 @@ async function errorDetail(res: Response): Promise<string> {
   return body.slice(0, 200);
 }
 
+/** A picture may take a while to make; the run's own stop signal still ends the call at once. */
+const IMAGE_TIMEOUT_MS = 180_000;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/** The picture's type from its first bytes (the provider's word is not trusted): PNG, JPEG or WebP. */
+export function imageTypeOf(data: Buffer): { mime: string; ext: string } | null {
+  if (data.length > 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { mime: "image/png", ext: "png" };
+  }
+  if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return { mime: "image/jpeg", ext: "jpg" };
+  if (data.length > 12 && data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP") {
+    return { mime: "image/webp", ext: "webp" };
+  }
+  return null;
+}
+
 /** Any OpenAI-compatible Chat Completions API (OpenAI, xAI, OpenRouter, CLIProxy, …). */
 export class OpenAICompatibleProvider implements ModelProvider {
   constructor(private readonly opts: OpenAICompatibleOptions) {}
@@ -278,6 +294,52 @@ export class OpenAICompatibleProvider implements ModelProvider {
       .filter(([, c]) => c.name)
       .map(([i, c]) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || "{}" }));
     return { text, toolCalls, usage };
+  }
+
+  /**
+   * POST {baseUrl}/images/generations — one picture, returned as bytes. Only pictures sent in the answer
+   * itself (b64_json) are taken: the hub never fetches an address the provider hands back. gpt-image models
+   * always answer that way (and reject response_format); other models are asked to.
+   */
+  async generateImage(req: { model: string; prompt: string; size?: string; signal?: AbortSignal }): Promise<{ data: Buffer; mime: string; ext: string }> {
+    const own = (req.model.split("/").pop() ?? req.model).toLowerCase();
+    const body = {
+      model: req.model,
+      prompt: req.prompt,
+      n: 1,
+      ...(req.size ? { size: req.size } : {}),
+      ...(own.startsWith("gpt-image") ? {} : { response_format: "b64_json" }),
+    };
+    const timeout = AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+    let res: Response;
+    let json: { data?: Array<{ b64_json?: unknown }> } | null;
+    try {
+      res = await fetch(joinUrl(this.opts.baseUrl, "/images/generations"), {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout,
+      });
+      if (!res.ok) throw httpError(res.status, await errorDetail(res));
+      json = (await res.json().catch(() => null)) as typeof json;
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (req.signal?.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
+      if (timeout.aborted) throw new ProviderError("network", "Bildmodellen svarade inte i tid.");
+      throw new ProviderError(
+        "network",
+        `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}. Kontrollera adressen och att tjänsten är igång.`,
+      );
+    }
+    const b64 = json?.data?.[0]?.b64_json;
+    if (typeof b64 !== "string" || !b64) {
+      throw new ProviderError("bad_response", "Leverantören skickade ingen bild i svaret (b64_json saknas).");
+    }
+    if (b64.length > (MAX_IMAGE_BYTES * 4) / 3 + 4) throw new ProviderError("bad_response", "Bilden från leverantören var för stor.");
+    const data = Buffer.from(b64, "base64");
+    const type = imageTypeOf(data);
+    if (!type) throw new ProviderError("bad_response", "Leverantörens svar var ingen bild (PNG, JPEG eller WebP).");
+    return { data, ...type };
   }
 
   /** GET {baseUrl}/models — the model names the provider offers. */

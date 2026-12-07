@@ -175,6 +175,17 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
       </form>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
+          <p className="font-medium">Bildmodell</p>
+          <p className="text-xs text-text-3">Modellen skapar bilder i stället för att svara i trådar. Den kan väljas som bildmodell men aldrig som en bots modell.</p>
+        </div>
+        <Switch
+          label={`${model.displayName} är en bildmodell`}
+          checked={model.purpose === "image"}
+          onCheckedChange={(v) => void save({ purpose: v ? "image" : "chat" })}
+        />
+      </div>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
           <p className="font-medium">Cachning av prompt</p>
           <p className="text-xs text-text-3">Upprepade delar av prompten kan läsas billigare från leverantörens cache. Skickas bara till OpenRouter.</p>
         </div>
@@ -245,6 +256,7 @@ function ModelRow({ model }: { model: Model }) {
             {" · "}
             {model.vendor ? `${model.vendor}${model.vendorGuessed ? " (gissad)" : ""}` : "okänd tillverkare"}
           </span>
+          {model.purpose === "image" && <span data-testid="model-purpose-image"> · bildmodell</span>}
         </p>
       </div>
       <form onSubmit={savePrices} className="flex items-center gap-1.5 text-xs text-text-3">

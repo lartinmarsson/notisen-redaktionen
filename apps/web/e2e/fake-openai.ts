@@ -63,6 +63,10 @@ function toolTurn(body: ChatBody): { text: string[]; call: { name: string; argum
 export const BROKEN_MODEL = "fejk-trasig";
 
 export const FAKE_KEY = "fejk-nyckel-7f3a9c";
+/** The image model: POST /v1/images/generations answers with a 1×1 PNG (b64_json). */
+export const IMAGE_MODEL = "gpt-image-fejk";
+export const FAKE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 export const FAKE_REPLY = ["Hej ", "från ", "fejkservern ", "i e2e-testet."];
 export const FAKE_USAGE = { prompt_tokens: 42, completion_tokens: 7 };
 
@@ -138,6 +142,13 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeC
           } else res.end();
         };
         return next();
+      }
+      if (req.method === "POST" && req.url === "/v1/images/generations") {
+        const body = JSON.parse(raw || "{}") as { model?: string };
+        calls.push({ path: "/v1/images/generations", authorization, model: body.model });
+        if (!authorized) return json(401, { error: { message: "Incorrect API key provided" } });
+        if (body.model !== IMAGE_MODEL) return json(404, { error: { message: "no such model" } });
+        return json(200, { created: 1, data: [{ b64_json: FAKE_PNG_B64 }] });
       }
       json(404, { error: { message: "Not found" } });
     });

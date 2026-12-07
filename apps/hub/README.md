@@ -459,6 +459,7 @@ loop guard). Only the person's text runs commands; another bot's message is data
 | `board_post`, `board_take`, `board_comment`, `board_done` | write | – | the team board |
 | `board_read` | read | – | returns external content (taints the run) |
 | `share_file` | write | – | `{path, message?}`; posts the workspace file to the owner in the bot's own thread (V-07) |
+| `create_image` | write | – | `{prompt, format?}`; a picture from the hub's image model, saved under `bilder/` in the workspace and shown in the bot's thread; only offered while an image model is chosen |
 | `run_code` | write | – | `{code}`; JavaScript in a sandbox (V-06, see milestone 5 step B); taints the run when it read a file |
 | `use_skill` | read | – | `{name}`; attaches one of the bot's skills to the run (R-10); never in scans |
 | `propose_skill` | write | – | always a `confirm` card; approval saves the skill (R-09); not when working for another owner |
@@ -1229,6 +1230,15 @@ Paths are like the tools': `a.txt`, `mapp/a.txt` or `/workspace/mapp/a.txt`; out
 - `run_code`: QuickJS is a separate interpreter in WebAssembly in a worker, not an OS sandbox. A
   bug in QuickJS or in the WebAssembly engine could escape it; it shares the hub's process.
 
+- **`create_image {prompt, format?}`** asks the image model chosen in the settings
+  (`Settings.imageModelId`, admin only) for one picture through `POST /images/generations` and
+  takes it from `data[0].b64_json` (an address in the answer is never fetched). `format` is
+  `square`, `landscape` or `portrait`. The file is written to `bilder/<date>-<slug>-<4 hex>.<ext>`
+  and, in the bot's own thread with its owner, posted as a bot message. A model is an image model
+  when `Model.purpose` is `image` (guessed from the name when it is added, changed with
+  `PATCH /admin/models/:id`); such a model is never a bot's model, the default model or a tier's
+  model, and `GET /models` lists chat models only. No image model chosen: the tool is not
+  offered, and the bot's tool list says why. Class write: never in scans. Pictures are not priced.
 ## Milestone 5 step C: flaky tests, groups, the automation overview and small additions
 
 ### Two sporadic failures, fixed at the cause

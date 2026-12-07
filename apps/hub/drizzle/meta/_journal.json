@@ -218,6 +218,13 @@
       "when": 1796590457826,
       "tag": "0030_m9c_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796647746760,
+      "tag": "0031_bildmodell",
+      "breakpoints": true
     }
   ]
 }

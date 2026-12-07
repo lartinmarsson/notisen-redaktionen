@@ -15,6 +15,7 @@ import type {
   FeedbackRating,
   MemoryScope,
   MessageStatus,
+  ModelPurpose,
   ProviderKind,
   Role,
   RunStatus,
@@ -174,6 +175,8 @@ export const models = pgTable(
     inputPricePerMTok: money("input_price_per_mtok").notNull().default(0),
     outputPricePerMTok: money("output_price_per_mtok").notNull().default(0),
     enabled: boolean("enabled").notNull().default(true),
+    /** "chat": answers in threads. "image": makes pictures (create_image); never a bot's model. */
+    purpose: text("purpose").$type<ModelPurpose>().notNull().default("chat"),
     supportsImages: boolean("supports_images").notNull().default(false),
     /** The maker (L-02): set by an admin when vendorSet, else guessed from the name (see engine/vendor.ts). */
     vendor: text("vendor"),

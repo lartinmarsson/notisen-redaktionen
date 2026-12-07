@@ -51,6 +51,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     // L-02: the default review model must exist and be enabled.
     if (patch.defaultReviewModelId) await assertUsableModel(db, patch.defaultReviewModelId);
     if (patch.defaultReviewModelId) await assertReviewerChoice(db, patch.defaultReviewModelId);
+    if (patch.imageModelId) await assertUsableModel(db, patch.imageModelId, "image");
     const settings = await updateSettings(db, patch);
     await audit(user, "settings.updated", "settings", null, { fields: Object.keys(patch) });
     if (patch.defaultReviewModelId !== undefined) await publishReviewSettingsToAll(ctx);

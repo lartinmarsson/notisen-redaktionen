@@ -129,12 +129,46 @@ export function FileChip({ file, onView }: { file: MessageFile; onView: (f: Mess
   );
 }
 
-/** A message's files (Message.files), with the viewer. */
+/** A picture shown small in the thread; opens in the viewer. Gone from the workspace: only its chip is left. */
+function FileThumb({ file, onView }: { file: MessageFile; onView: (f: MessageFile) => void }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => onView(file)}
+      title={`Öppna ${file.name}`}
+      className="block max-w-full overflow-hidden rounded-xl border border-line bg-surface-2 hover:border-line-strong"
+      data-testid="file-thumb"
+      data-path={file.path}
+    >
+      {/* A workspace file, not a static asset: a plain img. */}
+      <img
+        src={workspaceFileUrl(file.path, true)}
+        alt={file.name}
+        loading="lazy"
+        decoding="async"
+        className="block max-h-72 max-w-full object-contain sm:max-w-md"
+        onError={() => setBroken(true)}
+      />
+    </button>
+  );
+}
+
+/** A message's files (Message.files), with the viewer. Pictures are also shown small above the chips. */
 export function FileChips({ files, className = "" }: { files: MessageFile[]; className?: string }) {
   const [viewing, setViewing] = useState<MessageFile | null>(null);
   if (files.length === 0) return null;
+  const pictures = files.filter((f) => viewKindOf(f.name) === "image");
   return (
     <>
+      {pictures.length > 0 && (
+        <div className={`flex flex-wrap gap-1.5 ${className}`} data-testid="file-thumbs">
+          {pictures.map((f) => (
+            <FileThumb key={f.path} file={f} onView={setViewing} />
+          ))}
+        </div>
+      )}
       <div className={`flex flex-wrap gap-1.5 ${className}`} data-testid="file-chips">
         {files.map((f) => (
           <FileChip key={f.path} file={f} onView={setViewing} />

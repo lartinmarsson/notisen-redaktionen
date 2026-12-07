@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: Settings = {
   emergencyStop: false,
   defaultModelId: null,
   defaultReviewModelId: null,
+  imageModelId: null,
 };
 
 export async function getSettings(db: DbOrTx): Promise<Settings> {

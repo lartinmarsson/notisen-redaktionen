@@ -1,4 +1,4 @@
-import type { Avatar, Bot, BotStatus, CreateBotRequest } from "@redaktionen/shared";
+import type { Avatar, Bot, BotStatus, CreateBotRequest, ModelPurpose, UpdateBotRequest } from "@redaktionen/shared";
 import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
@@ -206,16 +206,23 @@ export async function activeBotCount(db: DbOrTx, ownerId: string): Promise<numbe
   return row?.n ?? 0;
 }
 
-/** Validates that a model exists and is usable (enabled, on an enabled provider). */
-export async function assertUsableModel(db: DbOrTx, modelId: string): Promise<void> {
+/** Validates that a model exists, is usable (enabled, on an enabled provider) and is for this use. */
+export async function assertUsableModel(db: DbOrTx, modelId: string, purpose: ModelPurpose = "chat"): Promise<void> {
   const [row] = await db
-    .select({ enabled: models.enabled, providerEnabled: providers.enabled })
+    .select({ enabled: models.enabled, providerEnabled: providers.enabled, purpose: models.purpose })
     .from(models)
     .innerJoin(providers, eq(providers.id, models.providerId))
     .where(eq(models.id, modelId));
   if (!row) throw new AppError(400, "bad_request", "Modellen finns inte.");
   if (!row.enabled || !row.providerEnabled) {
     throw new AppError(400, "bad_request", "Modellen är inte aktiverad.");
+  }
+  if (row.purpose !== purpose) {
+    throw new AppError(
+      400,
+      "bad_request",
+      purpose === "image" ? "Modellen är ingen bildmodell." : "Modellen är en bildmodell och kan inte svara i trådar.",
+    );
   }
 }
 
@@ -279,7 +286,7 @@ export async function defaultModelId(db: DbOrTx): Promise<string | null> {
     .select({ id: models.id, kind: providers.kind })
     .from(models)
     .innerJoin(providers, eq(providers.id, models.providerId))
-    .where(and(eq(models.enabled, true), eq(providers.enabled, true)))
+    .where(and(eq(models.enabled, true), eq(providers.enabled, true), eq(models.purpose, "chat")))
     .orderBy(models.createdAt);
   return (rows.find((r) => r.kind === "mock") ?? rows[0])?.id ?? null;
 }

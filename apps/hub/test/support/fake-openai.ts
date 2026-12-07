@@ -6,6 +6,9 @@ export interface FakeRequest {
   body: Record<string, any>;
 }
 
+/** A 1×1 PNG. */
+export const TINY_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 /** A local OpenAI-compatible server. Behaviour is chosen by the requested model name. */
 export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: FakeRequest[]; close(): Promise<void> }> {
   const requests: FakeRequest[] = [];
@@ -37,6 +40,25 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: Fa
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ object: "list", data: [{ id: "fake-plain" }, { id: "fake-tools" }, { id: "fake-nousage" }] }));
         return;
+      }
+      if (req.method === "POST" && req.url === "/v1/images/generations") {
+        const body = JSON.parse(raw) as Record<string, any>;
+        requests.push({ headers: req.headers, body });
+        const json = (status: number, payload: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
+        if (req.headers.authorization !== "Bearer good-key") return void json(401, { error: { message: "Incorrect API key provided" } });
+        switch (body.model) {
+          case "gpt-image-test":
+            return void json(200, { created: 1, data: [{ b64_json: TINY_PNG_B64 }] });
+          case "fake-image-url":
+            // A provider that answers with an address: the hub never fetches it.
+            return void json(200, { created: 1, data: [{ url: "http://127.0.0.1:1/bild.png" }] });
+          case "fake-image-text":
+            return void json(200, { created: 1, data: [{ b64_json: Buffer.from("<html>inte en bild</html>").toString("base64") }] });
+          case "fake-image-refused":
+            return void json(400, { error: { message: "Your request was rejected by the safety system." } });
+          default:
+            return void json(404, { error: { message: "no such model" } });
+        }
       }
       if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
         res.writeHead(404).end();

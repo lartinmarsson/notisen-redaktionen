@@ -36,7 +36,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.get("/models", async (req): Promise<ModelsResponse> => {
     requireUser(req);
-    return { models: await listModels(db, { onlyUsable: true }) };
+    return { models: await listModels(db, { onlyUsable: true, purpose: "chat" }) };
   });
 
   if (ctx.config.authMode === "dev") {

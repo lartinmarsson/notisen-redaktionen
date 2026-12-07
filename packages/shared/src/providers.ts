@@ -17,6 +17,13 @@ export const ProviderSchema = z.object({
 });
 export type Provider = z.infer<typeof ProviderSchema>;
 
+/**
+ * What a model is for. "chat": answers in threads (a bot's model, tiers, review). "image": makes pictures
+ * (the create_image tool; chosen by an admin as the image model) and is never offered as a bot's model.
+ */
+export const ModelPurposeSchema = z.enum(["chat", "image"]);
+export type ModelPurpose = z.infer<typeof ModelPurposeSchema>;
+
 export const ModelSchema = z.object({
   id: IdSchema,
   providerId: IdSchema,
@@ -26,6 +33,7 @@ export const ModelSchema = z.object({
   inputPricePerMTok: z.number(),
   outputPricePerMTok: z.number(),
   enabled: z.boolean(),
+  purpose: ModelPurposeSchema,
   /**
    * The model takes images (vision). Browser screenshots (browser_screenshot) reach the model as
    * images only then; otherwise it gets text only. Default false.
@@ -118,6 +126,8 @@ export const CreateModelRequestSchema = z.object({
   inputPricePerMTok: z.number().min(0).optional(),
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
+  /** Omitted: the hub guesses from the name (e.g. "gpt-image-…" is an image model). */
+  purpose: ModelPurposeSchema.optional(),
   supportsImages: z.boolean().optional(),
   /** Omitted: the hub guesses from the name. null: unknown. */
   vendor: ModelVendorSchema.optional(),
@@ -132,6 +142,7 @@ export const UpdateModelRequestSchema = z.object({
   inputPricePerMTok: z.number().min(0).optional(),
   outputPricePerMTok: z.number().min(0).optional(),
   enabled: z.boolean().optional(),
+  purpose: ModelPurposeSchema.optional(),
   supportsImages: z.boolean().optional(),
   /** A name sets the maker; null = unknown; "auto" = back to the hub's guess from the name. */
   vendor: z.union([ModelVendorSchema, z.literal("auto")]).optional(),

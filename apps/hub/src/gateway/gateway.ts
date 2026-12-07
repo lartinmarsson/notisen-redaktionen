@@ -20,6 +20,7 @@ import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
+import { getSettings } from "../services/settings.js";
 import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
@@ -238,6 +239,7 @@ export class ToolGateway {
     }
     const forbidden = isForbidden(tool.categories);
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
+    const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
     const offered =
       canReach &&
       eff.enabled &&
@@ -248,7 +250,8 @@ export class ToolGateway {
       !tool.onlyInReflection &&
       !tool.onlyInToolSearch &&
       (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
-      !browserOff;
+      !browserOff &&
+      !imageOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -266,10 +269,19 @@ export class ToolGateway {
       allowedRules: tool.allowedRules ?? [...ALL_RULES],
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
       offered,
-      unavailableReason: browserOff ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar." : null,
+      unavailableReason: browserOff
+        ? "Webbläsaren är avstängd för boten. Slå på den i botens inställningar."
+        : imageOff
+          ? "Ingen bildmodell är vald. En admin väljer den under Inställningar → Admin."
+          : null,
       // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
       ...(tool.connector ? { searchable: offered } : {}),
     };
+  }
+
+  /** create_image reaches a model only while an admin has chosen an image model. */
+  private async imageModelChosen(): Promise<boolean> {
+    return !!(await getSettings(this.app.db)).imageModelId;
   }
 
   private async browserEnabled(botId: string): Promise<boolean> {
@@ -439,8 +451,10 @@ export class ToolGateway {
     const primary = await this.isPrimary(botId);
     const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
+    const imageModel = await this.imageModelChosen();
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
+      if (tool.needsImageModel && !imageModel) continue;
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.

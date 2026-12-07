@@ -87,6 +87,9 @@ function EmergencyStop({ active }: { active: boolean }) {
 function GeneralAdmin({ settings }: { settings: Settings }) {
   const qc = useQueryClient();
   const models = useQuery({ queryKey: qk.admin.models, queryFn: api.admin.models });
+  // Image models make pictures (create_image); they are never a bot's model or a reviewer.
+  const chatModels = (models.data?.models ?? []).filter((m) => m.purpose === "chat");
+  const imageModels = (models.data?.models ?? []).filter((m) => m.purpose === "image");
   const [cap, setCap, capDirty] = useSyncedDraft(String(settings.botCapPerUser));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -131,7 +134,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
             onChange={(e) => void save({ defaultModelId: e.target.value || null })}
           >
             <option value="">Ingen (demomodellen används)</option>
-            {models.data?.models
+            {chatModels
               .filter((m) => m.enabled)
               .map((m) => (
                 <option key={m.id} value={m.id}>
@@ -141,7 +144,32 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
           </Select>
         </Field>
       </div>
-      <DefaultReviewModelField value={settings.defaultReviewModelId} models={models.data?.models ?? []} onChange={(id) => void save({ defaultReviewModelId: id })} />
+      <DefaultReviewModelField value={settings.defaultReviewModelId} models={chatModels} onChange={(id) => void save({ defaultReviewModelId: id })} />
+      <div className="flex max-w-md flex-col gap-1" data-testid="image-model-field">
+        <label htmlFor="image-model" className="text-[13px] font-medium">
+          Bildmodell
+        </label>
+        <Select
+          id="image-model"
+          value={settings.imageModelId ?? ""}
+          onChange={(e) => void save({ imageModelId: e.target.value || null })}
+          data-testid="image-model"
+        >
+          <option value="">Ingen (bots kan inte skapa bilder)</option>
+          {imageModels
+            .filter((m) => m.enabled || m.id === settings.imageModelId)
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName} – {m.providerName}
+              </option>
+            ))}
+        </Select>
+        <p className="text-xs text-text-3">
+          {imageModels.length
+            ? "Med en bildmodell vald får alla bots verktyget Skapa bild. Bilderna sparas i ägarens arbetsyta."
+            : "Ingen modell är märkt som bildmodell. Märk en under Modelleverantörer → Avancerat."}
+        </p>
+      </div>
       <ErrorText error={error} />
       {saved && !error && (
         <p role="status" className="text-[13px] text-text-3">

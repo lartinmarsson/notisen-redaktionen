@@ -11,6 +11,8 @@ export const SettingsSchema = z.object({
    * from another provider than the model that wrote an answer, or that answer is not reviewed ("not_available").
    */
   defaultReviewModelId: IdSchema.nullable(),
+  /** The model the create_image tool uses (purpose "image"). null: bots cannot make pictures and are not offered the tool. */
+  imageModelId: IdSchema.nullable(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -37,6 +39,7 @@ export const UpdateSettingsRequestSchema = z.object({
   botCapPerUser: z.number().int().min(1).max(1000).optional(),
   defaultModelId: IdSchema.nullable().optional(),
   defaultReviewModelId: IdSchema.nullable().optional(),
+  imageModelId: IdSchema.nullable().optional(),
 });
 export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequestSchema>;
 

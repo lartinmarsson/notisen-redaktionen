@@ -60,6 +60,7 @@ const TOOL_NAMES: Record<string, string> = {
   read_file: "Läs fil",
   write_file: "Skriv fil",
   delete_file: "Radera fil",
+  create_image: "Skapa bild",
   send_email: "Skicka e-post",
   ask_bot: "Fråga en annan bot",
   hand_off: "Lämna över till en annan bot",
@@ -101,6 +102,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   delete_file: "Raderar en fil i din arbetsyta.",
   send_email: "Skickar e-post i ditt namn.",
   ask_bot:
+  create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
   hand_off:
@@ -199,6 +201,8 @@ const ARG_LABELS: Record<string, string> = {
   text: "Text",
   scope: "Gäller",
   noteId: "Anteckning",
+  prompt: "Beskrivning",
+  format: "Format",
   replaces: "Ersätter",
   recipient: "Till boten",
   question: "Fråga",

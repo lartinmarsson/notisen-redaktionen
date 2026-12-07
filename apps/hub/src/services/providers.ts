@@ -1,4 +1,4 @@
-import type { CreateModelRequest, Model, UpdateModelRequest } from "@redaktionen/shared";
+import type { CreateModelRequest, Model, ModelPurpose, UpdateModelRequest } from "@redaktionen/shared";
 import { asc, eq } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -8,7 +8,17 @@ import { AppError, notFound } from "../lib/errors.js";
 import { ProviderError } from "../providers/types.js";
 import { type ProviderRow, toModel } from "./serialize.js";
 
-export async function listModels(db: DbOrTx, opts: { onlyUsable: boolean }): Promise<Model[]> {
+/**
+ * The hub's guess when a model is added without a purpose: names that say the model makes pictures
+ * ("gpt-image-2", "dall-e-3", "imagen-4", "flux-…") are image models, everything else answers in threads.
+ */
+export function guessPurpose(name: string): ModelPurpose {
+  const own = (name.split("/").pop() ?? name).toLowerCase();
+  return /(^|[-_.])image([-_.]|$)|^dall-e|^imagen|^flux|^stable-diffusion/.test(own) ? "image" : "chat";
+}
+
+/** purpose: only models for that use (GET /models lists the ones a bot can answer with). */
+export async function listModels(db: DbOrTx, opts: { onlyUsable: boolean; purpose?: ModelPurpose }): Promise<Model[]> {
   const rows = await db
     .select({ model: models, provider: providers })
     .from(models)
@@ -16,6 +26,7 @@ export async function listModels(db: DbOrTx, opts: { onlyUsable: boolean }): Pro
     .orderBy(asc(providers.name), asc(models.displayName));
   return rows
     .filter((r) => !opts.onlyUsable || (r.model.enabled && r.provider.enabled))
+    .filter((r) => !opts.purpose || r.model.purpose === opts.purpose)
     .map((r) => toModel(r.model, r.provider.name));
 }
 
@@ -41,6 +52,7 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
       inputPricePerMTok: input.inputPricePerMTok ?? 0,
       outputPricePerMTok: input.outputPricePerMTok ?? 0,
       enabled: input.enabled ?? true,
+      purpose: input.purpose ?? guessPurpose(input.name),
       supportsImages: input.supportsImages ?? false,
       ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
       promptCaching: input.promptCaching ?? false,
@@ -49,10 +61,13 @@ export async function createModel(db: DbOrTx, input: CreateModelRequest): Promis
     .onConflictDoUpdate({
       target: [models.providerId, models.name],
       set: {
+        // Never an empty SET (a model added again with only its name): the name is written back unchanged.
+        name: input.name,
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.inputPricePerMTok !== undefined ? { inputPricePerMTok: input.inputPricePerMTok } : {}),
         ...(input.outputPricePerMTok !== undefined ? { outputPricePerMTok: input.outputPricePerMTok } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
         ...(input.supportsImages !== undefined ? { supportsImages: input.supportsImages } : {}),
         ...(input.vendor !== undefined ? { vendor: input.vendor, vendorSet: true } : {}),
         ...(input.promptCaching !== undefined ? { promptCaching: input.promptCaching } : {}),
@@ -96,7 +111,7 @@ export async function syncModels(ctx: AppContext, providerId: string) {
   let added = 0;
   for (const name of names) {
     if (existing.has(name)) continue;
-    await ctx.db.insert(models).values({ providerId: provider.id, name, displayName: name }).onConflictDoNothing();
+    await ctx.db.insert(models).values({ providerId: provider.id, name, displayName: name, purpose: guessPurpose(name) }).onConflictDoNothing();
     added += 1;
   }
   const all = (await listModels(ctx.db, { onlyUsable: false })).filter((m) => m.providerId === provider.id);

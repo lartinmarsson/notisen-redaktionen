@@ -13,6 +13,7 @@ import { webFetchTool } from "./web-fetch.js";
 import { proposeSkillTool, useSkillTool } from "./skills.js";
 import { searchToolsTool } from "./tool-search.js";
 import { runCodeTool } from "./code.js";
+import { createImageTool } from "./create-image.js";
 import { shareFileTool } from "./share-file.js";
 import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
 
@@ -27,6 +28,7 @@ export function builtinTools(): RegisteredTool[] {
     writeFileTool,
     deleteFileTool,
     shareFileTool,
+    createImageTool,
     runCodeTool,
     sendEmailTool,
     askBotTool,

@@ -66,7 +66,7 @@ export function isDemoReviewModel(m: ResolvedModel): boolean {
   return m.providerRow.kind === "mock" && m.model.name === DEMO_REVIEW_MODEL_NAME;
 }
 
-/** A model that exists and is enabled (with its provider), or null. */
+/** A model that exists, is enabled (with its provider) and answers in threads (never an image model), or null. */
 export async function loadUsableModel(app: AppContext, modelId: string | null): Promise<ResolvedModel | null> {
   if (!modelId) return null;
   const [row] = await app.db
@@ -74,7 +74,7 @@ export async function loadUsableModel(app: AppContext, modelId: string | null): 
     .from(models)
     .innerJoin(providers, eq(providers.id, models.providerId))
     .where(eq(models.id, modelId));
-  if (!row || !row.model.enabled || !row.provider.enabled) return null;
+  if (!row || !row.model.enabled || !row.provider.enabled || row.model.purpose !== "chat") return null;
   try {
     return { model: row.model, providerRow: row.provider, provider: app.providers.resolve(row.provider, row.model) };
   } catch {

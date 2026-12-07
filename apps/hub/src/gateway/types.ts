@@ -125,6 +125,8 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   notInScan?: boolean;
   /** Not offered, and refused, when the run answers or works for another owner's bot (propose_skill). */
   notForOtherOwners?: boolean;
+  /** create_image: offered only while an admin has chosen an image model (settings.imageModelId). */
+  needsImageModel?: boolean;
   /** alwaysAsk tools: in a tainted run the card says so first (reason external_content), with this note. */
   taintNote?: string;
 }
@@ -160,6 +162,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   yieldsLinks?: boolean;
   notInScan?: boolean;
   notForOtherOwners?: boolean;
+  /** See ToolDefinition.needsImageModel. */
+  needsImageModel?: boolean;
   taintNote?: string;
   /** The server's display title (connector tools). */
   title?: string | null;
@@ -210,6 +214,7 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     ...(def.yieldsLinks ? { yieldsLinks: true } : {}),
     ...(def.notInScan ? { notInScan: true } : {}),
     ...(def.notForOtherOwners ? { notForOtherOwners: true } : {}),
+    ...(def.needsImageModel ? { needsImageModel: true } : {}),
     ...(def.taintNote ? { taintNote: def.taintNote } : {}),
     ...(def.approvalPolicy
       ? { approvalPolicy: (args: Record<string, unknown>, ctx: ToolContext) => def.approvalPolicy!(args as z.infer<S>, ctx) }

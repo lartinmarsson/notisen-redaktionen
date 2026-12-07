@@ -292,6 +292,7 @@ export function toModel(m: ModelRow, providerName: string): Model {
     inputPricePerMTok: m.inputPricePerMTok,
     outputPricePerMTok: m.outputPricePerMTok,
     enabled: m.enabled,
+    purpose: m.purpose,
     supportsImages: m.supportsImages,
     vendor: vendorOf(m),
     vendorGuessed: !m.vendorSet,
