@@ -29,7 +29,7 @@ export function SignIn() {
   }, [me.data, router, returnTo]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-bg px-4 py-10">
+    <main className="flex min-h-dvh flex-1 items-center justify-center bg-bg px-4 py-10">
       <div className="w-full max-w-sm" data-testid="sign-in">
         {sessionEnded && (
           <p

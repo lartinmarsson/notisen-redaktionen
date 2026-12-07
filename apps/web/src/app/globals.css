@@ -179,8 +179,18 @@ body {
 }
 .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
 
+/*
+ * /logga-in: the layer with the moving dots. It is a layer of its own, so the lines and nodes under and over
+ * it are never repainted. A forgotten tab does not draw for hours: after three minutes the dots are hidden.
+ */
+.flow-motion { will-change: transform; animation: flow-rest 1s 180s forwards; }
+@keyframes flow-rest {
+  to { visibility: hidden; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-caret::after { animation: none; }
+  .flow-motion { display: none; }
 }
 
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
