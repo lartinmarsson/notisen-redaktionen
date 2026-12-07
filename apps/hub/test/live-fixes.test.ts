@@ -65,7 +65,8 @@ describe("item 1: earlier answers carry their tool trace", () => {
       "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
     );
 
-    const at = (text: string) => msgs.findIndex((m) => m.role === "user" && m.content === text);
+    // A person's message carries when it was sent (stamps.ts).
+    const at = (text: string) => msgs.findIndex((m) => m.role === "user" && m.content.endsWith(`]\n${text}`));
     // Run 1: user, assistant(tool calls), stub, assistant(answer).
     const i1 = at("Vad är klockan?");
     const a1 = msgs[i1 + 1] as Assistant;
@@ -112,7 +113,7 @@ describe("item 1: earlier answers carry their tool trace", () => {
     const msgs = t.script.requests[0]!;
     const traced = msgs.filter((m) => m.role === "assistant" && m.toolCalls?.length);
     expect(traced).toHaveLength(3);
-    const i1 = msgs.findIndex((m) => m.role === "user" && m.content === "Fråga 1");
+    const i1 = msgs.findIndex((m) => m.role === "user" && m.content.endsWith("]\nFråga 1"));
     expect(msgs[i1 + 1]).toMatchObject({ role: "assistant", content: "Svar 1" });
   });
 });

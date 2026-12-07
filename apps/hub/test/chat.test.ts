@@ -131,10 +131,11 @@ describe("chat", () => {
     await martin.waitForRun((await martin.send(bot.id, "Meddelande ett")).runId!);
     await martin.waitForRun((await martin.send(bot.id, "Meddelande två")).runId!);
     const second = t.script.requests[1]!;
+    // A person's message carries when it was sent (stamps.ts).
     expect(second.slice(1).map((m) => [m.role, m.content])).toEqual([
-      ["user", "Meddelande ett"],
+      ["user", expect.stringMatching(/^\[Skickat [^\]]+\]\nMeddelande ett$/)],
       ["assistant", "Svar ett."],
-      ["user", "Meddelande två"],
+      ["user", expect.stringMatching(/^\[Skickat [^\]]+\]\nMeddelande två$/)],
     ]);
   });
 

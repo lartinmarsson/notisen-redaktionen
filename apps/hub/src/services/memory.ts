@@ -17,7 +17,8 @@ export async function activeNotesForBot(db: DbOrTx, ownerId: string, botId: stri
         or(eq(memoryNotes.scope, "user"), eq(memoryNotes.botId, botId)),
       ),
     )
-    .orderBy(asc(memoryNotes.createdAt));
+    // The id breaks ties (notes saved in one transaction share createdAt): the prompt stays byte-identical.
+    .orderBy(asc(memoryNotes.createdAt), asc(memoryNotes.id));
 }
 
 export async function listNotes(

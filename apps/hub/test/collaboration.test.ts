@@ -752,7 +752,8 @@ describe("names chosen by other people are cleaned in the question (G-07)", () =
     t.script.push(ask(target.name, "Hej?"), { text: "Hej." }, { text: "Ok." });
     await martin.waitForRun((await martin.send(evil.id, "Fråga")).runId!);
     const turn = String(t.script.requests[1]![1]!.content);
-    const firstLines = turn.split("\n").slice(0, 2).join("\n");
+    // After the line with the run's start (stamps.ts).
+    const firstLines = turn.split("\n").slice(1, 3).join("\n");
     expect(firstLines).not.toMatch(/["<>]x|Ond"/);
     expect(firstLines).toContain("Ond x ");
     expect(firstLines.match(/"/g)).toHaveLength(2); // only the attribute's own quotes

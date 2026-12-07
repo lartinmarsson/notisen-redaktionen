@@ -202,7 +202,8 @@ describe("the scan (P-01, P-02, P-03)", () => {
       const system = t.script.requests[0]![0]!.content as string;
       expect(system).toContain("Just nu: en genomsökning");
       expect(system).toContain("Markera ingenting som brådskande");
-      expect((t.script.requests[0]![1]!.content as string).startsWith("[Genomsökning ")).toBe(true);
+      // After the line with the run's start (stamps.ts).
+      expect((t.script.requests[0]![1]!.content as string).split("\n")[1]!.startsWith("[Genomsökning ")).toBe(true);
       // The DM has no messages from it.
       const dm = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
       expect(dm.filter((m: { runId: string | null }) => m.runId === run.id)).toHaveLength(0);
@@ -367,7 +368,8 @@ describe("suggestions (P-04–P-07)", () => {
     expect(row!.state?.tainted).toBe(true);
     expect(t.script.offered[0]).not.toContain("remember");
     expect(t.script.offered[0]).not.toContain("create_suggestion");
-    expect((t.script.requests[0]!.at(-1)!.content as string).startsWith(`[${martin.user.name} godtog ditt förslag`)).toBe(true);
+    // After the line with the run's start (stamps.ts).
+    expect((t.script.requests[0]!.at(-1)!.content as string).split("\n")[1]!.startsWith(`[${martin.user.name} godtog ditt förslag`)).toBe(true);
     // The suggestion is its own row in the thread.
     const dm = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
     expect(dm.some((m: { kind: string; suggestionId: string | null }) => m.kind === "suggestion" && m.suggestionId === s!.id)).toBe(true);

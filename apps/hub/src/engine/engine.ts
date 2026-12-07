@@ -56,6 +56,8 @@ import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
+import { stampPersonText, stampRunStart } from "./stamps.js";
+import { saveTranscript } from "./transcripts.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
 import {
@@ -745,10 +747,16 @@ export class RunEngine implements AgentEngine {
       return this.initFromTrigger(rc, turn);
     }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
-    rc.state.history = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens, {
+    const h = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens, {
       botId: rc.bot.id,
       traceRuns: config.contextToolTraceRuns,
+      anchor: true,
+      replay: { maxAgeMs: config.contextResultMs, maxTokens: config.contextResultTokens },
     });
+    rc.state.history = h.messages;
+    // G-07, M-04: a replayed run that read outside content makes this one tainted too, with its addresses.
+    if (h.tainted) rc.state.tainted = true;
+    if (h.seenUrls.length) rc.state.seenUrls = mergeSeen(rc.state.seenUrls ?? [], h.seenUrls, []);
     await this.saveState(rc);
   }
 
@@ -765,6 +773,7 @@ export class RunEngine implements AgentEngine {
     rc.state.history = [];
     rc.state.turns.push({ role: "user", content: exchangeQuestionTurn(context, ex.question, ex.context) });
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -803,6 +812,7 @@ export class RunEngine implements AgentEngine {
     } else if (rc.run.triggerMessageId && userIds.includes(rc.run.triggerMessageId)) {
       rc.state.humanSourceMessageId = rc.run.triggerMessageId;
     }
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -845,6 +855,7 @@ export class RunEngine implements AgentEngine {
     rc.state.turns.push({ role: "user", content: await this.app.scans.runTurn(rc.run, rc.bot) });
     rc.state.tainted = true;
     rc.state.memoryBlocked = true;
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -860,6 +871,7 @@ export class RunEngine implements AgentEngine {
     rc.state.tainted = true;
     rc.state.memoryBlocked = true;
     rc.state.reflection = true;
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -872,6 +884,7 @@ export class RunEngine implements AgentEngine {
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
     rc.state.tainted = true;
     rc.state.memoryBlocked = true;
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -892,21 +905,28 @@ export class RunEngine implements AgentEngine {
     rc.state.memoryBlocked = found.memoryBlocked;
     rc.state.humanSourceMessageId = found.humanSourceMessageId;
     rc.state.slack = found.context;
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
   private async initFromTrigger(rc: RunCtx, turn: string, opts: { tainted?: boolean } = {}): Promise<void> {
     const { db, config } = this.app;
     // The row may have waited in the queue: the history runs up to the run's start, without it.
-    rc.state.history = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, {
+    const h = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, {
       excludeId: rc.run.triggerMessageId,
       botId: rc.bot.id,
       traceRuns: config.contextToolTraceRuns,
+      anchor: true,
+      replay: { maxAgeMs: config.contextResultMs, maxTokens: config.contextResultTokens },
     });
+    rc.state.history = h.messages;
     rc.state.turns.push({ role: "user", content: turn });
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
-    rc.state.tainted = opts.tainted ?? true;
+    // G-07: a replayed run that read outside content taints even the owner's own routine.
+    rc.state.tainted = (opts.tainted ?? true) || h.tainted;
+    if (h.seenUrls.length) rc.state.seenUrls = mergeSeen(rc.state.seenUrls ?? [], h.seenUrls, []);
     rc.state.memoryBlocked = true;
+    stampRunStart(rc.state, rc.run.startedAt ?? new Date());
     await this.saveState(rc);
   }
 
@@ -923,7 +943,7 @@ export class RunEngine implements AgentEngine {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
       const prefix = m.id === rc.run.triggerMessageId ? "" : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
       const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
-      rc.state.turns.push({ role: "user", content: `${prefix}${quote}${withFileNote(m.text, m.files ?? [], true)}` });
+      rc.state.turns.push({ role: "user", content: stampPersonText(m.createdAt, `${prefix}${quote}${withFileNote(m.text, m.files ?? [], true)}`) });
       rc.state.injectedMessageIds.push(m.id);
       rc.state.humanSourceMessageId = m.id;
     }
@@ -1530,8 +1550,8 @@ export class RunEngine implements AgentEngine {
       bot: rc.bot,
       owner: rc.owner,
       notes,
-      // M6 step C: with prompt caching the clock line is the run's start, so the prefix stays the same between its calls.
-      now: model.promptCaching ? (rc.run.startedAt ?? new Date()) : new Date(),
+      // Speed: only the date is in the prompt (the time is on the messages), so its start stays the same between runs.
+      now: new Date(),
       directory,
       exchange,
       boardPost: rc.run.trigger === "board_post",
@@ -1961,6 +1981,7 @@ export class RunEngine implements AgentEngine {
       return row!;
     });
     if (!done) return false;
+    await saveTranscript(db, this.app.config, done, rc.state).catch((err) => console.error("transcript save failed", err));
     rc.run = done;
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
@@ -2081,6 +2102,8 @@ export class RunEngine implements AgentEngine {
     // One commit: the run's end, what it left open, its system message and the bot's status. Whoever
     // sees the run as ended (GET /runs/:id, run.updated) also sees the rest.
     const out = await db.transaction(async (tx) => {
+      // Speed: what the run said and fetched is kept for the thread's next runs (cleared from runs.state below).
+      const [prev] = await tx.select({ state: runs.state }).from(runs).where(eq(runs.id, run.id)).for("update");
       const [row] = await tx
         .update(runs)
         .set({
@@ -2115,10 +2138,14 @@ export class RunEngine implements AgentEngine {
         ? await insertMessageRow(tx, { threadId: run.threadId, senderType: "system", text: end.systemMessage, runId: run.id })
         : null;
       if (end.botStatus) await recomputeBotStatus(tx, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
-      return { row, cancelled, streaming, system };
+      return { row, cancelled, streaming, system, prev };
     });
     if (!out) return;
-    const { row, cancelled, streaming, system } = out;
+    const { row, cancelled, streaming, system, prev } = out;
+    // Never for a bot moving to a new owner: the old owner's fetched data stays with the old owner.
+    if (end.reason !== "transferred") {
+      await saveTranscript(db, this.app.config, row, prev?.state ?? null).catch((err) => console.error("transcript save failed", err));
+    }
     for (const a of cancelled) realtime.toUser(a.ownerId, { type: "approval.resolved", botId: a.botId, approval: toApproval(a) });
     for (const m of streaming) publishMessageCompleted(this.app, bot, m);
     realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(row) });
