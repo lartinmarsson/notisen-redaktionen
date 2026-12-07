@@ -647,6 +647,7 @@ export class RunEngine implements AgentEngine {
     try {
       if (fresh) {
         await this.initState(rc);
+        rc.state.foundTools = await this.app.gateway.rememberedTools(rc.run, rc.owner.id, rc.state);
         // R-10: a run that starts with a skill (a skill's run, a routine's or trigger's skill).
         if (rc.run.skillId) {
           const found = await this.app.skills.forRunStart(rc.run.skillId);

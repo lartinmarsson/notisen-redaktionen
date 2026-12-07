@@ -46,6 +46,17 @@ function useMarkRead(bot: Bot) {
   }, [unread, mark]);
 }
 
+/** Speed: when each bot was last asked to warm its connectors (the hub throttles too). */
+const warmedAt = new Map<string, number>();
+
+/** Opening the thread or starting to write lets the hub open the bot's connector sessions; at most once a minute, silent. */
+function warmBot(botId: string) {
+  const now = Date.now();
+  if (now - (warmedAt.get(botId) ?? 0) < 60_000) return;
+  warmedAt.set(botId, now);
+  api.warmBot(botId).catch(() => undefined);
+}
+
 /**
  * ?flik=automatik (and the like) opens the details panel on that tab: links from notifications
  * and Väntar på dig. The old names (from before the four tabs) still lead to the right place.
@@ -122,6 +133,7 @@ function DmView({ bot }: { bot: Bot }) {
   const [dragging, setDragging] = useState(false);
 
   useMarkRead(bot);
+  useEffect(() => warmBot(bot.id), [bot.id]);
 
   const {
     fetchNextPage,
@@ -296,6 +308,7 @@ function DmView({ bot }: { bot: Bot }) {
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           onSend={onSend}
+          onTyping={() => warmBot(bot.id)}
           onStop={() => void onStop()}
           stopping={stopping}
           error={sendError}

@@ -52,7 +52,7 @@ import {
   toolContentHash,
 } from "./classify.js";
 import { buildAuthorizationUrl, exchangeCode, OAuthSetupError, refreshTokens, resolveOAuth, revokeToken } from "./oauth.js";
-import { describeError, isConnectionError, McpPool } from "./pool.js";
+import { type CredentialOpts, describeError, isConnectionError, McpPool } from "./pool.js";
 import { formatToolResult } from "./result.js";
 import { compileSchema, type SchemaIssue } from "./validation.js";
 import {
@@ -76,6 +76,13 @@ export const PENDING_SIGNIN_MESSAGE = "Inloggningen påbörjades men har inte sl
 
 type Actor = { type: "user"; user: UserRow } | { type: "system" };
 
+/** The provider will not refresh the token (no refresh token, or it was rejected): a new sign-in is needed. */
+class RefreshRejected extends Error {}
+
+/** Speed (warm-up): at most one per bot in this window, and this many bots' warm-ups at a time. */
+const WARM_INTERVAL_MS = 60_000;
+const WARM_MAX_CONCURRENT = 4;
+
 /**
  * Connectors: admin configuration, each person's connection (keys and OAuth tokens), tool
  * sync and review, per-bot access, and the connector tools handed to the gateway.
@@ -84,6 +91,9 @@ export class ConnectorService {
   readonly pool: McpPool;
   private readonly refreshing = new Map<string, Promise<void>>();
   private readonly syncing = new Map<string, Promise<unknown>>();
+  /** Speed: when each bot's connectors were last warmed (in memory; a restart only allows one more). */
+  private readonly warmedAt = new Map<string, number>();
+  private warmRunning = 0;
   private readonly validator = new AjvJsonSchemaValidator();
   /** Resolver and transport for the SSRF rules; tests inject their own. */
   private readonly net: ConnectorNet;
@@ -92,8 +102,8 @@ export class ConnectorService {
     this.net = { ...defaultConnectorNet, ...app.config.connectors.net };
     this.pool = new McpPool(app.config.connectors, {
       loadConnector: (id) => this.load(id),
-      credentials: (c, userId) => this.credentials(c, userId),
-      onUnauthorized: (c, userId, retried) => this.onUnauthorized(c, userId, retried),
+      credentials: (c, userId, opts) => this.credentials(c, userId, opts),
+      onUnauthorized: (c, userId, retried, opts) => this.onUnauthorized(c, userId, retried, opts),
       onToolsChanged: (connectorId, _userId, tools) => {
         this.load(connectorId)
           .then((c) => this.applyToolList(c, tools, { type: "system" }))
@@ -908,41 +918,53 @@ export class ConnectorService {
     };
   }
 
-  /** Refreshes the person's access token (one refresh at a time per connection). */
-  private async refresh(row: ConnectorRow, userId: string): Promise<void> {
+  /**
+   * Refreshes the person's access token (one refresh at a time per connection). A refresh the provider
+   * rejects marks the connection needs_auth — by every caller that is not a warm-up (passive).
+   */
+  private async refresh(row: ConnectorRow, userId: string, opts: CredentialOpts = {}): Promise<void> {
     const k = `${row.id}:${userId}`;
-    const running = this.refreshing.get(k);
-    if (running) return running;
-    const p = (async () => {
-      const conn = await this.connection(row.id, userId);
-      if (!conn || conn.status !== "connected") throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
-      if (!conn.refreshTokenEnc) {
-        await this.markNeedsAuth(row, userId, NEEDS_AUTH_MESSAGE);
+    let p = this.refreshing.get(k);
+    if (!p) {
+      p = this.refreshOnce(row, userId).finally(() => this.refreshing.delete(k));
+      this.refreshing.set(k, p);
+    }
+    try {
+      await p;
+    } catch (err) {
+      if (err instanceof RefreshRejected) {
+        if (!opts.passive) await this.markNeedsAuth(row, userId, NEEDS_AUTH_MESSAGE);
         throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
       }
-      let tokens;
-      try {
-        const o = await this.oauthFor(row);
-        tokens = await refreshTokens(o, decryptSecret(conn.refreshTokenEnc, this.key));
-      } catch (err) {
-        if (err instanceof OAuthError || err instanceof OAuthSetupError) {
-          await this.markNeedsAuth(row, userId, NEEDS_AUTH_MESSAGE);
-          throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
-        }
-        throw new ConnectorUnavailableError(`Kunde inte förnya inloggningen hos ${row.name}: ${describeError(err)}`);
-      }
-      await this.app.db
-        .update(connectorConnections)
-        .set({ ...this.tokenColumns(tokens, conn.refreshTokenEnc), updatedAt: new Date() })
-        .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, userId)));
-    })().finally(() => this.refreshing.delete(k));
-    this.refreshing.set(k, p);
-    return p;
+      throw err;
+    }
+  }
+
+  private async refreshOnce(row: ConnectorRow, userId: string): Promise<void> {
+    const conn = await this.connection(row.id, userId);
+    if (!conn || conn.status !== "connected") throw new NeedsAuthError(row.id, userId, NEEDS_AUTH_MESSAGE);
+    if (!conn.refreshTokenEnc) throw new RefreshRejected();
+    let tokens;
+    try {
+      const o = await this.oauthFor(row);
+      tokens = await refreshTokens(o, decryptSecret(conn.refreshTokenEnc, this.key));
+    } catch (err) {
+      if (err instanceof OAuthError || err instanceof OAuthSetupError) throw new RefreshRejected();
+      throw new ConnectorUnavailableError(`Kunde inte förnya inloggningen hos ${row.name}: ${describeError(err)}`);
+    }
+    await this.app.db
+      .update(connectorConnections)
+      .set({ ...this.tokenColumns(tokens, conn.refreshTokenEnc), updatedAt: new Date() })
+      .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, userId)));
   }
 
   // ---------------------------------------------------------------- credentials for the pool
 
-  async credentials(row: ConnectorRow, userId: string): Promise<{ headers: Record<string, string>; env: Record<string, string> }> {
+  async credentials(
+    row: ConnectorRow,
+    userId: string,
+    opts: CredentialOpts = {},
+  ): Promise<{ headers: Record<string, string>; env: Record<string, string> }> {
     const secrets = this.secrets(row);
     const headers: Record<string, string> = { ...(secrets.headers ?? {}) };
     const env: Record<string, string> = { ...(secrets.env ?? {}) };
@@ -969,7 +991,7 @@ export class ConnectorService {
         if (!conn?.accessTokenEnc) throw new ConnectorUnavailableError(`Kontot hos ${row.name} är inte kopplat.`, "connector_not_connected");
         if (conn.status !== "connected") throw new NeedsAuthError(row.id, userId, conn.statusMessage ?? NEEDS_AUTH_MESSAGE);
         if (conn.expiresAt && conn.expiresAt.getTime() - REFRESH_MARGIN_MS < Date.now()) {
-          await this.refresh(row, userId);
+          await this.refresh(row, userId, opts);
           conn = (await this.connection(row.id, userId))!;
         }
         headers.Authorization = `Bearer ${decryptSecret(conn.accessTokenEnc!, this.key)}`;
@@ -979,7 +1001,7 @@ export class ConnectorService {
     return { headers, env };
   }
 
-  async onUnauthorized(row: ConnectorRow, userId: string, alreadyRetried: boolean): Promise<void> {
+  async onUnauthorized(row: ConnectorRow, userId: string, alreadyRetried: boolean, opts: CredentialOpts = {}): Promise<void> {
     if (row.authMode === "shared_secret") {
       throw new ConnectorUnavailableError(`${row.name} godtog inte den delade nyckeln. Be en admin kontrollera kopplingen.`);
     }
@@ -987,12 +1009,13 @@ export class ConnectorService {
       throw new ConnectorUnavailableError(`${row.name} kräver inloggning, men kopplingen är inställd utan. Be en admin kontrollera kopplingen.`);
     }
     if (row.authMode === "oauth" && !alreadyRetried) {
-      await this.refresh(row, userId); // throws NeedsAuthError when it cannot
+      await this.refresh(row, userId, opts); // throws NeedsAuthError when it cannot
       return;
     }
     const message =
       row.authMode === "user_secret" ? "Nyckeln godtas inte längre. Ange en ny nyckel." : NEEDS_AUTH_MESSAGE;
-    await this.markNeedsAuth(row, userId, message);
+    // A warm-up leaves the status alone: the next real call finds the same and records it.
+    if (!opts.passive) await this.markNeedsAuth(row, userId, message);
     throw new NeedsAuthError(row.id, userId, message);
   }
 
@@ -1244,6 +1267,47 @@ export class ConnectorService {
       tools.push(await this.app.gateway.describe(bot.id, tool, reachable));
     }
     return { connector, access, tools };
+  }
+
+  /**
+   * Speed: opens the MCP sessions a bot's next run will use while its owner writes — every connector the
+   * bot has access to that is on and that the owner is connected to (refreshing an OAuth token on the
+   * way). No tool is called, nothing goes to the activity log, failures are swallowed, and a rejected
+   * sign-in leaves the connection's status alone. At most once a minute per bot, a few bots at a time,
+   * one connection at a time each (the pool already joins attempts for the same connection).
+   * Returns how many sessions are open afterwards, or null when nothing was done (throttled).
+   */
+  async warmBot(bot: { id: string; ownerId: string }): Promise<number | null> {
+    const now = Date.now();
+    const last = this.warmedAt.get(bot.id);
+    if ((last !== undefined && now - last < WARM_INTERVAL_MS) || this.warmRunning >= WARM_MAX_CONCURRENT) return null;
+    this.warmedAt.set(bot.id, now);
+    if (this.warmedAt.size > 1000) for (const [k, at] of this.warmedAt) if (now - at >= WARM_INTERVAL_MS) this.warmedAt.delete(k);
+    this.warmRunning++;
+    try {
+      const rows = await this.app.db
+        .select({ connector: connectors, status: connectorConnections.status })
+        .from(botConnectors)
+        .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
+        .leftJoin(
+          connectorConnections,
+          and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, bot.ownerId)),
+        )
+        .where(and(eq(botConnectors.botId, bot.id), ne(botConnectors.access, "off"), eq(connectors.enabled, true)));
+      let open = 0;
+      for (const r of rows) {
+        if (!isSharedAuth(r.connector.authMode) && r.status !== "connected") continue;
+        try {
+          await this.pool.warm(r.connector.id, bot.ownerId);
+          open++;
+        } catch {
+          // Nothing to do: the run's own call reports the problem as usual.
+        }
+      }
+      return open;
+    } finally {
+      this.warmRunning--;
+    }
   }
 
   /**
