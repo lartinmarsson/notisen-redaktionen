@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
-import { loadAroundMessage, qk, refresh, resetToLatest, upsertBot, upsertRun, useActiveRun } from "@/lib/queries";
+import { loadAroundMessage, qk, refresh, markBotRead, resetToLatest, upsertRun, useActiveRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
 import { type DetailsTabId, useShell } from "../shell/shell-context";
@@ -29,7 +29,7 @@ function useMarkRead(bot: Bot) {
     if (document.visibilityState !== "visible") return;
     api
       .markRead(botRef.current.id)
-      .then(() => upsertBot(qc, { ...botRef.current, unreadCount: 0 }))
+      .then(() => markBotRead(qc, botRef.current.id))
       .catch(() => {
         // Marking read is best effort; the count is corrected by the next bot.updated.
       });

@@ -224,7 +224,10 @@ export function AdminBotRow({
             <span className={`text-[14px] font-medium ${bot.archived ? "text-text-3" : ""}`} data-testid="admin-bot-name">
               {bot.name}
             </span>
-            {bot.label && <span className="text-[12.5px] text-text-3">{bot.label}</span>}
+            {/* The main bot's label is often "Huvudbot" itself: the badge says it once. */}
+            {bot.label && !(bot.isPrimary && bot.label.trim().toLowerCase() === "huvudbot") && (
+              <span className="text-[12.5px] text-text-3">{bot.label}</span>
+            )}
             {bot.isPrimary && <Badge tone="accent">Huvudbot</Badge>}
             {bot.archived && <Badge>Arkiverad</Badge>}
             {bot.paused && <Badge tone="attention">Pausad</Badge>}

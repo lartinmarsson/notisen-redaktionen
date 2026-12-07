@@ -22,7 +22,7 @@ const TITLES: Record<SettingsSection, string> = {
   substitutes: "Ersättare",
   vault: "Valv",
   people: "Personer",
-  bots: "Botar",
+  bots: "Alla bots",
   admin: "Admin",
   connectors: "Kopplingar",
   outbox: "Utkorg (utvecklingsläge)",

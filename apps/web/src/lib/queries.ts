@@ -493,11 +493,22 @@ export function upsertBot(qc: QueryClient, bot: Bot): void {
     if (!old) return old;
     const i = old.bots.findIndex((b) => b.id === bot.id);
     if (i === -1) return { bots: [...old.bots, bot] };
+    // A bot.updated read before a PATCH can arrive after its answer: it would flip the owner's change
+    // back for a moment (the browser switch, the site rules under it). Every owner change bumps
+    // updatedAt; status changes keep it, so an equal stamp is still news.
+    if (Date.parse(bot.updatedAt) < Date.parse(old.bots[i]!.updatedAt)) return old;
     const bots = old.bots.slice();
     // Older payloads may not carry unreadCount yet: keep what we had.
     bots[i] = { ...old.bots[i], ...bot, unreadCount: bot.unreadCount ?? old.bots[i]!.unreadCount };
     return { bots };
   });
+}
+
+/** The owner read the thread: only the count changes (the rest of a held copy may be stale). */
+export function markBotRead(qc: QueryClient, botId: string): void {
+  qc.setQueryData<{ bots: Bot[] }>(qk.bots, (old) =>
+    old ? { bots: old.bots.map((b) => (b.id === botId ? { ...b, unreadCount: 0 } : b)) } : old,
+  );
 }
 
 /** Colleagues' bots, from bot.public_updated: archived ones leave the list. */
