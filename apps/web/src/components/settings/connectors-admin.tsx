@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, MailSearch, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
+import { CONNECTOR_PRESETS, type ConnectorPreset, PRESET_GROUPS, sameConnectorUrl } from "@/lib/connector-presets";
 import { formatWhen } from "@/lib/format";
 import { AUTH_MODE_LABELS } from "@/lib/labels";
 import { qk, useAdminConnectors } from "@/lib/queries";
@@ -251,11 +252,49 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
   );
 }
 
+/** Ready-made connectors: one click opens the form filled in. Those already added are marked. */
+function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick: (p: ConnectorPreset) => void }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-line p-3" data-testid="connector-presets">
+      <div>
+        <h4 className="text-[13px] font-medium">Vanliga kopplingar</h4>
+        <p className="text-xs text-text-3">Välj en så fylls formuläret i. Du ser över det och sparar.</p>
+      </div>
+      {PRESET_GROUPS.map((group) => (
+        <div key={group} className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-text-3">{group}</span>
+          <div className="flex flex-wrap gap-2">
+            {CONNECTOR_PRESETS.filter((p) => p.group === group).map((p) => {
+              const added = existing.some((c) => sameConnectorUrl(c.url, p.url));
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => onPick(p)}
+                  disabled={added}
+                  title={added ? `${p.name} finns redan` : p.description}
+                  data-testid={`preset-${p.key}`}
+                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px] hover:bg-surface-2 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-surface"
+                >
+                  <ConnectorIcon icon={{ initial: p.initial, color: p.color }} size={22} />
+                  {p.name}
+                  {added && <Badge tone="ok">Tillagd</Badge>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Admin → Kopplingar: MCP servers people can connect, and review of their tools. */
 export function ConnectorsAdmin() {
   const connectors = useAdminConnectors();
   const refresh = useRefresh();
   const [adding, setAdding] = useState(false);
+  const [preset, setPreset] = useState<ConnectorPreset | null>(null);
   const [created, setCreated] = useState<CreateConnectorResponse | null>(null);
 
   return (
@@ -265,7 +304,14 @@ export function ConnectorsAdmin() {
           Kopplingar (MCP-servrar)
         </h3>
         {!adding && (
-          <Button size="sm" onClick={() => setAdding(true)} data-testid="add-connector">
+          <Button
+            size="sm"
+            onClick={() => {
+              setPreset(null);
+              setAdding(true);
+            }}
+            data-testid="add-connector"
+          >
             <Plus className="size-3.5" aria-hidden />
             Lägg till
           </Button>
@@ -279,10 +325,23 @@ export function ConnectorsAdmin() {
         <span className="text-[13px] font-medium">Omdirigeringsadress för OAuth-appar</span>
         <RedirectUri />
       </div>
+      {!adding && connectors.data && (
+        <PresetPicker
+          existing={connectors.data}
+          onPick={(p) => {
+            setPreset(p);
+            setCreated(null);
+            setAdding(true);
+          }}
+        />
+      )}
       {adding && (
         <ConnectorForm
+          key={preset?.key ?? "custom"}
+          {...(preset ? { preset } : {})}
           onDone={(saved, sync) => {
             setAdding(false);
+            setPreset(null);
             if (saved) {
               setCreated({ connector: saved, sync: sync ?? null });
               refresh(saved.id);

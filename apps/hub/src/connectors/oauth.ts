@@ -167,7 +167,21 @@ export async function buildAuthorizationUrl(
   } catch (err) {
     throw new OAuthSetupError((err as Error).message);
   }
+  addProviderParams(started.authorizationUrl, o.authorizationServerUrl);
   return started;
+}
+
+/**
+ * Provider quirks on the sign-in URL. Google hands out a refresh token only with
+ * access_type=offline, and again on a later sign-in only with prompt=consent: without them a
+ * Google connection dies when the first access token expires (one hour).
+ */
+export function addProviderParams(authorizationUrl: URL, authorizationServerUrl: string): void {
+  const host = new URL(authorizationServerUrl).hostname;
+  if (host === "accounts.google.com") {
+    authorizationUrl.searchParams.set("access_type", "offline");
+    authorizationUrl.searchParams.set("prompt", "consent");
+  }
 }
 
 export async function exchangeCode(

@@ -12,6 +12,7 @@ import type {
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
+import type { ConnectorPreset } from "@/lib/connector-presets";
 import { AUTH_MODE_LABELS, TRANSPORT_LABELS } from "@/lib/labels";
 import { useConnectorHubInfo } from "@/lib/queries";
 import { ConnectorIcon } from "../connectors/connector-icon";
@@ -175,12 +176,16 @@ function prefixChoiceOf(prefix: string | null, headerName: string | null): { cho
 
 export function ConnectorForm({
   connector,
+  preset,
   onDone,
 }: {
   connector?: AdminConnector;
+  /** A new connector filled in from the ready-made list (ignored when editing). */
+  preset?: ConnectorPreset;
   onDone: (saved: AdminConnector | null, sync?: CreateConnectorSync | null) => void;
 }) {
   const editing = connector !== undefined;
+  const p = editing ? undefined : preset;
   const hubInfo = useConnectorHubInfo();
   const commandsEnabled = hubInfo.data?.commandsEnabled ?? false;
   const [kind, setKind] = useState<ConnectorKind>(connector?.kind ?? "remote");
@@ -190,23 +195,23 @@ export function ConnectorForm({
   const [env, setEnv] = useState<Row[]>([]);
   const [userSecretEnv, setUserSecretEnv] = useState(connector?.command?.userSecretEnv ?? "");
   const idp = connector?.id ?? "new";
-  const [name, setName] = useState(connector?.name ?? "");
+  const [name, setName] = useState(connector?.name ?? p?.name ?? "");
   const [slug, setSlug] = useState(connector?.slug ?? "");
-  const [description, setDescription] = useState(connector?.description ?? "");
-  const [initial, setInitial] = useState(connector?.icon.initial ?? "");
-  const [color, setColor] = useState<string>(connector?.icon.color ?? AVATAR_COLORS[0]);
-  const [url, setUrl] = useState(connector?.url ?? "");
+  const [description, setDescription] = useState(connector?.description ?? p?.description ?? "");
+  const [initial, setInitial] = useState(connector?.icon.initial ?? p?.initial ?? "");
+  const [color, setColor] = useState<string>(connector?.icon.color ?? p?.color ?? AVATAR_COLORS[0]);
+  const [url, setUrl] = useState(connector?.url ?? p?.url ?? "");
   const [transport, setTransport] = useState<ConnectorTransport>(connector?.transport ?? "auto");
   const [replaceHeaders, setReplaceHeaders] = useState(!editing || connector.headerNames.length === 0);
   const [headers, setHeaders] = useState<Row[]>([]);
-  const [mode, setMode] = useState<ConnectorAuthMode>(connector?.auth.mode ?? "none");
+  const [mode, setMode] = useState<ConnectorAuthMode>(connector?.auth.mode ?? p?.mode ?? "none");
   const [headerName, setHeaderName] = useState(connector?.auth.headerName ?? "");
   const initialPrefix = prefixChoiceOf(connector?.auth.prefix ?? null, connector?.auth.headerName ?? null);
   const [prefixChoice, setPrefixChoice] = useState<PrefixChoice>(initialPrefix.choice);
   const [prefix, setPrefix] = useState(initialPrefix.text);
-  const [secretLabel, setSecretLabel] = useState(connector?.auth.secretLabel ?? "");
+  const [secretLabel, setSecretLabel] = useState(connector?.auth.secretLabel ?? p?.secretLabel ?? "");
   const [secret, setSecret] = useState("");
-  const [scope, setScope] = useState(connector?.auth.oauth?.scope ?? "");
+  const [scope, setScope] = useState(connector?.auth.oauth?.scope ?? p?.scope ?? "");
   const [clientId, setClientId] = useState(connector?.auth.oauth?.clientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [clearClientSecret, setClearClientSecret] = useState(false);
@@ -276,6 +281,8 @@ export function ConnectorForm({
     setError(null);
     if (!editing && mode === "shared_secret" && !secret) return setError("Ange den delade nyckeln.");
     if (isCommand && !command.trim()) return setError("Ange kommandot som startar servern.");
+    if (p?.needsClient && mode === "oauth" && !clientId.trim())
+      return setError(`${p.name} registrerar inte klienter själv: ange klient-id och klienthemlighet.`);
     setBusy(true);
     try {
       const h = headerRecord();
@@ -360,7 +367,13 @@ export function ConnectorForm({
       className="flex flex-col gap-4 rounded-lg border border-line bg-surface-2 p-4"
       data-testid="connector-form"
       aria-label={editing ? `Ändra ${connector.name}` : "Ny koppling"}
+      data-preset={p?.key}
     >
+      {p && (
+        <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-text-2" data-testid="preset-hint">
+          Ifyllt för {p.name}. {p.hint}
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Namn" htmlFor={`c-name-${idp}`}>
           <TextInput id={`c-name-${idp}`} value={name} onChange={(e) => setName(e.target.value)} placeholder="t.ex. Gmail" />
