@@ -380,6 +380,8 @@ export const api = {
   connectors: () => get<ConnectorsResponse>("/connectors"),
   connect: (id: string, body: ConnectRequest = {}) => post<ConnectResponse>(`/connectors/${id}/connect`, body),
   disconnect: (id: string) => del<ConnectorResponse>(`/connectors/${id}/connection`),
+  /** Your own name for the account you connected; null clears it. */
+  setAccountLabel: (id: string, label: string | null) => patch<ConnectorResponse>(`/connectors/${id}/connection`, { label }),
   setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess) =>
     put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access }),
 
@@ -580,6 +582,8 @@ export const api = {
     updateConnector: (id: string, body: UpdateConnectorRequest) =>
       patch<AdminConnectorResponse>(`/admin/connectors/${id}`, body),
     deleteConnector: (id: string) => del<OkResponse>(`/admin/connectors/${id}`),
+    /** One more account slot of the same app, under its own name. */
+    duplicateConnector: (id: string, name: string) => post<AdminConnectorResponse>(`/admin/connectors/${id}/duplicate`, { name }),
     syncConnector: (id: string) => post<SyncConnectorResponse>(`/admin/connectors/${id}/sync`),
     connectorTools: (id: string) => get<ConnectorToolsResponse>(`/admin/connectors/${id}/tools`),
     triggerSources: (connectorId: string) => get<TriggerSourcesResponse>(`/admin/connectors/${connectorId}/trigger-sources`),

@@ -27,6 +27,7 @@ import {
   connectors,
   type ConnectorSecrets,
   connectorTools,
+  connectorTriggerSources,
   messages,
   toolRules,
   users,
@@ -129,12 +130,37 @@ export class ConnectorService {
     return Object.keys(clean).length ? encryptSecret(JSON.stringify(clean), this.key) : null;
   }
 
-  async listAdmin(): Promise<AdminConnector[]> {
-    const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
-    return Promise.all(rows.map((r) => this.toAdmin(r)));
+  /**
+   * Which app every connector belongs to. Several accounts at one service are several connectors
+   * on the same server address: the app is the oldest of them (createdAt, then id). A connector
+   * without an address (a command) or without a sibling is its own app.
+   */
+  private async appIds(): Promise<Map<string, string>> {
+    const rows = await this.app.db
+      .select({ id: connectors.id, kind: connectors.kind, url: connectors.url })
+      .from(connectors)
+      .orderBy(connectors.createdAt, connectors.id);
+    const oldest = new Map<string, string>();
+    const out = new Map<string, string>();
+    for (const r of rows) {
+      const address = r.kind === "remote" && r.url ? normalizeUrl(r.url) : "";
+      if (!address) {
+        out.set(r.id, r.id);
+        continue;
+      }
+      if (!oldest.has(address)) oldest.set(address, r.id);
+      out.set(r.id, oldest.get(address)!);
+    }
+    return out;
   }
 
-  async toAdmin(row: ConnectorRow): Promise<AdminConnector> {
+  async listAdmin(): Promise<AdminConnector[]> {
+    const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
+    const appIds = await this.appIds();
+    return Promise.all(rows.map((r) => this.toAdmin(r, appIds)));
+  }
+
+  async toAdmin(row: ConnectorRow, appIds?: Map<string, string>): Promise<AdminConnector> {
     const [counts] = await this.app.db
       .select({
         tools: sql<number>`count(*) filter (where ${connectorTools.available})::int`,
@@ -180,6 +206,7 @@ export class ConnectorService {
       lastSyncError: row.lastSyncError,
       toolCount: counts?.tools ?? 0,
       unreviewedCount: counts?.unreviewed ?? 0,
+      appId: (appIds ?? (await this.appIds())).get(row.id) ?? row.id,
       createdAt: iso(row.createdAt),
       updatedAt: iso(row.updatedAt),
     };
@@ -223,7 +250,7 @@ export class ConnectorService {
   }
 
   /** The person's own view of a connector, with their own status — never anyone else's. */
-  async toPersonal(row: ConnectorRow, userId: string): Promise<Connector> {
+  async toPersonal(row: ConnectorRow, userId: string, appIds?: Map<string, string>): Promise<Connector> {
     const st = await this.statusFor(row, userId);
     const [count] = await this.app.db
       .select({ n: sql<number>`count(*)::int` })
@@ -243,6 +270,9 @@ export class ConnectorService {
       connectedAt: st.conn?.status === "connected" ? isoOrNull(st.conn.connectedAt) : null,
       secretLabel: row.authMode === "user_secret" ? (row.secretLabel ?? "API-nyckel") : null,
       toolCount: count?.n ?? 0,
+      appId: (appIds ?? (await this.appIds())).get(row.id) ?? row.id,
+      // Only the person's own row is ever read here (statusFor), and never for shared sign-ins.
+      accountLabel: st.conn && !isSharedAuth(row.authMode) ? st.conn.accountLabel : null,
     };
   }
 
@@ -257,7 +287,8 @@ export class ConnectorService {
 
   async listPersonal(userId: string): Promise<Connector[]> {
     const rows = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
-    return Promise.all(rows.map((r) => this.toPersonal(r, userId)));
+    const appIds = await this.appIds();
+    return Promise.all(rows.map((r) => this.toPersonal(r, userId, appIds)));
   }
 
   // ---------------------------------------------------------------- admin: create / update / delete
@@ -437,6 +468,105 @@ export class ConnectorService {
     for (const b of affectedBots) await publishBot(this.app, b);
   }
 
+  /**
+   * One more account slot of the same app: a new connector with the same configuration under its
+   * own name. Stored secrets and the OAuth client are copied as they are (still encrypted, never
+   * read here), and so are the tools with their review, so nothing has to be reviewed twice.
+   * Nobody is connected to the copy and no bot has access to it.
+   */
+  async duplicate(user: UserRow, id: string, name: string): Promise<ConnectorRow> {
+    const src = await this.load(id);
+    await this.assertUnique(null, name, null);
+    const slug = await this.freeSlug(slugFromName(name));
+    const copy = await this.app.db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(connectors)
+        .values({
+          slug,
+          name,
+          description: src.description,
+          iconInitial: src.iconInitial,
+          iconColor: src.iconColor,
+          kind: src.kind,
+          enabled: src.enabled,
+          url: src.url,
+          transport: src.transport,
+          detectedTransport: src.detectedTransport,
+          headerNames: src.headerNames,
+          authMode: src.authMode,
+          authHeaderName: src.authHeaderName,
+          authPrefix: src.authPrefix,
+          secretLabel: src.secretLabel,
+          oauth: src.oauth,
+          oauthState: src.oauthState,
+          command: src.command,
+          args: src.args,
+          envNames: src.envNames,
+          userSecretEnv: src.userSecretEnv,
+          secretsEnc: src.secretsEnc,
+          // The tools come along, so the first connection need not list them again.
+          lastSyncAt: src.lastSyncAt,
+          lastSyncError: src.lastSyncError,
+          createdBy: user.id,
+        })
+        .returning();
+      const tools = await tx.select().from(connectorTools).where(eq(connectorTools.connectorId, src.id));
+      const taken = new Set((await tx.select({ m: connectorTools.modelName }).from(connectorTools)).map((r) => r.m));
+      for (const t of tools) {
+        // Model-facing names carry the slug, so the copy gets its own.
+        const modelName = modelToolName(slug, t.name, taken);
+        taken.add(modelName);
+        await tx.insert(connectorTools).values({
+          connectorId: row!.id,
+          name: t.name,
+          modelName,
+          title: t.title,
+          description: t.description,
+          inputSchema: t.inputSchema,
+          annotations: t.annotations,
+          contentHash: t.contentHash,
+          suggestedClass: t.suggestedClass,
+          suggestedCategories: t.suggestedCategories,
+          toolClass: t.toolClass,
+          categories: t.categories,
+          reviewed: t.reviewed,
+          reviewedBy: t.reviewedBy,
+          reviewedAt: t.reviewedAt,
+          reviewedHash: t.reviewedHash,
+          reviewedDescription: t.reviewedDescription,
+          available: t.available,
+        });
+      }
+      // What "new mail" and "new file" mean for the app is admin configuration too.
+      const sources = await tx.select().from(connectorTriggerSources).where(eq(connectorTriggerSources.connectorId, src.id));
+      for (const s of sources) {
+        await tx.insert(connectorTriggerSources).values({
+          connectorId: row!.id,
+          kind: s.kind,
+          tool: s.tool,
+          arguments: s.arguments,
+          paths: s.paths,
+          preset: s.preset,
+          updatedBy: s.updatedBy,
+        });
+      }
+      await this.log({ type: "user", user }, "connector.created", row!, { kind: row!.kind, authMode: row!.authMode, copyOf: src.slug }, tx);
+      return row!;
+    });
+    this.app.realtime.toAll({ type: "connector.changed", connectorId: copy.id, deleted: false });
+    return copy;
+  }
+
+  /** `base` when no connector uses it, otherwise with the first free number at the end (within 16 characters). */
+  private async freeSlug(base: string): Promise<string> {
+    const taken = new Set((await this.app.db.select({ s: connectors.slug }).from(connectors)).map((r) => r.s));
+    if (!taken.has(base)) return base;
+    for (let i = 2; ; i++) {
+      const slug = `${base.slice(0, 16 - String(i).length)}${i}`;
+      if (!taken.has(slug)) return slug;
+    }
+  }
+
   private async validateConfig(
     c: { kind: string; url: string | null; authMode: string; command: string | null; userSecretEnv: string | null; clientId: string | null },
     s: { sharedSecret?: string; clientSecret?: string },
@@ -610,6 +740,27 @@ export class ConnectorService {
     if (conn) await this.log({ type: "user", user }, "connection.disconnected", row, { userId: user.id }, undefined, user.id);
     this.publishConnection(row, user.id, row.enabled ? "not_connected" : "disabled", null);
     await this.publishBotsOf(row.id, user.id);
+  }
+
+  /**
+   * The person's own name for the account they connected (e.g. "Jobbet"); null or "" clears it.
+   * The hub cannot ask the service which account it is, so the person says it themselves.
+   * It lives on their connection row: nobody else sees it, and it goes when they disconnect.
+   */
+  async setAccountLabel(user: UserRow, connectorId: string, label: string | null): Promise<void> {
+    const row = await this.load(connectorId);
+    const none = conflict(`Du har inget eget konto kopplat hos ${row.name}.`);
+    // A shared sign-in has no account of the person's own (a row left from before is ignored).
+    if (isSharedAuth(row.authMode)) throw none;
+    const updated = await this.app.db
+      .update(connectorConnections)
+      .set({ accountLabel: label || null })
+      .where(and(eq(connectorConnections.connectorId, row.id), eq(connectorConnections.userId, user.id)))
+      .returning({ userId: connectorConnections.userId });
+    if (!updated.length) throw none;
+    // The person's other tabs fetch the connector again.
+    const st = await this.statusFor(row, user.id);
+    this.publishConnection(row, user.id, st.status, st.message);
   }
 
   /** Marks the person's connection as needing a new sign-in; logs and tells them live. */
@@ -1069,14 +1220,15 @@ export class ConnectorService {
   /** Every connector as seen from this bot (owner's view): access, owner's status, tools. */
   async botConnectors(bot: BotRow): Promise<BotConnector[]> {
     const all = await this.app.db.select().from(connectors).orderBy(sql`lower(${connectors.name})`);
+    const appIds = await this.appIds();
     const out: BotConnector[] = [];
-    for (const row of all) out.push(await this.botConnector(bot, row));
+    for (const row of all) out.push(await this.botConnector(bot, row, appIds));
     return out;
   }
 
-  async botConnector(bot: BotRow, row: ConnectorRow): Promise<BotConnector> {
+  async botConnector(bot: BotRow, row: ConnectorRow, appIds?: Map<string, string>): Promise<BotConnector> {
     const [connector, access, toolRows] = await Promise.all([
-      this.toPersonal(row, bot.ownerId),
+      this.toPersonal(row, bot.ownerId, appIds),
       this.access(bot.id, row.id),
       this.app.db
         .select()
@@ -1341,6 +1493,11 @@ function resolvePrefix(input: string | null | undefined, mode: ConnectorAuthMode
   if (mode !== "shared_secret" && mode !== "user_secret") return null;
   if (input === undefined || input === null) return defaultPrefix(mode, headerName);
   return input;
+}
+
+/** Same server, whatever case or trailing slash the stored address has (as the app's sameConnectorUrl). */
+function normalizeUrl(url: string): string {
+  return url.trim().toLowerCase().replace(/\/+$/, "");
 }
 
 function defaultPrefix(mode: string, headerName: string | null): string | null {

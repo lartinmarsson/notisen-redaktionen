@@ -34,7 +34,7 @@ function preview(t: ToolCall): string {
 
 /** What the owner can do about a connector call that could not run, from its error code. */
 function ConnectorAction({ code, connectorId, connectorName }: { code: ToolCallErrorCode | null; connectorId: string; connectorName: string }) {
-  const href = `/kopplingar#koppling-${connectorId}`;
+  const href = `/kopplingar/${connectorId}`;
   const link = (label: string, icon: React.ReactNode) => (
     <Link
       href={href}

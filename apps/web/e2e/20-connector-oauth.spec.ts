@@ -2,10 +2,12 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   addToolModel,
   adminConnector,
+  appPage,
   connectorCard,
   connectorGroup,
   connectorName,
   createBotOnModel,
+  openApp,
   openConnectorsAdmin,
   reviewTool,
   setAccess,
@@ -46,15 +48,15 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(adminConnector(page, name)).toContainText("verktygen har inte hämtats");
     await page.keyboard.press("Escape");
 
-    // Koppla → the provider's consent page → back in the app as Kopplad, with a confirmation.
+    // The plus → the provider's consent page → back in the app as Kopplad, with a confirmation.
     await page.getByTestId("connectors-link").click();
     const card = connectorCard(page, name);
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await expect(card).toHaveAttribute("data-status", "not_connected");
     await card.getByTestId("connect").click();
     await consent(page, mcp.baseUrl, "martin");
     await expect(page).toHaveURL(/\/kopplingar$/);
     await expect(page.getByTestId("connect-notice")).toHaveAttribute("data-tone", "ok");
-    await expect(page.getByTestId("connect-notice")).toContainText(name);
+    await expect(page.getByTestId("connect-notice")).toContainText(`${name} är ansluten. Dina bots kan använda den direkt.`);
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
     // The first connection listed the tools.
     await expect(card).toContainText("3 verktyg");
@@ -85,14 +87,14 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     const fredrik = await newSignedInPage(browser, "Fredrik");
     try {
       await fredrik.page.goto("/kopplingar");
-      await expect(connectorCard(fredrik.page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+      await expect(connectorCard(fredrik.page, name)).toHaveAttribute("data-status", "not_connected");
       const fBot = await createBotOnModel(fredrik.page.request, unique("Fredriks bot"), modelId);
       await setAccess(fredrik.page.request, fBot, connectorId, "read_write");
       await fredrik.page.goto(`/bot/${fBot}`);
       const panel = await openBotSettings(fredrik.page, "Verktyg och appar");
       const group = connectorGroup(panel, name);
       await expect(group.getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
-      await expect(group.getByTestId("connect-shortcut")).toHaveAttribute("href", `/kopplingar#koppling-${connectorId}`);
+      await expect(group.getByTestId("connect-shortcut")).toHaveAttribute("href", `/kopplingar/${connectorId}`);
       await send(fredrik.page, "anropa list_notes {}");
       await expect(lastBotMessage(fredrik.page)).toContainText("Jag har inget verktyg som heter list_notes.", { timeout: 20_000 });
       expect(mcp.calls.filter((c) => c.account !== "martin")).toHaveLength(0);
@@ -109,7 +111,8 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     mcp.revokeAccount("martin");
     await send(page, "anropa list_notes {}");
     await expect(otherCard.getByTestId("connection-status")).toHaveAttribute("data-status", "needs_auth", { timeout: 20_000 });
-    await expect(otherCard.getByTestId("connection-reason")).toBeVisible();
+    // The app's page says why, on the account.
+    await expect((await openApp(other, name)).getByTestId("connection-reason")).toBeVisible();
     await expect(other.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
     await other.close();
 
@@ -122,11 +125,12 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(page.getByTestId("chat-needs-sign-in")).toBeVisible();
     await expect(page.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
 
-    // Koppla om fixes it.
+    // The row's link leads to the app's page, where Koppla om fixes it.
     await reconnect.click();
-    await expect(page).toHaveURL(/\/kopplingar/);
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "needs_auth");
-    await card.getByTestId("reconnect").click();
+    await expect(page).toHaveURL(`/kopplingar/${connectorId}`);
+    const app = appPage(page, name);
+    await expect(app.getByTestId("connection-status")).toHaveAttribute("data-status", "needs_auth");
+    await app.getByTestId("reconnect").click();
     await consent(page, mcp.baseUrl, "martin");
     await expect(page.getByTestId("connect-notice")).toHaveAttribute("data-tone", "ok");
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
@@ -140,8 +144,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(lastBotMessage(page)).toContainText("Anteckningar för martin", { timeout: 20_000 });
 
     // Denied at the provider: back in the app with an explanation, still connected from before.
-    await page.goto("/kopplingar");
-    await card.getByTestId("reconnect").click();
+    await (await openApp(page, name)).getByTestId("reconnect").click();
     await expect(page).toHaveURL(new RegExp(`/authorize\\?`));
     await page.getByRole("button", { name: "Neka" }).click();
     await expect(page.getByTestId("connect-notice")).toHaveAttribute("data-tone", "error");

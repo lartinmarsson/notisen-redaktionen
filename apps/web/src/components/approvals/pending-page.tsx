@@ -121,7 +121,7 @@ function ConnectorAuthCard({ item, bots }: { item: Extract<InboxItem, { kind: "c
         </p>
       )}
       <Link
-        href={`/kopplingar#koppling-${item.connectorId}`}
+        href={`/kopplingar/${item.connectorId}`}
         className="inline-flex h-9 items-center gap-1.5 self-start rounded-lg border border-attention-line bg-attention-soft px-3 text-[13px] font-medium text-attention hover:opacity-90"
       >
         Koppla om under Appar

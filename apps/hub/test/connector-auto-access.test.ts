@@ -58,7 +58,8 @@ describe("a connected app is on for the person's bots", () => {
     expect(await access(martin, before.id)).toBe("read");
 
     // A bot made afterwards has the owner's connected apps on.
-    const after = await martin.createBot(t, { selfCheck: "off" });
+    // Every tool loaded at once: Martin has many connected apps on the shared test database, which would put the bot in search mode.
+    const after = await martin.createBot(t, { selfCheck: "off", toolLoading: "all" });
     expect(await access(martin, after.id)).toBe("read_write");
     expect(await access(fredrik, (await fredrik.createBot(t)).id)).toBe("off");
 

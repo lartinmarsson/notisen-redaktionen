@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { addToolModel, adminConnector, connectorCard, connectorName, createBotOnModel, openConnectorsAdmin, reviewTool, setAccess } from "./connector-helpers";
+import { addToolModel, adminConnector, connectorCard, connectorName, createBotOnModel, openApp, openConnectorsAdmin, reviewTool, setAccess } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, send, signIn, unique } from "./helpers";
 
@@ -42,8 +42,10 @@ test("command connector: added in the form, its tools listed, env value never sh
     // No login: connected for everyone, nothing to click.
     await page.goto("/kopplingar");
     await expect(connectorCard(page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
-    await expect(connectorCard(page, name).getByTestId("connector-shared")).toBeVisible();
     await expect(connectorCard(page, name).getByTestId("connect")).toHaveCount(0);
+    const app = await openApp(page, name);
+    await expect(app.getByTestId("connector-shared")).toBeVisible();
+    await expect(app.getByTestId("connect")).toHaveCount(0);
     const { connectors } = (await (await page.request.get("/api/connectors")).json()) as { connectors: { id: string; name: string }[] };
     const connectorId = connectors.find((c) => c.name === name)!.id;
     await reviewTool(page.request, connectorId, "hello", "read");

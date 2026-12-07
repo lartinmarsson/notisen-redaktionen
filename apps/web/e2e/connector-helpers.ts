@@ -46,13 +46,20 @@ export type ConnectorInput = {
   name: string;
   url: string;
   auth?: Record<string, unknown>;
+  description?: string;
 };
 
 /** Admin: adds a remote connector (none/shared_secret are synced right away by the hub). */
 export async function addConnector(request: APIRequestContext, input: ConnectorInput): Promise<{ id: string; slug: string }> {
   const { connector } = await ok<{ connector: { id: string; slug: string } }>(
     request.post("/api/admin/connectors", {
-      data: { name: input.name, kind: "remote", url: input.url, auth: input.auth ?? { mode: "none" } },
+      data: {
+        name: input.name,
+        kind: "remote",
+        url: input.url,
+        auth: input.auth ?? { mode: "none" },
+        ...(input.description ? { description: input.description } : {}),
+      },
     }),
     201,
   );
@@ -102,8 +109,40 @@ export function adminConnector(page: Page | Locator, name: string) {
   return page.locator(`[data-testid="admin-connector"][data-connector-name="${name}"]`);
 }
 
+/** The app's row in the Appar list. An app is named after its first account slot; `data-status` is the app's status for you. */
 export function connectorCard(page: Page | Locator, name: string) {
   return page.locator(`[data-testid="connector-card"][data-connector-name="${name}"]`);
+}
+
+/** The app's own page (/kopplingar/<id>): your accounts in it and what each bot may use. */
+export function appPage(page: Page | Locator, name: string) {
+  return page.locator(`[data-testid="app-page"][data-connector-name="${name}"]`);
+}
+
+/** Opens the app's page by its row in the Appar list (going to the list first when the page is elsewhere). */
+export async function openApp(page: Page, name: string): Promise<Locator> {
+  if (new URL(page.url()).pathname !== "/kopplingar") await page.goto("/kopplingar");
+  await connectorCard(page, name).getByRole("link").click();
+  const app = appPage(page, name);
+  await expect(app).toBeVisible();
+  return app;
+}
+
+/** One of your accounts on the app's page, by the name of its account slot. */
+export function accountRow(app: Locator, slotName: string) {
+  return app.locator(`[data-testid="account-row"][data-connector-name="${slotName}"]`);
+}
+
+/** The Av / Läs / Läs och skriv choice for one of your bots, under an account (or a shared app). */
+export function botAccess(scope: Locator, botName: string) {
+  return scope.locator(`[data-testid="bot-access"][data-bot-name="${botName}"]`);
+}
+
+/** On the fake provider's consent page (fake-mcp with auth "oauth"): sign in as `account` and approve. */
+export async function approveConsent(page: Page, mcpBase: string, account: string) {
+  await expect(page).toHaveURL(new RegExp(`^${mcpBase.replace(/[.]/g, "\\.")}/authorize\\?`));
+  await page.getByLabel("Konto").fill(account);
+  await page.getByRole("button", { name: "Godkänn" }).click();
 }
 
 export function connectorGroup(page: Page | Locator, name: string) {

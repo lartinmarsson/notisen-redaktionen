@@ -135,10 +135,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <Link
           href="/kopplingar"
           onClick={onNavigate}
-          aria-current={pathname === "/kopplingar" ? "page" : undefined}
+          aria-current={pathname.startsWith("/kopplingar") ? "page" : undefined}
           data-testid="connectors-link"
           className={`-mt-2 mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
-            pathname === "/kopplingar" ? "bg-surface-3" : "hover:bg-surface-2"
+            pathname.startsWith("/kopplingar") ? "bg-surface-3" : "hover:bg-surface-2"
           }`}
         >
           <Plug className="size-4 shrink-0 text-text-2" aria-hidden />

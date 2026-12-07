@@ -2,9 +2,11 @@ import { expect, test } from "@playwright/test";
 import {
   addConnector,
   addToolModel,
+  appPage,
   connectorCard,
   connectorName,
   createBotOnModel,
+  openApp,
   reviewTool,
   setAccess,
 } from "./connector-helpers";
@@ -28,28 +30,30 @@ test("own key: write-only field, refused key explained, the key never appears ag
       auth: { mode: "user_secret", secretLabel: "Din API-nyckel hos Nyckeltjänsten" },
     });
 
+    // The plus opens the app's page, where the key is asked for.
     await page.goto("/kopplingar");
-    const card = connectorCard(page, name);
-    await expect(card).toContainText("Egen nyckel");
-    await card.getByTestId("connect").click();
-    const field = card.getByLabel("Din API-nyckel hos Nyckeltjänsten");
+    await connectorCard(page, name).getByTestId("connect").click();
+    const app = appPage(page, name);
+    await expect(app).toContainText("Egen nyckel");
+    const field = app.getByLabel("Din API-nyckel hos Nyckeltjänsten");
     await expect(field).toHaveAttribute("type", "password");
 
     // A key the server refuses: explained in Swedish, not connected.
     await field.fill("fel-nyckel");
-    await card.getByRole("button", { name: "Spara och koppla" }).click();
-    await expect(card.getByRole("alert")).toBeVisible();
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await app.getByRole("button", { name: "Spara och koppla" }).click();
+    await expect(app.getByRole("alert")).toBeVisible();
+    await expect(app.getByTestId("account-row")).toHaveCount(0);
 
     await field.fill(KEY);
-    await card.getByRole("button", { name: "Spara och koppla" }).click();
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
-    await expect(card.getByLabel("Din API-nyckel hos Nyckeltjänsten")).toHaveCount(0);
+    await app.getByRole("button", { name: "Spara och koppla" }).click();
+    await expect(app.getByTestId("account-row")).toHaveCount(1);
+    await expect(app.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    await expect(app.getByLabel("Din API-nyckel hos Nyckeltjänsten")).toHaveCount(0);
 
     // Koppla om asks for a new key in an empty field; the old one is not filled in.
-    await card.getByTestId("reconnect").click();
-    await expect(card.getByLabel("Din API-nyckel hos Nyckeltjänsten")).toHaveValue("");
-    await card.getByRole("button", { name: "Avbryt" }).click();
+    await app.getByTestId("reconnect").click();
+    await expect(app.getByLabel("Din API-nyckel hos Nyckeltjänsten")).toHaveValue("");
+    await app.getByRole("button", { name: "Avbryt" }).click();
 
     // The bot uses the key (the server sees Martin's account) without it showing anywhere.
     await reviewTool(page.request, connectorId, "list_notes", "read");
@@ -69,6 +73,8 @@ test("own key: write-only field, refused key explained, the key never appears ag
       await (await page.request.get(`/api/bots/${botId}/messages`)).text(),
     ];
     await page.goto("/kopplingar");
+    places.push(await page.content());
+    await openApp(page, name);
     places.push(await page.content());
     for (const p of places) expect(p).not.toContain(KEY);
   } finally {

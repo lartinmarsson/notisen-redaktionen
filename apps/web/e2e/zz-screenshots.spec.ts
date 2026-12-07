@@ -3,8 +3,10 @@ import {
   addConnector,
   addToolModel,
   connectNoAuth,
+  connectWithKey,
   connectorGroup,
   createBotOnModel,
+  openApp,
   openConnectorsAdmin,
   reviewTool,
   setAccess,
@@ -144,6 +146,12 @@ async function shootConnectors(browser: Browser, scheme: "light" | "dark", botId
     await page.waitForTimeout(300);
     await page.screenshot({ path: p("20-koppla-appar"), fullPage: device === "phone" });
 
+    // One app's page: the account with its own name, and what each bot may use.
+    const app = await openApp(page, "Kalendern");
+    await expect(app.getByTestId("bot-access").first()).toBeEnabled({ timeout: 30_000 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: p("20b-app"), fullPage: device === "phone" });
+
     const settings = await openConnectorsAdmin(page);
     await settings.getByTestId("add-connector").click();
     const form = settings.getByTestId("connector-form");
@@ -191,6 +199,7 @@ test("screenshots: connectors", async ({ page, browser }) => {
   const openai = await startFakeOpenAI();
   const notes = await startFakeMcp({ extraTools: 30 });
   const keyed = await startFakeMcp({ auth: "keys", keys: { "k": "martin" } });
+  const calendar = await startFakeMcp({ auth: "keys", keys: { "k": "martin" } });
   try {
     await signIn(page, "Martin");
     const { id: notesId } = await addConnector(page.request, { name: "Anteckningar", url: notes.mcpUrl });
@@ -209,6 +218,8 @@ test("screenshots: connectors", async ({ page, browser }) => {
 
     const modelId = await addToolModel(page.request, openai.baseUrl);
     const botId = await createBotOnModel(page.request, "Assistenten", modelId);
+    // Anteckningar has 30 extra tools: send them all, so send_message can be called without a search first.
+    await page.request.patch(`/api/bots/${botId}`, { data: { toolLoading: "all" } });
     await setAccess(page.request, botId, notesId, "read_write");
     await page.goto(`/bot/${botId}`);
     await send(
@@ -217,11 +228,23 @@ test("screenshots: connectors", async ({ page, browser }) => {
     );
     await expect(page.getByTestId("approval-card").last()).toHaveAttribute("data-status", "pending", { timeout: 20_000 });
 
+    // An app with an account of Martin's own, named by him (added after the call above, so that
+    // call's tool is still the one in Anteckningar).
+    const { id: calendarId } = await addConnector(page.request, {
+      name: "Kalendern",
+      url: calendar.mcpUrl,
+      auth: { mode: "user_secret", secretLabel: "API-nyckel till Kalendern" },
+      description: "Möten, bokningar och lediga tider.",
+    });
+    await connectWithKey(page.request, calendarId, "k");
+    await page.request.patch(`/api/connectors/${calendarId}/connection`, { data: { label: "Jobbet" } });
+
     await shootConnectors(browser, "light", botId);
     await shootConnectors(browser, "dark", botId);
   } finally {
     await notes.stop();
     await keyed.stop();
+    await calendar.stop();
     await openai.close();
   }
 });

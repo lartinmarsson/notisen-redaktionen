@@ -67,6 +67,14 @@ export const ConnectorSchema = z.object({
   secretLabel: z.string().nullable(),
   /** Tools currently offered by the server. */
   toolCount: z.number().int(),
+  /**
+   * The app this account slot belongs to: the id of the oldest connector with the same server
+   * address (several accounts at one service = several connectors on one address); its own id
+   * when it has no address or no sibling.
+   */
+  appId: IdSchema,
+  /** The requesting person's own name for the account they connected here; null when unset or not connected. */
+  accountLabel: z.string().nullable(),
 });
 export type Connector = z.infer<typeof ConnectorSchema>;
 
@@ -124,6 +132,8 @@ export const AdminConnectorSchema = z.object({
   lastSyncError: z.string().nullable(),
   toolCount: z.number().int(),
   unreviewedCount: z.number().int(),
+  /** As `Connector.appId`: connectors on the same server address are slots of one app. */
+  appId: IdSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });
@@ -333,6 +343,14 @@ export type ConnectResponse = z.infer<typeof ConnectResponseSchema>;
 
 export const ConnectorResponseSchema = z.object({ connector: ConnectorSchema });
 export type ConnectorResponse = z.infer<typeof ConnectorResponseSchema>;
+
+/** PATCH /connectors/:id/connection — your own name for the account you connected; null or "" clears it. */
+export const UpdateConnectionRequestSchema = z.object({ label: z.string().trim().max(80).nullable() });
+export type UpdateConnectionRequest = z.infer<typeof UpdateConnectionRequestSchema>;
+
+/** POST /admin/connectors/:id/duplicate — one more account slot of the same app, under its own name. */
+export const DuplicateConnectorRequestSchema = z.object({ name: z.string().trim().min(2).max(40) });
+export type DuplicateConnectorRequest = z.infer<typeof DuplicateConnectorRequestSchema>;
 
 /** A connector as seen from one bot: access level, the owner's status and the tools. */
 export const BotConnectorSchema = z.object({

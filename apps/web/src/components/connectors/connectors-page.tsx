@@ -1,17 +1,17 @@
 "use client";
 
-import type { Bot, Connector } from "@redaktionen/shared";
-import { useQueries } from "@tanstack/react-query";
-import { CheckCircle2, CircleAlert, KeyRound, Plug, RefreshCw, Unplug, X } from "lucide-react";
+import type { Connector } from "@redaktionen/shared";
+import { CheckCircle2, ChevronRight, CircleAlert, Plug, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { api, errorMessage } from "@/lib/api";
+import { errorMessage } from "@/lib/api";
+import { type App, appStatus, freeSlot, groupApps, matchesSearch } from "@/lib/apps";
+import { cn } from "@/lib/cn";
 import { OAUTH_ERROR_LABELS } from "@/lib/labels";
-import { qk, useBots, useConnectors } from "@/lib/queries";
+import { useConnectors } from "@/lib/queries";
 import { MenuButton } from "../shell/mobile-top-bar";
-import { BotAvatar } from "../ui/avatar";
-import { Button, IconButton } from "../ui/button";
+import { IconButton } from "../ui/button";
 import { ErrorText, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { ConnectionStatusBadge } from "./connection-status";
@@ -34,10 +34,10 @@ function useReturnNotice(connectors: Connector[] | undefined): [Notice | null, (
     if (connectors === undefined) return; // wait for the name
     const name = connectors.find((c) => c.id === connectorId)?.name ?? "Appen";
     if (result === "connected") {
-      setNotice({ tone: "ok", text: `${name} är kopplad. Dina bots kan nu använda den om du ger dem åtkomst.` });
+      setNotice({ tone: "ok", text: `${name} är ansluten. Dina bots kan använda den direkt.` });
     } else {
       const why = (reason && OAUTH_ERROR_LABELS[reason]) ?? "Inloggningen misslyckades. Försök igen.";
-      setNotice({ tone: "error", text: `${name} kunde inte kopplas. ${why}` });
+      setNotice({ tone: "error", text: `${name} kunde inte anslutas. ${why}` });
     }
     router.replace("/kopplingar");
   }, [connectorId, result, reason, connectors, router]);
@@ -45,221 +45,90 @@ function useReturnNotice(connectors: Connector[] | undefined): [Notice | null, (
   return [notice, () => setNotice(null)];
 }
 
-/** Which of your bots have access to each connector (from each bot's tool list). */
-function useBotsByConnector(bots: Bot[]): Map<string, Bot[]> {
-  const active = bots.filter((b) => !b.archived);
-  const results = useQueries({
-    queries: active.map((b) => ({ queryKey: qk.tools(b.id), queryFn: () => api.tools(b.id) })),
-  });
-  const map = new Map<string, Bot[]>();
-  results.forEach((r, i) => {
-    for (const c of r.data?.connectors ?? []) {
-      if (c.access === "off") continue;
-      map.set(c.connector.id, [...(map.get(c.connector.id) ?? []), active[i]!]);
-    }
-  });
-  return map;
-}
-
-function SecretForm({
-  connector,
-  onSubmit,
-  onCancel,
-  busy,
-}: {
-  connector: Connector;
-  onSubmit: (secret: string) => void;
-  onCancel: () => void;
-  busy: boolean;
-}) {
-  const [secret, setSecret] = useState("");
-  const label = connector.secretLabel ?? "API-nyckel";
-  const id = `secret-${connector.id}`;
-  return (
-    <form
-      className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (secret.trim()) onSubmit(secret.trim());
-      }}
-    >
-      <label htmlFor={id} className="text-[13px] font-medium">
-        {label}
-      </label>
-      <TextInput
-        id={id}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        autoFocus
-        value={secret}
-        onChange={(e) => setSecret(e.target.value)}
-      />
-      <p className="text-xs text-text-3">
-        Nyckeln sparas krypterad och visas aldrig igen. Den används bara när dina egna bots använder {connector.name}.
-      </p>
-      <div className="flex gap-2">
-        {/* Big enough to tap on a phone. */}
-        <Button type="submit" variant="primary" className="h-10 sm:h-9" disabled={busy || !secret.trim()}>
-          {busy && <Spinner className="size-3" />}
-          Spara och koppla
-        </Button>
-        <Button className="h-10 sm:h-9" onClick={onCancel}>
-          Avbryt
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function ConnectorCard({ connector, bots }: { connector: Connector; bots: Bot[] }) {
-  const { connect, disconnect, busy, error } = useConnectActions(connector);
-  const [askSecret, setAskSecret] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const { status, authMode } = connector;
-  const disabled = status === "disabled";
-  // No sign-in, or a key the admin entered once: connected for everyone, nothing to click.
-  const shared = authMode === "none" || authMode === "shared_secret";
-
-  const start = () => {
-    if (authMode === "user_secret") setAskSecret(true);
-    else void connect();
+/**
+ * One app, one row: icon, name and a line about it. An app you have no account in has a plus
+ * (sign-in starts at once; an app with a key of your own asks for it on its page); an app you
+ * have added shows its status and leads on. The whole row opens the app's page.
+ */
+function AppRow({ app }: { app: App }) {
+  const router = useRouter();
+  const status = appStatus(app);
+  const slot = freeSlot(app) ?? app.first;
+  const { connect, busy, error } = useConnectActions(slot);
+  const href = `/kopplingar/${app.id}`;
+  const { name, icon, description, toolCount } = app.first;
+  const add = () => {
+    if (slot.authMode === "oauth") void connect();
+    else router.push(`${href}?anslut=1`);
   };
 
   return (
-    <li
-      className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4"
-      data-testid="connector-card"
-      data-connector-name={connector.name}
-      id={`koppling-${connector.id}`}
-    >
-      <div className="flex items-start gap-3">
-        <ConnectorIcon icon={connector.icon} size={40} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="text-[15px] font-semibold">{connector.name}</h2>
-            <ConnectionStatusBadge status={status} />
-          </div>
-          {connector.description && <p className="mt-0.5 text-[13px] text-text-2">{connector.description}</p>}
-          {status === "needs_auth" && (
-            <p className="mt-1.5 flex items-start gap-1.5 text-[13px] text-attention" data-testid="connection-reason">
-              <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              {connector.statusMessage ?? "Inloggningen behöver förnyas."}
-            </p>
+    <li className="flex min-w-0 flex-col gap-1.5" data-testid="connector-card" data-connector-name={name} data-status={status}>
+      <div className="relative">
+        <Link
+          href={href}
+          className={cn(
+            "flex min-h-16 items-center gap-3 rounded-xl border bg-surface px-3 py-2.5 transition-colors hover:bg-surface-2",
+            status === "needs_auth" ? "border-attention-line" : "border-line",
+            status === "not_connected" && "pr-16",
           )}
-          {disabled && (
-            <p className="mt-1.5 text-[13px] text-text-3">En admin har stängt av den här kopplingen. Dina bots kan inte använda den.</p>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
-        <span>{connector.toolCount === 1 ? "1 verktyg" : `${connector.toolCount} verktyg`}</span>
-        {authMode === "oauth" && <span>Du loggar in hos tjänsten</span>}
-        {shared && <span data-testid="connector-shared">Gemensam koppling – kopplad för alla, inget att logga in på</span>}
-        {authMode === "user_secret" && (
-          <span className="flex items-center gap-1">
-            <KeyRound className="size-3" aria-hidden />
-            Egen nyckel
+        >
+          <ConnectorIcon icon={icon} size={36} className={status === "disabled" ? "opacity-60" : undefined} />
+          <span className="min-w-0 flex-1">
+            <span className={cn("block truncate text-[14px] font-semibold", status === "disabled" && "text-text-2")}>{name}</span>
+            <span className="block truncate text-[12.5px] text-text-2">
+              {description || (toolCount === 1 ? "1 verktyg" : `${toolCount} verktyg`)}
+            </span>
           </span>
+          {status !== "not_connected" && (
+            <>
+              <ConnectionStatusBadge status={status} />
+              <ChevronRight className="size-4 shrink-0 text-text-3" aria-hidden />
+            </>
+          )}
+        </Link>
+        {status === "not_connected" && (
+          <button
+            type="button"
+            onClick={add}
+            disabled={busy !== null}
+            aria-label={`Anslut ${name}`}
+            title={`Anslut ${name}`}
+            data-testid="connect"
+            className="absolute top-1/2 right-3 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full border border-line-strong bg-surface text-text transition-colors hover:bg-surface-3 disabled:opacity-50"
+          >
+            {busy === "connect" ? <Spinner className="size-4" /> : <Plus className="size-5" aria-hidden />}
+          </button>
         )}
       </div>
-
-      {bots.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-text-2" data-testid="connector-bots">
-          <span className="text-text-3">Används av</span>
-          {bots.map((b) => (
-            <Link
-              key={b.id}
-              href={`/bot/${b.id}`}
-              className="flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 hover:bg-surface-2"
-            >
-              <BotAvatar avatar={b.avatar} size={16} />
-              {b.name}
-            </Link>
-          ))}
-        </div>
-      ) : (
-        !disabled && (
-          <p className="text-[12.5px] text-text-3">
-            Ingen av dina bots använder den. Ge en bot åtkomst under Detaljer → Verktyg.
-          </p>
-        )
-      )}
-
-      {askSecret ? (
-        <SecretForm
-          connector={connector}
-          busy={busy === "connect"}
-          onCancel={() => setAskSecret(false)}
-          onSubmit={(secret) => void connect(secret).then((ok) => ok && setAskSecret(false))}
-        />
-      ) : confirmDisconnect ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 p-3">
-          <span className="text-[13px]">
-            Koppla från {connector.name}? Dina bots slutar kunna använda den tills du kopplar igen.
-          </span>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy !== null}
-            onClick={() => void disconnect().then(() => setConfirmDisconnect(false))}
-            data-testid="confirm-disconnect"
-          >
-            Koppla från
-          </Button>
-          <Button size="sm" onClick={() => setConfirmDisconnect(false)}>
-            Avbryt
-          </Button>
-        </div>
-      ) : (
-        !disabled &&
-        !shared && (
-          <div className="flex flex-wrap gap-2">
-            {status === "not_connected" && (
-              <Button variant="primary" onClick={start} disabled={busy !== null} data-testid="connect">
-                {busy === "connect" ? <Spinner className="size-3.5" /> : <Plug className="size-4" aria-hidden />}
-                Koppla
-              </Button>
-            )}
-            {(status === "needs_auth" || status === "connected") && (
-              <Button
-                variant={status === "needs_auth" ? "primary" : "secondary"}
-                onClick={start}
-                disabled={busy !== null}
-                data-testid="reconnect"
-              >
-                {busy === "connect" ? <Spinner className="size-3.5" /> : <RefreshCw className="size-4" aria-hidden />}
-                Koppla om
-              </Button>
-            )}
-            {(status === "connected" || status === "needs_auth") && (
-              <Button variant="ghost" onClick={() => setConfirmDisconnect(true)} disabled={busy !== null} data-testid="disconnect">
-                <Unplug className="size-4" aria-hidden />
-                Koppla från
-              </Button>
-            )}
-          </div>
-        )
-      )}
       <ErrorText error={error} />
     </li>
   );
 }
 
-function ConnectorsList() {
+const GROUPS = [
+  { key: "mine", title: "Dina appar" },
+  { key: "more", title: "Fler appar" },
+  { key: "off", title: "Avstängda av admin" },
+] as const;
+
+function groupOf(app: App): (typeof GROUPS)[number]["key"] {
+  const status = appStatus(app);
+  return status === "disabled" ? "off" : status === "not_connected" ? "more" : "mine";
+}
+
+function AppList() {
   const connectors = useConnectors();
-  const bots = useBots();
-  const byConnector = useBotsByConnector(bots.data ?? []);
   const [notice, clearNotice] = useReturnNotice(connectors.data);
-  // Turned-off connectors stay listed ("Avstängd av admin"), after the usable ones.
-  const enabled = (connectors.data ?? []).slice().sort((a, b) => Number(a.status === "disabled") - Number(b.status === "disabled"));
+  const [search, setSearch] = useState("");
+  const apps = groupApps(connectors.data ?? []).sort((a, b) => a.first.name.localeCompare(b.first.name, "sv"));
+  const shown = apps.filter((a) => matchesSearch(a, search));
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6">
+    <div className="mx-auto flex max-w-4xl flex-col gap-4 px-3 py-5 sm:px-6">
       <p className="text-[13.5px] text-text-2">
-        Koppla dina konton så att dina bots kan använda dem. En bot använder alltid ditt konto, och bara om du har gett
-        den åtkomst. Allt som skickar, betalar eller raderar frågar dig först.
+        Anslut dina konton, så kan dina bots använda dem direkt – alltid med ditt eget konto. Det som skickar, betalar
+        eller raderar frågar dig först.
       </p>
       {notice && (
         <div
@@ -287,23 +156,55 @@ function ConnectorsList() {
         </div>
       ) : connectors.error ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(connectors.error)}</p>
-      ) : enabled.length === 0 ? (
+      ) : apps.length === 0 ? (
         <div className="py-16 text-center">
-          <p className="text-[15px] font-medium">Inga appar att koppla än.</p>
-          <p className="mt-1 text-[13px] text-text-3">När en admin lägger till en koppling dyker den upp här.</p>
+          <p className="text-[15px] font-medium">Inga appar att ansluta än.</p>
+          <p className="mt-1 text-[13px] text-text-3">När en admin lägger till en app dyker den upp här.</p>
         </div>
       ) : (
-        <ul className="flex flex-col gap-3" data-testid="connector-list">
-          {enabled.map((c) => (
-            <ConnectorCard key={c.id} connector={c} bots={byConnector.get(c.id) ?? []} />
-          ))}
-        </ul>
+        <>
+          <label className="relative block">
+            <span className="sr-only">Sök appar</span>
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-3" aria-hidden />
+            <TextInput
+              type="search"
+              className="h-10 pl-9"
+              placeholder="Sök appar"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              data-testid="app-search"
+            />
+          </label>
+          <div className="flex flex-col gap-5" data-testid="connector-list">
+            {GROUPS.map((g) => {
+              const list = shown.filter((a) => groupOf(a) === g.key);
+              if (list.length === 0) return null;
+              return (
+                <section key={g.key} aria-labelledby={`appar-${g.key}`} data-testid="app-group" data-group={g.key}>
+                  <h2 id={`appar-${g.key}`} className="mb-2 text-[12.5px] font-semibold text-text-3">
+                    {g.title}
+                  </h2>
+                  <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {list.map((a) => (
+                      <AppRow key={a.id} app={a} />
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+            {shown.length === 0 && (
+              <p className="py-8 text-center text-[13.5px] text-text-3" data-testid="app-search-empty">
+                Ingen app matchar sökningen.
+              </p>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-/** "Appar": every connector with your own status, as in Grok Bot's Connect apps. */
+/** "Appar": every app with your own status; each one has its own page with your accounts. */
 export function ConnectorsPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -314,7 +215,7 @@ export function ConnectorsPage() {
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <Suspense>
-          <ConnectorsList />
+          <AppList />
         </Suspense>
       </div>
     </div>

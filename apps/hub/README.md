@@ -611,6 +611,22 @@ used.
 **Status per person** (`Connector.status`): `not_connected`, `needs_auth`, `connected`,
 `disabled` (admin turned it off). Nobody can see another person's status or credentials.
 
+**Apps and accounts.** A connector is one account slot: one connection per person. Several
+accounts at the same service are several connectors on the same server address, and
+`Connector.appId` / `AdminConnector.appId` groups them: the id of the oldest connector
+(`createdAt`, then `id`) whose `url` is the same after trimming, lower-casing and dropping
+trailing slashes; a connector without a URL (`command`) or without a sibling is its own app.
+It is computed when serializing, not stored. `POST /admin/connectors/:id/duplicate {name}` adds
+a slot: a new connector with the same configuration — encrypted secrets and the OAuth client
+and state copied as stored, never decrypted or returned — the same icon and description, a
+slug derived from the name (a number is added when it is taken), the tools with their review
+(model-facing names rebuilt for the new slug) and the trigger sources. Nobody is connected to
+it and no bot has access; it is logged as `connector.created` with `copyOf` (the source's
+slug). `Connector.accountLabel` is the person's own name for the account they connected in a
+slot (the hub cannot learn which account it is): set with
+`PATCH /connectors/:id/connection {label}` (≤ 80 chars, `null` or `""` clears), kept when
+they connect again, gone when they disconnect, and only ever returned to that person.
+
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
 | GET | `/admin/connectors` | → `AdminConnectorsResponse` | Admin |
@@ -626,6 +642,8 @@ used.
 | GET | `/connectors/:id` | → `ConnectorResponse` | Anyone (your status) |
 | POST | `/connectors/:id/connect` | `ConnectRequest` (`secret` for `user_secret`) → `ConnectResponse` | Anyone. `oauth`: `authorizationUrl` to open; otherwise connected right away. 400 with a Swedish message when the key is refused or the server offers no dynamic registration and no client id is set. |
 | DELETE | `/connectors/:id/connection` | → `ConnectorResponse` | Anyone, own connection only |
+| PATCH | `/connectors/:id/connection` | `UpdateConnectionRequest` (`{label}`) → `ConnectorResponse` | Anyone, own connection only: the account's own name. 409 without a connection of your own (shared connectors included). |
+| POST | `/admin/connectors/:id/duplicate` | `DuplicateConnectorRequest` (`{name}`) → `AdminConnectorResponse` (201) | Admin. One more account slot of the same app (see "Apps and accounts"). 409 when the name is taken. |
 | GET | `/connectors/oauth/callback` | `?code&state` (or `error`) → 302 to `CONNECTOR_RETURN_URL` | The browser, from the provider |
 | GET | `/bots/:id/connectors` | → `BotConnectorsResponse` | Owner: every connector with access, your status and the tools with the bot's rules |
 | PUT | `/bots/:id/connectors/:connectorId` | `UpdateBotConnectorRequest` (`{access}`) → `BotConnectorResponse` | Owner |

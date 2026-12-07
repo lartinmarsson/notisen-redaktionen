@@ -776,6 +776,8 @@ export const connectorConnections = pgTable(
     scope: text("scope"),
     expiresAt: ts("expires_at"),
     connectedAt: ts("connected_at"),
+    /** The person's own name for this account (at most 80 characters); gone when they disconnect. */
+    accountLabel: text("account_label"),
     updatedAt: updatedAt(),
   },
   (t) => [primaryKey({ columns: [t.connectorId, t.userId] })],

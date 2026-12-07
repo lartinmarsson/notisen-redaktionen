@@ -2,10 +2,12 @@ import { expect, test } from "@playwright/test";
 import {
   addToolModel,
   adminConnector,
+  botAccess,
   connectorCard,
   connectorGroup,
   connectorName,
   createBotOnModel,
+  openApp,
   openConnectorsAdmin,
 } from "./connector-helpers";
 import { type FakeMcp, startFakeMcp } from "./fake-mcp";
@@ -43,14 +45,16 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(admin.getByTestId("sync-result")).toContainText("0 nya, 0 ändrade, 0 borttagna. 3 verktyg totalt.");
     await page.keyboard.press("Escape");
 
-    // Koppla appar: a connector without login is shared and connected for everyone, no button.
+    // Appar: a connector without login is shared and connected for everyone, no plus; its page says so.
     await page.getByTestId("connectors-link").click();
     await expect(page).toHaveURL(/\/kopplingar$/);
     const card = connectorCard(page, name);
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
-    await expect(card.getByTestId("connector-shared")).toBeVisible();
     await expect(card.getByTestId("connect")).toHaveCount(0);
-    await expect(card.getByTestId("disconnect")).toHaveCount(0);
+    const app = await openApp(page, name);
+    await expect(app.getByTestId("connector-shared")).toBeVisible();
+    await expect(app.getByTestId("connect")).toHaveCount(0);
+    await expect(app.getByTestId("disconnect")).toHaveCount(0);
 
     // A bot on the tool-calling model gets Läs och skriv in its Verktyg tab.
     const modelId = await addToolModel(page.request, openai.baseUrl);
@@ -68,9 +72,10 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(group.getByTestId("tool-item")).toHaveCount(3);
     await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte godkänd av admin – frågar alltid.");
 
-    // Koppla appar shows which bots use the connector.
+    // The app's page shows what each bot may use.
     await page.goto("/kopplingar");
-    await expect(connectorCard(page, name).getByTestId("connector-bots")).toContainText(botName);
+    const bots = (await openApp(page, name)).getByTestId("connector-bots");
+    await expect(botAccess(bots, botName)).toHaveValue("read_write", { timeout: 20_000 });
     await page.goto(`/bot/${botId}`);
 
     // The server says list_notes only reads, but nobody has reviewed it: it asks.

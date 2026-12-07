@@ -29,7 +29,8 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
     case "run":
       return bot ? `/bot/${bot}?flik=aktivitet&uppdrag=${n.link.id}` : "/vantar";
     case "connector":
-      return "/kopplingar";
+      // The app's own page, where the account is signed in again.
+      return `/kopplingar/${n.link.id}`;
     case "brief":
       return bot ? `/bot/${bot}` : primaryBotId ? `/bot/${primaryBotId}` : "/vantar";
     case "bot":

@@ -212,7 +212,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
             ? (connector.statusMessage ?? "Ditt konto behöver loggas in igen.")
             : "Du har inte kopplat ditt konto än, så boten kan inte använda den."}
           <Link
-            href={`/kopplingar#koppling-${connector.id}`}
+            href={`/kopplingar/${connector.id}`}
             className="inline-flex items-center gap-1 font-medium text-accent-text hover:underline"
             data-testid="connect-shortcut"
           >

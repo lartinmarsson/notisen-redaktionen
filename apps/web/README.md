@@ -56,7 +56,8 @@ session ended. Logga ut is in the account menu.
 - `src/app` — routes: `/logga-in`, `/` (opens the primary bot), `/bot/[id]` (own bot → chat;
   colleague's bot → public profile), `/vantar` (Väntar på dig), `/automationer` (everything that
   runs on its own, for all own bots), `/webblasare` (the browser's live view; `?inloggning=<id>`
-  opens it taken over with that login request beside it), `/kopplingar` (Appar),
+  opens it taken over with that login request beside it), `/kopplingar` (Appar) and
+  `/kopplingar/[id]` (one app),
   `/fraga/[id]` (one question or hand-over from a bot to another bot), `/anslagstavla` and
   `/anslagstavla/[id]` (the board), `/grupp/[id]` (a group chat). `/bot/[id]?flik=<oversikt|automatik|
   kunskap|installningar|aktivitet>[&uppdrag=<runId>]` opens the bot's panel on that tab (and, for
@@ -88,9 +89,15 @@ that load lands; an event for a thread or list whose first load is running does 
 (`refetchIfFirstLoad`). Markdown images in bot text are never loaded:
 they become a plain link with the alt text.
 
-**Connectors (milestone 2).** `components/connectors/` is Appar (status per person, connect,
-reconnect, disconnect; the hub sends people back to `/kopplingar?connector=&connection=&reason=`,
-which is shown once and removed from the URL). `settings/connectors-admin.tsx`, `connector-form.tsx`
+**Connectors (milestone 2).** `components/connectors/` is Appar. `/kopplingar` lists one row per
+app (`lib/apps.ts` groups connectors by `appId`; a connector is one account slot): search, your
+apps first, a plus on apps you have no account in (sign-in starts at once; a key of your own is
+asked for on the app's page). `/kopplingar/[id]` is the app's page (any slot's id leads there):
+your accounts, each with a name of your own (`accountLabel`), Koppla om / Koppla från and what each
+of your bots may use; "Anslut ett annat konto" fills a free slot, or an admin adds one
+(`POST /admin/connectors/:id/duplicate`). Shared apps (no sign-in, or the admin's key) have no
+accounts, only the bots. The hub sends people back to `/kopplingar?connector=&connection=&reason=`,
+which is shown once and removed from the URL. `settings/connectors-admin.tsx`, `connector-form.tsx`
 (remote servers, and command/stdio servers when GET /settings says `connectorCommandsEnabled`; the
 OAuth redirect URL shown is the hub's `oauthRedirectUri`), `connector-usage.tsx` (who is affected,
 from `/admin/connectors/:id/usage`, before a delete or an address/sign-in change) and
@@ -141,7 +148,7 @@ Väntar på dig says who a card in an exchange works for (`asker`) and names the
 godkännande" for a card in the DM; for a card in a group or an exchange (or a colleague's question
 waiting for permission) it says where, with a line under the header linking there.
 Connectors with auth `none` or `shared_secret` are shared: they are connected for everyone and show
-no Koppla/Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
+no plus, no accounts and no Koppla från. In the connector form the header prefix is Standard (`null`), Inget prefix
 (`""`) or Eget prefix.
 
 **Proactivity (milestone 4).** `components/proactive/` (now shown through Automatik and Automationer,

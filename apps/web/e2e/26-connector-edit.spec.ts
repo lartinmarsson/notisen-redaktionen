@@ -54,9 +54,9 @@ test("edit a connector: the warning names how many are affected; a new address d
 
     // Both people are disconnected.
     await page.goto("/kopplingar");
-    await expect(connectorCard(page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await expect(connectorCard(page, name)).toHaveAttribute("data-status", "not_connected");
     await fredrik.page.goto("/kopplingar");
-    await expect(connectorCard(fredrik.page, name).getByTestId("connection-status")).toHaveAttribute("data-status", "not_connected");
+    await expect(connectorCard(fredrik.page, name)).toHaveAttribute("data-status", "not_connected");
     await fredrik.context.close();
   } finally {
     await first.stop();

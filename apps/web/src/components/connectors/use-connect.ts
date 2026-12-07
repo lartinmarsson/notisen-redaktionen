@@ -9,7 +9,7 @@ import { qk, upsertConnector } from "@/lib/queries";
 /**
  * Connecting and disconnecting your own account. OAuth sends the browser to the provider's
  * sign-in page; the hub brings it back to the app with `?connector=…&connection=…`
- * (handled on the Koppla appar page). Other modes connect at once.
+ * (handled on the Appar list). Other modes connect at once.
  */
 export function useConnectActions(connector: Connector) {
   const qc = useQueryClient();

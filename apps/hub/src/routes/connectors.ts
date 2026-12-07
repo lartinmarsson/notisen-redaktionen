@@ -13,10 +13,12 @@ import {
   CreateConnectorRequestSchema,
   type CreateConnectorResponse,
   type CreateConnectorSync,
+  DuplicateConnectorRequestSchema,
   type OkResponse,
   ReviewConnectorToolRequestSchema,
   type SyncConnectorResponse,
   UpdateBotConnectorRequestSchema,
+  UpdateConnectionRequestSchema,
   UpdateConnectorRequestSchema,
 } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
@@ -70,6 +72,15 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     const user = requireAdmin(req);
     const input = parse(UpdateConnectorRequestSchema, req.body);
     const row = await svc.update(user, paramId(req.params, "Kopplingen"), input);
+    return { connector: await svc.toAdmin(row) };
+  });
+
+  /** One more account slot of the same app (same configuration and tool reviews) under its own name. */
+  app.post("/admin/connectors/:id/duplicate", async (req, reply): Promise<AdminConnectorResponse> => {
+    const user = requireAdmin(req);
+    const { name } = parse(DuplicateConnectorRequestSchema, req.body);
+    const row = await svc.duplicate(user, paramId(req.params, "Kopplingen"), name);
+    reply.code(201);
     return { connector: await svc.toAdmin(row) };
   });
 
@@ -145,6 +156,15 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     if (!token) throw new AppError(401, "unauthorized", "Du är inte inloggad.");
     const authorizationUrl = await svc.connect(user, id, input.secret, token);
     return { connector: await svc.toPersonal(await svc.load(id), user.id), authorizationUrl };
+  });
+
+  /** Your own name for the account you connected ("Jobbet"). 409 when you have no connection of your own. */
+  app.patch("/connectors/:id/connection", async (req): Promise<ConnectorResponse> => {
+    const user = requireUser(req);
+    const id = paramId(req.params, "Kopplingen");
+    const { label } = parse(UpdateConnectionRequestSchema, req.body);
+    await svc.setAccountLabel(user, id, label);
+    return { connector: await svc.toPersonal(await svc.load(id), user.id) };
   });
 
   app.delete("/connectors/:id/connection", async (req): Promise<ConnectorResponse> => {

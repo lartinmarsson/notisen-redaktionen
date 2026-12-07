@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addConnector, addToolModel, connectorCard, connectorName, createBotOnModel, setAccess } from "./connector-helpers";
+import { addConnector, addToolModel, appPage, connectorCard, connectorName, createBotOnModel, setAccess } from "./connector-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
 import { lastBotMessage, PHONE, send, signIn, unique } from "./helpers";
@@ -7,7 +7,7 @@ import { lastBotMessage, PHONE, send, signIn, unique } from "./helpers";
 test.use(PHONE);
 
 /** Scenario 8: on a phone, connect an app from the drawer and approve a connector tool call. */
-test("on a phone: Koppla appar from the drawer, connect, approve a connector tool call", async ({ page }) => {
+test("on a phone: Appar from the drawer, connect, approve a connector tool call", async ({ page }) => {
   test.setTimeout(180_000);
   const openai = await startFakeOpenAI();
   // A personal key: none/shared connectors are connected for everyone without a button.
@@ -29,15 +29,18 @@ test("on a phone: Koppla appar from the drawer, connect, approve a connector too
     await drawer.getByTestId("connectors-link").click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(/\/kopplingar$/);
-    const card = connectorCard(page, name);
-    const connect = card.getByTestId("connect");
-    expect((await connect.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    // The plus is big enough to tap; for an app with a key of your own it opens the app's page with the key form.
+    const connect = connectorCard(page, name).getByTestId("connect");
+    expect((await connect.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await connect.tap();
-    await card.getByLabel("API-nyckel").fill("mobil-nyckel");
-    const save = card.getByRole("button", { name: "Spara och koppla" });
-    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    const app = appPage(page, name);
+    await app.getByLabel("API-nyckel").fill("mobil-nyckel");
+    const save = app.getByRole("button", { name: "Spara och koppla" });
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     await save.tap();
-    await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    await expect(app.getByTestId("account-row")).toHaveCount(1);
+    await expect(app.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
     // Nothing is wider than the screen.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 

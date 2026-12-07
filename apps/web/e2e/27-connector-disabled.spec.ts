@@ -7,6 +7,7 @@ import {
   connectorCard,
   connectorName,
   createBotOnModel,
+  openApp,
   openConnectorsAdmin,
   reviewTool,
   setAccess,
@@ -16,7 +17,7 @@ import { startFakeOpenAI } from "./fake-openai";
 import { send, signIn, unique } from "./helpers";
 
 /** An admin turns a connector off: Avstängd av admin appears live, and a call gets the right error code. */
-test("admin turns a connector off: live status on Koppla appar, and the bot's call is refused with connector_disabled", async ({ page }) => {
+test("admin turns a connector off: live status under Appar, and the bot's call is refused with connector_disabled", async ({ page }) => {
   test.setTimeout(120_000);
   const openai = await startFakeOpenAI();
   const mcp = await startFakeMcp();
@@ -43,8 +44,12 @@ test("admin turns a connector off: live status on Koppla appar, and the bot's ca
 
     // The other tab updates without a reload.
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "disabled");
-    await expect(card).toContainText("En admin har stängt av den här kopplingen.");
     await expect(card.getByTestId("connect")).toHaveCount(0);
+    // The app's page says so and offers nothing to do.
+    const app = await openApp(other, name);
+    await expect(app.getByTestId("app-disabled")).toContainText("En admin har stängt av den här appen.");
+    await expect(app.getByTestId("connect")).toHaveCount(0);
+    await expect(app.getByTestId("connector-bots")).toHaveCount(0);
     await other.close();
 
     // A model that still calls the tool by its full name gets a refusal with the right code.

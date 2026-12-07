@@ -5,6 +5,7 @@ import {
   connectorCard,
   connectorName,
   createBotOnModel,
+  openApp,
   openConnectorsAdmin,
   reviewTool,
   setAccess,
@@ -46,9 +47,11 @@ test("shared secret: the admin's key is used for everyone, never shown, and the 
     await page.goto("/kopplingar");
     const card = connectorCard(page, name);
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
-    await expect(card.getByTestId("connector-shared")).toBeVisible();
     await expect(card.getByTestId("connect")).toHaveCount(0);
-    await expect(card.locator('input[type="password"]')).toHaveCount(0);
+    const app = await openApp(page, name);
+    await expect(app.getByTestId("connector-shared")).toBeVisible();
+    await expect(app.getByTestId("connect")).toHaveCount(0);
+    await expect(app.locator('input[type="password"]')).toHaveCount(0);
 
     const { connectors } = (await (await page.request.get("/api/connectors")).json()) as { connectors: { id: string; name: string }[] };
     const connectorId = connectors.find((c) => c.name === name)!.id;
