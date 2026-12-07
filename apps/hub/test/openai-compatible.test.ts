@@ -138,7 +138,8 @@ describe("openai-compatible provider through the hub", () => {
     expect(run.tokensOut).toBe(18);
     expect(run.costUsd).toBeCloseTo((130 * 2 + 18 * 4) / 1e6, 9);
     const detail = await martin.get(`/runs/${run.id}`);
-    expect(detail.body.toolCalls.map((c: { tool: string; outcome: string }) => [c.tool, c.outcome])).toEqual([
+    // The two reads run at the same time, so their rows may come in either order.
+    expect(detail.body.toolCalls.map((c: { tool: string; outcome: string }) => [c.tool, c.outcome]).sort()).toEqual([
       ["get_current_time", "ok"],
       ["list_files", "ok"],
     ]);

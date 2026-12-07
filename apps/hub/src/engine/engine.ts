@@ -720,7 +720,10 @@ export class RunEngine implements AgentEngine {
         throw new RunFailure(`Uppdraget avbröts efter ${cap} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
       }
       if (compactTurns(rc.state)) await this.saveState(rc);
-      await this.updateRun(rc, { statusLine: (rc.run.steps === 0 && rc.ackLine) || "Tänker …" });
+      // Not repeated when the run already shows it (drive set it): a repeated "Tänker …" could land after the
+      // quick line and replace it.
+      const statusLine = (rc.run.steps === 0 && rc.ackLine) || "Tänker …";
+      if (rc.run.statusLine !== statusLine) await this.updateRun(rc, { statusLine });
       const turn = await this.callModel(rc);
 
       if (turn.toolCalls.length === 0) {
