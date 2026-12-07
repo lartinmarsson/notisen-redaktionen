@@ -38,6 +38,8 @@ export function buildSystemPrompt(input: {
   slack?: SlackRunContext | null;
   /** M7 step B: connector tools are loaded on demand with search_tools. */
   toolSearch?: boolean;
+  /** The run has web_fetch: said next to "the browser is off", or the model takes that as "cannot read the web". */
+  webFetch?: boolean;
   /** M8 step B (S-08): a DM task that another bot's area covers much better (at most two; empty otherwise). */
   areaHints?: AreaHint[];
 }): string {
@@ -90,7 +92,7 @@ export function buildSystemPrompt(input: {
     );
   } else if (!bot.browserEnabled && !scan && !input.reflection && !exchange && !input.slack?.crossOwner && !brief) {
     // M6 step C: say it once, so the bot does not claim it has no way to use a browser at all.
-    lines.push("", "Webbläsaren är avstängd. Ägaren kan slå på den i botens inställningar.");
+    lines.push("", `Webbläsaren är avstängd. Ägaren kan slå på den i botens inställningar.${input.webFetch ? " Öppna webbsidor hämtar du ändå med web_fetch." : ""}`);
   }
   // M7 step B: one line, so the model knows its connector tools are found, not listed.
   if (input.toolSearch) {

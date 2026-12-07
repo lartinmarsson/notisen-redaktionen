@@ -1567,6 +1567,7 @@ export class RunEngine implements AgentEngine {
       skill: rc.state.skill ?? null,
       slack,
       toolSearch: runTools.search,
+      webFetch: tools.some((t) => t.name === "web_fetch"),
       areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];

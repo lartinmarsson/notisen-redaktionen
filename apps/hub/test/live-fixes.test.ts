@@ -236,7 +236,8 @@ describe("item 6: the browser is off", () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     await ask(bot, "Hej", { text: "Hej." });
     const sys = t.script.requests[0]![0]!.content as string;
-    expect(sys).toContain("Webbläsaren är avstängd. Ägaren kan slå på den i botens inställningar.");
+    // With web_fetch in the list the line says so (a model otherwise answers that it cannot read the web at all).
+    expect(sys).toContain("Webbläsaren är avstängd. Ägaren kan slå på den i botens inställningar. Öppna webbsidor hämtar du ändå med web_fetch.");
     const tools = (await martin.get(`/bots/${bot.id}/tools`)).body.tools as { name: string; offered: boolean; unavailableReason: string | null }[];
     const read = tools.find((x) => x.name === "browser_read")!;
     expect(read.offered).toBe(false);
