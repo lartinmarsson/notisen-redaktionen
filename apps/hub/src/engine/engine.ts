@@ -85,6 +85,10 @@ import {
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
+import type { GatewayOutcome } from "../gateway/gateway.js";
+import { concurrentGroup, GROUP_STATUS_LINE, runGroup } from "./parallel-tools.js";
+import { recordTiming } from "./timings.js";
+import { timingOf } from "./model-timing.js";
 
 export const MAX_STEPS = 25;
 
@@ -1079,14 +1083,18 @@ export class RunEngine implements AgentEngine {
     let cost = 0;
     let failure: string | null = null;
     try {
+      const started = Date.now();
       const turn = await reviewer.provider.streamTurn({
         model: reviewer.model.name,
         messages: chat,
         tools: [],
         signal: AbortSignal.any([rc.signal, AbortSignal.timeout(60_000)]),
         onDelta: () => undefined,
+        reasoningEffort: reviewer.model.reasoningEffort ?? undefined,
       });
+      const ended = Date.now();
       const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
+      await recordTiming(this.app.db, rc.run.id, timingOf("check", reviewer.model.displayName, started, ended, turn, usage));
       cost = costOf(reviewer.model, usage);
       await this.updateRun(rc, {
         tokensIn: rc.run.tokensIn + usage.inputTokens,
@@ -1232,14 +1240,18 @@ export class RunEngine implements AgentEngine {
     let cost = 0;
     let failure: string | null = null;
     try {
+      const started = Date.now();
       const turn = await reviewer.provider.streamTurn({
         model: reviewer.model.name,
         messages: chat,
         tools: [],
         signal: AbortSignal.any([rc.signal, AbortSignal.timeout(90_000)]),
         onDelta: () => undefined,
+        reasoningEffort: reviewer.model.reasoningEffort ?? undefined,
       });
+      const ended = Date.now();
       const usage = turn.usage ?? { inputTokens: estimateMessagesTokens(chat, []), outputTokens: estimateTokens(turn.text) };
+      await recordTiming(this.app.db, rc.run.id, timingOf("review", reviewer.model.displayName, started, ended, turn, usage));
       cost = costOf(reviewer.model, usage);
       await this.updateRun(rc, {
         tokensIn: rc.run.tokensIn + usage.inputTokens,
@@ -1547,8 +1559,12 @@ export class RunEngine implements AgentEngine {
 
     let text = "";
     let created: Promise<MessageRow> | null = null;
+    // Speed: the attempt that gives the answer is measured (reset on a retry or the fallback).
+    let started = Date.now();
+    let firstDeltaMs: number | null = null;
     const onDelta = (delta: string) => {
       text += delta;
+      firstDeltaMs ??= Date.now() - started;
       if (!created) {
         created = insertMessageRow(db, {
           threadId: rc.run.threadId,
@@ -1587,7 +1603,17 @@ export class RunEngine implements AgentEngine {
     for (;;) {
       try {
         const messages = model.supportsImages ? await this.withImages(chat, rc.owner.id) : chat;
-        turn = await provider.streamTurn({ model: model.name, messages, tools, signal: rc.signal, onDelta, promptCache: model.promptCaching });
+        started = Date.now();
+        firstDeltaMs = null;
+        turn = await provider.streamTurn({
+          model: model.name,
+          messages,
+          tools,
+          signal: rc.signal,
+          onDelta,
+          promptCache: model.promptCaching,
+          reasoningEffort: model.reasoningEffort ?? undefined,
+        });
         break;
       } catch (err) {
         // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
@@ -1614,12 +1640,14 @@ export class RunEngine implements AgentEngine {
         throw err;
       }
     }
+    const ended = Date.now();
     const estimated = turn.usage === null;
     const usage = turn.usage ?? {
       inputTokens: estimateMessagesTokens(chat, tools),
       outputTokens: estimateTokens(turn.text + turn.toolCalls.map((c) => c.name + c.arguments).join("")),
     };
     await this.account(rc, model, usage, estimated);
+    await recordTiming(db, rc.run.id, timingOf("model", model.displayName, started, ended, turn, usage, firstDeltaMs));
     await finishMessage(turn.text, "complete");
     return turn;
   }
@@ -1663,6 +1691,23 @@ export class RunEngine implements AgentEngine {
     for (let i = start; i < calls.length; i++) {
       const call = calls[i]!;
       rc.signal.throwIfAborted();
+      // Speed: consecutive reads that go straight through run at the same time (parallel-tools.ts).
+      const group = this.app.config.parallelTools ? await concurrentGroup(this.app.gateway, this.invocationBase(rc), calls, i) : null;
+      if (group) {
+        await this.updateRun(rc, { statusLine: GROUP_STATUS_LINE });
+        const settled = await runGroup(this.app.gateway, group);
+        // Stopped meanwhile: nothing of the group is kept.
+        rc.signal.throwIfAborted();
+        for (let k = 0; k < settled.length; k++) {
+          const s = settled[k]!;
+          if (s.status === "rejected") throw s.reason;
+          // Parked on an unexpected card: the later calls of the group run again when the run resumes.
+          const done = await this.afterTool(rc, calls, i + k, s.value);
+          if (done !== null) return done;
+        }
+        i += settled.length - 1;
+        continue;
+      }
       await this.updateRun(rc, { statusLine: await this.app.gateway.statusLineFor(call) });
       const out = await this.app.gateway.invoke({
         runId: rc.run.id,
@@ -1684,31 +1729,39 @@ export class RunEngine implements AgentEngine {
         toolSearch: rc.state.toolSearch === true,
         foundTools: rc.state.foundTools ?? [],
       });
-      if (out.kind === "exchange_pending") {
-        await this.parkOnExchange(rc, calls, i, out);
-        return true;
-      }
-      if (out.kind === "login_pending") {
-        await this.parkOnLogin(rc, calls, i, out);
-        return true;
-      }
-      if (out.kind === "approval_required") {
-        rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
-        await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
-        return true;
-      }
-      rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
-      if (out.externalContent) rc.state.tainted = true;
-      if (out.links?.length) this.rememberLinks(rc, out.links);
-      if (out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
-      if (out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
-      if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
-        rc.state.approvedOnceTools.push(out.approvedOnceTool);
-      }
-      await this.saveState(rc);
-      if (out.endsRun) return this.endAfterDecline(rc, calls, i);
+      const done = await this.afterTool(rc, calls, i, out);
+      if (done !== null) return done;
     }
     return false;
+  }
+
+  /** One call's outcome, in the model's order: parks (true), ends the run (endAfterDecline), or null to go on. */
+  private async afterTool(rc: RunCtx, calls: ModelToolCall[], i: number, out: GatewayOutcome): Promise<boolean | null> {
+    const call = calls[i]!;
+    if (out.kind === "exchange_pending") {
+      await this.parkOnExchange(rc, calls, i, out);
+      return true;
+    }
+    if (out.kind === "login_pending") {
+      await this.parkOnLogin(rc, calls, i, out);
+      return true;
+    }
+    if (out.kind === "approval_required") {
+      rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
+      await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
+      return true;
+    }
+    rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
+    if (out.externalContent) rc.state.tainted = true;
+    if (out.links?.length) this.rememberLinks(rc, out.links);
+    if (out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
+    if (out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
+    if (out.approvedOnceTool && !rc.state.approvedOnceTools.includes(out.approvedOnceTool)) {
+      rc.state.approvedOnceTools.push(out.approvedOnceTool);
+    }
+    await this.saveState(rc);
+    if (out.endsRun) return this.endAfterDecline(rc, calls, i);
+    return null;
   }
 
   /**

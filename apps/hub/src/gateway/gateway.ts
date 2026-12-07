@@ -187,6 +187,12 @@ export const TOOL_NOT_LOADED_RESULT =
   "Verktyget är inte framsökt i det här uppdraget. Sök efter det med search_tools först (också verktyg du har använt tidigare).";
 export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det här uppdraget: alla verktyg finns redan med.";
 
+/**
+ * Speed: the built-in tools that may run alongside others (see ToolGateway.concurrency). Plain reads
+ * that touch no shared resource and change nothing in the run; every other built-in runs alone.
+ */
+const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "get_current_time", "board_read", "list_files", "read_file"]);
+
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
 
@@ -665,6 +671,45 @@ export class ToolGateway {
       ...(out.skill ? { attachSkill: out.skill } : {}),
       ...(out.foundTools ? { foundTools: out.foundTools } : {}),
     };
+  }
+
+  /**
+   * Speed: may this call run at the same time as other calls of the same model turn? Only when
+   * invoke would certainly go straight through to the tool — a read that parks nothing, asks no one
+   * and changes nothing in the run's state — judged with the run's state as given (the engine passes
+   * the state the call would see if run in turn, tainted included). Errs on "no"; invoke still
+   * decides everything for the call itself. `lane`: calls on the same lane run one after the other
+   * (one connector session per person). `taints`: the result may taint the run.
+   */
+  async concurrency(inv: Invocation): Promise<{ lane: string; taints: boolean } | null> {
+    const { call } = inv;
+    const builtin = this.app.tools.get(call.name);
+    if (builtin && !CONCURRENT_BUILTINS.has(builtin.name)) return null;
+    const resolved = builtin ? null : await this.app.connectors.resolveForBot(inv.botId, inv.ownerId, call.name);
+    if (resolved && (resolved.refusal || resolved.needsAuth)) return null;
+    const tool = builtin ?? resolved?.tool;
+    if (!tool || tool.toolClass !== "read" || isForbidden(tool.categories)) return null;
+    if (tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) return null;
+    if (
+      tool.browser || tool.writesMemory || tool.alwaysAsk || tool.approvalPolicy || tool.precheck || tool.startsExchange ||
+      tool.startsHandoff || tool.startsLogin || tool.endsRun || tool.onlyInHandoff || tool.onlyInScan ||
+      tool.onlyInReflection || tool.onlyPrimary || tool.onlyInToolSearch || tool.notForOtherOwners || tool.needsImageModel
+    ) {
+      return null;
+    }
+    if (tool.connector && inv.toolSearch && !inv.foundTools?.includes(tool.name)) return null;
+    if (inv.skill?.askTools.includes(tool.name)) return null;
+    const eff = await this.effectiveRule(inv.botId, tool);
+    if (!eff.enabled) return null;
+    if (eff.rule !== "allow" && !(eff.rule === "ask_once_per_run" && inv.approvedOnceTools.includes(tool.name))) return null;
+    if (inv.scan && !this.scanAllows(tool, eff.rule)) return null;
+    if (inv.reflection && !this.reflectionAllows(tool, eff.rule)) return null;
+    const rawArgs = safeJson(call.arguments);
+    if (rawArgs === null) return null;
+    const parsed = validateToolArgs(tool, rawArgs);
+    if (!parsed.ok) return null;
+    if (tool.addressArg && inv.tainted && !(await this.addressSeen(inv, String(parsed.data[tool.addressArg] ?? "")))) return null;
+    return { lane: tool.connector ? `connector:${tool.connector.id}` : `call:${call.id}`, taints: tool.returnsExternalContent };
   }
 
   /** Continues a parked call after the owner's decision. */
