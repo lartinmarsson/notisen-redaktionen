@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { memoryNotes } from "../../db/schema.js";
 import { logActivity } from "../../services/activity.js";
-import { botCanSee, findActiveNote, publishMemoryChange } from "../../services/memory.js";
+import { botCanSee, findActiveNote, publishMemoryChange, saveNote } from "../../services/memory.js";
 import { defineTool, ToolError, ToolRefusal } from "../types.js";
 
 export const rememberTool = defineTool({
@@ -40,38 +40,15 @@ export const rememberTool = defineTool({
     if (args.replaces && (!old || !botCanSee(old, ctx.ownerId, ctx.botId))) {
       throw new ToolError(`Det finns ingen aktiv anteckning med id ${args.replaces} som du kan ersätta.`);
     }
-    const note = await db.transaction(async (tx) => {
-      const [note] = await tx
-        .insert(memoryNotes)
-        .values({
-          ownerId: ctx.ownerId,
-          scope: args.scope,
-          botId: args.scope === "bot" ? ctx.botId : null,
-          createdByBotId: ctx.botId,
-          text: args.text,
-          sourceMessageId: ctx.humanSourceMessageId,
-          replacesId: old?.id ?? null,
-        })
-        .returning();
-      if (old) {
-        await tx
-          .update(memoryNotes)
-          .set({ replacedById: note!.id, updatedAt: new Date() })
-          .where(eq(memoryNotes.id, old.id));
-      }
-      await logActivity(tx, {
-        actorType: "bot",
-        actorId: ctx.botId,
-        type: old ? "memory.replaced" : "memory.created",
-        objectType: "memory_note",
-        objectId: note!.id,
-        botId: ctx.botId,
-        ownerId: ctx.ownerId,
-        payload: { scope: args.scope, replacesId: old?.id ?? null, sourceMessageId: ctx.humanSourceMessageId },
-      });
-      return note!;
+    const note = await saveNote(ctx.app, {
+      ownerId: ctx.ownerId,
+      botId: ctx.botId,
+      scope: args.scope,
+      text: args.text,
+      sourceMessageId: ctx.humanSourceMessageId,
+      old,
+      createdBy: "request",
     });
-    publishMemoryChange(ctx.app, ctx.ownerId, old ? "replaced" : "created", note);
     return old
       ? `Sparat. Anteckning ${old.id} ersattes av ${note.id}.`
       : `Sparat i minnet med id ${note.id}.`;

@@ -70,6 +70,10 @@ const EnvSchema = z.object({
   QUICK_ACK: onByDefault,
   /** Long jobs: an answer after much work is checked against the task's goal; short of it, the bot goes on. */
   GOAL_CHECK: onByDefault,
+  /** M1: after a person's run, lasting facts from their own messages are saved in the background (per bot: autoMemory). */
+  AUTO_MEMORY: onByDefault,
+  /** M1: the extraction runs this long after the thread's last such run (later runs push it ahead). */
+  AUTO_MEMORY_DELAY_SEC: z.coerce.number().int().min(0).default(120),
   /** Speed: read-only tool calls from the same model turn run at the same time. */
   PARALLEL_TOOLS: onByDefault,
   /**
@@ -214,6 +218,9 @@ export interface Config {
   /** Speed: see QUICK_ACK, PARALLEL_TOOLS, TOOL_SEARCH_REMEMBER_HOURS. */
   quickAck: boolean;
   goalCheck: boolean;
+  /** M1: see AUTO_MEMORY, AUTO_MEMORY_DELAY_SEC. */
+  autoMemory: boolean;
+  autoMemoryDelayMs: number;
   parallelTools: boolean;
   toolSearchRememberMs: number;
   webFetchAllowLoopback: boolean;
@@ -412,6 +419,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     transcriptRetentionMs: e.TRANSCRIPT_RETENTION_HOURS * 3600 * 1000,
     quickAck: e.QUICK_ACK,
     goalCheck: e.GOAL_CHECK,
+    autoMemory: e.AUTO_MEMORY,
+    autoMemoryDelayMs: e.AUTO_MEMORY_DELAY_SEC * 1000,
     parallelTools: e.PARALLEL_TOOLS,
     toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,
     toolSearch: { ...TOOL_SEARCH_DEFAULTS },

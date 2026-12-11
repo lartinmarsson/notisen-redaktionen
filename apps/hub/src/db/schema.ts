@@ -13,6 +13,7 @@ import type {
   ConnectorTransport,
   BotStatus,
   FeedbackRating,
+  MemoryCreatedBy,
   MemoryScope,
   MessageStatus,
   ModelPurpose,
@@ -239,6 +240,8 @@ export const bots = pgTable(
      * A site with a strong login (G-08) still asks, and G-06 is unchanged.
      */
     freeBrowsing: boolean("free_browsing").notNull().default(false),
+    /** M1: background extraction of lasting facts from the owner's messages (on by default; only the owner sets it). */
+    autoMemory: boolean("auto_memory").notNull().default(true),
     /** M7 step B: how connector tools reach the model (all | search | auto). */
     toolLoading: text("tool_loading").$type<ToolLoading>().notNull().default("auto"),
     scanSchedule: jsonb("scan_schedule").$type<RoutineSchedule>(),
@@ -628,10 +631,37 @@ export const memoryNotes = pgTable(
     }),
     replacesId: uuid("replaces_id"),
     replacedById: uuid("replaced_by_id"),
+    /** M1: "auto" (background extraction) or "request" (the bot's remember). */
+    createdBy: text("created_by").$type<MemoryCreatedBy>().notNull().default("request"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [index("memory_notes_owner_idx").on(t.ownerId, t.scope)],
+);
+
+/**
+ * M1: one row per (bot, thread) for the background memory extraction. A finished run a person started sets dueAt
+ * (every later one pushes it ahead again: debounce); the scheduler takes due rows. cursorAt is the newest of the
+ * person's messages already read, so each message is read once.
+ */
+export const memoryJobs = pgTable(
+  "memory_jobs",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    /** null: nothing waiting. */
+    dueAt: ts("due_at"),
+    /** The latest run that asked for the job: the call's cost and timing are added to it. */
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    cursorAt: ts("cursor_at"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("memory_jobs_bot_thread_uq").on(t.botId, t.threadId), index("memory_jobs_due_idx").on(t.dueAt)],
 );
 
 /** Append-only: UPDATE, DELETE and TRUNCATE are rejected by triggers (see migrations). */
@@ -2027,7 +2057,7 @@ export const approvalSubstitutes = pgTable(
 
 /** Speed: one model call of a run, as measured by the hub. */
 export interface RunTiming {
-  kind: "classify" | "ack" | "model" | "check" | "review" | "goal";
+  kind: "classify" | "ack" | "model" | "check" | "review" | "goal" | "memory";
   /** The model's display name. */
   model: string | null;
   /** When the call started (ISO). */

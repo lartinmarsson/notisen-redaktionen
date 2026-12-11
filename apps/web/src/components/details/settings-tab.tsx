@@ -2,7 +2,7 @@
 
 import type { Bot, NotificationKind, NotificationKindToggles } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Cpu, Globe, Hash, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
+import { Bell, Brain, Cpu, Globe, Hash, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
@@ -101,6 +101,30 @@ function BotNotifications({ bot }: { bot: Bot }) {
   );
 }
 
+/** M1: the owner's switch for the background memory extraction. */
+function AutoMemorySettings({ bot }: { bot: Bot }) {
+  const update = useUpdateBot(bot.id);
+  return (
+    <div className="flex flex-col gap-2" data-testid="auto-memory">
+      <div className="flex items-center justify-between gap-3 text-[13px]">
+        <label htmlFor={`auto-memory-${bot.id}`}>Spara minnen automatiskt</label>
+        <Switch
+          id={`auto-memory-${bot.id}`}
+          label="Spara minnen automatiskt"
+          checked={bot.autoMemory}
+          disabled={update.isPending}
+          onCheckedChange={(v) => update.mutate({ autoMemory: v })}
+        />
+      </div>
+      <p className="text-xs text-text-3">
+        En stund efter att du har skrivit till {bot.name} sparas det som är värt att minnas länge, bara ur det du själv har skrivit.
+        Känsliga uppgifter sparas aldrig. Av: {bot.name} sparar bara när du ber om det.
+      </p>
+      <ErrorText error={update.error ? errorMessage(update.error) : null} />
+    </div>
+  );
+}
+
 /** Inställningar: everything that is set once, as groups with a summary line that open to edit. */
 export function SettingsTab({ bot }: { bot: Bot }) {
   const models = useModels();
@@ -161,6 +185,14 @@ export function SettingsTab({ bot }: { bot: Bot }) {
         onOpenChange={setBrowserOpen}
       >
         <BrowserSettings bot={bot} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Minne"
+        icon={<Brain className={ICON} aria-hidden />}
+        summary={bot.autoMemory ? "Sparar automatiskt" : "Bara när du ber om det"}
+        testId="group-memory"
+      >
+        <AutoMemorySettings bot={bot} />
       </SettingsGroup>
       <SettingsGroup title="Veckoreflektion" icon={<Lightbulb className={ICON} aria-hidden />} summary={reflectionSummary} testId="group-reflection">
         <ReflectionSettingsSection bot={bot} />

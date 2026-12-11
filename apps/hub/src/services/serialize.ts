@@ -62,6 +62,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     scanEnabled: b.scanEnabled,
     browserEnabled: b.browserEnabled,
     freeBrowsing: b.freeBrowsing,
+    autoMemory: b.autoMemory,
     toolLoading: b.toolLoading,
     notifications: b.notifications,
     dailyBudgetUsd: b.dailyBudgetUsd,
@@ -266,6 +267,7 @@ export function toMemoryNote(n: MemoryRow, source: { text: string; createdAt: Da
     sourceExcerpt: source ? source.text.slice(0, 200) : null,
     sourceAt: source ? iso(source.createdAt) : null,
     replacesId: n.replacesId,
+    createdBy: n.createdBy,
     createdAt: iso(n.createdAt),
     updatedAt: iso(n.updatedAt),
   };

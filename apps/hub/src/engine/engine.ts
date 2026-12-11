@@ -2078,6 +2078,8 @@ export class RunEngine implements AgentEngine {
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
+    // M1: a person's run queues the background memory extraction (it decides; never throws).
+    await this.app.autoMemory.runCompleted(done, rc.bot);
     const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
     const answer = last && typeof last.content === "string" ? last.content : null;
     await this.app.exchanges.runEnded(done, { status: "completed", answer });

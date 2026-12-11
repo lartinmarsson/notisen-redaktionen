@@ -23,6 +23,7 @@ import type { SuggestionService } from "./proactive/suggestions.js";
 import type { BrowserLoginService } from "./browser/logins.js";
 import type { BrowserProfileService } from "./browser/profile.js";
 import type { RetentionService } from "./services/retention.js";
+import type { AutoMemoryService } from "./services/auto-memory.js";
 import type { BrowserService } from "./browser/service.js";
 import type { VaultService } from "./browser/vault.js";
 import type { SkillService } from "./skills/service.js";
@@ -64,6 +65,8 @@ export interface AppContext {
   browserProfile: BrowserProfileService;
   /** G-09 (milestone 9 step C): the daily pruning of the log tables. */
   retention: RetentionService;
+  /** M1: memory that saves itself (background extraction after a person's runs). */
+  autoMemory: AutoMemoryService;
   vault: VaultService;
   /** Milestone 5 step B: skills (R-09, R-10). */
   skills: SkillService;

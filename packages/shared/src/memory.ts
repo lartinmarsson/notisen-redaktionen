@@ -5,6 +5,10 @@ import { IdSchema, TimestampSchema } from "./common.js";
 export const MemoryScopeSchema = z.enum(["bot", "user"]);
 export type MemoryScope = z.infer<typeof MemoryScopeSchema>;
 
+/** M1: "auto" = picked out in the background from what the person wrote; "request" = saved by the bot (remember). */
+export const MemoryCreatedBySchema = z.enum(["auto", "request"]);
+export type MemoryCreatedBy = z.infer<typeof MemoryCreatedBySchema>;
+
 export const MemoryNoteSchema = z.object({
   id: IdSchema,
   scope: MemoryScopeSchema,
@@ -18,6 +22,7 @@ export const MemoryNoteSchema = z.object({
   sourceExcerpt: z.string().nullable(),
   sourceAt: TimestampSchema.nullable(),
   replacesId: IdSchema.nullable(),
+  createdBy: MemoryCreatedBySchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });

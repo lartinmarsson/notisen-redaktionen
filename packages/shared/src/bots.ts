@@ -124,6 +124,11 @@ export const BotSchema = z.object({
    * starts with it off.
    */
   freeBrowsing: z.boolean(),
+  /**
+   * M1: after the owner's own messages in the bot's DM, a background call picks out lasting facts and saves them
+   * (createdBy "auto"). On by default; only the owner sets it (PATCH /bots/:id { autoMemory }) — no tool can.
+   */
+  autoMemory: z.boolean(),
   /** M7 step B: see ToolLoadingSchema; the mode in effect is in GET /bots/:id/tools (toolLoading). */
   toolLoading: ToolLoadingSchema,
   notifications: z.boolean(),
@@ -192,6 +197,8 @@ export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   browserEnabled: z.boolean().optional(),
   /** Only the owner (this route); see BotSchema.freeBrowsing. */
   freeBrowsing: z.boolean().optional(),
+  /** Only the owner (this route); see BotSchema.autoMemory. */
+  autoMemory: z.boolean().optional(),
 });
 export type UpdateBotRequest = z.infer<typeof UpdateBotRequestSchema>;
 

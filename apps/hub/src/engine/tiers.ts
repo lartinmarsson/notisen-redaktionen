@@ -174,7 +174,7 @@ export async function quickCall(
   m: ResolvedModel,
   chat: ChatMessage[],
   signal: AbortSignal,
-  kind: "classify" | "ack" | "goal",
+  kind: "classify" | "ack" | "goal" | "memory",
   /** Called with the answer so far at every chunk. */
   onText?: (soFar: string) => void,
 ): Promise<QuickCall> {
