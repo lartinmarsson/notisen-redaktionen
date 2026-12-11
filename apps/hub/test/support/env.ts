@@ -24,6 +24,9 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     // (testConfig({ quickAck: true, contextResultMs: … })); the scripted models answer call by call.
     QUICK_ACK: "false",
     GOAL_CHECK: "false",
+    // M1: the background memory extraction adds a model call; auto-memory.test.ts turns it on.
+    AUTO_MEMORY: "false",
+    AUTO_MEMORY_DELAY_SEC: "0",
     CONTEXT_RESULT_MINUTES: "0",
     TOOL_SEARCH_REMEMBER_HOURS: "0",
     MCP_TOOL_TIMEOUT_MS: "3000",

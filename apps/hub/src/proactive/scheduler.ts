@@ -44,6 +44,13 @@ export class ProactiveScheduler {
       ["retention", () => this.app.retention.tick()],
       // Speed: replayed run transcripts are kept TRANSCRIPT_RETENTION_HOURS.
       ["transcripts", () => this.app.retention.pruneTranscripts()],
+      // M1: due memory extractions; started, not awaited (a model call must not hold up the other steps).
+      [
+        "auto_memory",
+        async () => {
+          void this.app.autoMemory.tick().catch((err) => console.error("proactive auto_memory tick failed", err));
+        },
+      ],
     ];
     for (const [name, step] of steps) {
       try {

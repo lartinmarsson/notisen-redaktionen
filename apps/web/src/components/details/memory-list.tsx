@@ -75,8 +75,8 @@ function NoteItem({ note }: { note: MemoryNote }) {
         ) : (
           <p>Källmeddelandet finns inte längre.</p>
         )}
-        <p>
-          Sparad {formatWhen(note.createdAt)}
+        <p data-testid="memory-created-by" data-created-by={note.createdBy}>
+          {note.createdBy === "auto" ? "Sparad automatiskt" : "Sparad på din begäran"} {formatWhen(note.createdAt)}
           {note.updatedAt !== note.createdAt ? ` · ändrad ${formatWhen(note.updatedAt)}` : ""}
         </p>
       </div>

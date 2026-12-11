@@ -52,6 +52,7 @@ import { registerProactiveRoutes } from "./routes/proactive.js";
 import { BrowserLoginService } from "./browser/logins.js";
 import { BrowserProfileService } from "./browser/profile.js";
 import { RetentionService } from "./services/retention.js";
+import { AutoMemoryService } from "./services/auto-memory.js";
 import { hubAddressOf, PlaywrightBrowserService } from "./browser/service.js";
 import { VaultService } from "./browser/vault.js";
 import { SkillService } from "./skills/service.js";
@@ -116,6 +117,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.browserLogins = new BrowserLoginService(ctx);
   ctx.browserProfile = new BrowserProfileService(ctx);
   ctx.retention = new RetentionService(ctx);
+  ctx.autoMemory = new AutoMemoryService(ctx);
   ctx.vault = new VaultService(ctx);
   ctx.skills = new SkillService(ctx);
   ctx.reflections = new ReflectionService(ctx);
@@ -236,6 +238,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     await ctx.connectorTriggers.shutdown();
     await ctx.slack.shutdown();
     await ctx.proactive.shutdown();
+    await ctx.autoMemory.shutdown();
     await ctx.engine.shutdown();
     await ctx.browser.shutdown();
   });
