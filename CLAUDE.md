@@ -12,7 +12,9 @@ med tre avsiktliga skillnader:
    kan se, ändra och radera den i en egen vy.
 3. **Flera personer från start.** Bots från olika ägare kan fråga varandra, med tillstånd.
 
-Projektspecen (PDF, "Projektspec: internt bot-team") är ett förslag på funktioner, inte ett kontrakt.
+**Börja med `docs/overlamning.md`**: läget, vilka grenar som är granskade, att göra-listan och användarens beslut.
+
+Projektspecen (PDF, "Projektspec: internt bot-team", som text i `docs/spec.txt`) är ett förslag på funktioner, inte ett kontrakt.
 Krav-id:n därifrån (B-01, G-06 osv.) används som referens i kod och commits där de passar.
 
 ## Arbetssätt
