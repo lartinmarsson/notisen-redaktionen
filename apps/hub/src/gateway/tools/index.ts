@@ -5,6 +5,7 @@ import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTak
 import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js";
 import { sendEmailTool } from "./email.js";
 import { forgetTool, rememberTool } from "./memory.js";
+import { searchConversationsTool } from "./conversations.js";
 import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
 import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
@@ -23,6 +24,7 @@ export function builtinTools(): RegisteredTool[] {
   return [
     rememberTool,
     forgetTool,
+    searchConversationsTool,
     getCurrentTimeTool,
     webFetchTool,
     webSearchTool,

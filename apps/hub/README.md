@@ -1000,6 +1000,9 @@ root**, so the sandbox is on.
   (L-08: no tool can on its own). Off: no browser tool is offered and a
   call is refused (`browser_disabled`). Browser tools are never used in scans or when answering
   another bot's question.
+- **Earlier conversations** (`search_conversations`, `gateway/tools/conversations.ts`, plan step M3): searches the
+  bot's own private threads with its owner (never groups, other bots' or other people's threads), Swedish full text
+  plus a substring fallback for names and numbers; the current run's messages are left out. A read tool.
 - **Web search** (`web_search`, `gateway/tools/web-search.ts`): Serper (Google's results as JSON) with the key in
   `SEARCH_API_KEY`; without a key the tool is not offered and the bot's tool list says why. `typ: "webb"` gives
   hits (title, address, excerpt), `typ: "nyheter"` news (title, source, date), `typ: "företag"` local businesses
