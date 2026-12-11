@@ -4,6 +4,21 @@ Skriven 11 december 2026 efter en genomgång av koden och av hur andra system g�
 Grok, Gemini, Perplexity, Letta, Mem0, Zep och LangMem. Källor finns i slutet. Byggs i den ordning
 som står här. Varje steg ska vara testkört enligt arbetssättet i `docs/overlamning.md` innan nästa börjar.
 
+## Läget 11 december (efter sammanslagningen av `bygg/snabbhet`)
+
+Planen skrevs mot en äldre `main`. Det här fanns redan på `bygg/snabbhet` och ligger nu på `main`:
+
+| Steg | Läget |
+|---|---|
+| R1 sökning | **Klart och i drift på provinstansen.** `web_search` mot Serper: `typ` webb, nyheter (källa och datum) och företag (Places), `tid` (timme–år), `sajt`, `sida`. Nyckeln i `SEARCH_API_KEY` på servern. Kvar: nyckel via admin i appen, sökkostnad i budgeten. |
+| R2 sidläsning | Byggs nu (fråga till billig modell, huvudtext som markdown, delar, vanlig webbläsaridentitet). |
+| R3 längre och parallellt | **Klart, på annat sätt:** ägarens egna uppdrag 200 steg (övriga 25), läsverktyg parallellt, kompaktering av gamla resultat (`engine/compact.ts`), målkontroll som skickar tillbaka boten när svaret når kort (`engine/goal.ts`), boten fortsätter efter ett inskott, "stopp" stoppar. |
+| R4 arbetsfil | Byggs nu (`table_append`/`table_read`, arbetsfiler i prompten, historik 24 000 tokens). Verktygsresultat följer redan med till nästa tur i 30 minuter. |
+| R5 research-läge | Delvis: planregel i prompten och målkontroll. Delbotar och plan som ägaren ändrar: efter R2/R4. |
+| R6 register | Ej påbörjat. Atlas (Notisens kunskapsbas) finns som förvald koppling med bolagsuppslag. |
+| M1 automatiskt minne | Byggs nu. |
+| M2–M4 | Efter M1. Provinstansens databas saknar pgvector, så M2 börjar med svensk fulltext. |
+
 ## Del 1: Research
 
 ### Varför boten är dålig på research i dag
