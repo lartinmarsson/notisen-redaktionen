@@ -27,9 +27,13 @@ gav 14–22 procentenheter för alla modeller.
 ### Steg R1: verktyget `web_search` (läsverktyg, via gatewayn)
 
 - Leverantör bakom ett gränssnitt (`apps/hub/src/search/`), vald av admin i Inställningar → Admin
-  med krypterad nyckel (G-10). Första leverantör: **Tavily** (sökning med träffar och valfri sidtext
-  som markdown, landsfilter för Sverige, eget extract-anrop). **Brave** som andra leverantör.
-  Testerna använder en fejkad leverantör, så inga externa konton krävs för testerna.
+  med krypterad nyckel (G-10). Första leverantör: **Serper** (google.serper.dev). Den ger Googles
+  resultat som JSON, inklusive kunskapspanel och **Places** med telefon och webbplats för företag,
+  för cirka 0,30–1 USD per 1 000 sökningar. Den ger bara utdrag, så sidtexten hämtas med `web_fetch`
+  (steg R2). **Tavily** eller **Brave** är alternativ. Testerna använder en fejkad leverantör, så inga
+  externa konton krävs för testerna.
+- Ett andra läsverktyg, `places_search`, gör Serpers Places-sökning ("redovisningsbyråer i Umeå") och
+  ger namn, adress, telefon, webbplats och betyg per företag.
 - Argument: `query`, `maxResults` (standard 8, högst 20), `country` (standard `se`),
   `recency` (valfri), `site` (valfri domän).
 - Svar: numrerade träffar med titel, adress, utdrag och datum. Allt märks som utifrån-innehåll (G-07),
@@ -170,7 +174,7 @@ bolag med facit.
 
 ## Vad användaren behöver ordna
 
-- **Sök-API-nyckel**, i första hand Tavily, Brave som alternativ. Läggs in som admin och krypteras.
+- **Serper-nyckel** (finns redan enligt användaren). Läggs in som admin i appen och krypteras. Den ska aldrig klistras in i en chatt eller committas.
 - **SCB Företagsregistret:** personlig API-nyckel (gratis).
 - **Bolagsverket värdefulla datamängder:** API-nycklar (gratis).
 - **Embeddings:** en modell för embeddings hos en konfigurerad leverantör, t.ex. via OpenRouter.
@@ -187,6 +191,7 @@ bolag med facit.
 - BrowseComp-Plus: https://arxiv.org/html/2508.06600v1
 - Gemini Deep Research: https://gemini.google/overview/deep-research/
 - OpenRouter web search: https://openrouter.ai/docs/guides/features/server-tools/web-search
+- Serper: https://serper.dev/
 - Tavily: https://docs.tavily.com/documentation/api-reference/endpoint/search
 - Brave Search API: https://brave.com/search/api/
 - Exa: https://exa.ai/pricing
