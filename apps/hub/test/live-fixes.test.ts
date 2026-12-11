@@ -262,7 +262,8 @@ describe("item 7: prompt size", () => {
   const BEFORE = 13_592;
 
   // 35 % until the rule about long jobs (plan first, work until done) was added: it is worth its 380 characters.
-  it("is cut by at least 32 % for a plain owner message (browser off)", async () => {
+  // 32 % until R2 gave web_fetch its question and parts (fraga, del): about 190 characters.
+  it("is cut by at least 30 % for a plain owner message (browser off)", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     await ask(bot, "Hej", { text: "Hej." });
     const [row] = await t.hub.ctx.db.select().from(bots).where(eq(bots.id, bot.id));
@@ -275,7 +276,7 @@ describe("item 7: prompt size", () => {
       .join("\n");
     const tools = JSON.stringify(t.script.offeredSpecs[0]!);
     const total = sys.length + tools.length;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.68));
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7));
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
     for (const n of ["handoff_accept", "handoff_decline", "propose_improvement", "create_suggestion"]) expect(names).not.toContain(n);

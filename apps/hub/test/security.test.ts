@@ -114,7 +114,7 @@ describe("web_fetch end to end", () => {
     expect(run.status).toBe("completed");
     const out = toolResults(t.script.requests[1]!)[0]!;
     expect(out).toContain("Titel: Testsida");
-    expect(out).toContain("Rubrik\nBrödtext & mer.");
+    expect(out).toContain("# Rubrik\n\nBrödtext & mer.");
     expect(out).not.toContain("alert(1)");
     expect((await martin.get(`/runs/${run.id}`)).body.run.statusLine).toBeNull();
   });

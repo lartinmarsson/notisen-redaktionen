@@ -448,7 +448,7 @@ loop guard). Only the person's text runs commands; another bot's message is data
 | `remember` | write | – | `{text, scope: "user"\|"bot", replaces?}`; writes memory (always asked in a tainted run) |
 | `forget` | write | – | `{noteId}`; writes memory (always asked in a tainted run) |
 | `get_current_time` | read | – | |
-| `web_fetch` | read | – | returns external content (taints the run); http(s) only; private/loopback/link-local refused (also after redirects, DNS pinned); 10 s, 1 MB, 20 000 chars |
+| `web_fetch` | read | – | returns external content (taints the run); http(s) only; private/loopback/link-local refused (also after redirects, DNS pinned); 10 s, 1 MB; `{url, fraga?, del?}`: parts of ~8 000 chars, or a question answered by the Lätt model (see Page reading) |
 | `list_files`, `read_file` | read | – | `read_file` returns external content (taints the run); per-user workspace `DATA_DIR/workspaces/<userId>` shared by the user's bots |
 | `write_file` | write | – | |
 | `delete_file` | write | `delete` | |
@@ -1006,6 +1006,20 @@ root**, so the sandbox is on.
   `sida` the next page. A read tool: results are outside content (the run is tainted) and their links count as
   read, so the bot may fetch a hit without the leak guard asking. Several searches in one turn run at the same
   time. The search cost is not on the run (the service bills per search).
+- **Page reading** (`web_fetch`, R2; `gateway/tools/web-fetch.ts` + `page-reader.ts`, no dependencies): asks as an
+  ordinary desktop Chrome with `accept-language: sv-SE,sv;q=0.9,en;q=0.8` (SSRF rules unchanged). HTML becomes
+  compact markdown of the main content (`<main>`, a single `<article>` or the block with most paragraph text):
+  `#` headings, `-` lists (nested indented), table rows as `a | b`, links as `[text](absolute url)`. Scripts,
+  styles, menus, cookie banners, forms, asides, footers and hidden parts are dropped; the title and meta
+  description stay on top, phone numbers / e-mail / org.nr from anywhere on the page on a `Kontakt på sidan:`
+  line, and menu and footer links on a `Länkar i meny och sidfot:` line (part 1). The page's charset is honoured.
+  Long text comes in parts of about 8 000 characters (`del`, 1-based; the header says "Del 1 av 4. Hämta nästa
+  med del: 2."); the 1 MB download cap stays. `fraga` (ASCII key: some model APIs refuse non-ASCII property
+  names): the bot's Lätt model reads the whole extracted page (at most 60 000 characters) and returns only what
+  answers the question, with short quotes and the source address; addresses in its answer that are not on the
+  page are removed (they would count as read for the leak guard). The call is a quick call of kind `read`: its
+  timing is on the run and its tokens and cost are added to the run (so the daily budget). No usable Lätt model
+  (or the demo model) or a failed call: the page comes back in parts as without `fraga`.
 - **Fri surfning** (`bots.freeBrowsing`, off by default): only the owner sets it with
   `PATCH /bots/:id { freeBrowsing }` — never `create_bot`/`update_bot` (L-08). On: the leak guard does
   not ask before an address the bot built (`web_fetch`, `browser_open`; a scan or reflection still refuses

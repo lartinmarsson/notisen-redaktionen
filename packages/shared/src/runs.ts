@@ -375,7 +375,7 @@ export type ToolCall = z.infer<typeof ToolCallSchema>;
 
 /** Speed: one model call of a run as the hub measured it (milliseconds; tokens as the provider reported them). */
 export const RunTimingSchema = z.object({
-  kind: z.enum(["classify", "ack", "model", "check", "review", "goal"]),
+  kind: z.enum(["classify", "ack", "model", "check", "review", "goal", "read"]),
   /** The model's display name. */
   model: z.string().nullable(),
   /** When the call started. */

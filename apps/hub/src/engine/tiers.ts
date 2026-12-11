@@ -174,9 +174,11 @@ export async function quickCall(
   m: ResolvedModel,
   chat: ChatMessage[],
   signal: AbortSignal,
-  kind: "classify" | "ack" | "goal",
+  kind: "classify" | "ack" | "goal" | "read",
   /** Called with the answer so far at every chunk. */
   onText?: (soFar: string) => void,
+  /** R2: reading a whole page takes longer than a classification. */
+  timeoutMs = 20_000,
 ): Promise<QuickCall> {
   const started = Date.now();
   const seen: { first: number | null } = { first: null };
@@ -185,7 +187,7 @@ export async function quickCall(
     model: m.model.name,
     messages: chat,
     tools: [],
-    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
     onDelta: (delta) => {
       seen.first ??= Date.now();
       if (onText) onText((soFar += delta));
