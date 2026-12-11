@@ -1002,8 +1002,9 @@ root**, so the sandbox is on.
   another bot's question.
 - **Web search** (`web_search`, `gateway/tools/web-search.ts`): Serper (Google's results as JSON) with the key in
   `SEARCH_API_KEY`; without a key the tool is not offered and the bot's tool list says why. `typ: "webb"` gives
-  hits (title, address, excerpt), `typ: "företag"` local businesses (name, category, address, phone, website),
-  `sida` the next page. A read tool: results are outside content (the run is tainted) and their links count as
+  hits (title, address, excerpt), `typ: "nyheter"` news (title, source, date), `typ: "företag"` local businesses
+  (name, category, address, phone, website), `tid` (timme/dygn/vecka/månad/år) Google's time filter for web and
+  news, `sajt` one site only, `sida` the next page. A read tool: results are outside content (the run is tainted) and their links count as
   read, so the bot may fetch a hit without the leak guard asking. Several searches in one turn run at the same
   time. The search cost is not on the run (the service bills per search).
 - **Fri surfning** (`bots.freeBrowsing`, off by default): only the owner sets it with

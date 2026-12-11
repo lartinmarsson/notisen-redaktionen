@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { formatPlaces, formatWebHits } from "../src/gateway/tools/web-search.js";
+import { formatNews, formatPlaces, formatWebHits } from "../src/gateway/tools/web-search.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 const KEY = "hemlig-testnyckel-123";
@@ -26,7 +26,14 @@ beforeAll(async () => {
       seen.push({ path: req.url ?? "", key: req.headers["x-api-key"] as string | undefined, body: JSON.parse(raw || "{}") });
       const a =
         answer ??
-        (req.url === "/places"
+        (req.url === "/news"
+          ? {
+              status: 200,
+              body: {
+                news: [{ title: "Brand i centrum", link: `${base}/brand`, snippet: "Räddningstjänsten larmades.", date: "2 timmar sedan", source: "Lokaltidningen" }],
+              },
+            }
+          : req.url === "/places"
           ? {
               status: 200,
               body: {
@@ -100,6 +107,20 @@ describe("web_search", () => {
     expect(result).toContain("2. Klipp & Kamm – Frisersalong\n   Järnvägsgatan 4, Ängelholm · Webbplats: saknas");
   });
 
+  it('typ "nyheter" asks for news with a time filter and a site, and gives source and date', async () => {
+    const bot = await martin.createBot(t);
+    const { result } = await searchOnce(bot.id, { query: "brand", typ: "nyheter", tid: "dygn", sajt: "polisen.se" });
+    expect(seen[0]).toMatchObject({ path: "/news", body: { q: "site:polisen.se brand", tbs: "qdr:d", gl: "se", hl: "sv", page: 1 } });
+    expect(result).toContain("Sökning: brand (nyheter, senaste dygn, bara polisen.se, sida 1)");
+    expect(result).toContain(`1. Brand i centrum – Lokaltidningen, 2 timmar sedan\n   ${base}/brand\n   Räddningstjänsten larmades.`);
+  });
+
+  it("the time filter is not sent for local businesses", async () => {
+    const bot = await martin.createBot(t);
+    await searchOnce(bot.id, { query: "frisör Ängelholm", typ: "företag", tid: "vecka" });
+    expect(seen[0]!.body).not.toHaveProperty("tbs");
+  });
+
   it("a page the search found may be fetched afterwards without the leak guard asking", async () => {
     const bot = await martin.createBot(t);
     t.script.push(
@@ -156,5 +177,7 @@ describe("web_search: formatting", () => {
     expect(formatWebHits({ organic: "x" })).toEqual([]);
     expect(formatWebHits({ organic: [null, { link: "https://a.example" }] })).toEqual(["1. https://a.example\n   https://a.example"]);
     expect(formatPlaces({ places: [{ title: " ", website: "https://b.example" }, { title: "Bageriet" }] })).toEqual(["2. Bageriet\n   Webbplats: saknas"]);
+    expect(formatNews({ news: [{ link: "https://c.example", title: "Rubrik" }] })).toEqual(["1. Rubrik\n   https://c.example"]);
+    expect(formatWebHits({ organic: [{ link: "https://d.example", title: "T", date: "3 dec. 2026" }] })).toEqual(["1. T\n   https://d.example (3 dec. 2026)"]);
   });
 });

@@ -20,9 +20,23 @@ export function formatWebHits(body: Json): string[] {
   return list(body.organic).flatMap((hit, i) => {
     const link = str(hit.link);
     if (!link) return [];
-    return [[`${i + 1}. ${str(hit.title) ?? link}`, `   ${link}`, str(hit.snippet) ? `   ${str(hit.snippet)}` : null].filter((l) => l !== null).join("\n")];
+    const date = str(hit.date);
+    return [[`${i + 1}. ${str(hit.title) ?? link}`, `   ${link}${date ? ` (${date})` : ""}`, str(hit.snippet) ? `   ${str(hit.snippet)}` : null].filter((l) => l !== null).join("\n")];
   });
 }
+
+/** News hits as text: title with source and date, address, excerpt. */
+export function formatNews(body: Json): string[] {
+  return list(body.news).flatMap((hit, i) => {
+    const link = str(hit.link);
+    if (!link) return [];
+    const meta = [str(hit.source), str(hit.date)].filter((m) => m !== null).join(", ");
+    return [[`${i + 1}. ${str(hit.title) ?? link}${meta ? ` – ${meta}` : ""}`, `   ${link}`, str(hit.snippet) ? `   ${str(hit.snippet)}` : null].filter((l) => l !== null).join("\n")];
+  });
+}
+
+/** Google's time filter (tbs), as Serper takes it. */
+const RECENCY = { timme: "qdr:h", dygn: "qdr:d", vecka: "qdr:w", "månad": "qdr:m", "år": "qdr:y" } as const;
 
 /** Local businesses as text: name and category, then what is known of address, phone and website. */
 export function formatPlaces(body: Json): string[] {
@@ -39,7 +53,7 @@ export function formatPlaces(body: Json): string[] {
   });
 }
 
-async function search(baseUrl: string, key: string, path: "search" | "places", body: Json, outer: AbortSignal): Promise<Json> {
+async function search(baseUrl: string, key: string, path: "search" | "places" | "news", body: Json, outer: AbortSignal): Promise<Json> {
   const signal = AbortSignal.any([outer, AbortSignal.timeout(TIMEOUT_MS)]);
   let res: Response;
   try {
@@ -75,10 +89,12 @@ async function search(baseUrl: string, key: string, path: "search" | "places", b
 export const webSearchTool = defineTool({
   name: "web_search",
   description:
-    'Sök på webben (Google). typ "webb" ger träffar med titel, adress och utdrag. typ "företag" ger lokala företag med adress, telefon och webbplats – använd den för att hitta företag i en bransch på en ort, t.ex. "frisör Ängelholm". Fler träffar: nästa sida.',
+    'Sök på webben (Google). typ "webb" ger träffar med titel, adress och utdrag. typ "nyheter" ger nyhetsartiklar med källa och datum – för färska händelser och bevakning, gärna med tid. typ "företag" ger lokala företag med adress, telefon och webbplats, t.ex. "frisör Ängelholm". tid begränsar till senaste timmen/dygnet/veckan/månaden/året, sajt till en webbplats. Fler träffar: nästa sida.',
   schema: z.object({
     query: z.string().min(2).max(300).describe("Sökorden"),
-    typ: z.enum(["webb", "företag"]).default("webb").describe('"webb" (standard) eller "företag"'),
+    typ: z.enum(["webb", "nyheter", "företag"]).default("webb").describe('"webb" (standard), "nyheter" eller "företag"'),
+    tid: z.enum(["timme", "dygn", "vecka", "månad", "år"]).optional().describe("Bara träffar från den senaste perioden (webb och nyheter)"),
+    sajt: z.string().min(3).max(100).regex(/^[a-z0-9.-]+$/i).optional().describe('Bara en webbplats, t.ex. "polisen.se"'),
     sida: z.number().int().min(1).max(20).default(1).describe("Sida i träfflistan, 1 är första"),
   }),
   toolClass: "read",
@@ -92,9 +108,14 @@ export const webSearchTool = defineTool({
     const { searchApiKey, searchApiUrl } = ctx.app.config;
     if (!searchApiKey) throw new ToolError("Sökning är inte inställd. En admin lägger in en söknyckel.");
     const places = args.typ === "företag";
-    const body = await search(searchApiUrl, searchApiKey, places ? "places" : "search", { q: args.query, gl: "se", hl: "sv", page: args.sida }, ctx.signal);
-    const hits = places ? formatPlaces(body) : formatWebHits(body);
-    const head = `Sökning: ${args.query} (${places ? "företag" : "webb"}, sida ${args.sida})`;
+    const req: Json = { q: args.sajt ? `site:${args.sajt} ${args.query}` : args.query, gl: "se", hl: "sv", page: args.sida };
+    const recent = args.tid && !places ? args.tid : null;
+    if (recent) req.tbs = RECENCY[recent];
+    const path = places ? "places" : args.typ === "nyheter" ? "news" : "search";
+    const body = await search(searchApiUrl, searchApiKey, path, req, ctx.signal);
+    const hits = places ? formatPlaces(body) : path === "news" ? formatNews(body) : formatWebHits(body);
+    const scope = [args.typ, recent ? `senaste ${recent}` : null, args.sajt ? `bara ${args.sajt}` : null, `sida ${args.sida}`];
+    const head = `Sökning: ${args.query} (${scope.filter((x) => x !== null).join(", ")})`;
     if (hits.length === 0) return `${head}\n\nInga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
     return `${head}\n\n${hits.join("\n\n")}`;
   },
