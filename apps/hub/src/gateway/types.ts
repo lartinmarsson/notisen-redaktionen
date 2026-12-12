@@ -158,7 +158,12 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   /** JSON schema offered to the model when it is not derived from `schema` (connector tools). */
   jsonSchema?: Record<string, unknown>;
   /** Set for tools from a connector (MCP server). */
-  connector?: { id: string; name: string };
+  connector?: {
+    id: string;
+    name: string;
+    /** Reviewed, and the server says the tool stays inside the app (openWorldHint false): the card says "Ändrar i <name>". */
+    internal?: boolean;
+  };
   /** False for connector tools no admin has reviewed yet. */
   reviewed?: boolean;
   /** M7 step B: a connector tool whose description or schema changed since an admin reviewed it (reviewed is then false). */

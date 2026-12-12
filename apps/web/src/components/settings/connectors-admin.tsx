@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { AcceptLabels } from "./accept-labels";
 import { ConnectorForm, RedirectUri } from "./connector-form";
 import { ConnectorUsage } from "./connector-usage";
 import { ToolReview } from "./tool-review";
@@ -118,6 +119,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
         </div>
         <Switch label={`${connector.name} påslagen`} checked={connector.enabled} onCheckedChange={(v) => void setEnabled(v)} />
       </div>
+      <AcceptLabels connectors={[connector]} />
 
       {connector.lastSyncError && !syncResult && (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] text-danger" role="alert">

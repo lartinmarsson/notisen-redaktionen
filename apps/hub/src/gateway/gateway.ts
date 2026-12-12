@@ -16,7 +16,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -25,7 +25,7 @@ import { getSettings } from "../services/settings.js";
 import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
-import { defaultRule, isForbidden } from "./rules.js";
+import { connectorWriteRuleCovers, defaultRule, isForbidden } from "./rules.js";
 import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
@@ -251,14 +251,28 @@ export class ToolGateway {
       .select()
       .from(toolRules)
       .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
-    const fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
+    let fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
     // A stored rule the tool no longer allows (allow on browser_click …) counts as the default.
     const stored = row?.rule && ruleAllowed(tool, row.rule) ? row.rule : null;
+    // The owner's "Läsa och skriva utan att fråga" for the app: reviewed writes that only send
+    // something run without a card. A rule stored for the tool wins; delete/pay/sign still ask.
+    if (!stored && fallback === "ask" && tool.connector && connectorWriteRuleCovers(tool)) {
+      if (await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
+    }
     return {
       enabled: row?.enabled ?? true,
       rule: stored ?? fallback,
       isDefault: !stored,
     };
+  }
+
+  /** The owner set the bot's access to the connector to "Läsa och skriva utan att fråga". */
+  private async connectorWritesAllowed(botId: string, connectorId: string): Promise<boolean> {
+    const [row] = await this.app.db
+      .select({ access: botConnectors.access, writeRule: botConnectors.writeRule })
+      .from(botConnectors)
+      .where(and(eq(botConnectors.botId, botId), eq(botConnectors.connectorId, connectorId)));
+    return row?.access === "read_write" && row.writeRule === "allow";
   }
 
   async listForBot(botId: string): Promise<BotTool[]> {
@@ -1289,6 +1303,7 @@ export class ToolGateway {
           reason,
           connectorId: tool.connector?.id ?? null,
           connectorName: tool.connector?.name ?? null,
+          connectorInternal: tool.connector?.internal === true,
           toolTitle: tool.title ?? null,
           exchangeId: inv.exchange?.exchangeId ?? null,
           groupId: runRow?.groupId ?? null,

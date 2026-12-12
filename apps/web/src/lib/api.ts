@@ -64,10 +64,12 @@ import type {
   VaultResponse,
   VaultUsageResponse,
   ActivityResponse,
+  AcceptConnectorToolsResponse,
   AdminConnectorResponse,
   AdminConnectorsResponse,
   BotConnectorResponse,
   ConnectorAccess,
+  ConnectorWriteRule,
   ConnectorResponse,
   ConnectorsResponse,
   ConnectorToolResponse,
@@ -384,8 +386,9 @@ export const api = {
   disconnect: (id: string) => del<ConnectorResponse>(`/connectors/${id}/connection`),
   /** Your own name for the account you connected; null clears it. */
   setAccountLabel: (id: string, label: string | null) => patch<ConnectorResponse>(`/connectors/${id}/connection`, { label }),
-  setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess) =>
-    put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access }),
+  /** writeRule "allow" = "Läsa och skriva utan att fråga" (only with access read_write); left out = ask. */
+  setBotConnectorAccess: (botId: string, connectorId: string, access: ConnectorAccess, writeRule: ConnectorWriteRule = "ask") =>
+    put<BotConnectorResponse>(`/bots/${botId}/connectors/${connectorId}`, { access, writeRule }),
 
   // everything automatic, own groups and the schedule preview (M5 step C)
   automations: (days = 7) => get<AutomationsResponse>(`/automations${qs({ days })}`),
@@ -588,6 +591,8 @@ export const api = {
     duplicateConnector: (id: string, name: string) => post<AdminConnectorResponse>(`/admin/connectors/${id}/duplicate`, { name }),
     syncConnector: (id: string) => post<SyncConnectorResponse>(`/admin/connectors/${id}/sync`),
     connectorTools: (id: string) => get<ConnectorToolsResponse>(`/admin/connectors/${id}/tools`),
+    /** "Godta appens märkning": every unreviewed tool reviewed as the server labels it. */
+    acceptConnectorTools: (id: string) => post<AcceptConnectorToolsResponse>(`/admin/connectors/${id}/tools/accept`),
     triggerSources: (connectorId: string) => get<TriggerSourcesResponse>(`/admin/connectors/${connectorId}/trigger-sources`),
     putTriggerSource: (connectorId: string, kind: ConnectorTriggerKind, body: PutTriggerSourceRequest) =>
       put<TriggerSourceResponse>(`/admin/connectors/${connectorId}/trigger-sources/${kind}`, body),

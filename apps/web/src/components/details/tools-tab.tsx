@@ -7,7 +7,6 @@ import type {
   BotToolLoading,
   BotToolsResponse,
   ToolLoading,
-  ConnectorAccess,
   ToolRule,
   UpdateToolRuleRequest,
 } from "@redaktionen/shared";
@@ -17,7 +16,12 @@ import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import {
-  ACCESS_LABELS,
+  APP_ACCESS_CHOICES,
+  APP_ACCESS_HELP,
+  APP_ACCESS_LABELS,
+  type AppAccessChoice,
+  appAccessChoice,
+  appAccessRequest,
   CATEGORY_LABELS,
   connectorToolName,
   RULE_LABELS,
@@ -146,22 +150,13 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   );
 }
 
-const ACCESS_OPTIONS: { value: ConnectorAccess; label: string }[] = (["off", "read", "read_write"] as const).map((v) => ({
-  value: v,
-  label: ACCESS_LABELS[v],
-}));
-
-const ACCESS_HELP: Record<ConnectorAccess, string> = {
-  off: "Boten kan inte använda något härifrån.",
-  read: "Boten får bara använda godkända läsverktyg.",
-  read_write: "Boten får använda alla verktyg. Det som inte är godkänt eller som skickar, betalar eller raderar frågar dig först.",
-};
-
 function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { connector, access, tools } = group;
+  const choice = appAccessChoice(access, group.writeRule);
+  const accessId = `access-${bot.id}-${connector.id}`;
   const connected = connector.status === "connected";
   // Under Läs only what the model is actually offered (reviewed read tools) is listed, plus
   // read tools the owner switched off or blocked here, so they can be switched back on.
@@ -171,11 +166,12 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       : tools;
   const hidden = tools.length - visible.length;
 
-  const setAccess = async (next: ConnectorAccess) => {
+  const setAccess = async (next: AppAccessChoice) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.setBotConnectorAccess(bot.id, connector.id, next);
+      const req = appAccessRequest(next);
+      const res = await api.setBotConnectorAccess(bot.id, connector.id, req.access, req.writeRule);
       qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) =>
         old ? { ...old, connectors: old.connectors.map((c) => (c.connector.id === connector.id ? res.connector : c)) } : old,
       );
@@ -222,16 +218,26 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
         </p>
       )}
       <div className="flex flex-col gap-1">
-        <Segmented
-          label={`Åtkomst till ${connector.name}`}
-          value={access}
-          options={ACCESS_OPTIONS}
-          onChange={(v) => void setAccess(v)}
+        <label htmlFor={accessId} className="sr-only">
+          Åtkomst till {connector.name}
+        </label>
+        <Select
+          id={accessId}
+          className="h-9 w-auto max-w-full self-start pr-8 text-[13px]"
+          value={choice}
           disabled={busy}
-          testId="connector-access"
-          className="self-start"
-        />
-        <p className="text-xs text-text-3">{ACCESS_HELP[access]}</p>
+          onChange={(e) => void setAccess(e.target.value as AppAccessChoice)}
+          data-testid="connector-access"
+        >
+          {APP_ACCESS_CHOICES.map((c) => (
+            <option key={c} value={c}>
+              {APP_ACCESS_LABELS[c]}
+            </option>
+          ))}
+        </Select>
+        <p className="text-xs text-text-3" data-testid="connector-access-help">
+          {APP_ACCESS_HELP[choice]}
+        </p>
       </div>
       <ErrorText error={error} />
       {access !== "off" &&
@@ -248,7 +254,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
         ))}
       {hidden > 0 && (
         <p className="text-xs text-text-3" data-testid="hidden-tools">
-          {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är godkända används inte med Läs.
+          {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är godkända används inte med Bara läsa.
         </p>
       )}
     </section>
