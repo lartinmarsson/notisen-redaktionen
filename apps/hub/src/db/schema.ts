@@ -2057,7 +2057,7 @@ export const approvalSubstitutes = pgTable(
 
 /** Speed: one model call of a run, as measured by the hub. */
 export interface RunTiming {
-  kind: "classify" | "ack" | "model" | "check" | "review" | "goal" | "memory";
+  kind: "classify" | "ack" | "model" | "check" | "review" | "goal" | "memory" | "read";
   /** The model's display name. */
   model: string | null;
   /** When the call started (ISO). */
