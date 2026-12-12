@@ -74,6 +74,8 @@ const EnvSchema = z.object({
   AUTO_MEMORY: onByDefault,
   /** M1: the extraction runs this long after the thread's last such run (later runs push it ahead). */
   AUTO_MEMORY_DELAY_SEC: z.coerce.number().int().min(0).default(120),
+  /** M2: about this many tokens of notes are always in the prompt; past that the rest are searched per turn. */
+  MEMORY_PROFILE_TOKENS: z.coerce.number().int().min(0).default(1500),
   /** Speed: read-only tool calls from the same model turn run at the same time. */
   PARALLEL_TOOLS: onByDefault,
   /** R5: model steps per part of delegate_research (the last one writes the summary). */
@@ -223,6 +225,8 @@ export interface Config {
   /** M1: see AUTO_MEMORY, AUTO_MEMORY_DELAY_SEC. */
   autoMemory: boolean;
   autoMemoryDelayMs: number;
+  /** M2: see MEMORY_PROFILE_TOKENS. */
+  memoryProfileTokens: number;
   parallelTools: boolean;
   /** R5: see RESEARCH_PART_STEPS. */
   researchPartSteps: number;
@@ -425,6 +429,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     goalCheck: e.GOAL_CHECK,
     autoMemory: e.AUTO_MEMORY,
     autoMemoryDelayMs: e.AUTO_MEMORY_DELAY_SEC * 1000,
+    memoryProfileTokens: e.MEMORY_PROFILE_TOKENS,
     parallelTools: e.PARALLEL_TOOLS,
     researchPartSteps: e.RESEARCH_PART_STEPS,
     toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,

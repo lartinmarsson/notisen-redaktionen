@@ -9,7 +9,10 @@ import { type SkillSnapshot, skillText } from "../skills/service.js";
 export function buildSystemPrompt(input: {
   bot: BotRow;
   owner: UserRow;
+  /** The memory profile, always in the prompt (all notes while they fit; memory.ts pickProfile). */
   notes: MemoryRow[];
+  /** M2: other notes searched up for this task; last in the prompt, since they change with the task. */
+  recalledNotes?: MemoryRow[];
   /** Only its date (Stockholm) is in the prompt: the time of day is on the messages (stamps.ts). */
   now: Date;
   /** Public facts about the team's other bots (U-06, S-08); empty if none. */
@@ -298,6 +301,8 @@ export function buildSystemPrompt(input: {
   // R4: after the memory, since it changes between runs. Not when a colleague's bot or a shared Slack thread asks (U-04).
   const workFilesHidden = exchange?.crossOwner === true || (input.slack != null && !input.slack.ownerDm) || brief === true;
   if (input.workFiles && !workFilesHidden) lines.push("", input.workFiles);
+  // M2: after the profile and the work files, so the stable start of the prompt stays cacheable.
+  if (input.recalledNotes?.length) lines.push("", "Fler anteckningar ur minnet som kan gälla uppgiften:", ...input.recalledNotes.map(fmt));
   if (input.areaHints?.length) {
     lines.push(
       "",
