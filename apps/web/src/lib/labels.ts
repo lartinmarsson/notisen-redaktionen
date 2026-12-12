@@ -510,6 +510,7 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "skill.restored": "En äldre version av en färdighet återställdes",
   "skill.deleted": "Färdighet raderades",
   "skill.used": "Ett uppdrag använde en färdighet",
+  "tool.within_limits": "Verktyg kördes utan att fråga, inom gränserna",
 };
 
 const IMPROVEMENT_EVENT_LABELS: Record<ImprovementActivityEventType, string> = {

@@ -11,6 +11,7 @@ import {
   type ToolCallSearch,
   type ToolCallErrorCode,
   type ToolCallOutcome,
+  type ToolLimit,
   type ToolRule,
 } from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
@@ -26,6 +27,7 @@ import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToo
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
 import { connectorWriteRuleCovers, defaultRule, isForbidden } from "./rules.js";
+import { brokenLimits, limitsAllowed, limitsText, outsideLimitsNote } from "./limits.js";
 import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
@@ -128,6 +130,8 @@ interface EffectiveRule {
   enabled: boolean;
   rule: ToolRule;
   isDefault: boolean;
+  /** The limits under allow_within (empty otherwise). */
+  limits: ToolLimit[];
 }
 
 export const DENIED_RESULT = "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
@@ -259,10 +263,12 @@ export class ToolGateway {
     if (!stored && fallback === "ask" && tool.connector && connectorWriteRuleCovers(tool)) {
       if (await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
     }
+    const rule = stored ?? fallback;
     return {
       enabled: row?.enabled ?? true,
-      rule: stored ?? fallback,
+      rule,
       isDefault: !stored,
+      limits: rule === "allow_within" ? (row?.limits ?? []) : [],
     };
   }
 
@@ -328,7 +334,8 @@ export class ToolGateway {
       connectorId: tool.connector?.id ?? null,
       connectorName: tool.connector?.name ?? null,
       reviewed: tool.reviewed ?? true,
-      allowedRules: tool.allowedRules ?? [...ALL_RULES],
+      allowedRules: [...(tool.allowedRules ?? ALL_RULES), ...(limitsAllowed(tool) ? (["allow_within"] as const) : [])],
+      limits: eff.limits,
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
       offered,
       unavailableReason: browserOff
@@ -440,15 +447,22 @@ export class ToolGateway {
     return this.app.tools.get(name) ?? (await this.app.connectors.toolByModelName(name));
   }
 
-  async setRule(botId: string, toolName: string, patch: { enabled?: boolean; rule?: ToolRule }, db: DbOrTx = this.app.db): Promise<void> {
+  /** Stores the rule; limits are kept only with allow_within (another rule clears them). */
+  async setRule(
+    botId: string,
+    toolName: string,
+    patch: { enabled?: boolean; rule?: ToolRule; limits?: ToolLimit[] },
+    db: DbOrTx = this.app.db,
+  ): Promise<void> {
+    const limits = patch.rule === "allow_within" ? (patch.limits ?? []) : null;
     await db
       .insert(toolRules)
-      .values({ botId, tool: toolName, enabled: patch.enabled ?? true, rule: patch.rule ?? null })
+      .values({ botId, tool: toolName, enabled: patch.enabled ?? true, rule: patch.rule ?? null, limits })
       .onConflictDoUpdate({
         target: [toolRules.botId, toolRules.tool],
         set: {
           ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-          ...(patch.rule !== undefined ? { rule: patch.rule } : {}),
+          ...(patch.rule !== undefined ? { rule: patch.rule, limits } : {}),
           updatedAt: sql`now()`,
         },
       });
@@ -805,12 +819,22 @@ export class ToolGateway {
     const needsApproval =
       siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
     if (needsApproval && !inv.preApproved) return this.park(inv, tool, args, "rule");
+    // "Tillåt inom gränser": as allow while every limit holds, otherwise the rule's card with the broken limit first.
+    // ruleAllowed already turned the rule into the default where it may not apply (delete, an unreviewed tool …).
+    let withinLimits = false;
+    if (siteRuleDomain === null && eff.rule === "allow_within" && !inv.preApproved) {
+      const broken = brokenLimits(eff.limits, args);
+      if (broken.length || eff.limits.length === 0) {
+        return this.park(inv, tool, args, "rule", outsideLimitsNote(broken.length ? broken : ["inga gränser är sparade"]));
+      }
+      withinLimits = true;
+    }
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
     if (tool.startsLogin) return this.startLogin(inv, tool, args, null);
 
-    const out = await this.execute(inv, tool, args, null, { siteRuleDomain });
+    const out = await this.execute(inv, tool, args, null, { siteRuleDomain, ...(withinLimits ? { withinLimits: eff.limits } : {}) });
     return {
       kind: "result",
       content: out.content,
@@ -1375,7 +1399,7 @@ export class ToolGateway {
     tool: RegisteredTool,
     args: Record<string, unknown>,
     existing: ToolCallRow | null,
-    extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null } = {},
+    extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null; withinLimits?: ToolLimit[] } = {},
   ): Promise<{
     content: string;
     external: boolean;
@@ -1404,6 +1428,19 @@ export class ToolGateway {
         })
         .returning();
       realtime.toUser(inv.ownerId, { type: "tool_call.started", botId: inv.botId, toolCall: toToolCall(row!) });
+      // allow_within: the owner can follow up on what ran without a card, and under which limits.
+      if (extra.withinLimits) {
+        await logActivity(db, {
+          actorType: "bot",
+          actorId: inv.botId,
+          type: "tool.within_limits",
+          objectType: "tool_call",
+          objectId: row!.id,
+          botId: inv.botId,
+          ownerId: inv.ownerId,
+          payload: { tool: tool.name, runId: inv.runId, limits: limitsText(extra.withinLimits) },
+        });
+      }
     } else {
       await db.update(toolCalls).set({ outcome: "running" }).where(eq(toolCalls.id, row.id));
     }
@@ -1535,8 +1572,13 @@ export class ToolGateway {
 
 const ALL_RULES: readonly ToolRule[] = ["allow", "ask", "ask_once_per_run", "block"];
 
-/** Whether the owner may store this rule for the tool (browser click/type/key: only ask and block). */
+/**
+ * Whether the owner may store this rule for the tool (browser click/type/key: only ask and block).
+ * allow_within only where limitsAllowed says so: a stored one elsewhere (the tool was re-marked as delete,
+ * or changed and is unreviewed again) counts as the default.
+ */
 export function ruleAllowed(tool: RegisteredTool, rule: ToolRule): boolean {
+  if (rule === "allow_within") return limitsAllowed(tool);
   return (tool.allowedRules ?? ALL_RULES).includes(rule);
 }
 
