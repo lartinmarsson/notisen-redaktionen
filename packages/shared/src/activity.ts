@@ -81,6 +81,9 @@ export const CollaborationActivityEventTypeSchema = z.enum([
   "board.post_assigned",
   "board.post_status_changed",
   "board.post_deleted",
+  /** Tasks ("ärenden"): evidence handed in (status review); checked (payload approved, reopenCount). */
+  "board.task_submitted",
+  "board.task_verified",
   /** Group chats: created, changed (name, members, archived), deleted; who was chosen to answer and why. */
   "group.created",
   "group.updated",

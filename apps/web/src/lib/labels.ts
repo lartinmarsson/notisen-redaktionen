@@ -1,4 +1,6 @@
 import type {
+  TaskPriority,
+  TaskStuckReason,
   ConnectorTriggerPausedReason,
   ConnectorTriggerPollOutcome,
   AccountActivityEventType,
@@ -81,6 +83,9 @@ const TOOL_NAMES: Record<string, string> = {
   board_take: "Ta ett inlägg",
   board_comment: "Kommentera ett inlägg",
   board_done: "Markera ett inlägg som klart",
+  task_create: "Skapa ett ärende",
+  task_submit: "Lämna in ett ärende",
+  task_verify: "Kontrollera ett ärende",
   propose_routine: "Föreslå en rutin",
   schedule_followup: "Boka en uppföljning",
   cancel_followup: "Ta bort en uppföljning",
@@ -144,6 +149,10 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   board_take: "Tar ett inlägg på anslagstavlan, så att andra ser att någon arbetar med det.",
   board_comment: "Skriver en kommentar på ett inlägg. Kommentaren syns för hela teamet.",
   board_done: "Markerar ett inlägg som klart, med ett kort resultat.",
+  task_create:
+    "Skapar ett ärende på anslagstavlan med ansvarig bot, Klart när och kontrollant. En annan ansvarig bot får ärendet i sin tråd; en kollegas bot bara om kollegan tillåter det.",
+  task_submit: "Lämnar in ett ärende boten är ansvarig för, med bevis. Ärendet blir klart först när någon annan har kontrollerat det.",
+  task_verify: "Godkänner eller underkänner ett ärende boten är kontrollant för, efter att själv ha kontrollerat det.",
   propose_routine:
     "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
   schedule_followup:
@@ -452,6 +461,8 @@ const COLLABORATION_EVENT_LABELS: Record<CollaborationActivityEventType, string>
   "board.post_assigned": "Inlägg på anslagstavlan gavs till en bot",
   "board.post_status_changed": "Status på ett inlägg ändrades",
   "board.post_deleted": "Inlägg på anslagstavlan raderades",
+  "board.task_submitted": "Ärende lämnades in för kontroll",
+  "board.task_verified": "Ärende kontrollerades",
   "group.created": "Grupp skapades",
   "group.updated": "Grupp ändrades",
   "group.deleted": "Grupp raderades",
@@ -806,12 +817,35 @@ export const ASK_RULE_LABELS: Record<AskEntryRule, string> = {
 export const BOARD_KIND_LABELS: Record<BoardPostKind, string> = {
   finding: "Fynd",
   question: "Fråga",
+  task: "Ärende",
 };
 
 export const BOARD_STATUS_LABELS: Record<BoardPostStatus, string> = {
   open: "Öppen",
   taken: "Tagen",
+  review: "Väntar på kontroll",
   done: "Klar",
+};
+
+/** A task's status chip ("Fastnat" replaces it when the task is stuck). */
+export const TASK_STATUS_LABELS: Record<BoardPostStatus, string> = {
+  open: "Öppet",
+  taken: "Pågår",
+  review: "Väntar på kontroll",
+  done: "Klart",
+};
+
+export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  low: "Låg",
+  normal: "Normal",
+  high: "Hög",
+  urgent: "Akut",
+};
+
+export const TASK_STUCK_LABELS: Record<TaskStuckReason, string> = {
+  deadline: "Deadline har passerat",
+  rejected: "Underkänt tre gånger – inga fler automatiska uppdrag",
+  review_wait: "Har väntat på kontroll i mer än ett dygn",
 };
 
 // ---- group chats ------------------------------------------------------------

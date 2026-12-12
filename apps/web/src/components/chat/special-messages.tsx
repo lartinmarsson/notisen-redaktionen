@@ -146,8 +146,10 @@ export function BoardPostMessageCard({ message, anchor, ring }: { message: Messa
       <section className={`min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3.5 py-3 ${ring}`} aria-label="Inlägg från anslagstavlan">
         <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-text-3">
           <StickyNote className="size-4 shrink-0 text-accent-text" aria-hidden />
-          <span className="font-medium text-text-2">Du gav boten ett inlägg från anslagstavlan</span>
-          {post && <span>· {BOARD_KIND_LABELS[post.kind]}</span>}
+          <span className="font-medium text-text-2">
+            {post?.task ? `Ärende #${post.task.number} från anslagstavlan` : "Du gav boten ett inlägg från anslagstavlan"}
+          </span>
+          {post && !post.task && <span>· {BOARD_KIND_LABELS[post.kind]}</span>}
           <time className="ml-auto text-[11.5px]" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
@@ -163,7 +165,7 @@ export function BoardPostMessageCard({ message, anchor, ring }: { message: Messa
             className="mt-2 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
             data-testid="board-post-message-open"
           >
-            Öppna inlägget
+            {post?.task ? "Öppna ärendet" : "Öppna inlägget"}
             <ArrowUpRight className="size-3" aria-hidden />
           </Link>
         )}

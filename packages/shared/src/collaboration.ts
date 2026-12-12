@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApprovalSchema } from "./approvals.js";
+import { BoardPostSchema } from "./board.js";
 import { BrowserLoginRequestSchema } from "./browser.js";
 import { RoutineSchema } from "./automation.js";
 import { ConnectorTriggerSchema } from "./connector-triggers.js";
@@ -274,6 +275,11 @@ export const InboxItemSchema = z.discriminatedUnion("kind", [
     reason: z.string(),
     resume: z.object({ method: z.literal("POST"), path: z.string() }),
   }),
+  /**
+   * A task ("ärende") you created, or one of your bots created, waits for your check (status review, no
+   * verifier bot). Approve or reject with POST /board/:id/verify. Gone when it has been checked.
+   */
+  z.object({ kind: z.literal("task_review"), post: BoardPostSchema }),
 ]);
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 

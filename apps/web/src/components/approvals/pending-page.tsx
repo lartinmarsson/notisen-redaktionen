@@ -2,7 +2,7 @@
 
 import type { Bot, InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarX, Check, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UserRoundCheck, UsersRound, Wrench, X } from "lucide-react";
+import { ArrowUpRight, CalendarX, Check, ClipboardCheck, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UserRoundCheck, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -47,6 +47,8 @@ function itemKey(item: InboxItem): string {
       return `k-${item.request.id}`;
     case "trigger_paused":
       return `t-${item.trigger.id}`;
+    case "task_review":
+      return `b-${item.post.id}`;
   }
 }
 
@@ -182,6 +184,47 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
   );
 }
 
+/** A task ("ärende") you created waits for your check; you decide on the task's page. */
+function TaskReviewCard({ item }: { item: Extract<InboxItem, { kind: "task_review" }> }) {
+  const { post } = item;
+  const task = post.task;
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-4 py-3.5"
+      data-testid="inbox-task-review"
+      data-post-id={post.id}
+      aria-label={`Ärende ${task ? `#${task.number} ` : ""}väntar på din kontroll`}
+    >
+      <p className="flex items-center gap-2 text-[14px] font-semibold [overflow-wrap:anywhere]">
+        <ClipboardCheck className="size-4 text-accent-text" aria-hidden />
+        {task ? `#${task.number} ` : ""}
+        {post.title}
+      </p>
+      <p className="text-[13px] text-text-2">
+        {post.takenBy?.botName ?? "Boten"} har lämnat in ärendet och väntar på din kontroll.
+      </p>
+      {task && (
+        <p className="line-clamp-2 text-[13px] text-text-2">
+          <span className="font-medium text-text">Klart när:</span> {task.expected}
+        </p>
+      )}
+      {task?.evidence && (
+        <p className="line-clamp-3 text-[13px] text-text-2">
+          <span className="font-medium text-text">Bevis:</span> {task.evidence}
+        </p>
+      )}
+      <Link
+        href={`/anslagstavla/${post.id}`}
+        className="inline-flex h-7 items-center gap-1 self-start rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+        data-testid="inbox-task-open"
+      >
+        Kontrollera ärendet
+        <ArrowUpRight className="size-3.5" aria-hidden />
+      </Link>
+    </section>
+  );
+}
+
 /** For admins: a person accepted a bot's förslag about a missing tool (önskat verktyg). */
 function ToolWishCard({ item }: { item: Extract<InboxItem, { kind: "tool_wish" }> }) {
   const qc = useQueryClient();
@@ -251,6 +294,7 @@ function sectionOf(item: InboxItem): Section {
     case "ask_permission":
     case "browser_login":
     case "slack_request":
+    case "task_review":
       return "decide";
     case "routine_paused":
     case "trigger_paused":
@@ -285,6 +329,7 @@ function botOf(item: InboxItem): string | null {
       return item.request.botId;
     case "tool_wish":
     case "connector_auth":
+    case "task_review":
       return null;
   }
 }
@@ -300,6 +345,7 @@ const KIND_PLURAL: Record<InboxItem["kind"], string> = {
   improvement: "förbättringsförslag",
   tool_wish: "önskade verktyg",
   slack_request: "frågor i Slack",
+  task_review: "ärenden att kontrollera",
 };
 
 /** From this many items of one kind from one bot, they collapse into one group that opens. */
@@ -467,6 +513,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
     );
   }
   if (item.kind === "tool_wish") return <ToolWishCard item={item} />;
+  if (item.kind === "task_review") return <TaskReviewCard item={item} />;
   if (item.kind === "slack_request") return <SlackRequestCard request={item.request} />;
   return <ConnectorAuthCard item={item} bots={own} />;
 }

@@ -91,7 +91,7 @@ export interface AskResult {
   external: boolean;
 }
 
-interface Party {
+export interface Party {
   bot: BotRow;
   owner: UserRow;
 }
@@ -184,24 +184,71 @@ export class ExchangeService {
       refusal = await this.blockedTarget(db, target);
     }
     if (!refusal && crossOwner) {
-      const entry = await askEntryFor(db, target.bot.id, asker.bot);
-      const policy = target.bot.askPolicy;
-      if (policy === "none") {
-        refusal = {
-          code: "ask_not_accepted",
-          message: `${target.bot.name} (${target.owner.name}s bot) tar inte emot ${kind === "ask" ? "frågor" : "överlämningar"} från kollegors bots.`,
-        };
-      } else if (policy === "listed" && !entry) {
-        refusal = {
-          code: "ask_not_listed",
-          message: `${target.bot.name} tar bara emot ${kind === "ask" ? "frågor" : "överlämningar"} från bots som ${target.owner.name} har lagt till, och ${asker.bot.name} finns inte med. Be din ägare kontakta ${target.owner.name}.`,
-        };
-      } else if (entry?.rule !== "allow") {
-        status = "awaiting_permission";
-      }
+      const access = await this.colleagueAccess(db, asker, target, kind === "ask" ? "frågor" : "överlämningar");
+      if (access.refusal) refusal = access.refusal;
+      else if (access.card) status = "awaiting_permission";
     }
     if (refusal) status = "refused";
     return { status, refusal, depth, crossOwner };
+  }
+
+  /** S-03 for a colleague's bot: refused by its owner's ask policy, a card each time, or allowed outright. */
+  private async colleagueAccess(
+    db: DbOrTx,
+    asker: Party,
+    target: Party,
+    what: string,
+  ): Promise<{ refusal: { code: ToolCallErrorCode; message: string } | null; card: boolean }> {
+    const entry = await askEntryFor(db, target.bot.id, asker.bot);
+    const policy = target.bot.askPolicy;
+    if (policy === "none") {
+      return {
+        refusal: { code: "ask_not_accepted", message: `${target.bot.name} (${target.owner.name}s bot) tar inte emot ${what} från kollegors bots.` },
+        card: false,
+      };
+    }
+    if (policy === "listed" && !entry) {
+      return {
+        refusal: {
+          code: "ask_not_listed",
+          message: `${target.bot.name} tar bara emot ${what} från bots som ${target.owner.name} har lagt till, och ${asker.bot.name} finns inte med. Be din ägare kontakta ${target.owner.name}.`,
+        },
+        card: false,
+      };
+    }
+    return { refusal: null, card: entry?.rule !== "allow" };
+  }
+
+  /**
+   * Tasks ("ärenden"): may this bot make `recipient` responsible for, or the checker of, a task? Same rules as
+   * ask_bot and hand_off (S-03): own bots always; a colleague's bot only when its owner lets this bot (or its
+   * owner) in without a card ("Tillåt"), since a task starts work at once. The recipient must be able to work.
+   */
+  async taskParty(askerBotId: string, recipient: string): Promise<{ kind: "ok"; party: Party } | { kind: "refused"; code: ToolCallErrorCode; message: string }> {
+    const { db } = this.app;
+    const asker = await this.party(db, askerBotId);
+    if (!asker) return { kind: "refused", code: "ask_failed", message: "Boten finns inte." };
+    const resolved = await this.resolveRecipient(recipient);
+    if (resolved.kind !== "ok") return resolved;
+    const target = resolved.party;
+    const b = target.bot;
+    if (b.archived) return { kind: "refused", code: "ask_bot_archived", message: `${b.name} är arkiverad och tar inte emot ärenden.` };
+    if (target.owner.deactivatedAt) return { kind: "refused", code: "ask_bot_owner_inactive", message: `Ägaren till ${b.name} är avstängd.` };
+    if (!b.modelId) return { kind: "refused", code: "ask_bot_no_model", message: `${b.name} har ingen modell vald och kan inte arbeta.` };
+    if (b.ownerId !== asker.bot.ownerId) {
+      const access = await this.colleagueAccess(db, asker, target, "ärenden");
+      if (access.refusal) return { kind: "refused", ...access.refusal };
+      if (access.card) {
+        return {
+          kind: "refused",
+          code: "ask_not_listed",
+          message:
+            `Ärenden till ${b.name} (${target.owner.name}s bot) kräver att ${target.owner.name} har gett ${asker.bot.name} (eller din ägare) "Tillåt" i vem som får fråga ${b.name}. ` +
+            "Använd ask_bot eller hand_off i stället, så får ägaren ett kort.",
+        };
+      }
+    }
+    return { kind: "ok", party: target };
   }
 
   // ------------------------------------------------------------------ hand-over (S-07)
@@ -1035,6 +1082,7 @@ export class ExchangeService {
     items.push(...(await this.app.browserLogins.inboxItems(user)));
     items.push(...(await this.app.improvements.inboxItems(user)));
     items.push(...(await this.app.slack.inboxItems(user)));
+    for (const post of await this.app.board.reviewInbox(user)) items.push({ kind: "task_review", post });
     return items;
   }
 

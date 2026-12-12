@@ -39,8 +39,10 @@ import type {
   MessageKind,
   MessageSystemKind,
   AddressReason,
+  BoardCommentKind,
   BoardPostKind,
   BoardPostStatus,
+  TaskPriority,
   ModelTier,
   SelfCheckMode,
   ToolLoading,
@@ -1035,10 +1037,31 @@ export const boardPosts = pgTable(
     triggerChain: jsonb("trigger_chain").$type<string[]>().notNull().default([]),
     takenAt: ts("taken_at"),
     doneAt: ts("done_at"),
+    // ---- tasks (kind "task"); the responsible bot is taken_by_*. Null / defaults on other posts.
+    /** Running number from board_task_number_seq (#12). */
+    taskNumber: integer("task_number"),
+    priority: text("priority").$type<TaskPriority>(),
+    deadline: ts("deadline"),
+    affects: text("affects"),
+    /** "Klart när". */
+    expected: text("expected"),
+    /** The bot that checks the work; null = the creator (person, or the creating bot's owner) checks it. */
+    verifierBotId: uuid("verifier_bot_id").references(() => bots.id, { onDelete: "set null" }),
+    verifierBotName: text("verifier_bot_name"),
+    verifierUserId: uuid("verifier_user_id").references(() => users.id, { onDelete: "set null" }),
+    evidence: text("evidence"),
+    submittedAt: ts("submitted_at"),
+    reopenCount: integer("reopen_count").notNull().default(0),
+    /** Bots in the chain of tasks that led to this one (no ping-pong between bots, S-09). */
+    taskChain: jsonb("task_chain").$type<string[]>().notNull().default([]),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("board_posts_created_idx").on(t.createdAt), index("board_posts_status_idx").on(t.status)],
+  (t) => [
+    index("board_posts_created_idx").on(t.createdAt),
+    index("board_posts_status_idx").on(t.status),
+    uniqueIndex("board_posts_task_number_uq").on(t.taskNumber),
+  ],
 );
 
 export const boardComments = pgTable(
@@ -1053,6 +1076,8 @@ export const boardComments = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     authorBotId: uuid("author_bot_id").references(() => bots.id, { onDelete: "set null" }),
     authorBotName: text("author_bot_name"),
+    /** comment, or on tasks: evidence, approved, rejected (the reason). */
+    kind: text("kind").$type<BoardCommentKind>().notNull().default("comment"),
     text: text("text").notNull(),
     tainted: boolean("tainted").notNull().default(false),
     createdAt: createdAt(),

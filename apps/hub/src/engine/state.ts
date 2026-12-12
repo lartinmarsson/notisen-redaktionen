@@ -80,6 +80,8 @@ export interface RunState {
    * post): remember/forget are not offered and are refused (M-04).
    */
   memoryBlocked?: boolean;
+  /** A run for a task ("ärende", trigger board_post): the responsible bot's work, or the verifier's check. */
+  boardTask?: "work" | "verify";
   /**
    * The owner wrote while the bot was working and the bot has not acted since: its next answer without a
    * tool call is the answer to that message, not the end of the task (the loop then asks it to go on).

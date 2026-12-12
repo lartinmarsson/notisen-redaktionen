@@ -9,7 +9,7 @@ import {
   SelfCheckStatusSchema,
   TimeOfDaySchema,
 } from "./automation.js";
-import { BoardPostKindSchema } from "./board.js";
+import { BoardPostKindSchema, TaskStuckReasonSchema } from "./board.js";
 
 // ------------------------------------------------------------------ scan (P-01, P-02, P-03, P-09, P-11)
 
@@ -374,6 +374,10 @@ export const BriefDataSchema = z.object({
   ),
   openApprovals: z.array(z.object({ id: IdSchema, botId: IdSchema, botName: z.string(), summary: z.string() })),
   todaysRoutines: z.array(z.object({ routineId: IdSchema, botId: IdSchema, botName: z.string(), name: z.string(), at: TimestampSchema })),
+  /** Stuck tasks ("Fastnat") that concern the person: created by them, or their bot is responsible or checks it. Missing on older briefs. */
+  stuckTasks: z
+    .array(z.object({ postId: IdSchema, number: z.number().int(), title: z.string(), reason: TaskStuckReasonSchema }))
+    .optional(),
 });
 export type BriefData = z.infer<typeof BriefDataSchema>;
 

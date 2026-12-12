@@ -3,6 +3,7 @@ import type { RegisteredTool } from "../types.js";
 import { askBotTool } from "./ask-bot.js";
 import { askOwnerTool } from "./ask-owner.js";
 import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTakeTool } from "./board.js";
+import { taskCreateTool, taskSubmitTool, taskVerifyTool } from "./tasks.js";
 import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js";
 import { sendEmailTool } from "./email.js";
 import { slackPostTool, slackReadTool } from "./slack.js";
@@ -56,6 +57,9 @@ export function builtinTools(): RegisteredTool[] {
     boardTakeTool,
     boardCommentTool,
     boardDoneTool,
+    taskCreateTool,
+    taskSubmitTool,
+    taskVerifyTool,
     proposeRoutineTool,
     scheduleFollowupTool,
     cancelFollowupTool,

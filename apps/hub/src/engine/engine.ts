@@ -4,6 +4,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
   approvals,
+  boardComments,
   boardPosts,
   bots,
   browserScreenshots,
@@ -52,7 +53,7 @@ import { buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
 import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
 import type { AreaHint } from "../collab/area-match.js";
-import { boardPostTurn, exchangeQuestionTurn, handoffTurn } from "./prompt.js";
+import { boardPostTurn, exchangeQuestionTurn, handoffTurn, taskTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
@@ -864,6 +865,45 @@ export class RunEngine implements AgentEngine {
     if (!post) throw new RunFailure("Inlägget på anslagstavlan finns inte längre.");
     const [author] = await db.select({ name: users.name }).from(users).where(eq(users.id, post.authorUserId));
     const authorName = post.authorBotName ? `${post.authorBotName} (${author?.name ?? "okänd"}s bot)` : (author?.name ?? "okänd");
+    if (post.kind === "task") {
+      // The verifier checks; anyone else (the responsible bot) works. Both get the task as data (G-07).
+      const role = post.verifierBotId === rc.bot.id ? "verify" : "work";
+      rc.state.boardTask = role;
+      const [rejection] =
+        role === "work" && post.reopenCount > 0
+          ? await db
+              .select({ text: boardComments.text, botName: boardComments.authorBotName })
+              .from(boardComments)
+              .where(and(eq(boardComments.postId, post.id), eq(boardComments.kind, "rejected")))
+              .orderBy(sql`${boardComments.createdAt} desc`)
+              .limit(1)
+          : [];
+      const names = await db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(inArray(users.id, [post.takenByUserId, post.verifierUserId].filter((x): x is string => !!x)));
+      const owner = (id: string | null) => names.find((n) => n.id === id)?.name ?? "okänd";
+      await this.initFromTrigger(
+        rc,
+        taskTurn(role, {
+          id: post.id,
+          number: post.taskNumber ?? 0,
+          title: post.title,
+          body: post.body,
+          expected: post.expected ?? "",
+          priority: post.priority ?? "normal",
+          deadline: post.deadline,
+          affects: post.affects,
+          authorName,
+          assigneeName: post.takenByBotName ? `${post.takenByBotName} (${owner(post.takenByUserId)}s bot)` : null,
+          verifierName: post.verifierBotName ? `${post.verifierBotName} (${owner(post.verifierUserId)}s bot)` : null,
+          evidence: post.evidence,
+          reopenCount: post.reopenCount,
+          rejection: rejection ? { text: rejection.text, by: rejection.botName ?? "en person" } : null,
+        }),
+      );
+      return;
+    }
     await this.initFromTrigger(
       rc,
       boardPostTurn(rc.owner.name, { id: post.id, title: post.title, body: post.body, area: post.area, kind: post.kind, authorName }),
@@ -1654,7 +1694,7 @@ export class RunEngine implements AgentEngine {
       now: new Date(),
       directory,
       exchange,
-      boardPost: rc.run.trigger === "board_post",
+      boardPost: rc.run.trigger === "board_post" ? (rc.state.boardTask ?? true) : false,
       group: rc.run.groupId ? await this.app.groups.promptContext(rc.run.groupId, rc.bot.id) : null,
       groupBotTurn: rc.run.trigger === "group_turn",
       scan: rc.run.trigger === "scan" ? await this.app.scans.promptContext(rc.bot) : null,
