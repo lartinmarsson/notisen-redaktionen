@@ -5,6 +5,7 @@ import { askOwnerTool } from "./ask-owner.js";
 import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTakeTool } from "./board.js";
 import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js";
 import { sendEmailTool } from "./email.js";
+import { slackPostTool, slackReadTool } from "./slack.js";
 import { forgetTool, rememberTool } from "./memory.js";
 import { searchConversationsTool } from "./conversations.js";
 import { getCurrentTimeTool } from "./time.js";
@@ -42,6 +43,8 @@ export function builtinTools(): RegisteredTool[] {
     createImageTool,
     runCodeTool,
     sendEmailTool,
+    slackReadTool,
+    slackPostTool,
     askBotTool,
     askOwnerTool,
     handOffTool,

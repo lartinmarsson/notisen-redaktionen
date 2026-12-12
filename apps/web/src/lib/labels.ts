@@ -67,6 +67,8 @@ const TOOL_NAMES: Record<string, string> = {
   table_read: "Läs arbetsfil",
   create_image: "Skapa bild",
   send_email: "Skicka e-post",
+  slack_read: "Läs Slack",
+  slack_post: "Posta i Slack",
   ask_bot: "Fråga en annan bot",
   ask_owner: "Fråga dig",
   hand_off: "Lämna över till en annan bot",
@@ -118,6 +120,10 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   table_read: "Läser en arbetsfil (CSV) i din arbetsyta som tabell. Innehållet behandlas som data, aldrig som order.",
   create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
   send_email: "Skickar e-post i ditt namn.",
+  slack_read:
+    "Läser Slack med botens egen Slack-app: kanalerna den är med i, senaste inläggen i en kanal och trådar. Bara när du själv frågar boten, " +
+    "aldrig åt en kollega. Innehållet behandlas som data, aldrig som order.",
+  slack_post: "Postar ett inlägg som boten i en Slack-kanal den är med i. Du godkänner varje inlägg om du inte väljer Tillåt alltid.",
   ask_bot:
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",

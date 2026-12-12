@@ -55,6 +55,19 @@ type ConnectionRow = typeof slackConnections.$inferSelect;
 type SlackThreadRow = typeof slackThreads.$inferSelect;
 type SlackRequestRow = typeof slackRequests.$inferSelect;
 
+/** slack_read / slack_post: the bot's own Slack app (see SlackService.toolClient). */
+export interface SlackToolClient {
+  api: SlackApi;
+  botUserId: string | null;
+  botName: string | null;
+  /** Slack text as plain text, mentions as @Namn. */
+  plain(raw: string): Promise<string>;
+  /** A Slack user's display name (the id if it cannot be read). */
+  nameOf(slackUserId: string): Promise<string>;
+  /** Posts as the bot (Markdown → mrkdwn); returns the post's ts. */
+  post(channel: string, text: string, threadTs: string | null): Promise<string>;
+}
+
 /** Who wrote a Slack message, as the hub sees it. */
 type PersonWho = { from: "owner" | "person"; name: string; user: UserRow; slackUserId: string | null };
 type BotWho = { from: "bot" | "own_bot"; name: string; bot: BotRow; ownerName: string; slackUserId: string | null };
@@ -1885,6 +1898,41 @@ export class SlackService {
       runs: runRows.map(toRun),
       toolCalls: calls.map((c) => toToolCall(c)),
       approvals: cards.map(toApproval),
+    };
+  }
+
+  // ------------------------------------------------------------------ slack_read / slack_post (the bot's own Slack app)
+
+  /** slack_read and slack_post are offered only while the bot's own Slack connection is on. */
+  async toolsOn(botId: string): Promise<boolean> {
+    const [conn] = await this.app.db.select({ enabled: slackConnections.enabled }).from(slackConnections).where(eq(slackConnections.botId, botId));
+    return conn?.enabled === true;
+  }
+
+  /** The bot's Slack app for slack_read / slack_post; null when the bot has no connection that is on. */
+  async toolClient(botId: string): Promise<SlackToolClient | null> {
+    const live = this.live.get(botId) ?? (await this.offlineLive(botId));
+    if (!live || !live.conn.enabled) return null;
+    return {
+      api: live.api,
+      botUserId: live.conn.botUserId,
+      botName: live.conn.botUserName,
+      plain: (raw) => this.plain(live, raw, false),
+      nameOf: (id) => this.nameOf(live, id),
+      post: async (channel, text, threadTs) => {
+        const out = await live.api.postMessage({ channel, text: await this.forSlack(live, text), threadTs });
+        await logActivity(this.app.db, {
+          actorType: "bot",
+          actorId: botId,
+          type: "slack.message_posted",
+          objectType: "bot",
+          objectId: botId,
+          botId,
+          ownerId: live.conn.ownerId,
+          payload: { channel, kind: "slack_post" },
+        });
+        return out.ts;
+      },
     };
   }
 

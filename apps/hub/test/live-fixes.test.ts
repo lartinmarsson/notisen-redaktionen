@@ -286,7 +286,10 @@ describe("item 7: prompt size", () => {
     expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER);
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
-    for (const n of ["handoff_accept", "handoff_decline", "propose_improvement", "create_suggestion"]) expect(names).not.toContain(n);
+    // slack_read / slack_post only for a bot with a Slack connection: not part of this measure.
+    for (const n of ["handoff_accept", "handoff_decline", "propose_improvement", "create_suggestion", "slack_read", "slack_post"]) {
+      expect(names).not.toContain(n);
+    }
   });
 });
 
