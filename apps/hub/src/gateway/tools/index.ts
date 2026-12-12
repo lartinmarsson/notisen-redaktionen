@@ -1,6 +1,7 @@
 import { browserTools } from "./browser.js";
 import type { RegisteredTool } from "../types.js";
 import { askBotTool } from "./ask-bot.js";
+import { askOwnerTool } from "./ask-owner.js";
 import { boardCommentTool, boardDoneTool, boardPostTool, boardReadTool, boardTakeTool } from "./board.js";
 import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js";
 import { sendEmailTool } from "./email.js";
@@ -42,6 +43,7 @@ export function builtinTools(): RegisteredTool[] {
     runCodeTool,
     sendEmailTool,
     askBotTool,
+    askOwnerTool,
     handOffTool,
     handoffAcceptTool,
     handoffDeclineTool,

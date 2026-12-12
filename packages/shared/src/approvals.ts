@@ -37,8 +37,32 @@ export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
  * owner's browser (BankID or another strong login), so every browser action asks until that browser session
  * ends, even on an allowed site; "allow always" then counts once.
  */
-export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm", "skill", "strong_login"]);
+/**
+ * choice: ask_owner, a question with 2–4 answers as buttons (approval.choice). Decided with allow_once and
+ * `choice` (the answer's index), or deny; never "allow always", never edited arguments.
+ */
+export const ApprovalReasonSchema = z.enum(["rule", "external_content", "asked_by_other", "confirm", "skill", "strong_login", "choice"]);
 export type ApprovalReason = z.infer<typeof ApprovalReasonSchema>;
+
+/**
+ * A choice card (reason "choice"): the question, its background and one button per answer. An answer with
+ * `tool` runs that call once when chosen, exactly with the arguments the bot gave (`action` says what it does).
+ */
+export const ApprovalChoiceSchema = z.object({
+  question: z.string(),
+  background: z.string().nullable(),
+  alternatives: z.array(
+    z.object({
+      text: z.string(),
+      tool: z.string().nullable(),
+      /** What the call does, in Swedish (the tool's own description of it); null without a tool. */
+      action: z.string().nullable(),
+    }),
+  ),
+  /** The index of the answer chosen; null until then (and when the card was denied or closed). */
+  chosen: z.number().int().nullable(),
+});
+export type ApprovalChoice = z.infer<typeof ApprovalChoiceSchema>;
 
 export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_always", "deny"]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
@@ -78,6 +102,8 @@ export const ApprovalSchema = z.object({
   arguments: JsonObjectSchema,
   /** The arguments the owner edited before allowing, if any. These are what executed. */
   editedArguments: JsonObjectSchema.nullable(),
+  /** ask_owner's question and answers (reason "choice"); null for every other card. */
+  choice: ApprovalChoiceSchema.nullable(),
   status: ApprovalStatusSchema,
   /**
    * Browser and vault cards (milestone 5): what exactly will happen on which page, with a
@@ -118,10 +144,12 @@ export type ApprovalResponse = z.infer<typeof ApprovalResponseSchema>;
 /**
  * POST /approvals/:id/decision — only the bot's owner.
  * `arguments` (allow_once / allow_always only) replaces the arguments; it is validated
- * against the tool's schema and is what gets executed.
+ * against the tool's schema and is what gets executed. Not on a choice card.
+ * `choice` (choice cards only, with allow_once): the index of the answer chosen.
  */
 export const DecideApprovalRequestSchema = z.object({
   decision: ApprovalDecisionSchema,
   arguments: JsonObjectSchema.optional(),
+  choice: z.number().int().min(0).max(3).optional(),
 });
 export type DecideApprovalRequest = z.infer<typeof DecideApprovalRequestSchema>;

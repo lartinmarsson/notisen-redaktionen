@@ -244,6 +244,7 @@ export function toApproval(a: ApprovalRow): Approval {
     reason: a.reason,
     arguments: a.arguments,
     editedArguments: a.editedArguments,
+    choice: a.choice ?? null,
     browser: a.browser ?? null,
     status: a.status,
     resolutionNote: a.resolutionNote,

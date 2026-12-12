@@ -3,6 +3,7 @@ import { boolean, customType, index, integer, jsonb, numeric, pgTable, primaryKe
 import type {
   ActionCategory,
   ActorType,
+  ApprovalChoice,
   ApprovalReason,
   ApprovalSlack,
   ApprovalStatus,
@@ -557,6 +558,8 @@ export const approvals = pgTable(
     groupId: uuid("group_id"),
     arguments: jsonb("arguments").$type<Record<string, unknown>>().notNull(),
     editedArguments: jsonb("edited_arguments").$type<Record<string, unknown>>(),
+    /** ask_owner (reason "choice"): question, answers and the one chosen. */
+    choice: jsonb("choice").$type<ApprovalChoice>(),
     /** Browser / vault cards (milestone 5). */
     browser: jsonb("browser").$type<BrowserApproval>(),
     status: text("status").$type<ApprovalStatus>().notNull().default("pending"),

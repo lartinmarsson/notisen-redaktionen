@@ -201,6 +201,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   onlyInToolSearch?: boolean;
   /** R5, delegate_research: offered and allowed only where the engine runs parts (SpecOpts.research), never in a part. */
   runsResearch?: boolean;
+  /** ask_owner: the gateway parks the run on a choice card; execute is never called. */
+  asksOwner?: boolean;
   precheck?(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null>;
 }
 
