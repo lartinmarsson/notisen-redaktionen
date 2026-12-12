@@ -12,6 +12,7 @@ import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
 import { proposeImprovementTool } from "./improvement.js";
 import { webFetchTool } from "./web-fetch.js";
 import { webSearchTool } from "./web-search.js";
+import { delegateResearchTool } from "./research.js";
 import { proposeSkillTool, useSkillTool } from "./skills.js";
 import { searchToolsTool } from "./tool-search.js";
 import { runCodeTool } from "./code.js";
@@ -29,6 +30,7 @@ export function builtinTools(): RegisteredTool[] {
     getCurrentTimeTool,
     webFetchTool,
     webSearchTool,
+    delegateResearchTool,
     listFilesTool,
     readFileTool,
     writeFileTool,

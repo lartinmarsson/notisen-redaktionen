@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { SkillSnapshot } from "../skills/service.js";
+import type { ResearchRunner } from "../engine/research.js";
 
 /** Which run the tools are offered for (the gateway's filters; see ToolGateway.specsForBot). */
 export interface SpecOpts {
@@ -13,6 +14,10 @@ export interface SpecOpts {
   reflection?: boolean;
   noTools?: boolean;
   crossOwner?: boolean;
+  /** R5: the owner's own task in the bot's thread: delegate_research is offered. */
+  research?: boolean;
+  /** R5: a part of delegate_research: only tools that never need a card (ToolGateway.partAllows). */
+  researchPart?: boolean;
 }
 
 export interface ToolContext {
@@ -36,6 +41,8 @@ export interface ToolContext {
   skill: SkillSnapshot | null;
   /** M7 step B: the run's filters, so search_tools searches exactly the connector tools the run may use. */
   specOpts?: SpecOpts;
+  /** R5: runs delegate_research's parts (the engine sets it only in the owner's own tasks in the bot's thread). */
+  research?: ResearchRunner | null;
 }
 
 /** A tool result with images (browser_screenshot): ids of stored screenshots. */
@@ -192,6 +199,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   alwaysAsk?: boolean;
   /** M7 step B, search_tools: offered and allowed only while the run loads connector tools on demand. */
   onlyInToolSearch?: boolean;
+  /** R5, delegate_research: offered and allowed only where the engine runs parts (SpecOpts.research), never in a part. */
+  runsResearch?: boolean;
   precheck?(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null>;
 }
 

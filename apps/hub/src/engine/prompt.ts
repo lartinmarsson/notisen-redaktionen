@@ -40,6 +40,8 @@ export function buildSystemPrompt(input: {
   toolSearch?: boolean;
   /** The run has web_fetch: said next to "the browser is off", or the model takes that as "cannot read the web". */
   webFetch?: boolean;
+  /** R5: the run has delegate_research (the owner's own task in the bot's thread). */
+  research?: boolean;
   /** M8 step B (S-08): a DM task that another bot's area covers much better (at most two; empty otherwise). */
   areaHints?: AreaHint[];
   /** Plan step R4: the owner's recent work files (CSV) in one line, worked out once per run (gateway/tools/table.ts). */
@@ -73,6 +75,9 @@ export function buildSystemPrompt(input: {
     "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
     "- Samlar du många saker: spara dem löpande med table_append (5–20 rader åt gången) och läs filen med table_read innan du svarar. Ska du lägga till fler: fortsätt i samma fil.",
   );
+  if (input.research) {
+    lines.push("- Stor insamling eller research: dela i 2–5 oberoende delar med delegate_research, slå ihop, jämför med målet och fortsätt med luckorna.");
+  }
   if (bot.isPrimary) {
     lines.push(
       "",
