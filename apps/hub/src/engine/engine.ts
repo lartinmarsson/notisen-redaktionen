@@ -39,7 +39,7 @@ import {
   recomputeBotStatus,
   spentTodayUsd,
 } from "../services/bots.js";
-import { activeNotesForBot } from "../services/memory.js";
+import { notesForPrompt } from "../services/memory.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
@@ -1593,7 +1593,8 @@ export class RunEngine implements AgentEngine {
 
   /** Step D: the prompt's notes for the self-check, the owner's and the bot's apart (owner's null when not shown). */
   private async checkNotes(rc: RunCtx): Promise<{ ownerNotes: string[] | null; botNotes: string[] }> {
-    const notes = await this.promptNotes(rc);
+    const { profile, recalled } = await this.promptNotes(rc);
+    const notes = [...profile, ...recalled];
     const exchange = rc.state.exchange ?? null;
     const slack = rc.state.slack ?? null;
     const ownerHidden = (exchange?.crossOwner && exchange.kind !== "handoff") || (slack && !slack.ownerDm);
@@ -1603,17 +1604,20 @@ export class RunEngine implements AgentEngine {
     };
   }
 
-  /** The memory notes the run's system prompt carries. */
+  /** The memory notes the run's system prompt carries: the profile, and (M2) the others that match the task. */
   private async promptNotes(rc: RunCtx) {
     const exchange = rc.state.exchange ?? null;
-    let notes = await activeNotesForBot(this.app.db, rc.owner.id, rc.bot.id);
-    // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
-    // (A hand-over is worked on in the owner's own thread, so they may be there.)
-    if (exchange?.crossOwner && exchange.kind !== "handoff") notes = notes.filter((n) => n.scope === "bot");
-    // M6 step B: in Slack the owner's personal notes are used only in a DM between the owner and the bot.
     const slack = rc.state.slack ?? null;
-    if (slack && !slack.ownerDm) notes = notes.filter((n) => n.scope === "bot");
-    return notes;
+    return notesForPrompt(this.app.db, {
+      ownerId: rc.owner.id,
+      botId: rc.bot.id,
+      // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
+      // (A hand-over is worked on in the owner's own thread, so they may be there.)
+      // M6 step B: in Slack the owner's personal notes are used only in a DM between the owner and the bot.
+      botOnly: (exchange?.crossOwner === true && exchange.kind !== "handoff") || (slack !== null && !slack.ownerDm),
+      maxTokens: this.app.config.memoryProfileTokens,
+      query: () => this.taskText(rc),
+    });
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
@@ -1644,7 +1648,8 @@ export class RunEngine implements AgentEngine {
     const system = buildSystemPrompt({
       bot: rc.bot,
       owner: rc.owner,
-      notes,
+      notes: notes.profile,
+      recalledNotes: notes.recalled,
       // Speed: only the date is in the prompt (the time is on the messages), so its start stays the same between runs.
       now: new Date(),
       directory,
