@@ -42,7 +42,7 @@ export function excerpt(text: string, terms: string[]): string {
 export const searchConversationsTool = defineTool({
   name: "search_conversations",
   description:
-    "Sök i era tidigare samtal, och i frågor mellan dig och andra bots, när ägaren syftar på något ni pratat om förut som inte finns i tråden. Ger utdrag med datum.",
+    "Sök i era tidigare samtal och frågor mellan bots när ägaren syftar på något som inte finns i tråden. Ger utdrag med datum.",
   schema: z.object({
     query: z.string().trim().min(2).max(200),
     antal: z.number().int().min(1).max(20).default(8),
