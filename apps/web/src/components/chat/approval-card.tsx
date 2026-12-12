@@ -339,7 +339,9 @@ export function ApprovalCard({
   const guardedUrl = addressGuard && typeof approval.arguments.url === "string" ? approval.arguments.url : null;
   // A skill in use makes this tool ask every time; "allow always" would only cover this call.
   const skillAsk = approval.reason === "skill";
-  const noteFirst = askedByOther || skillAsk || approval.reason === "external_content";
+  // Tillåt inom gränser: the call broke a limit, and the hub put which one first ("Utanför gränsen: …").
+  const outsideLimits = approval.reason === "rule" && approval.summary.startsWith("Utanför gränsen:");
+  const noteFirst = askedByOther || skillAsk || outsideLimits || approval.reason === "external_content";
   // G-08: someone logged in through a hand-over (BankID or the like): every browser action asks until the owner
   // logs out of the site, and the hub counts "allow always" as once, so it is not offered.
   const strongLogin = approval.reason === "strong_login";
@@ -450,6 +452,12 @@ export function ApprovalCard({
             <span>
               {note ?? "Boten svarar på en fråga från en kollegas bot och vill göra det här med dina verktyg och behörigheter."}
             </span>
+          </div>
+        )}
+        {outsideLimits && note && (
+          <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13px] text-text" data-testid="outside-limits-note">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
+            <span className="[overflow-wrap:anywhere]">{note}</span>
           </div>
         )}
         {skillAsk && (

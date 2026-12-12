@@ -40,6 +40,7 @@ import { Segmented } from "../ui/segmented";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { useToast } from "../ui/toast";
+import { limitsSentence, ToolLimitsEditor } from "./tool-limits";
 
 function replaceTool(data: BotToolsResponse, tool: BotTool): BotToolsResponse {
   const swap = (list: BotTool[]) => list.map((t) => (t.name === tool.name ? tool : t));
@@ -59,22 +60,36 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [info, setInfo] = useState(false);
+  // Tillåt inom gränser: the conditions are written before the rule is saved.
+  const [editingLimits, setEditingLimits] = useState(false);
+  const store = async (body: UpdateToolRuleRequest) => {
+    const res = await api.updateTool(bot.id, tool.name, body);
+    qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) => (old ? replaceTool(old, res.tool) : old));
+    // A connector tool switched on or off changes how many tools reach the model (toolLoading).
+    if (tool.connectorId !== null) void refresh(qc, { queryKey: qk.tools(bot.id) });
+  };
   const save = async (body: UpdateToolRuleRequest) => {
     try {
-      const res = await api.updateTool(bot.id, tool.name, body);
-      qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) => (old ? replaceTool(old, res.tool) : old));
-      // A connector tool switched on or off changes how many tools reach the model (toolLoading).
-      if (tool.connectorId !== null) void refresh(qc, { queryKey: qk.tools(bot.id) });
+      await store(body);
     } catch (err) {
       toast.error(err);
     }
+  };
+  const chooseRule = (rule: ToolRule) => {
+    if (rule === "allow_within") return setEditingLimits(true);
+    setEditingLimits(false);
+    void save({ rule });
   };
   const fromConnector = tool.connectorId !== null;
   const name = fromConnector ? (tool.title ?? connectorToolName(tool.name)) : toolName(tool.name);
   const description = fromConnector ? tool.description : toolDescription(tool.name, tool.description);
   const selectId = `rule-${bot.id}-${tool.name}`;
   const infoId = `${selectId}-info`;
-  const rules = RULE_ORDER.filter((r) => !tool.allowedRules || tool.allowedRules.includes(r) || r === tool.rule);
+  // "Tillåt inom gränser" only where the hub offers it (never delete, pay, sign or an unreviewed app tool).
+  const rules = RULE_ORDER.filter((r) =>
+    r === "allow_within" ? !!tool.allowedRules?.includes(r) || r === tool.rule : !tool.allowedRules || tool.allowedRules.includes(r) || r === tool.rule,
+  );
+  const limits = tool.limits ?? [];
   const perSiteOnly = !!tool.allowedRules && !tool.allowedRules.includes("allow");
   return (
     <li className="flex flex-col py-2" data-testid="tool-item" data-tool={tool.name}>
@@ -109,9 +124,9 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
             <Select
               id={selectId}
               className="h-8 w-auto shrink-0 pr-7 text-[12.5px] [field-sizing:content]"
-              value={tool.rule}
+              value={editingLimits ? "allow_within" : tool.rule}
               disabled={!tool.enabled}
-              onChange={(e) => void save({ rule: e.target.value as ToolRule })}
+              onChange={(e) => chooseRule(e.target.value as ToolRule)}
               data-testid="tool-rule"
               title={`${RULE_LABELS[tool.rule]}${tool.isDefaultRule ? " (standard)" : ""}${perSiteOnly ? " · tillåts bara per sajt" : ""}`}
               data-per-site-only={perSiteOnly || undefined}
@@ -126,6 +141,35 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
         )}
         <Switch label={`${name} på`} checked={tool.enabled && !tool.forbidden} disabled={tool.forbidden} onCheckedChange={(v) => void save({ enabled: v })} />
       </div>
+      {editingLimits ? (
+        <ToolLimitsEditor
+          limits={tool.rule === "allow_within" ? limits : []}
+          parameters={tool.parameters}
+          toolLabel={name}
+          onCancel={() => setEditingLimits(false)}
+          onSave={async (next) => {
+            try {
+              await store({ rule: "allow_within", limits: next });
+              setEditingLimits(false);
+              return null;
+            } catch (err) {
+              return errorMessage(err);
+            }
+          }}
+        />
+      ) : (
+        tool.rule === "allow_within" &&
+        limits.length > 0 && (
+          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-text-2" data-testid="tool-limits-summary">
+            <span className="[overflow-wrap:anywhere]">{limitsSentence(limits)}.</span>
+            {tool.enabled && (
+              <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => setEditingLimits(true)} data-testid="tool-limits-edit">
+                Ändra
+              </button>
+            )}
+          </p>
+        )
+      )}
       {!tool.reviewed && !tool.forbidden && (
         <p className="text-xs text-attention" data-testid="unreviewed-note">
           Inte godkänd av admin – frågar alltid.

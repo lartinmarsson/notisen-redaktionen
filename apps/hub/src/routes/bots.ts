@@ -19,6 +19,8 @@ import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import { ruleAllowed } from "../gateway/gateway.js";
+import { argInSchema } from "../gateway/limits.js";
+import { jsonSchemaOf } from "../gateway/registry.js";
 import type { AppContext } from "../context.js";
 import { bots, threadParticipants, threads, users } from "../db/schema.js";
 import { AppError, badRequest, forbidden, notFound } from "../lib/errors.js";
@@ -230,8 +232,16 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
       throw badRequest(
         tool.browser
           ? "Webbläsarens klick, skrivning och tangenter kan inte tillåtas överallt. Tillåt dem per sajt i stället (Tillåt alltid på den här sajten på ett godkännandekort)."
-          : "Den regeln kan inte väljas för det här verktyget.",
+          : patch.rule === "allow_within"
+            ? "Tillåt inom gränser kan inte väljas för det här verktyget. Det gäller bara verktyg som skickar eller skriver, aldrig radera, betala, bokföra, signera eller verktyg som en admin inte har granskat."
+            : "Den regeln kan inte väljas för det här verktyget.",
       );
+    }
+    // A limit on an argument the tool does not have would never hold: say so now.
+    if (patch.limits) {
+      const schema = jsonSchemaOf(tool);
+      const unknown = patch.limits.find((l) => !argInSchema(schema, l.arg));
+      if (unknown) throw badRequest(`Verktyget har inget argument som heter ${unknown.arg}.`);
     }
     await ctx.gateway.setRule(bot.id, tool.name, patch);
     await log(user, bot, "bot.updated", { tool: tool.name, ...patch });

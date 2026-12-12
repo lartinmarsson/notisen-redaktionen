@@ -177,6 +177,8 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "skill.restored",
   "skill.deleted",
   "skill.used",
+  /** allow_within: a call ran without a card because every limit held (payload: tool, toolCallId, runId, limits). */
+  "tool.within_limits",
 ]);
 export type ProactivityActivityEventType = z.infer<typeof ProactivityActivityEventTypeSchema>;
 /**

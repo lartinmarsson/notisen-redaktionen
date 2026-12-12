@@ -29,6 +29,7 @@ import type {
   ToolCallOutcome,
   ToolClass,
   ToolCallErrorCode,
+  ToolLimit,
   ToolRule,
   AskPolicy,
   AskEntryRule,
@@ -523,6 +524,8 @@ export const toolRules = pgTable(
     tool: text("tool").notNull(),
     enabled: boolean("enabled").notNull().default(true),
     rule: text("rule").$type<ToolRule>(),
+    /** The limits under rule allow_within; null otherwise. */
+    limits: jsonb("limits").$type<ToolLimit[]>(),
     updatedAt: updatedAt(),
   },
   (t) => [primaryKey({ columns: [t.botId, t.tool] })],
