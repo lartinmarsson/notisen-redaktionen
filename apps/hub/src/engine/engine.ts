@@ -2113,6 +2113,8 @@ export class RunEngine implements AgentEngine {
         .returning();
       // The bot's status changes in the same commit as the run's end.
       await recomputeBotStatus(tx, rc.bot.id, "idle");
+      // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
+      await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
       return row!;
     });
     if (!done) return false;
@@ -2121,8 +2123,6 @@ export class RunEngine implements AgentEngine {
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
-    // M1: a person's run queues the background memory extraction (it decides; never throws).
-    await this.app.autoMemory.runCompleted(done, rc.bot);
     const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
     const answer = last && typeof last.content === "string" ? last.content : null;
     await this.app.exchanges.runEnded(done, { status: "completed", answer });

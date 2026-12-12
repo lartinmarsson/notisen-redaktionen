@@ -89,11 +89,11 @@ async function search(baseUrl: string, key: string, path: "search" | "places" | 
 export const webSearchTool = defineTool({
   name: "web_search",
   description:
-    'Sök på webben (Google). typ "webb" ger träffar med titel, adress och utdrag. typ "nyheter" ger nyhetsartiklar med källa och datum – för färska händelser och bevakning, gärna med tid. typ "företag" ger lokala företag med adress, telefon och webbplats, t.ex. "frisör Ängelholm". tid begränsar till senaste timmen/dygnet/veckan/månaden/året, sajt till en webbplats. Fler träffar: nästa sida.',
+    'Sök på webben (Google). typ "webb": titel, adress, utdrag. "nyheter": artiklar med källa och datum, för färska händelser. "företag": lokala företag med adress, telefon och webbplats, t.ex. "frisör Ängelholm". Fler träffar: nästa sida.',
   schema: z.object({
     query: z.string().min(2).max(300).describe("Sökorden"),
     typ: z.enum(["webb", "nyheter", "företag"]).default("webb").describe('"webb" (standard), "nyheter" eller "företag"'),
-    tid: z.enum(["timme", "dygn", "vecka", "månad", "år"]).optional().describe("Bara träffar från den senaste perioden (webb och nyheter)"),
+    tid: z.enum(["timme", "dygn", "vecka", "månad", "år"]).optional().describe("Bara den senaste perioden"),
     sajt: z.string().min(3).max(100).regex(/^[a-z0-9.-]+$/i).optional().describe('Bara en webbplats, t.ex. "polisen.se"'),
     sida: z.number().int().min(1).max(20).default(1).describe("Sida i träfflistan, 1 är första"),
   }),

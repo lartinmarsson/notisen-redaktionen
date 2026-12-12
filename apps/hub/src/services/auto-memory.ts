@@ -2,6 +2,7 @@ import { MemoryScopeSchema } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
 import { bots, memoryJobs, messages, runs, threads, users } from "../db/schema.js";
 import { isDemoModel, loadUsableModel, quickCall, tierModelId } from "../engine/tiers.js";
 import type { ChatMessage } from "../providers/types.js";
@@ -88,11 +89,19 @@ export class AutoMemoryService {
    * The engine's hook when a run completes: a run the owner started with a message in the bot's own DM sets the
    * thread's job due (debounced). Group chats, bot-to-bot runs, routines, Slack and the like never do. Never throws.
    */
-  async runCompleted(run: RunRow, bot: BotRow): Promise<void> {
+  async runCompleted(run: RunRow, bot: BotRow, outer: DbOrTx = this.app.db): Promise<void> {
+    if (!this.app.config.autoMemory || this.closing) return;
+    if (run.trigger !== "message" || run.groupId !== null || run.exchangeId !== null) return;
     try {
-      if (!this.app.config.autoMemory || this.closing) return;
-      if (run.trigger !== "message" || run.groupId !== null || run.exchangeId !== null) return;
-      const { db } = this.app;
+      // A savepoint inside the caller's transaction: a failure here never spoils the run's own commit.
+      await outer.transaction((db) => this.queue(db, run, bot));
+    } catch (err) {
+      console.error("auto memory: could not queue", err);
+    }
+  }
+
+  private async queue(db: DbOrTx, run: RunRow, bot: BotRow): Promise<void> {
+    {
       const [thread] = await db.select({ type: threads.type }).from(threads).where(eq(threads.id, run.threadId));
       if (thread?.type !== "private") return;
       const target = [memoryJobs.botId, memoryJobs.threadId];
@@ -107,8 +116,6 @@ export class AutoMemoryService {
         .insert(memoryJobs)
         .values({ botId: bot.id, threadId: run.threadId, dueAt, runId: run.id })
         .onConflictDoUpdate({ target, set: { dueAt, runId: run.id, updatedAt: new Date() } });
-    } catch (err) {
-      console.error("auto memory: could not queue", err);
     }
   }
 

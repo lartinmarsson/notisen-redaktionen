@@ -36,10 +36,10 @@ export function excerpt(text: string, terms: string[]): string {
 export const searchConversationsTool = defineTool({
   name: "search_conversations",
   description:
-    "Sök i dina tidigare samtal med ägaren (bara era privata trådar). Använd när ägaren syftar på något ni pratat om förut som inte finns i tråden nu, t.ex. \"listan vi gjorde i förra veckan\". Ger korta utdrag med datum.",
+    "Sök i era tidigare samtal när ägaren syftar på något ni pratat om förut som inte finns i tråden. Ger utdrag med datum.",
   schema: z.object({
-    query: z.string().trim().min(2).max(200).describe("Sökord, t.ex. ett namn, ett ämne eller ett ord ur samtalet"),
-    antal: z.number().int().min(1).max(20).default(8).describe("Högst så många träffar"),
+    query: z.string().trim().min(2).max(200),
+    antal: z.number().int().min(1).max(20).default(8),
   }),
   toolClass: "read",
   categories: [],
