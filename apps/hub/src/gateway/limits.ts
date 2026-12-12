@@ -6,8 +6,8 @@ import type { RegisteredTool } from "./types.js";
  * "Tillåt inom gränser" (rule allow_within): where it may apply. The same principle as the app's
  * "Läsa och skriva utan att fråga" (connectorWriteRuleCovers): only a write that at most sends something
  * (send_external) or an ordinary write – never delete, pay/book, sign or a G-06 category, never a tool that
- * always asks or has its own flow (browser, vault, ask_owner, research, search_tools: tools with a fixed
- * set of rules), and an app tool only once an admin has reviewed it.
+ * always asks or has its own flow (browser, vault, ask_owner, ask_bot, hand_off, research, search_tools),
+ * and an app tool only once an admin has reviewed it.
  */
 export function limitsAllowed(tool: RegisteredTool): boolean {
   return (
@@ -18,6 +18,9 @@ export function limitsAllowed(tool: RegisteredTool): boolean {
     !tool.approvalPolicy &&
     !tool.prepareApproval &&
     !tool.asksOwner &&
+    !tool.startsExchange &&
+    !tool.startsHandoff &&
+    !tool.startsLogin &&
     (!tool.connector || tool.reviewed === true) &&
     !isForbidden(tool.categories) &&
     tool.categories.every((c) => c === "send_external")

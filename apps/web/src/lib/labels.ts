@@ -47,6 +47,7 @@ import type {
   TierReason,
   ToolCallErrorCode,
   ToolCallOutcome,
+  ToolLimitOp,
   ToolRule,
 } from "@redaktionen/shared";
 
@@ -311,12 +312,23 @@ export const CATEGORY_LABELS: Record<ActionCategory, string> = {
 
 export const RULE_LABELS: Record<ToolRule, string> = {
   allow: "Tillåt alltid",
+  allow_within: "Tillåt inom gränser",
   ask: "Fråga varje gång",
   ask_once_per_run: "Fråga en gång per uppdrag",
   block: "Blockera",
 };
 
-export const RULE_ORDER: ToolRule[] = ["allow", "ask", "ask_once_per_run", "block"];
+export const RULE_ORDER: ToolRule[] = ["allow", "allow_within", "ask", "ask_once_per_run", "block"];
+
+/** The conditions of "Tillåt inom gränser", in the order the owner picks them. */
+export const LIMIT_OP_LABELS: Record<ToolLimitOp, string> = {
+  max: "högst",
+  min: "minst",
+  one_of: "är en av",
+  not_contains: "innehåller inte",
+  ends_with: "slutar på",
+};
+export const LIMIT_OP_ORDER: ToolLimitOp[] = ["max", "min", "one_of", "not_contains", "ends_with"];
 
 export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
   pending: "Väntar på dig",
