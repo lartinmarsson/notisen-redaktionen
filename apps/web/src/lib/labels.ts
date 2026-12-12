@@ -12,6 +12,7 @@ import type {
   ApprovalStatus,
   ConnectionStatus,
   ConnectorAccess,
+  ConnectorWriteRule,
   ConnectorActivityEventType,
   CollaborationActivityEventType,
   AskEntryRule,
@@ -187,6 +188,34 @@ export const ACCESS_LABELS: Record<ConnectorAccess, string> = {
   read: "Läs",
   read_write: "Läs och skriv",
 };
+
+/**
+ * What a bot may do in an app, as one choice: the access and, with read_write, whether its writes ask
+ * first (BotConnector.writeRule). "read_write" is "fråga först"; "read_write_allow" is writeRule "allow".
+ */
+export type AppAccessChoice = ConnectorAccess | "read_write_allow";
+export const APP_ACCESS_CHOICES: readonly AppAccessChoice[] = ["off", "read", "read_write", "read_write_allow"];
+export const APP_ACCESS_LABELS: Record<AppAccessChoice, string> = {
+  off: "Av",
+  read: "Bara läsa",
+  read_write: "Läsa och skriva – fråga först",
+  read_write_allow: "Läsa och skriva utan att fråga",
+};
+export const APP_ACCESS_HELP: Record<AppAccessChoice, string> = {
+  off: "Boten kan inte använda något härifrån.",
+  read: "Boten läser utan att fråga men kan inte ändra något.",
+  read_write: "Boten läser utan att fråga. Allt som ändrar något, och det en admin inte har godkänt, frågar dig först.",
+  read_write_allow:
+    "Boten läser och ändrar utan att fråga. Det som raderar, betalar eller signerar, och det en admin inte har godkänt, frågar dig ändå först. En regel du sätter per verktyg gäller före.",
+};
+
+export function appAccessChoice(access: ConnectorAccess, writeRule: ConnectorWriteRule | undefined): AppAccessChoice {
+  return access === "read_write" && writeRule === "allow" ? "read_write_allow" : access;
+}
+
+export function appAccessRequest(choice: AppAccessChoice): { access: ConnectorAccess; writeRule: ConnectorWriteRule } {
+  return choice === "read_write_allow" ? { access: "read_write", writeRule: "allow" } : { access: choice, writeRule: "ask" };
+}
 
 export const AUTH_MODE_LABELS: Record<ConnectorAuthMode, string> = {
   none: "Ingen inloggning",
@@ -379,6 +408,7 @@ const CONNECTOR_EVENT_LABELS: Record<ConnectorActivityEventType, string> = {
   "connector.sync_failed": "Hämtning av verktyg misslyckades",
   "connector.tool_changed": "Ett verktyg ändrades och behöver godkännas",
   "connector.tool_reviewed": "Verktyg godkändes",
+  "connector.tools_reviewed": "Appens märkning godtogs",
   "connection.connected": "Konto kopplades",
   "connection.disconnected": "Konto kopplades från",
   "connection.needs_auth": "Kontot behöver ny inloggning",

@@ -56,7 +56,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(app.getByTestId("connect")).toHaveCount(0);
     await expect(app.getByTestId("disconnect")).toHaveCount(0);
 
-    // A bot on the tool-calling model gets Läs och skriv in its Verktyg tab.
+    // A bot on the tool-calling model gets Läsa och skriva – fråga först in its Verktyg tab.
     const modelId = await addToolModel(page.request, openai.baseUrl);
     const botName = unique("Verktygsboten");
     const botId = await createBotOnModel(page.request, botName, modelId);
@@ -67,8 +67,8 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(group).toBeVisible();
     await expect(group.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
     await expect(group.getByTestId("tool-item")).toHaveCount(0);
-    await group.getByTestId("connector-access").getByRole("radio", { name: "Läs och skriv" }).click();
-    await expect(group.getByTestId("connector-access").getByRole("radio", { name: "Läs och skriv" })).toHaveAttribute("aria-checked", "true");
+    await group.getByTestId("connector-access").selectOption({ label: "Läsa och skriva – fråga först" });
+    await expect(group.getByTestId("connector-access")).toHaveValue("read_write");
     await expect(group.getByTestId("tool-item")).toHaveCount(3);
     await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte godkänd av admin – frågar alltid.");
 
@@ -159,8 +159,8 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     // 5. Läs hides write tools (also from the model); Av removes the group's tools.
     panel = await openBotSettings(page, "Verktyg och appar");
     const access = connectorGroup(panel, name).getByTestId("connector-access");
-    await access.getByRole("radio", { name: "Läs", exact: true }).click();
-    await expect(access.getByRole("radio", { name: "Läs", exact: true })).toHaveAttribute("aria-checked", "true");
+    await access.selectOption({ label: "Bara läsa" });
+    await expect(access).toHaveValue("read");
     const tools = connectorGroup(panel, name).getByTestId("tool-item");
     await expect(tools).toHaveCount(1);
     await expect(tools.first()).toContainText("list_notes");
@@ -169,8 +169,8 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await expect(lastBotMessage(page)).toContainText("Jag har inget verktyg som heter send_message.", { timeout: 20_000 });
     expect(openai.calls.filter((c) => c.path === "/v1/chat/completions").length).toBeGreaterThan(0);
 
-    await access.getByRole("radio", { name: "Av" }).click();
-    await expect(access.getByRole("radio", { name: "Av" })).toHaveAttribute("aria-checked", "true");
+    await access.selectOption({ label: "Av" });
+    await expect(access).toHaveValue("off");
     await expect(connectorGroup(panel, name).getByTestId("tool-item")).toHaveCount(0);
     await send(page, "anropa list_notes {}");
     await expect(lastBotMessage(page)).toContainText("Jag har inget verktyg som heter list_notes.", { timeout: 20_000 });
