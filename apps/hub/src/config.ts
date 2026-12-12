@@ -72,6 +72,8 @@ const EnvSchema = z.object({
   GOAL_CHECK: onByDefault,
   /** Speed: read-only tool calls from the same model turn run at the same time. */
   PARALLEL_TOOLS: onByDefault,
+  /** R5: model steps per part of delegate_research (the last one writes the summary). */
+  RESEARCH_PART_STEPS: z.coerce.number().int().min(2).max(60).default(15),
   /**
    * Speed: in search mode, connector tools the bot used in the thread during the last hours are offered
    * from the start, without a search_tools round (0 = off).
@@ -215,6 +217,8 @@ export interface Config {
   quickAck: boolean;
   goalCheck: boolean;
   parallelTools: boolean;
+  /** R5: see RESEARCH_PART_STEPS. */
+  researchPartSteps: number;
   toolSearchRememberMs: number;
   webFetchAllowLoopback: boolean;
   /** See SEARCH_API_KEY. */
@@ -413,6 +417,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     quickAck: e.QUICK_ACK,
     goalCheck: e.GOAL_CHECK,
     parallelTools: e.PARALLEL_TOOLS,
+    researchPartSteps: e.RESEARCH_PART_STEPS,
     toolSearchRememberMs: e.TOOL_SEARCH_REMEMBER_HOURS * 3600 * 1000,
     toolSearch: { ...TOOL_SEARCH_DEFAULTS },
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,

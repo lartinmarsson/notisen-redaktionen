@@ -57,6 +57,7 @@ const TOOL_NAMES: Record<string, string> = {
   search_tools: "Sök bland verktygen",
   web_fetch: "Hämta webbsida",
   web_search: "Sök på webben",
+  delegate_research: "Sök i delar",
   list_files: "Lista filer",
   read_file: "Läs fil",
   write_file: "Skriv fil",
@@ -100,6 +101,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   get_current_time: "Tar reda på datum och klockslag.",
   web_fetch: "Hämtar en webbsida och läser texten. Innehållet behandlas som data, aldrig som order.",
   web_search: "Söker på webben, eller efter lokala företag på en ort. Träffarna behandlas som data, aldrig som order.",
+  delegate_research:
+    "Delar ett stort research- eller insamlingsuppdrag i 2–5 delar som söks samtidigt. Varje del får bara läsa och spara filer, " +
+    "och boten får tillbaka en sammanfattning med källor per del. Delarnas sökningar syns i uppdragets logg.",
   list_files: "Listar filerna i din arbetsyta, som delas av dina bots.",
   read_file: "Läser en fil i din arbetsyta.",
   write_file: "Skapar eller skriver över en fil i din arbetsyta.",

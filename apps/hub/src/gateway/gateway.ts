@@ -31,6 +31,8 @@ import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
 import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
+import type { ResearchRunner } from "../engine/research.js";
+import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
 
 export interface Invocation {
   runId: string;
@@ -62,6 +64,10 @@ export interface Invocation {
   toolSearch?: boolean;
   /** M7 step B: connector tools (model names) search_tools has found in this run. */
   foundTools?: readonly string[];
+  /** R5: runs delegate_research's parts; set by the engine only in the owner's own tasks in the bot's thread. */
+  research?: ResearchRunner | null;
+  /** R5: the call comes from a part of delegate_research: nothing that would need a card, never a card. */
+  researchPart?: boolean;
 }
 
 /** The gateway's filters for a run, from what the engine passes with each call (the same as specsForBot gets). */
@@ -73,6 +79,8 @@ export function specOptsOf(inv: Omit<Invocation, "call">): SpecOpts {
     scan: inv.scan === true,
     reflection: inv.reflection === true,
     crossOwner: inv.exchange?.crossOwner === true || inv.slack?.crossOwner === true,
+    ...(inv.research ? { research: true } : {}),
+    ...(inv.researchPart ? { researchPart: true } : {}),
   };
 }
 
@@ -192,6 +200,12 @@ export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det h�
  * that touch no shared resource and change nothing in the run; every other built-in runs alone.
  */
 const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "web_search", "get_current_time", "board_read", "list_files", "read_file"]);
+
+/** R5: a part of delegate_research tried something that would need a card, or is not for parts. */
+export const PART_REFUSED_RESULT =
+  "Inte tillåtet i en deluppgift – rapportera i stället i din sammanfattning vad som behöver göras, så tar huvuduppdraget ställning.";
+/** R5: the only writes a part may make (to the owner's workspace, and only while their rule needs no card). */
+const PART_WRITE_TOOLS: ReadonlySet<string> = new Set(["write_file", "table_append"]);
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -344,6 +358,18 @@ export class ToolGateway {
   private reflectionAllows(tool: RegisteredTool, rule: ToolRule): boolean {
     if (tool.onlyInReflection) return true;
     return this.readOnlyAllows(tool, rule);
+  }
+
+  /**
+   * R5: a part's view of a tool – only what goes straight through without a card: reads, and the workspace
+   * writes in PART_WRITE_TOOLS, under the rule "allow". Never the browser (one profile per person), another bot,
+   * memory, a proposal or another delegate_research. invoke still refuses (never parks) anything that would ask.
+   */
+  private partAllows(tool: RegisteredTool, rule: ToolRule): boolean {
+    if (tool.runsResearch || tool.browser || tool.startsExchange || tool.startsHandoff || tool.startsLogin || tool.writesMemory) return false;
+    if (tool.alwaysAsk || tool.endsRun || tool.notInScan || tool.onlyInHandoff || tool.onlyInScan || tool.onlyInReflection) return false;
+    if (rule !== "allow" || tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) return false;
+    return tool.toolClass === "read" || (!tool.connector && PART_WRITE_TOOLS.has(tool.name));
   }
 
   private readOnlyAllows(tool: RegisteredTool, rule: ToolRule): boolean {
@@ -534,6 +560,9 @@ export class ToolGateway {
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
       if (opts.reflection && !this.reflectionAllows(tool, eff.rule)) continue;
+      // R5: delegate_research only where the engine runs parts; a part gets only what needs no card.
+      if (tool.runsResearch && (!opts.research || opts.researchPart)) continue;
+      if (opts.researchPart && !this.partAllows(tool, eff.rule)) continue;
       out.push(tool);
     }
     return out;
@@ -649,6 +678,15 @@ export class ToolGateway {
     if (inv.reflection && !this.reflectionAllows(tool, eff.rule)) {
       await this.recordImmediate(inv, tool, args, "refused", REFLECTION_READ_ONLY_RESULT, "reflection_read_only");
       return result(tool.name, `Fel: ${REFLECTION_READ_ONLY_RESULT}`);
+    }
+    // R5: parts only where the engine runs them, never from a part; a part never gets a card (see park).
+    if (tool.runsResearch && (!inv.research || inv.researchPart)) {
+      await this.recordImmediate(inv, tool, args, "refused", RESEARCH_ONLY_RESULT, "refused");
+      return result(tool.name, `Fel: ${RESEARCH_ONLY_RESULT}`);
+    }
+    if (inv.researchPart && !this.partAllows(tool, eff.rule)) {
+      await this.recordImmediate(inv, tool, args, "refused", PART_REFUSED_RESULT, "refused");
+      return result(tool.name, `Fel: ${PART_REFUSED_RESULT}`);
     }
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
@@ -1061,6 +1099,11 @@ export class ToolGateway {
     reason: ApprovalReason,
     note?: string,
   ): Promise<GatewayOutcome> {
+    // R5: a part of delegate_research never makes a card (the leak guard, a skill's askTools …): refused instead.
+    if (inv.researchPart) {
+      await this.recordImmediate(inv, tool, args, "refused", PART_REFUSED_RESULT, "refused");
+      return result(tool.name, `Fel: ${PART_REFUSED_RESULT}`);
+    }
     const { db, config, realtime } = this.app;
     // Browser / vault cards: the page, the target and a screenshot, looked up now.
     let prepared: { summary: string; browser: BrowserApproval } | null = null;
@@ -1177,6 +1220,7 @@ export class ToolGateway {
       exchange: inv.exchange ?? null,
       skill: inv.skill ?? null,
       ...(inv.toolSearch ? { specOpts: specOptsOf(inv) } : {}),
+      ...(inv.research && !inv.researchPart ? { research: inv.research } : {}),
     };
   }
 

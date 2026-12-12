@@ -40,6 +40,8 @@ export function buildSystemPrompt(input: {
   toolSearch?: boolean;
   /** The run has web_fetch: said next to "the browser is off", or the model takes that as "cannot read the web". */
   webFetch?: boolean;
+  /** R5: the run has delegate_research (the owner's own task in the bot's thread). */
+  research?: boolean;
   /** M8 step B (S-08): a DM task that another bot's area covers much better (at most two; empty otherwise). */
   areaHints?: AreaHint[];
 }): string {
@@ -70,6 +72,9 @@ export function buildSystemPrompt(input: {
     "- Större uppdrag: skriv först en kort plan (var underlaget finns, i vilka omgångar du arbetar, vad som räknas som klart) och anropa första verktyget i samma svar. Ger ett sätt lite, byt sätt. Ett svar utan verktygsanrop avslutar uppdraget: skriv aldrig att du fortsätter eller återkommer och stanna inte för att lägesrapportera – arbeta tills det är klart eller du behöver ägarens besked.",
     "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
   );
+  if (input.research) {
+    lines.push("- Stor insamling eller research: dela i 2–5 oberoende delar med delegate_research, slå ihop, jämför med målet och fortsätt med luckorna.");
+  }
   if (bot.isPrimary) {
     lines.push(
       "",

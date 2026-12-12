@@ -94,6 +94,7 @@ import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
 import { concurrentGroup, GROUP_STATUS_LINE, runGroup } from "./parallel-tools.js";
 import { timingOf } from "./model-timing.js";
+import { partSystemFallback, researchApplies, type ResearchRunner, runResearch } from "./research.js";
 
 export const MAX_STEPS = 25;
 /**
@@ -132,6 +133,8 @@ interface RunCtx {
   model?: ResolvedModel;
   /** Speed: the quick line shown as the status line until the first model call is done (memory only). */
   ackLine?: string;
+  /** R5: the latest model call's system prompt, lent to delegate_research's parts (memory only). */
+  system?: string;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -1629,6 +1632,7 @@ export class RunEngine implements AgentEngine {
       noTools: rc.run.trigger === "brief",
       crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
       foundTools: rc.state.foundTools ?? [],
+      research: researchApplies(rc.run, rc.state),
     });
     const tools = runTools.specs;
     rc.state.toolSearch = runTools.search;
@@ -1658,8 +1662,10 @@ export class RunEngine implements AgentEngine {
       slack,
       toolSearch: runTools.search,
       webFetch: tools.some((t) => t.name === "web_fetch"),
+      research: tools.some((t) => t.name === "delegate_research"),
       areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
     });
+    rc.system = system;
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 
     let text = "";
@@ -1757,9 +1763,15 @@ export class RunEngine implements AgentEngine {
     return turn;
   }
 
-  private async account(rc: RunCtx, model: ModelRow, usage: { inputTokens: number; outputTokens: number }, estimated: boolean): Promise<void> {
+  private async account(
+    rc: RunCtx,
+    model: ModelRow,
+    usage: { inputTokens: number; outputTokens: number },
+    estimated: boolean,
+    steps = 1,
+  ): Promise<void> {
     const cost = costOf(model, usage);
-    await this.addUsage(rc, usage, cost, estimated, {}, 1);
+    await this.addUsage(rc, usage, cost, estimated, {}, steps);
     // G-12: the owner is warned once a day when the bot nears its daily budget.
     if (cost > 0) await checkBudgetWarning(this.app, rc.bot);
   }
@@ -1827,6 +1839,7 @@ export class RunEngine implements AgentEngine {
         slack: rc.state.slack ?? null,
         toolSearch: rc.state.toolSearch === true,
         foundTools: rc.state.foundTools ?? [],
+        research: this.researchFor(rc),
       });
       const done = await this.afterTool(rc, calls, i, out);
       if (done !== null) return done;
@@ -1967,7 +1980,35 @@ export class RunEngine implements AgentEngine {
       slack: rc.state.slack ?? null,
       toolSearch: rc.state.toolSearch === true,
       foundTools: rc.state.foundTools ?? [],
+      research: this.researchFor(rc),
     };
+  }
+
+  /**
+   * R5: delegate_research's parts run as isolated loops of this run's bot and model (engine/research.ts), with
+   * the run's accounting and limits; null where the tool is not offered.
+   */
+  private researchFor(rc: RunCtx): ResearchRunner | null {
+    if (!researchApplies(rc.run, rc.state)) return null;
+    return (args, signal) =>
+      runResearch(
+        {
+          gateway: this.app.gateway,
+          model: () => rc.model!,
+          system: rc.system ?? partSystemFallback(rc.bot.name, rc.owner.name),
+          base: this.invocationBase(rc),
+          tools: (foundTools) =>
+            this.app.gateway.toolsForRun(rc.bot.id, rc.owner.id, { memoryBlocked: true, researchPart: true, foundTools }),
+          // The parts' calls cost tokens like any other, but their steps are the parts' own (RESEARCH_PART_STEPS).
+          account: (m, usage, estimated) => this.account(rc, m.model, usage, estimated, 0),
+          checkLimits: () => this.checkLimits(rc),
+          status: (statusLine) => this.updateRun(rc, { statusLine }),
+          maxSteps: this.app.config.researchPartSteps,
+          parallel: this.app.config.parallelTools,
+        },
+        args,
+        signal,
+      );
   }
 
   /** M7 step B: tools search_tools found are offered as ordinary tools for the rest of the run (kept in its state). */
