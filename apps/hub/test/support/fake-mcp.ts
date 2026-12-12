@@ -35,6 +35,11 @@ export interface FakeMcpOptions {
   authorizationServers?: string[];
   /** auth "oauth": fields replaced in the authorization server metadata. */
   metadata?: Record<string, string>;
+  /**
+   * auth "oauth": the token endpoint answers like Slack's web API: always HTTP 200 with `ok`,
+   * errors as `{ ok: false, error }`, the tokens at the top level or under `authed_user`.
+   */
+  webApiTokens?: "top" | "authed_user";
   /** M7 step B: more tools (a large catalog for tool search); each answers "ok <name>". */
   extraTools?: FakeCatalogTool[];
   /** M7 step B: only the extra tools, none of the built-in test tools. */
@@ -81,11 +86,21 @@ export interface FakeCatalogTool {
   /** Parameter names (all optional strings). */
   params: string[];
   readOnly: boolean;
+  /** openWorldHint in the annotations when given (false: the tool stays inside the app). */
+  openWorld?: boolean;
   /** Speed tests: the tool answers after this many milliseconds (see FakeMcpServer.maxActive). */
   delayMs?: number;
 }
 
-type OptionalKeys = "staticClient" | "publishedBase" | "authorizationServers" | "metadata" | "extraTools" | "noDefaultTools" | "triggerTools";
+type OptionalKeys =
+  | "staticClient"
+  | "publishedBase"
+  | "authorizationServers"
+  | "metadata"
+  | "webApiTokens"
+  | "extraTools"
+  | "noDefaultTools"
+  | "triggerTools";
 
 interface OAuthClient {
   clientId: string;
@@ -151,6 +166,7 @@ export class FakeMcpServer {
       publishedBase: opts.publishedBase,
       authorizationServers: opts.authorizationServers,
       metadata: opts.metadata,
+      webApiTokens: opts.webApiTokens,
       extraTools: opts.extraTools,
       noDefaultTools: opts.noDefaultTools,
       triggerTools: opts.triggerTools,
@@ -426,7 +442,10 @@ export class FakeMcpServer {
           {
             description: desc(t.name, t.description),
             inputSchema: Object.fromEntries(t.params.map((p) => [p, z.string().optional()])),
-            annotations: t.readOnly ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: false },
+            annotations: {
+              ...(t.readOnly ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: false }),
+              ...(t.openWorld !== undefined ? { openWorldHint: t.openWorld } : {}),
+            },
           },
           async (args: Record<string, unknown>, extra: { authInfo?: { token: string } }) => {
             record(t.name, extra, args);
@@ -696,26 +715,38 @@ export class FakeMcpServer {
     const form = new URLSearchParams(await readText(req));
     const client = this.clientFrom(req, form);
     this.tokenRequests.push({ grant: form.get("grant_type") ?? "", clientId: client?.clientId ?? null });
-    if (!client) return json(res, 401, { error: "invalid_client" });
+    const web = this.opts.webApiTokens;
+    // A standard OAuth error, or the web API's HTTP 200 with ok: false and its own code.
+    const fail = (status: number, error: string, webCode: string, description?: string) =>
+      web
+        ? json(res, 200, { ok: false, error: webCode })
+        : json(res, status, { error, ...(description ? { error_description: description } : {}) });
+    const ok = (tokens: Record<string, unknown>) => {
+      if (!web) return json(res, 200, tokens);
+      const user = { ...tokens, token_type: "user", scope: "search:read.public,chat:write" };
+      const team = { id: "T1", name: "Testarbetsyta" };
+      json(res, 200, web === "top" ? { ok: true, ...user, user_id: "U1", team } : { ok: true, app_id: "A1", authed_user: { id: "U1", ...user }, team });
+    };
+    if (!client) return fail(401, "invalid_client", "bad_client_secret");
     const grant = form.get("grant_type");
     if (grant === "authorization_code") {
       const code = this.codes.get(form.get("code") ?? "");
       this.codes.delete(form.get("code") ?? "");
-      if (!code || code.expiresAt < Date.now() || code.clientId !== client.clientId) return json(res, 400, { error: "invalid_grant" });
-      if (form.get("redirect_uri") !== code.redirectUri) return json(res, 400, { error: "invalid_grant", error_description: "redirect_uri" });
+      if (!code || code.expiresAt < Date.now() || code.clientId !== client.clientId) return fail(400, "invalid_grant", "invalid_code");
+      if (form.get("redirect_uri") !== code.redirectUri) return fail(400, "invalid_grant", "bad_redirect_uri", "redirect_uri");
       const verifier = form.get("code_verifier") ?? "";
       const computed = createHash("sha256").update(verifier).digest("base64url");
-      if (computed !== code.challenge) return json(res, 400, { error: "invalid_grant", error_description: "PKCE" });
+      if (computed !== code.challenge) return fail(400, "invalid_grant", "invalid_code_verifier", "PKCE");
       this.pkceVerified.push(code.account);
-      return json(res, 200, this.issue(code.account, client.clientId));
+      return ok(this.issue(code.account, client.clientId));
     }
     if (grant === "refresh_token") {
       const rt = this.refreshTokens.get(form.get("refresh_token") ?? "");
-      if (!rt || rt.revoked || rt.clientId !== client.clientId) return json(res, 400, { error: "invalid_grant" });
+      if (!rt || rt.revoked || rt.clientId !== client.clientId) return fail(400, "invalid_grant", "invalid_refresh_token");
       rt.revoked = true; // rotation
-      return json(res, 200, this.issue(rt.account, client.clientId));
+      return ok(this.issue(rt.account, client.clientId));
     }
-    json(res, 400, { error: "unsupported_grant_type" });
+    fail(400, "unsupported_grant_type", "invalid_grant_type");
   }
 
   private issue(account: string, clientId: string) {

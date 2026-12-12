@@ -1,4 +1,5 @@
 import {
+  type AcceptConnectorToolsResponse,
   type AdminConnectorResponse,
   type AdminConnectorsResponse,
   type BotConnectorResponse,
@@ -118,6 +119,12 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     return { tool: await svc.reviewTool(user, id, toolId, input) };
   });
 
+  /** "Godta appens märkning": every unreviewed tool reviewed as the server labels it. */
+  app.post("/admin/connectors/:id/tools/accept", async (req): Promise<AcceptConnectorToolsResponse> => {
+    const user = requireAdmin(req);
+    return svc.acceptSuggestions(user, paramId(req.params, "Kopplingen"));
+  });
+
   // ------------------------------------------------------------------ each person
 
   /**
@@ -197,8 +204,9 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     const user = requireUser(req);
     const bot = await loadOwnedBot(ctx.db, paramId(req.params, "Boten"), user);
     const connectorId = paramId(req.params, "Kopplingen", "connectorId");
-    const { access } = parse(UpdateBotConnectorRequestSchema, req.body);
-    await svc.setAccess(user, bot, connectorId, access);
+    // Owner only (loadOwnedBot): the one place "Läsa och skriva utan att fråga" can be chosen (L-08).
+    const { access, writeRule } = parse(UpdateBotConnectorRequestSchema, req.body);
+    await svc.setAccess(user, bot, connectorId, access, writeRule ?? "ask");
     return { connector: await svc.botConnector(bot, await svc.load(connectorId)) };
   });
 }

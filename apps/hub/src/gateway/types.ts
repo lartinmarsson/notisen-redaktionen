@@ -136,6 +136,8 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   needsImageModel?: boolean;
   /** web_search: offered only while the hub has a search key (SEARCH_API_KEY). */
   needsSearch?: boolean;
+  /** slack_read / slack_post: offered only while the bot's own Slack connection is on. */
+  needsSlack?: boolean;
   /** alwaysAsk tools: in a tainted run the card says so first (reason external_content), with this note. */
   taintNote?: string;
 }
@@ -156,7 +158,12 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   /** JSON schema offered to the model when it is not derived from `schema` (connector tools). */
   jsonSchema?: Record<string, unknown>;
   /** Set for tools from a connector (MCP server). */
-  connector?: { id: string; name: string };
+  connector?: {
+    id: string;
+    name: string;
+    /** Reviewed, and the server says the tool stays inside the app (openWorldHint false): the card says "Ändrar i <name>". */
+    internal?: boolean;
+  };
   /** False for connector tools no admin has reviewed yet. */
   reviewed?: boolean;
   /** M7 step B: a connector tool whose description or schema changed since an admin reviewed it (reviewed is then false). */
@@ -175,6 +182,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   needsImageModel?: boolean;
   /** See ToolDefinition.needsSearch. */
   needsSearch?: boolean;
+  /** See ToolDefinition.needsSlack. */
+  needsSlack?: boolean;
   taintNote?: string;
   /** The server's display title (connector tools). */
   title?: string | null;
@@ -231,6 +240,7 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     ...(def.notForOtherOwners ? { notForOtherOwners: true } : {}),
     ...(def.needsImageModel ? { needsImageModel: true } : {}),
     ...(def.needsSearch ? { needsSearch: true } : {}),
+    ...(def.needsSlack ? { needsSlack: true } : {}),
     ...(def.taintNote ? { taintNote: def.taintNote } : {}),
     ...(def.approvalPolicy
       ? { approvalPolicy: (args: Record<string, unknown>, ctx: ToolContext) => def.approvalPolicy!(args as z.infer<S>, ctx) }

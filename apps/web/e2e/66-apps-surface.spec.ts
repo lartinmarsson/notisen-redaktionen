@@ -145,11 +145,8 @@ test("Appar: search, one row per app, accounts with their own names, a second ac
     await expect(choice).toHaveValue("off");
     await page.goto(`/bot/${botId}`);
     const panel = await openBotSettings(page, "Verktyg och appar");
-    await expect(connectorGroup(panel, secondName).getByTestId("connector-access").getByRole("radio", { name: "Av" })).toHaveAttribute("aria-checked", "true");
-    await expect(connectorGroup(panel, name).getByTestId("connector-access").getByRole("radio", { name: "Läs och skriv" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    await expect(connectorGroup(panel, secondName).getByTestId("connector-access")).toHaveValue("off");
+    await expect(connectorGroup(panel, name).getByTestId("connector-access")).toHaveValue("read_write");
 
     // Koppla från one account leaves the other; the freed slot takes the next account, no new slot is made.
     const third = await openApp(page, name);

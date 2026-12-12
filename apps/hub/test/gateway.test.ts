@@ -87,6 +87,7 @@ describe("tool gateway", () => {
         summary: "x",
         connectorId: null,
         connectorName: null,
+        connectorInternal: false,
         toolTitle: null,
         exchangeId: null,
         groupId: null,

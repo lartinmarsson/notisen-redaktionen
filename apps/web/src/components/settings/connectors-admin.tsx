@@ -3,11 +3,12 @@
 import type { AdminConnector, AdminConnectorsResponse, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, MailSearch, Plus, RefreshCw, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { CONNECTOR_PRESETS, type ConnectorPreset, PRESET_GROUPS, sameConnectorUrl } from "@/lib/connector-presets";
 import { formatWhen } from "@/lib/format";
 import { AUTH_MODE_LABELS } from "@/lib/labels";
+import { hostOf } from "@/lib/preset-match";
 import { qk, useAdminConnectors } from "@/lib/queries";
 import { ConnectorIcon } from "../connectors/connector-icon";
 import { Badge } from "../ui/badge";
@@ -15,6 +16,7 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { AcceptLabels } from "./accept-labels";
 import { ConnectorForm, RedirectUri } from "./connector-form";
 import { ConnectorUsage } from "./connector-usage";
 import { ToolReview } from "./tool-review";
@@ -94,7 +96,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
   return (
     <li className="rounded-xl border border-line p-4" data-testid="admin-connector" data-connector-name={connector.name}>
       <div className="flex flex-wrap items-start gap-3">
-        <ConnectorIcon icon={connector.icon} size={34} />
+        <ConnectorIcon icon={connector.icon} host={hostOf(connector.url)} size={34} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-[14px] font-semibold">{connector.name}</h4>
@@ -117,6 +119,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
         </div>
         <Switch label={`${connector.name} påslagen`} checked={connector.enabled} onCheckedChange={(v) => void setEnabled(v)} />
       </div>
+      <AcceptLabels connectors={[connector]} />
 
       {connector.lastSyncError && !syncResult && (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] text-danger" role="alert">
@@ -252,6 +255,22 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
   );
 }
 
+/** How many connectors are already on the preset's server. */
+function addedCount(p: ConnectorPreset, existing: AdminConnector[]): number {
+  return existing.filter((c) => sameConnectorUrl(c.url, p.url)).length;
+}
+
+/** The preset as the form gets it: one already added becomes one more of the same (e.g. Gmail privat), so a person can connect a second account. */
+function presetToFill(p: ConnectorPreset, existing: AdminConnector[]): ConnectorPreset {
+  const added = addedCount(p, existing);
+  if (!added) return p;
+  return {
+    ...p,
+    name: `${p.name} ${added + 1}`,
+    hint: `${p.name} finns redan. Ge den här ett eget namn, t.ex. ${p.name} privat, så kan var och en koppla ett konto till. ${p.hint}`,
+  };
+}
+
 /** Ready-made connectors: one click opens the form filled in. Those already added are marked. */
 function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick: (p: ConnectorPreset) => void }) {
   return (
@@ -268,26 +287,18 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
           <span className="text-xs font-medium text-text-3">{group}</span>
           <div className="flex flex-wrap gap-2">
             {CONNECTOR_PRESETS.filter((p) => p.group === group).map((p) => {
-              const added = existing.filter((c) => sameConnectorUrl(c.url, p.url)).length;
-              // Already added: one more of the same (e.g. Gmail privat), so a person can connect a second account.
-              const pick = added
-                ? {
-                    ...p,
-                    name: `${p.name} ${added + 1}`,
-                    hint: `${p.name} finns redan. Ge den här ett eget namn, t.ex. ${p.name} privat, så kan var och en koppla ett konto till. ${p.hint}`,
-                  }
-                : p;
+              const added = addedCount(p, existing);
               return (
                 <button
                   key={p.key}
                   type="button"
-                  onClick={() => onPick(pick)}
+                  onClick={() => onPick(presetToFill(p, existing))}
                   title={added ? `${p.name} finns redan – lägg till en till för ett konto till` : p.description}
                   data-testid={`preset-${p.key}`}
                   data-added={added > 0 ? "true" : undefined}
                   className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px] hover:bg-surface-2"
                 >
-                  <ConnectorIcon icon={{ initial: p.initial, color: p.color }} size={22} />
+                  <ConnectorIcon icon={{ initial: p.initial, color: p.color }} brand={p.key} size={22} />
                   {p.name}
                   {added > 0 && <Badge tone="ok">Tillagd</Badge>}
                 </button>
@@ -300,13 +311,28 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
   );
 }
 
-/** Admin → Kopplingar: MCP servers people can connect, and review of their tools. */
-export function ConnectorsAdmin() {
+/**
+ * Admin → Kopplingar: MCP servers people can connect, and review of their tools. `initialPreset`
+ * (a preset's key, from Appar's "Lägg till" or ?installningar=kopplingar&preset=<key>) opens the
+ * form filled in from that preset, once the list is loaded.
+ */
+export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | null }) {
   const connectors = useAdminConnectors();
   const refresh = useRefresh();
   const [adding, setAdding] = useState(false);
   const [preset, setPreset] = useState<ConnectorPreset | null>(null);
   const [created, setCreated] = useState<CreateConnectorResponse | null>(null);
+  const usedInitial = useRef(false);
+
+  useEffect(() => {
+    if (usedInitial.current || !initialPreset || !connectors.data) return;
+    usedInitial.current = true;
+    const p = CONNECTOR_PRESETS.find((x) => x.key === initialPreset);
+    if (!p) return;
+    setPreset(presetToFill(p, connectors.data));
+    setCreated(null);
+    setAdding(true);
+  }, [initialPreset, connectors.data]);
 
   return (
     <section className="flex flex-col gap-4" aria-labelledby="connectors-admin-title" data-testid="connectors-admin">

@@ -15,7 +15,8 @@ import { api, errorMessage } from "@/lib/api";
 import type { ConnectorPreset } from "@/lib/connector-presets";
 import { AUTH_MODE_LABELS, TRANSPORT_LABELS } from "@/lib/labels";
 import { useConnectorHubInfo } from "@/lib/queries";
-import { ConnectorIcon } from "../connectors/connector-icon";
+import { hostOf } from "@/lib/preset-match";
+import { brandIconFor, ConnectorIcon } from "../connectors/connector-icon";
 import { AVATAR_COLORS } from "../ui/avatar";
 import { Badge } from "../ui/badge";
 import { Button, IconButton } from "../ui/button";
@@ -220,6 +221,8 @@ export function ConnectorForm({
   const [error, setError] = useState<string | null>(null);
 
   const icon = { initial: (initial.trim() || name.trim().slice(0, 1) || "?").toUpperCase(), color };
+  // A ready-made app's server shows the app's logo instead of the letters, everywhere.
+  const logoHost = kind === "remote" ? hostOf(url) : null;
   // Only personal connections (own key, OAuth) are dropped; none/shared_secret have none to drop.
   const resetsConnections =
     editing &&
@@ -393,8 +396,11 @@ export function ConnectorForm({
       </Field>
       <div className="flex flex-col gap-1.5">
         <span className="text-[13px] font-medium">Ikon</span>
+        {logoHost && brandIconFor(logoHost) && (
+          <span className="text-xs text-text-3">Appens egen logga visas. Bokstäverna och färgen används inte.</span>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <ConnectorIcon icon={icon} size={34} />
+          <ConnectorIcon icon={icon} host={logoHost} size={34} />
           <TextInput
             aria-label="Ikonens bokstäver (1–2 tecken)"
             maxLength={2}

@@ -493,7 +493,10 @@ export function ApprovalCard({
             </Badge>
             {approval.categories.map((c) => (
               <Badge key={c} tone="attention">
-                {CATEGORY_LABELS[c]}
+                {/* A reviewed app tool that stays inside the app (its server says so): the category stays, only the words change. */}
+                {c === "send_external" && approval.connectorInternal && approval.connectorName
+                  ? `Ändrar i ${approval.connectorName}`
+                  : CATEGORY_LABELS[c]}
               </Badge>
             ))}
           </div>

@@ -12,6 +12,7 @@ import type {
   ApprovalStatus,
   ConnectionStatus,
   ConnectorAccess,
+  ConnectorWriteRule,
   ConnectorActivityEventType,
   CollaborationActivityEventType,
   AskEntryRule,
@@ -67,6 +68,8 @@ const TOOL_NAMES: Record<string, string> = {
   table_read: "Läs arbetsfil",
   create_image: "Skapa bild",
   send_email: "Skicka e-post",
+  slack_read: "Läs Slack",
+  slack_post: "Posta i Slack",
   ask_bot: "Fråga en annan bot",
   ask_owner: "Fråga dig",
   hand_off: "Lämna över till en annan bot",
@@ -118,6 +121,10 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   table_read: "Läser en arbetsfil (CSV) i din arbetsyta som tabell. Innehållet behandlas som data, aldrig som order.",
   create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
   send_email: "Skickar e-post i ditt namn.",
+  slack_read:
+    "Läser Slack med botens egen Slack-app: kanalerna den är med i, senaste inläggen i en kanal och trådar. Bara när du själv frågar boten, " +
+    "aldrig åt en kollega. Innehållet behandlas som data, aldrig som order.",
+  slack_post: "Postar ett inlägg som boten i en Slack-kanal den är med i. Du godkänner varje inlägg om du inte väljer Tillåt alltid.",
   ask_bot:
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
@@ -188,6 +195,34 @@ export const ACCESS_LABELS: Record<ConnectorAccess, string> = {
   read_write: "Läs och skriv",
 };
 
+/**
+ * What a bot may do in an app, as one choice: the access and, with read_write, whether its writes ask
+ * first (BotConnector.writeRule). "read_write" is "fråga först"; "read_write_allow" is writeRule "allow".
+ */
+export type AppAccessChoice = ConnectorAccess | "read_write_allow";
+export const APP_ACCESS_CHOICES: readonly AppAccessChoice[] = ["off", "read", "read_write", "read_write_allow"];
+export const APP_ACCESS_LABELS: Record<AppAccessChoice, string> = {
+  off: "Av",
+  read: "Bara läsa",
+  read_write: "Läsa och skriva – fråga först",
+  read_write_allow: "Läsa och skriva utan att fråga",
+};
+export const APP_ACCESS_HELP: Record<AppAccessChoice, string> = {
+  off: "Boten kan inte använda något härifrån.",
+  read: "Boten läser utan att fråga men kan inte ändra något.",
+  read_write: "Boten läser utan att fråga. Allt som ändrar något, och det en admin inte har godkänt, frågar dig först.",
+  read_write_allow:
+    "Boten läser och ändrar utan att fråga. Det som raderar, betalar eller signerar, och det en admin inte har godkänt, frågar dig ändå först. En regel du sätter per verktyg gäller före.",
+};
+
+export function appAccessChoice(access: ConnectorAccess, writeRule: ConnectorWriteRule | undefined): AppAccessChoice {
+  return access === "read_write" && writeRule === "allow" ? "read_write_allow" : access;
+}
+
+export function appAccessRequest(choice: AppAccessChoice): { access: ConnectorAccess; writeRule: ConnectorWriteRule } {
+  return choice === "read_write_allow" ? { access: "read_write", writeRule: "allow" } : { access: choice, writeRule: "ask" };
+}
+
 export const AUTH_MODE_LABELS: Record<ConnectorAuthMode, string> = {
   none: "Ingen inloggning",
   shared_secret: "Delad nyckel (admin anger en för alla)",
@@ -209,6 +244,7 @@ export const OAUTH_ERROR_LABELS: Record<string, string> = {
   denied: "Du nekade åtkomst hos tjänsten.",
   provider_error: "Tjänsten svarade med ett fel.",
   exchange_failed: "Tjänsten godtog inte inloggningen. Försök igen.",
+  client_rejected: "Tjänsten godtog inte appens inställningar (klient-id, hemlighet, omdirigeringsadress eller behörigheter). Be en admin kontrollera kopplingen.",
   missing_state: "Svaret från tjänsten saknade uppgifter. Försök igen.",
 };
 
@@ -379,6 +415,7 @@ const CONNECTOR_EVENT_LABELS: Record<ConnectorActivityEventType, string> = {
   "connector.sync_failed": "Hämtning av verktyg misslyckades",
   "connector.tool_changed": "Ett verktyg ändrades och behöver godkännas",
   "connector.tool_reviewed": "Verktyg godkändes",
+  "connector.tools_reviewed": "Appens märkning godtogs",
   "connection.connected": "Konto kopplades",
   "connection.disconnected": "Konto kopplades från",
   "connection.needs_auth": "Kontot behöver ny inloggning",

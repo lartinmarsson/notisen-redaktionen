@@ -35,6 +35,16 @@ export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 export const ConnectorAccessSchema = z.enum(["off", "read", "read_write"]);
 export type ConnectorAccess = z.infer<typeof ConnectorAccessSchema>;
 
+/**
+ * With access read_write, what the bot's write tools from the connector do when the owner has stored
+ * no rule for the tool: ask (the usual defaults, "Läsa och skriva – fråga först") or allow ("Läsa och
+ * skriva utan att fråga"). allow never covers a tool an admin has not reviewed, a tool that deletes,
+ * pays, books or signs, or a never-allowed one (G-06); a rule stored per tool still wins. Only the
+ * owner sets it (L-08): no tool can.
+ */
+export const ConnectorWriteRuleSchema = z.enum(["ask", "allow"]);
+export type ConnectorWriteRule = z.infer<typeof ConnectorWriteRuleSchema>;
+
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Färgen måste anges som #rrggbb");
 export const ConnectorIconSchema = z.object({ initial: z.string().min(1).max(2), color: ColorSchema });
 export type ConnectorIcon = z.infer<typeof ConnectorIconSchema>;
@@ -75,6 +85,11 @@ export const ConnectorSchema = z.object({
   appId: IdSchema,
   /** The requesting person's own name for the account they connected here; null when unset or not connected. */
   accountLabel: z.string().nullable(),
+  /**
+   * The server's host name (e.g. gmailmcp.googleapis.com), never the rest of the address; null for
+   * commands. The app uses it to know which ready-made app this is (its logo, and not offering it twice).
+   */
+  host: z.string().nullable(),
 });
 export type Connector = z.infer<typeof ConnectorSchema>;
 
@@ -275,6 +290,20 @@ export const ReviewConnectorToolRequestSchema = z
   .refine((v) => v.toolClass !== undefined || v.categories !== undefined || v.reviewed !== undefined, "Ange något att ändra");
 export type ReviewConnectorToolRequest = z.infer<typeof ReviewConnectorToolRequestSchema>;
 
+/**
+ * POST /admin/connectors/:id/tools/accept — "Godta appens märkning": every available tool not yet
+ * reviewed is reviewed as the server labels it (never less cautious than what is stored, never-allowed
+ * mappings kept). `reads` run without asking; `writes` follow each bot's setting; `forbidden` stay refused.
+ */
+export const AcceptConnectorToolsResponseSchema = z.object({
+  tools: z.array(ConnectorToolSchema),
+  reviewed: z.number().int(),
+  reads: z.number().int(),
+  writes: z.number().int(),
+  forbidden: z.number().int(),
+});
+export type AcceptConnectorToolsResponse = z.infer<typeof AcceptConnectorToolsResponseSchema>;
+
 /** POST /admin/connectors/:id/sync */
 export const SyncConnectorResponseSchema = z.object({
   connector: AdminConnectorSchema,
@@ -356,6 +385,8 @@ export type DuplicateConnectorRequest = z.infer<typeof DuplicateConnectorRequest
 export const BotConnectorSchema = z.object({
   connector: ConnectorSchema,
   access: ConnectorAccessSchema,
+  /** Only meaningful with access read_write; "ask" otherwise. */
+  writeRule: ConnectorWriteRuleSchema,
   /** The connector's available tools with this bot's rule (`BotTool.connectorId` set). */
   tools: z.array(BotToolSchema),
 });
@@ -395,8 +426,14 @@ export type BotToolsResponse = z.infer<typeof BotToolsResponseSchema>;
 export const BotConnectorsResponseSchema = z.object({ connectors: z.array(BotConnectorSchema) });
 export type BotConnectorsResponse = z.infer<typeof BotConnectorsResponseSchema>;
 
-/** PUT /bots/:id/connectors/:connectorId */
-export const UpdateBotConnectorRequestSchema = z.object({ access: ConnectorAccessSchema });
+/**
+ * PUT /bots/:id/connectors/:connectorId (owner only). `writeRule` applies with access read_write and
+ * is stored as "ask" otherwise; left out it is "ask", so only an explicit choice lets writes through.
+ */
+export const UpdateBotConnectorRequestSchema = z.object({
+  access: ConnectorAccessSchema,
+  writeRule: ConnectorWriteRuleSchema.optional(),
+});
 export type UpdateBotConnectorRequest = z.infer<typeof UpdateBotConnectorRequestSchema>;
 export const BotConnectorResponseSchema = z.object({ connector: BotConnectorSchema });
 export type BotConnectorResponse = z.infer<typeof BotConnectorResponseSchema>;

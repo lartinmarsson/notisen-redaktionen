@@ -22,7 +22,8 @@ export type Shell = {
   me: User;
   openCreateBot: () => void;
   openCreateGroup: () => void;
-  openSettings: (section?: SettingsSection) => void;
+  /** `preset` (Kopplingar only): a ready-made connector's key; the add form opens filled in from it. */
+  openSettings: (section?: SettingsSection, preset?: string) => void;
   openRename: (bot: Bot) => void;
   openDelete: (bot: Bot) => void;
   /** Phone/tablet: the sidebar drawer. */

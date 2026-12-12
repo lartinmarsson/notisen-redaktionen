@@ -8,10 +8,13 @@ import { Suspense, useEffect, useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { type App, appStatus, freeSlot, groupApps, matchesSearch } from "@/lib/apps";
 import { cn } from "@/lib/cn";
+import type { ConnectorPreset } from "@/lib/connector-presets";
 import { OAUTH_ERROR_LABELS } from "@/lib/labels";
+import { presetsNotAdded } from "@/lib/preset-match";
 import { useConnectors } from "@/lib/queries";
 import { MenuButton } from "../shell/mobile-top-bar";
-import { IconButton } from "../ui/button";
+import { useShell } from "../shell/shell-context";
+import { Button, IconButton } from "../ui/button";
 import { ErrorText, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { ConnectionStatusBadge } from "./connection-status";
@@ -73,7 +76,7 @@ function AppRow({ app }: { app: App }) {
             status === "not_connected" && "pr-16",
           )}
         >
-          <ConnectorIcon icon={icon} size={36} className={status === "disabled" ? "opacity-60" : undefined} />
+          <ConnectorIcon icon={icon} host={app.first.host} size={36} className={status === "disabled" ? "opacity-60" : undefined} />
           <span className="min-w-0 flex-1">
             <span className={cn("block truncate text-[14px] font-semibold", status === "disabled" && "text-text-2")}>{name}</span>
             <span className="block truncate text-[12.5px] text-text-2">
@@ -106,6 +109,40 @@ function AppRow({ app }: { app: App }) {
   );
 }
 
+/**
+ * A ready-made app no admin has added yet. An admin adds it here (the add form in Inställningar →
+ * Kopplingar opens filled in); everyone else sees that an admin can.
+ */
+function PresetRow({ preset, isAdmin, onAdd }: { preset: ConnectorPreset; isAdmin: boolean; onAdd: () => void }) {
+  return (
+    <li
+      className="flex min-h-16 min-w-0 items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5"
+      data-testid="preset-card"
+      data-preset={preset.key}
+    >
+      <ConnectorIcon icon={{ initial: preset.initial, color: preset.color }} brand={preset.key} size={36} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-semibold">{preset.name}</span>
+        <span className="block truncate text-[12.5px] text-text-2" title={preset.description}>
+          {preset.description}
+        </span>
+        {!isAdmin && <span className="block truncate text-[12px] text-text-3">En admin kan lägga till den</span>}
+      </span>
+      {isAdmin && (
+        <Button size="sm" onClick={onAdd} data-testid="add-preset" aria-label={`Lägg till ${preset.name}`}>
+          <Plus className="size-3.5" aria-hidden />
+          Lägg till
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function presetMatches(p: ConnectorPreset, search: string): boolean {
+  const q = search.trim().toLowerCase();
+  return !q || `${p.name} ${p.description}`.toLowerCase().includes(q);
+}
+
 const GROUPS = [
   { key: "mine", title: "Dina appar" },
   { key: "more", title: "Fler appar" },
@@ -120,9 +157,14 @@ function groupOf(app: App): (typeof GROUPS)[number]["key"] {
 function AppList() {
   const connectors = useConnectors();
   const [notice, clearNotice] = useReturnNotice(connectors.data);
+  const { me, openSettings } = useShell();
+  const isAdmin = me.role === "admin";
   const [search, setSearch] = useState("");
   const apps = groupApps(connectors.data ?? []).sort((a, b) => a.first.name.localeCompare(b.first.name, "sv"));
   const shown = apps.filter((a) => matchesSearch(a, search));
+  // Ready-made apps whose server no connector is on yet (on or off), in the presets' order.
+  const addable = presetsNotAdded((connectors.data ?? []).map((c) => c.host));
+  const addableShown = addable.filter((p) => presetMatches(p, search));
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4 px-3 py-5 sm:px-6">
@@ -156,7 +198,7 @@ function AppList() {
         </div>
       ) : connectors.error ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(connectors.error)}</p>
-      ) : apps.length === 0 ? (
+      ) : apps.length === 0 && addable.length === 0 ? (
         <div className="py-16 text-center">
           <p className="text-[15px] font-medium">Inga appar att ansluta än.</p>
           <p className="mt-1 text-[13px] text-text-3">När en admin lägger till en app dyker den upp här.</p>
@@ -176,6 +218,11 @@ function AppList() {
             />
           </label>
           <div className="flex flex-col gap-5" data-testid="connector-list">
+            {apps.length === 0 && !search.trim() && (
+              <p className="text-[13.5px] text-text-3">
+                Inga appar att ansluta än. När en admin lägger till en app dyker den upp här.
+              </p>
+            )}
             {GROUPS.map((g) => {
               const list = shown.filter((a) => groupOf(a) === g.key);
               if (list.length === 0) return null;
@@ -192,7 +239,19 @@ function AppList() {
                 </section>
               );
             })}
-            {shown.length === 0 && (
+            {addableShown.length > 0 && (
+              <section aria-labelledby="appar-add" data-testid="app-group" data-group="add">
+                <h2 id="appar-add" className="mb-2 text-[12.5px] font-semibold text-text-3">
+                  Kan läggas till
+                </h2>
+                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {addableShown.map((p) => (
+                    <PresetRow key={p.key} preset={p} isAdmin={isAdmin} onAdd={() => openSettings("connectors", p.key)} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            {search.trim() !== "" && shown.length === 0 && addableShown.length === 0 && (
               <p className="py-8 text-center text-[13.5px] text-text-3" data-testid="app-search-empty">
                 Ingen app matchar sökningen.
               </p>

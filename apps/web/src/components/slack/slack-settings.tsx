@@ -53,7 +53,8 @@ function SetupSteps({ bot }: { bot: Bot }) {
             <b>OAuth &amp; Permissions</b> → <b>Bot Token Scopes</b>: lägg till <code>app_mentions:read</code>, <code>chat:write</code>,{" "}
             <code>channels:history</code>, <code>groups:history</code>, <code>im:history</code>, <code>im:read</code>, <code>im:write</code>,{" "}
             <code>channels:read</code>, <code>groups:read</code>, <code>users:read</code> och, för att känna igen personer på e-post,{" "}
-            <code>users:read.email</code>.
+            <code>users:read.email</code>. Med <code>channels:read</code>, <code>channels:history</code>, <code>groups:read</code>,{" "}
+            <code>groups:history</code> och <code>users:read</code> kan boten också läsa kanalerna den är med i när du ber den.
           </li>
           <li>
             <b>Event Subscriptions</b> → slå på och lägg till bot-händelserna <code>app_mention</code>, <code>message.channels</code>,{" "}

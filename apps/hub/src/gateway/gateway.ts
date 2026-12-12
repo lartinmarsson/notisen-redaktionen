@@ -16,7 +16,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -25,7 +25,7 @@ import { getSettings } from "../services/settings.js";
 import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
-import { defaultRule, isForbidden } from "./rules.js";
+import { connectorWriteRuleCovers, defaultRule, isForbidden } from "./rules.js";
 import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
@@ -185,6 +185,7 @@ export const REFLECTION_READ_ONLY_RESULT =
 export const REFLECTION_ONLY_RESULT = "Förbättringsförslag kan bara göras under en veckoreflektion.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
+export const SLACK_OFF_RESULT = "Boten har ingen Slack-koppling som är på.";
 
 /** The leak guard's card (web_fetch / browser_open with an address the run has not seen). */
 export function addressNote(url: string): string {
@@ -250,14 +251,28 @@ export class ToolGateway {
       .select()
       .from(toolRules)
       .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
-    const fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
+    let fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
     // A stored rule the tool no longer allows (allow on browser_click …) counts as the default.
     const stored = row?.rule && ruleAllowed(tool, row.rule) ? row.rule : null;
+    // The owner's "Läsa och skriva utan att fråga" for the app: reviewed writes that only send
+    // something run without a card. A rule stored for the tool wins; delete/pay/sign still ask.
+    if (!stored && fallback === "ask" && tool.connector && connectorWriteRuleCovers(tool)) {
+      if (await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
+    }
     return {
       enabled: row?.enabled ?? true,
       rule: stored ?? fallback,
       isDefault: !stored,
     };
+  }
+
+  /** The owner set the bot's access to the connector to "Läsa och skriva utan att fråga". */
+  private async connectorWritesAllowed(botId: string, connectorId: string): Promise<boolean> {
+    const [row] = await this.app.db
+      .select({ access: botConnectors.access, writeRule: botConnectors.writeRule })
+      .from(botConnectors)
+      .where(and(eq(botConnectors.botId, botId), eq(botConnectors.connectorId, connectorId)));
+    return row?.access === "read_write" && row.writeRule === "allow";
   }
 
   async listForBot(botId: string): Promise<BotTool[]> {
@@ -284,6 +299,7 @@ export class ToolGateway {
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
     const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
     const searchOff = !!tool.needsSearch && !this.app.config.searchApiKey;
+    const slackOff = !!tool.needsSlack && !(await this.app.slack.toolsOn(botId));
     const offered =
       canReach &&
       eff.enabled &&
@@ -296,7 +312,8 @@ export class ToolGateway {
       (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
       !browserOff &&
       !imageOff &&
-      !searchOff;
+      !searchOff &&
+      !slackOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -320,7 +337,9 @@ export class ToolGateway {
           ? "Ingen bildmodell är vald. En admin väljer den under Inställningar → Admin."
           : searchOff
             ? "Sökning är inte inställd. En admin lägger in en söknyckel på servern."
-            : null,
+            : slackOff
+              ? "Boten har ingen Slack-koppling som är på. Koppla en Slack-app under botens inställningar → Slack."
+              : null,
       // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
       ...(tool.connector ? { searchable: offered } : {}),
     };
@@ -562,10 +581,12 @@ export class ToolGateway {
     const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     const imageModel = await this.imageModelChosen();
+    const slackOn = await this.app.slack.toolsOn(botId);
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
+      if (tool.needsSlack && !slackOn) continue;
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.
@@ -651,6 +672,10 @@ export class ToolGateway {
         await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "browser_disabled");
         return result(tool.name, `Fel: ${msg}`);
       }
+    }
+    if (tool.needsSlack && !(await this.app.slack.toolsOn(inv.botId))) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", SLACK_OFF_RESULT, "refused");
+      return result(tool.name, `Fel: ${SLACK_OFF_RESULT}`);
     }
     if (rawArgs === null) {
       const msg = "Argumenten var inte giltig JSON.";
@@ -955,6 +980,7 @@ export class ToolGateway {
     if ((tool.needsImageModel && !(await this.imageModelChosen())) || (tool.needsSearch && !this.app.config.searchApiKey)) {
       return `verktyget ${name} finns inte.`;
     }
+    if (tool.needsSlack && !(await this.app.slack.toolsOn(inv.botId))) return SLACK_OFF_RESULT;
     if (!choosable(tool)) return CHOICE_TOOL_REFUSED;
     if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) return PRIMARY_ONLY_RESULT;
     const eff = await this.effectiveRule(inv.botId, tool);
@@ -1277,6 +1303,7 @@ export class ToolGateway {
           reason,
           connectorId: tool.connector?.id ?? null,
           connectorName: tool.connector?.name ?? null,
+          connectorInternal: tool.connector?.internal === true,
           toolTitle: tool.title ?? null,
           exchangeId: inv.exchange?.exchangeId ?? null,
           groupId: runRow?.groupId ?? null,

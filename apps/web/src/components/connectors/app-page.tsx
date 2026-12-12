@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot, BotToolsResponse, Connector, ConnectorAccess } from "@redaktionen/shared";
+import type { Bot, BotToolsResponse, Connector } from "@redaktionen/shared";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CircleAlert, KeyRound, Plug, Plus, RefreshCw, Unplug } from "lucide-react";
 import Link from "next/link";
@@ -9,18 +9,17 @@ import { createContext, Suspense, useContext, useEffect, useId, useState } from 
 import { api, errorMessage } from "@/lib/api";
 import { type App, appStatus, freeSlot, groupApps, isShared } from "@/lib/apps";
 import { formatWhen } from "@/lib/format";
-import { ACCESS_LABELS } from "@/lib/labels";
+import { APP_ACCESS_CHOICES, APP_ACCESS_LABELS, type AppAccessChoice, appAccessChoice, appAccessRequest } from "@/lib/labels";
 import { qk, refresh, upsertConnector, useBots, useConnectors, useMe } from "@/lib/queries";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { BotAvatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { ErrorText, Select, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
+import { AppAcceptLabels } from "../settings/accept-labels";
 import { ConnectionStatusBadge } from "./connection-status";
 import { ConnectorIcon } from "./connector-icon";
 import { useConnectActions } from "./use-connect";
-
-const ACCESS_ORDER: ConnectorAccess[] = ["off", "read", "read_write"];
 
 /** The key a person enters for an app with a key of their own. Write-only: never shown again. */
 function SecretForm({
@@ -90,11 +89,12 @@ function BotAccessList({ connector }: { connector: Connector }) {
   const [error, setError] = useState<string | null>(null);
   const baseId = useId();
 
-  const setAccess = async (bot: Bot, access: ConnectorAccess) => {
+  const setAccess = async (bot: Bot, choice: AppAccessChoice) => {
     setBusy(bot.id);
     setError(null);
     try {
-      const res = await api.setBotConnectorAccess(bot.id, connector.id, access);
+      const { access, writeRule } = appAccessRequest(choice);
+      const res = await api.setBotConnectorAccess(bot.id, connector.id, access, writeRule);
       qc.setQueryData<BotToolsResponse>(qk.tools(bot.id), (old) =>
         old ? { ...old, connectors: old.connectors.map((c) => (c.connector.id === connector.id ? res.connector : c)) } : old,
       );
@@ -129,15 +129,15 @@ function BotAccessList({ connector }: { connector: Connector }) {
                 <Select
                   id={selectId}
                   className="h-10 w-auto shrink-0 pr-8 text-[13px] sm:h-9"
-                  value={group?.access ?? "off"}
+                  value={group ? appAccessChoice(group.access, group.writeRule) : "off"}
                   disabled={!group || busy === b.id}
-                  onChange={(e) => void setAccess(b, e.target.value as ConnectorAccess)}
+                  onChange={(e) => void setAccess(b, e.target.value as AppAccessChoice)}
                   data-testid="bot-access"
                   data-bot-name={b.name}
                 >
-                  {ACCESS_ORDER.map((a) => (
+                  {APP_ACCESS_CHOICES.map((a) => (
                     <option key={a} value={a}>
-                      {ACCESS_LABELS[a]}
+                      {APP_ACCESS_LABELS[a]}
                     </option>
                   ))}
                 </Select>
@@ -146,7 +146,10 @@ function BotAccessList({ connector }: { connector: Connector }) {
           })}
         </ul>
       )}
-      <p className="text-xs text-text-3">Det som inte är godkänt av en admin, och allt som skickar, betalar eller raderar, frågar dig först.</p>
+      <p className="text-xs text-text-3">
+        Läsa går utan att fråga. Med »fråga först« frågar boten innan den ändrar något. Även utan att fråga frågar boten först
+        när något raderas, betalas eller signeras, och för det en admin inte har godkänt.
+      </p>
       <ErrorText error={error} />
     </div>
   );
@@ -484,7 +487,7 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
   return (
     <div className="flex flex-col gap-6" data-testid="app-page" data-connector-name={first.name}>
       <div className="flex items-start gap-3.5">
-        <ConnectorIcon icon={first.icon} size={56} className={status === "disabled" ? "opacity-60" : undefined} />
+        <ConnectorIcon icon={first.icon} host={first.host} size={56} className={status === "disabled" ? "opacity-60" : undefined} />
         <div className="min-w-0 flex-1">
           <h1 className="text-[20px] leading-tight font-semibold [overflow-wrap:anywhere]">{first.name}</h1>
           {first.description && <p className="mt-1 text-[14px] text-text-2">{first.description}</p>}
@@ -502,6 +505,8 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
           </div>
         </div>
       </div>
+
+      <AppAcceptLabels appId={app.id} />
 
       {status === "disabled" && (
         <p className="rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13.5px] text-text-2" data-testid="app-disabled">

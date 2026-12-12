@@ -1652,6 +1652,27 @@ its own posts.
   event (`WebhookEvent.deliveryError`, `BoardTriggerEvent.deliveryError`) — the run itself stays completed.
 - `propose_routine` (the bot) cannot choose Slack; the owner picks the channel in the app.
 
+### Reading and posting from any run (slack_read, slack_post)
+
+Two built-in tools let the bot use its own Slack app (the bridge's bot token) when its owner asks — in the
+app as well as in Slack. Both are offered **only while the bot's Slack connection is on** (`needsSlack`;
+otherwise refused, and the tool list says why) and **never when working for another owner** (a colleague's
+bot asking, a hand-over from a colleague, a colleague asking in Slack: `notForOtherOwners`).
+
+- `slack_read {kanal?, trad?, sok?, antal?}` (read; `antal` 1–100, default 20): no arguments → the channels
+  the bot is a member of (name, id, topic, member count); `kanal` (`#namn`, `namn` or an id) → its latest
+  top-level posts, oldest first (author, Stockholm time, plain text, reply count and the thread's `trad`);
+  `kanal` + `trad` → that thread. The result is outside content: the run is **tainted** (memory writes ask,
+  the leak guard applies). Not a member: "Boten är inte med i #x – bjud in den med /invite @bot". A missing
+  scope: the scope Slack names, and that the app must be reinstalled. `sok`: a bot token cannot search
+  Slack, so it says so (search needs the person's own Slack account, e.g. Slack's MCP under Appar) and lists
+  the channels. Needs `channels:read`, `channels:history`, `groups:read`, `groups:history`, `users:read`
+  (all in the setup list below).
+- `slack_post {kanal, text, trad?}` (write, `send_external`: a **card by default**, "Tillåt alltid" works):
+  posts as the bot (Markdown → mrkdwn) in a channel it is a member of; the card shows the channel, the
+  thread and the text. Checked before the card (`precheck`): an unknown channel or one the bot is not in
+  goes straight back to the model. Can be an answer's call in `ask_owner`. Logged as `slack.message_posted`.
+
 ### History (X-09)
 
 Every Slack conversation is a hub thread of its own (type `slack`; one per bot and Slack thread, one per
@@ -1698,7 +1719,7 @@ the hub with `SLACK_API_BASE=http://127.0.0.1:4010/api`. In code: `startFakeSlac
 | `POST /_fake/apps {name, scopes?}` | A Slack app → `{appId, appToken, botToken, botUserId, botId}` (enter the tokens on a bot). |
 | `POST /_fake/apps/revoke {appId}` | Its tokens stop working. |
 | `POST /_fake/users {name, email?, teamId?, deleted?, restricted?, ultraRestricted?, stranger?}` | A Slack person → `{id}` (set it as a member id, or match by e-mail). `teamId` defaults to the fake's own workspace `T0FAKE01`; the flags come back from `users.info` / `users.lookupByEmail` as `deleted`, `is_restricted`, `is_ultra_restricted`, `is_stranger`. |
-| `POST /_fake/channels {name, members[], private?}` | A channel (add the app's `botUserId` to let the bot in) → `{id}`. |
+| `POST /_fake/channels {name, members[], private?, topic?}` | A channel (add the app's `botUserId` to let the bot in) → `{id}`. |
 | `POST /_fake/channels/:id/members {userId}`, `DELETE /_fake/channels/:id/members/:userId` | Invite / remove (e.g. a bot). |
 | `POST /_fake/dm {userId, appId}` | The DM channel between a person and a bot → `{channel}`. |
 | `POST /_fake/messages {user, channel, text, threadTs?, deliverTwice?}` | A person (or bot user) writes; mention with `<@BOTUSERID>`. → `{ts}` |

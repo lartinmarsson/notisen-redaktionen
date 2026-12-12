@@ -241,6 +241,7 @@ export function toApproval(a: ApprovalRow): Approval {
     groupId: a.groupId,
     connectorId: a.connectorId,
     connectorName: a.connectorName,
+    connectorInternal: a.connectorInternal,
     reason: a.reason,
     arguments: a.arguments,
     editedArguments: a.editedArguments,
