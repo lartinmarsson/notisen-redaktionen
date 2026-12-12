@@ -61,6 +61,16 @@ function Card({
 
 const ICON = "size-4 shrink-0 text-accent-text";
 
+/** "Uppföljning: <namn>": a follow-up the bot booked for itself (schedule_followup) starts here. */
+function FollowupMessageCard({ message, anchor, ring }: Props) {
+  return (
+    <Card anchor={anchor} ring={ring} testId="followup-message" icon={<CalendarClock className={ICON} aria-hidden />} label="Uppföljning" message={message}>
+      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{after(message.text, /^Uppföljning:\s*/)}</p>
+      <p className="mt-0.5 text-[12.5px] text-text-3">Bokad av boten själv.</p>
+    </Card>
+  );
+}
+
 /** "Rutin: <namn>": a routine's run starts here (the owner's own task: not outside data). */
 function RoutineMessageCard({ message, botId, anchor, ring }: Props) {
   const shell = useShell();
@@ -270,7 +280,8 @@ type Props = { message: Message; botId: string; anchor: AnchorProps; ring: strin
 export function AutomationMessageCard(props: Props): React.ReactNode {
   switch (props.message.kind) {
     case "routine":
-      return <RoutineMessageCard {...props} />;
+      // A follow-up shares the routine's row kind (it runs through the routine scheduler).
+      return props.message.text.startsWith("Uppföljning:") ? <FollowupMessageCard {...props} /> : <RoutineMessageCard {...props} />;
     case "webhook":
       return <WebhookMessageCard {...props} />;
     case "suggestion":

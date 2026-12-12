@@ -10,6 +10,7 @@ import { forgetTool, rememberTool } from "./memory.js";
 import { searchConversationsTool } from "./conversations.js";
 import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
+import { cancelFollowupTool, scheduleFollowupTool } from "./followup.js";
 import { createSuggestionTool, teamOverviewTool } from "./proactive.js";
 import { proposeImprovementTool } from "./improvement.js";
 import { webFetchTool } from "./web-fetch.js";
@@ -56,6 +57,8 @@ export function builtinTools(): RegisteredTool[] {
     boardCommentTool,
     boardDoneTool,
     proposeRoutineTool,
+    scheduleFollowupTool,
+    cancelFollowupTool,
     createSuggestionTool,
     proposeImprovementTool,
     teamOverviewTool,

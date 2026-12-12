@@ -1088,8 +1088,16 @@ export const groups = pgTable(
 // ---------------------------------------------------------------- proactivity (milestone 4)
 
 /**
+ * A follow-up the bot booked for itself (schedule_followup): a routine row that runs once, at `at`.
+ * Never part of the routine API; while pending its next_run_at is the time, once taken it is null.
+ */
+export type OnceSchedule = { kind: "once"; at: string };
+export type StoredRoutineSchedule = RoutineSchedule | OnceSchedule;
+
+/**
  * A routine (R-01–R-05): the owner's task on a schedule, run in the bot's own thread. The
  * scheduler takes due rows with FOR UPDATE SKIP LOCKED, so a time never starts twice.
+ * Follow-ups (schedule "once") share the table, the scheduler and the run hooks.
  */
 export const routines = pgTable(
   "routines",
@@ -1104,7 +1112,7 @@ export const routines = pgTable(
     name: text("name").notNull(),
     task: text("task").notNull(),
     sourceText: text("source_text"),
-    schedule: jsonb("schedule").$type<RoutineSchedule>().notNull(),
+    schedule: jsonb("schedule").$type<StoredRoutineSchedule>().notNull(),
     /** Intervals count from here (saved, rescheduled or resumed). */
     anchorAt: ts("anchor_at").notNull(),
     tier: text("tier").$type<ModelTier>(),

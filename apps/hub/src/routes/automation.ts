@@ -3,6 +3,7 @@ import {
   type AutomationsResponse,
   CreateRoutineRequestSchema,
   CreateWebhookRequestSchema,
+  type FollowupsResponse,
   type OkResponse,
   ParseRoutineRequestSchema,
   type ParseRoutineResponse,
@@ -24,10 +25,11 @@ import {
 } from "@redaktionen/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
+import { listFollowups, loadOwnFollowup, removeFollowup } from "../automation/followups.js";
 import { automationsFor } from "../automation/overview.js";
 import { WEBHOOK_MAX_BODY_BYTES } from "../automation/webhooks.js";
 import type { AppContext } from "../context.js";
-import { AppError } from "../lib/errors.js";
+import { AppError, notFound } from "../lib/errors.js";
 import { RateLimiter } from "../lib/rate-limit.js";
 import { paramId, parse } from "../lib/validate.js";
 import { loadOwnedBot } from "../services/bots.js";
@@ -96,6 +98,21 @@ export function registerAutomationRoutes(app: FastifyInstance, ctx: AppContext):
     const row = await routine(req);
     const { limit } = parse(RoutineRunsQuerySchema, req.query);
     return { runs: await routines.history(row.id, limit) };
+  });
+
+  // ------------------------------------------------------------------ follow-ups (schedule_followup)
+
+  app.get("/bots/:id/followups", async (req): Promise<FollowupsResponse> => {
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
+    return { followups: await listFollowups(ctx, bot.id) };
+  });
+
+  /** The owner removes a pending follow-up; one that has started (or is gone) is 404. */
+  app.delete("/followups/:id", async (req): Promise<OkResponse> => {
+    const user = requireUser(req);
+    const row = await loadOwnFollowup(ctx, paramId(req.params, "Uppföljningen"), user.id);
+    if (!row || !(await removeFollowup(ctx, row, "user"))) throw notFound("Uppföljningen");
+    return { ok: true };
   });
 
   // ------------------------------------------------------------------ webhook triggers

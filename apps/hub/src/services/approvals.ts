@@ -125,6 +125,8 @@ export async function decideApproval(
                   ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
                   : approval.reason === "external_content" && ADDRESS_TOOLS.has(approval.tool)
                     ? "Gällde bara den här gången: en adress som inte finns i något du skrivit eller i något uppdraget läst frågar alltid efter innehåll utifrån."
+                    : approval.reason === "external_content" && approval.tool === "schedule_followup"
+                      ? "Gällde bara den här gången: en uppföljning som bokas efter innehåll utifrån frågar alltid."
                     : approval.reason === "external_content" && approval.tool === "propose_skill"
                       ? "Gällde bara den här gången: ett förslag på färdighet sparas bara med ditt ja, varje gång."
                       : approval.reason === "external_content"

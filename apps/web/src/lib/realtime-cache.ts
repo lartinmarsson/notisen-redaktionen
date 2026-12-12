@@ -267,6 +267,9 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       upsertRoutineRun(qc, event.run);
       refreshAutomations(qc);
       return;
+    case "followups.changed":
+      void refresh(qc, { queryKey: qk.followups(event.botId) });
+      return;
     case "webhook.updated":
       upsertWebhook(qc, event.webhook);
       refreshAutomations(qc);

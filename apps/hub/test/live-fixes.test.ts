@@ -283,7 +283,9 @@ describe("item 7: prompt size", () => {
     const R5_PARTS = 600;
     // ask_owner (a question with answer buttons): its spec, 514 characters measured; no standing rule.
     const ASK_OWNER = 520;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER);
+    // schedule_followup and cancel_followup (which also lists): their specs, 629 characters measured; no standing rule.
+    const FOLLOWUPS = 630;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS);
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
     // slack_read / slack_post only for a bot with a Slack connection: not part of this measure.

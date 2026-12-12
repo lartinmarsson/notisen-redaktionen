@@ -105,6 +105,9 @@ export const ProactivityActivityEventTypeSchema = z.enum([
   "routine.resumed",
   /** A run was skipped (previous still active, missed while the hub was down, bot blocked). */
   "routine.run_skipped",
+  /** schedule_followup / cancel_followup, or the owner removed one: payload name, dueAt. */
+  "followup.created",
+  "followup.deleted",
   "webhook.created",
   "webhook.updated",
   "webhook.deleted",

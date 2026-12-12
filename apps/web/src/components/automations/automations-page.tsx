@@ -6,6 +6,7 @@ import { useAutomations } from "@/lib/automations";
 import { useBots } from "@/lib/queries";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { AutomationList } from "./automation-list";
+import { FollowupList } from "./followup-list";
 
 /** Automationer: everything that runs by itself, across all my bots. */
 export function AutomationsPage() {
@@ -31,6 +32,7 @@ export function AutomationsPage() {
             error={bots.error ? errorMessage(bots.error) : error}
             place="page"
           />
+          <FollowupList bots={own} showBot={own.length > 1} />
         </div>
       </div>
     </div>

@@ -18,7 +18,7 @@ import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, routineRuns, routines, runQueue, runs, users } from "../db/schema.js";
+import { bots, type OnceSchedule, routineRuns, routines, runQueue, runs, type StoredRoutineSchedule, users } from "../db/schema.js";
 import { costOf, isDemoModel, loadUsableModel, tierModelId } from "../engine/tiers.js";
 import { AppError, badRequest, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
@@ -34,6 +34,23 @@ import { describeSchedule, nextOccurrence, nextRuns, normalizeSchedule } from ".
 
 export type RoutineRow = typeof routines.$inferSelect;
 export type RoutineRunRow = typeof routineRuns.$inferSelect;
+
+/** A follow-up (schedule_followup) shares the routines table: schedule "once". */
+export const isOnce = (s: StoredRoutineSchedule): s is OnceSchedule => s.kind === "once";
+/** SQL: the row is a follow-up, or a routine. */
+export const IS_FOLLOWUP = sql`(${routines.schedule}->>'kind') = 'once'`;
+export const NOT_FOLLOWUP = sql`(${routines.schedule}->>'kind') <> 'once'`;
+
+/** A routine's schedule; a follow-up never reaches the routine API. */
+function regular(s: StoredRoutineSchedule): RoutineSchedule {
+  if (isOnce(s)) throw new Error("a follow-up is not a routine");
+  return s;
+}
+
+/** "12 december" in Swedish time. */
+function dayMonth(d: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "long" }).format(d);
+}
 
 /** A run later than this (the hub was down) is skipped instead of caught up. */
 export const CATCH_UP_WINDOW_MS = 60 * 60_000;
@@ -101,15 +118,16 @@ export class RoutineService {
   }
 
   toRoutine(r: RoutineRow): Routine {
-    const upcoming = r.status === "active" && r.nextRunAt ? [r.nextRunAt, ...nextRuns(r.schedule, r.nextRunAt, r.anchorAt, 2)] : [];
+    const schedule = regular(r.schedule);
+    const upcoming = r.status === "active" && r.nextRunAt ? [r.nextRunAt, ...nextRuns(schedule, r.nextRunAt, r.anchorAt, 2)] : [];
     return {
       id: r.id,
       botId: r.botId,
       name: r.name,
       task: r.task,
       sourceText: r.sourceText,
-      schedule: r.schedule,
-      description: describeSchedule(r.schedule),
+      schedule,
+      description: describeSchedule(schedule),
       tier: r.tier,
       modelId: r.modelId,
       delivery: r.delivery,
@@ -164,26 +182,35 @@ export class RoutineService {
   }
 
   private publish(r: RoutineRow): void {
-    this.app.realtime.toUser(r.ownerId, { type: "routine.updated", botId: r.botId, routine: this.toRoutine(r) });
+    if (isOnce(r.schedule)) this.app.realtime.toUser(r.ownerId, { type: "followups.changed", botId: r.botId });
+    else this.app.realtime.toUser(r.ownerId, { type: "routine.updated", botId: r.botId, routine: this.toRoutine(r) });
   }
 
   async publishRun(id: string): Promise<void> {
     const [row] = await this.app.db.select().from(routineRuns).where(eq(routineRuns.id, id));
     if (!row) return;
-    const [routine] = await this.app.db.select({ ownerId: routines.ownerId }).from(routines).where(eq(routines.id, row.routineId));
-    if (!routine) return;
+    const [routine] = await this.app.db
+      .select({ ownerId: routines.ownerId, schedule: routines.schedule })
+      .from(routines)
+      .where(eq(routines.id, row.routineId));
+    // A follow-up's run has no history in the app (the run itself is in the thread).
+    if (!routine || isOnce(routine.schedule)) return;
     const [run] = await this.runViews([row]);
     this.app.realtime.toUser(routine.ownerId, { type: "routine.run.updated", botId: row.botId, run: run! });
   }
 
   async load(id: string, user: UserRow): Promise<RoutineRow> {
     const [row] = await this.app.db.select().from(routines).where(eq(routines.id, id));
-    if (!row || row.ownerId !== user.id) throw notFound("Rutinen");
+    if (!row || row.ownerId !== user.id || isOnce(row.schedule)) throw notFound("Rutinen");
     return row;
   }
 
   async listForBot(botId: string): Promise<Routine[]> {
-    const rows = await this.app.db.select().from(routines).where(eq(routines.botId, botId)).orderBy(desc(routines.createdAt));
+    const rows = await this.app.db
+      .select()
+      .from(routines)
+      .where(and(eq(routines.botId, botId), NOT_FOLLOWUP))
+      .orderBy(desc(routines.createdAt));
     return this.views(rows);
   }
 
@@ -310,7 +337,7 @@ export class RoutineService {
       const [{ n }] = (await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(routines)
-        .where(eq(routines.botId, bot.id))) as [{ n: number }];
+        .where(and(eq(routines.botId, bot.id), NOT_FOLLOWUP))) as [{ n: number }];
       if (n >= ROUTINE_MAX_PER_BOT) {
         throw new AppError(409, "routine_limit", `${bot.name} har redan ${ROUTINE_MAX_PER_BOT} rutiner, vilket är taket. Ta bort en rutin först.`);
       }
@@ -378,9 +405,10 @@ export class RoutineService {
     if (input.group !== undefined) patch.group = groupOf(input.group) ?? null;
     if (input.important !== undefined) patch.important = input.important;
     if (input.schedule) {
-      patch.schedule = normalizeSchedule(input.schedule);
+      const schedule = normalizeSchedule(input.schedule);
+      patch.schedule = schedule;
       patch.anchorAt = now;
-      if (row.status === "active") patch.nextRunAt = nextOccurrence(patch.schedule, now, now);
+      if (row.status === "active") patch.nextRunAt = nextOccurrence(schedule, now, now);
     }
     const [updated] = await this.app.db.update(routines).set(patch).where(eq(routines.id, row.id)).returning();
     await this.log(updated!, "user", "routine.updated", { fields: Object.keys(input) });
@@ -401,7 +429,7 @@ export class RoutineService {
               pausedReason: null,
               consecutiveFailures: 0,
               anchorAt: now,
-              nextRunAt: nextOccurrence(row.schedule, now, now),
+              nextRunAt: nextOccurrence(regular(row.schedule), now, now),
               updatedAt: new Date(),
             },
       )
@@ -502,7 +530,7 @@ export class RoutineService {
     const message = await insertMessageRow(tx, {
       threadId,
       senderType: "system",
-      text: `Rutin: ${routine.name}`,
+      text: isOnce(routine.schedule) ? `Uppföljning: ${routine.name}` : `Rutin: ${routine.name}`,
       kind: "routine",
       routineId: routine.id,
     });
@@ -580,14 +608,17 @@ export class RoutineService {
         .for("update", { skipLocked: true });
       if (!due || !due.nextRunAt) return null;
       const dueAt = due.nextRunAt;
-      // The next time after now: missed times in between are not run one by one.
+      // A follow-up runs once: taken now, it is done (updatedAt = when). A routine gets its next time
+      // after now: missed times in between are not run one by one.
+      const once = isOnce(due.schedule);
       const [routine] = await tx
         .update(routines)
-        .set({ nextRunAt: nextOccurrence(due.schedule, now, due.anchorAt) })
+        .set(isOnce(due.schedule) ? { nextRunAt: null, updatedAt: now } : { nextRunAt: nextOccurrence(due.schedule, now, due.anchorAt) })
         .where(eq(routines.id, due.id))
         .returning();
       const late = now.getTime() - dueAt.getTime();
-      if (late > CATCH_UP_WINDOW_MS) {
+      // A follow-up is a single promise: it runs late rather than not at all.
+      if (late > CATCH_UP_WINDOW_MS && !once) {
         const [rr] = await tx
           .insert(routineRuns)
           .values({
@@ -650,6 +681,14 @@ export class RoutineService {
     if (!run.routineId) return null;
     const [routine] = await this.app.db.select().from(routines).where(eq(routines.id, run.routineId));
     if (!routine) return null;
+    if (isOnce(routine.schedule)) {
+      return [
+        `[Uppföljning du bokade ${dayMonth(routine.createdAt)}: "${routine.name}". Den bokades till ${formatStockholm(new Date(routine.schedule.at))} och körs ${formatStockholm(this.now())}.]`,
+        routine.task,
+        "",
+        "[Gör det du skrev att du skulle göra och svara här i tråden. Skriv ditt slutliga svar som en färdig text.]",
+      ].join("\n");
+    }
     return [
       `[Rutin "${routine.name}" – en schemalagd uppgift som ${ownerName} har lagt upp (${describeSchedule(routine.schedule).toLocaleLowerCase("sv")}). Körs ${formatStockholm(new Date())}.]`,
       routine.task,
@@ -781,7 +820,7 @@ export class RoutineService {
       .select({ routine: routines, botName: bots.name })
       .from(routines)
       .innerJoin(bots, eq(bots.id, routines.botId))
-      .where(and(eq(routines.ownerId, user.id), eq(routines.status, "paused"), eq(routines.pausedReason, "failures")))
+      .where(and(eq(routines.ownerId, user.id), eq(routines.status, "paused"), eq(routines.pausedReason, "failures"), NOT_FOLLOWUP))
       .orderBy(asc(routines.updatedAt));
     const items: InboxItem[] = [];
     for (const r of rows) {

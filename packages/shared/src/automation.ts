@@ -179,6 +179,33 @@ export type RoutineResponse = z.infer<typeof RoutineResponseSchema>;
 export const RoutinesResponseSchema = z.object({ routines: z.array(RoutineSchema) });
 export type RoutinesResponse = z.infer<typeof RoutinesResponseSchema>;
 
+// ------------------------------------------------------------------ follow-ups (schedule_followup)
+
+/** Most pending follow-ups per bot. */
+export const FOLLOWUP_MAX_PER_BOT = 20;
+/** A follow-up is at least this far ahead … */
+export const FOLLOWUP_MIN_MINUTES = 5;
+/** … and at most this far. */
+export const FOLLOWUP_MAX_DAYS = 180;
+
+/**
+ * A follow-up the bot booked for itself (schedule_followup): one run in its own thread at `dueAt`.
+ * Only pending ones are listed; once it has started it is gone from the list.
+ */
+export const FollowupSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  name: z.string(),
+  /** What the bot is to do then, in its own words. */
+  task: z.string(),
+  dueAt: TimestampSchema,
+  createdAt: TimestampSchema,
+});
+export type Followup = z.infer<typeof FollowupSchema>;
+/** GET /bots/:id/followups — the pending ones, earliest first. DELETE /followups/:id removes one (owner). */
+export const FollowupsResponseSchema = z.object({ followups: z.array(FollowupSchema) });
+export type FollowupsResponse = z.infer<typeof FollowupsResponseSchema>;
+
 /**
  * One run of a routine or one webhook event (history, R-04):
  * queued: waiting for the bot's thread; running: working; waiting: parked on an approval card;
