@@ -51,7 +51,15 @@ import {
   suggestFromAnnotations,
   toolContentHash,
 } from "./classify.js";
-import { buildAuthorizationUrl, exchangeCode, OAuthSetupError, refreshTokens, resolveOAuth, revokeToken } from "./oauth.js";
+import {
+  buildAuthorizationUrl,
+  exchangeCode,
+  OAuthClientRejectedError,
+  OAuthSetupError,
+  refreshTokens,
+  resolveOAuth,
+  revokeToken,
+} from "./oauth.js";
 import { type CredentialOpts, describeError, isConnectionError, McpPool } from "./pool.js";
 import { formatToolResult } from "./result.js";
 import { compileSchema, type SchemaIssue } from "./validation.js";
@@ -895,7 +903,7 @@ export class ConnectorService {
       });
     } catch (err) {
       console.error(`OAuth code exchange failed for connector ${row.id}: ${describeError(err)}`);
-      return { connectorId: row.id, ok: false, reason: "exchange_failed" };
+      return { connectorId: row.id, ok: false, reason: err instanceof OAuthClientRejectedError ? "client_rejected" : "exchange_failed" };
     }
     await this.saveConnection(row, user.id, this.tokenColumns(tokens, null));
     await this.pool.close({ connectorId: row.id, userId: user.id });
@@ -1074,7 +1082,7 @@ export class ConnectorService {
         const annotations = pickAnnotations(tool.annotations);
         const title = cleanText(tool.title ?? annotations.title ?? "", 200) || null;
         const hash = toolContentHash({ description, inputSchema, annotations });
-        const suggestion = suggestFromAnnotations(annotations);
+        const suggestion = suggestFromAnnotations(annotations, name);
         const old = byName.get(name);
         if (!old) {
           const modelName = modelToolName(row.slug, name, taken);

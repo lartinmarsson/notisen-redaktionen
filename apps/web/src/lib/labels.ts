@@ -209,6 +209,7 @@ export const OAUTH_ERROR_LABELS: Record<string, string> = {
   denied: "Du nekade åtkomst hos tjänsten.",
   provider_error: "Tjänsten svarade med ett fel.",
   exchange_failed: "Tjänsten godtog inte inloggningen. Försök igen.",
+  client_rejected: "Tjänsten godtog inte appens inställningar (klient-id, hemlighet, omdirigeringsadress eller behörigheter). Be en admin kontrollera kopplingen.",
   missing_state: "Svaret från tjänsten saknade uppgifter. Försök igen.",
 };
 
