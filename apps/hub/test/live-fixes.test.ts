@@ -281,7 +281,9 @@ describe("item 7: prompt size", () => {
     const R4_WORK_FILE = 1_300;
     // Plan step R5: delegate_research's spec and its standing rule, about 560 characters.
     const R5_PARTS = 600;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS);
+    // ask_owner (a question with answer buttons): its spec, 514 characters measured; no standing rule.
+    const ASK_OWNER = 520;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER);
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
     for (const n of ["handoff_accept", "handoff_decline", "propose_improvement", "create_suggestion"]) expect(names).not.toContain(n);

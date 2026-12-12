@@ -80,6 +80,8 @@ interface Live {
 /** Answers for the owner's decision buttons (X-06): allow once and deny; "allow always" is only in the app. */
 const ACTION_ALLOW = "redaktionen_allow_once";
 const ACTION_DENY = "redaktionen_deny";
+/** ask_owner's answers: the prefix plus the answer's index (0–3). */
+const ACTION_CHOICE = "redaktionen_choice_";
 const ACTION_REQ_ALLOW = "redaktionen_request_allow";
 const ACTION_REQ_DENY = "redaktionen_request_deny";
 
@@ -1311,6 +1313,30 @@ export class SlackService {
 
   private approvalCard(bot: BotRow, a: Approval, st: SlackThreadRow, open: boolean, outcome?: string) {
     const where = st.isDm ? "i ett direktmeddelande" : `i ${st.channelName ?? "en kanal"}`;
+    // ask_owner: the question, its background, one button per answer (what an answer runs is shown under it).
+    if (a.choice) {
+      const c = a.choice;
+      const lines = [`*${markdownToMrkdwn(c.question)}*`, ...(c.background ? [markdownToMrkdwn(c.background)] : [])];
+      for (const alt of c.alternatives) if (alt.action) lines.push(`_${alt.text}:_ ${markdownToMrkdwn(alt.action).slice(0, 400)}`);
+      const blocks: unknown[] = [
+        { type: "section", text: { type: "mrkdwn", text: `*${bot.name} frågar dig* (Slack, ${where})` } },
+        { type: "section", text: { type: "mrkdwn", text: lines.join("\n").slice(0, 2900) } },
+      ];
+      if (open) {
+        blocks.push({
+          type: "actions",
+          elements: c.alternatives.map((alt, i) => ({
+            type: "button",
+            text: { type: "plain_text", text: alt.text },
+            action_id: `${ACTION_CHOICE}${i}`,
+            value: a.id,
+          })),
+        });
+      } else if (outcome) {
+        blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: outcome }] });
+      }
+      return { text: `${bot.name} frågar dig: ${c.question.slice(0, 200)}`, blocks };
+    }
     const head = `*${bot.name} vill göra något som kräver ditt godkännande* (Slack, ${where})`;
     const what = `*${a.title ?? a.tool}*${a.connectorName ? ` (${a.connectorName})` : ""}\n${markdownToMrkdwn(a.summary).slice(0, 2800)}`;
     const blocks: unknown[] = [
@@ -1332,10 +1358,12 @@ export class SlackService {
     return { text: `${bot.name} väntar på ditt godkännande: ${a.summary.split("\n")[0]!.slice(0, 200)}`, blocks };
   }
 
-  private outcomeText(a: Pick<Approval, "status" | "closedByMessage">, ownerName: string): string {
+  private outcomeText(a: Pick<Approval, "status" | "closedByMessage" | "choice">, ownerName: string): string {
     switch (a.status) {
-      case "allowed_once":
-        return `${ownerName} tillät det en gång.`;
+      case "allowed_once": {
+        const alt = a.choice && a.choice.chosen !== null ? a.choice.alternatives[a.choice.chosen] : undefined;
+        return alt ? `${ownerName} valde: ${alt.text}` : `${ownerName} tillät det en gång.`;
+      }
       case "allowed_always":
         return `${ownerName} tillät det (i appen).`;
       case "denied":
@@ -1389,7 +1417,8 @@ export class SlackService {
     if (!action || !presser || !channel) return;
     const actionId = String(action.action_id ?? "");
     const value = String(action.value ?? "");
-    if (![ACTION_ALLOW, ACTION_DENY, ACTION_REQ_ALLOW, ACTION_REQ_DENY].includes(actionId)) return;
+    const choiceIndex = /^redaktionen_choice_([0-3])$/.exec(actionId)?.[1];
+    if (![ACTION_ALLOW, ACTION_DENY, ACTION_REQ_ALLOW, ACTION_REQ_DENY].includes(actionId) && choiceIndex === undefined) return;
     if (!(await this.firstTime(botId, `act:${channel}:${messageTs}:${presser}:${actionId}:${String(action.action_ts ?? "")}`))) return;
     const bot = await findBot(db, botId);
     if (!bot) return;
@@ -1420,7 +1449,14 @@ export class SlackService {
       } else {
         const [a] = await db.select().from(approvals).where(eq(approvals.id, value));
         if (!a || a.botId !== botId) return;
-        await decideApproval(this.app, owner, value, { decision: actionId === ACTION_ALLOW ? "allow_once" : "deny" });
+        await decideApproval(
+          this.app,
+          owner,
+          value,
+          choiceIndex !== undefined
+            ? { decision: "allow_once", choice: Number(choiceIndex) }
+            : { decision: actionId === ACTION_ALLOW ? "allow_once" : "deny" },
+        );
       }
     } catch (err) {
       if (!(err instanceof AppError) || err.statusCode !== 409) throw err;

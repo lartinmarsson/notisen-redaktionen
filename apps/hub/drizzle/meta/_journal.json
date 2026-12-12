@@ -253,6 +253,13 @@
       "when": 1797028602769,
       "tag": "0035_auto_minne",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797056206723,
+      "tag": "0036_valkort",
+      "breakpoints": true
     }
   ]
 }

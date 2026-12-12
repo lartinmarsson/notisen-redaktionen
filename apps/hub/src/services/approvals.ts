@@ -62,6 +62,23 @@ export async function decideApproval(
     throw new AppError(403, "substitute_owner_only", "Som ersättare kan du tillåta en gång eller neka. Tillåt alltid kan bara ägaren välja.");
   }
 
+  // ask_owner: answered with one of its answers (allow_once + choice) or denied; never edited, never a rule.
+  const isChoice = approval.reason === "choice";
+  let chosen: number | null = null;
+  if (isChoice) {
+    if (req.arguments !== undefined) throw badRequest("En fråga kan inte ändras, bara besvaras.");
+    if (req.decision === "allow_always") throw badRequest("Välj ett av svaren.");
+    if (req.decision === "allow_once") {
+      if (req.choice === undefined || !approval.choice || req.choice >= approval.choice.alternatives.length) {
+        throw badRequest("Välj ett av svaren.");
+      }
+      chosen = req.choice;
+    }
+  } else if (req.choice !== undefined) {
+    throw badRequest("Bara en fråga från boten har svar att välja.");
+  }
+  const chosenAlt = chosen === null ? null : approval.choice!.alternatives[chosen]!;
+
   let edited: Record<string, unknown> | null = null;
   if (req.arguments !== undefined) {
     if (req.decision === "deny") throw badRequest("Ändrade argument kan bara skickas med när du tillåter.");
@@ -96,6 +113,7 @@ export async function decideApproval(
       .set({
         status,
         editedArguments: edited,
+        ...(chosen !== null ? { choice: { ...approval.choice!, chosen } } : {}),
         decidedBy: user.id,
         decidedByName: user.name,
         decidedAsSubstitute: asSubstitute,
@@ -153,6 +171,7 @@ export async function decideApproval(
       runId: updated.runId,
       reason: updated.reason,
       ruleStored: storesRule,
+      ...(chosenAlt ? { choice: { index: chosen, text: chosenAlt.text, tool: chosenAlt.tool } } : {}),
       ...(siteRule ? { siteRule } : {}),
       ...(asSubstitute ? { asSubstitute: true } : {}),
     },

@@ -68,6 +68,7 @@ const TOOL_NAMES: Record<string, string> = {
   create_image: "Skapa bild",
   send_email: "Skicka e-post",
   ask_bot: "Fråga en annan bot",
+  ask_owner: "Fråga dig",
   hand_off: "Lämna över till en annan bot",
   handoff_accept: "Ta överlämningen",
   handoff_decline: "Avböj överlämningen",
@@ -120,6 +121,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   ask_bot:
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
+  ask_owner:
+    "Ställer en kort fråga till dig med 2–4 svar som knappar och väntar på svaret. Ett svar kan göra något direkt, " +
+    "till exempel dölja en kommentar; kortet visar då vad. Du kan också svara med ett meddelande.",
   hand_off:
     "Lämnar över en uppgift till en annan bot, med sammanfattning, vad som återstår och filer. Boten väntar inte på svar; " +
     "en kollegas bot tar bara emot om kollegan tillåter det.",

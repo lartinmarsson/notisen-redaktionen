@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   APPROVAL_CATEGORIES,
+  type ApprovalChoice,
   type ApprovalReason,
   type BrowserApproval,
   type BotTool,
@@ -33,6 +34,7 @@ import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
 import type { ResearchRunner } from "../engine/research.js";
 import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
+import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 
 export interface Invocation {
   runId: string;
@@ -68,6 +70,11 @@ export interface Invocation {
   research?: ResearchRunner | null;
   /** R5: the call comes from a part of delegate_research: nothing that would need a card, never a card. */
   researchPart?: boolean;
+  /**
+   * ask_owner: the call the owner chose on a choice card. The click is its approval (the rule's and a skill's
+   * card); every other check applies, and anything that would need another card is refused, never parked.
+   */
+  preApproved?: boolean;
 }
 
 /** The gateway's filters for a run, from what the engine passes with each call (the same as specsForBot gets). */
@@ -206,6 +213,22 @@ export const PART_REFUSED_RESULT =
   "Inte tillåtet i en deluppgift – rapportera i stället i din sammanfattning vad som behöver göras, så tar huvuduppdraget ställning.";
 /** R5: the only writes a part may make (to the owner's workspace, and only while their rule needs no card). */
 const PART_WRITE_TOOLS: ReadonlySet<string> = new Set(["write_file", "table_append"]);
+
+/** ask_owner: an answer's call that cannot run on a click (it needs its own card or flow). */
+export const CHOICE_TOOL_REFUSED =
+  "Verktyget kan inte köras från ett svar på en fråga (det kräver ett eget kort eller flöde). Anropa det själv efter svaret.";
+export const CHOICE_DENIED_RESULT = "Ägaren valde inget av svaren. Inget av dem har gjorts.";
+export const CHOICE_CLOSED_BY_MESSAGE_RESULT =
+  "Ägaren svarade med ett meddelande i stället för att välja. Inget av svaren har gjorts. Följ det nya meddelandet.";
+
+/** ask_owner: tools an answer may run on a click. Never one with its own card, flow or page, never memory. */
+function choosable(tool: RegisteredTool): boolean {
+  return !(
+    tool.asksOwner || tool.runsResearch || tool.browser || tool.approvalPolicy || tool.prepareApproval || tool.startsExchange ||
+    tool.startsHandoff || tool.startsLogin || tool.writesMemory || tool.alwaysAsk || tool.endsRun || tool.onlyInHandoff ||
+    tool.onlyInScan || tool.onlyInReflection || tool.onlyInToolSearch
+  );
+}
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";
@@ -688,6 +711,11 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", PART_REFUSED_RESULT, "refused");
       return result(tool.name, `Fel: ${PART_REFUSED_RESULT}`);
     }
+    if (inv.preApproved && !choosable(tool)) {
+      await this.recordImmediate(inv, tool, args, "refused", CHOICE_TOOL_REFUSED, "refused");
+      return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
+    }
+    if (tool.asksOwner) return this.askOwner(inv, tool, args as AskOwnerArgs);
     // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
     if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
     // S-12: answering a colleague's bot, every write and every action in an approval category is
@@ -726,7 +754,7 @@ export class ToolGateway {
     if (tool.alwaysAsk)
       return inv.tainted && tool.taintNote ? this.park(inv, tool, args, "external_content", tool.taintNote) : this.park(inv, tool, args, "confirm");
     // R-10: the skill in use makes these tools ask every call, whatever the rule or a site rule.
-    if (inv.skill?.askTools.includes(tool.name)) {
+    if (inv.skill?.askTools.includes(tool.name) && !inv.preApproved) {
       return this.park(
         inv,
         tool,
@@ -751,7 +779,7 @@ export class ToolGateway {
 
     const needsApproval =
       siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
-    if (needsApproval) return this.park(inv, tool, args, "rule");
+    if (needsApproval && !inv.preApproved) return this.park(inv, tool, args, "rule");
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
@@ -823,6 +851,7 @@ export class ToolGateway {
     const tool = builtin ?? resolved?.tool;
     const [row] = await this.app.db.select().from(toolCalls).where(eq(toolCalls.id, approval.toolCallId));
     if (!tool || !row) return result(approval.tool, "Fel: Verktygsanropet kunde inte återupptas.");
+    if (approval.reason === "choice") return this.completeChoice(approval, row, inv);
 
     if (approval.status === "allowed_once" || approval.status === "allowed_always") {
       if (isForbidden(tool.categories)) {
@@ -889,6 +918,83 @@ export class ToolGateway {
     }
     await this.finish(row, "denied", null, null, inv);
     return result(tool.name, DENIED_RESULT);
+  }
+
+  /**
+   * ask_owner: checks every answer's call now (a bad one fails here, with the reason, before the owner sees a
+   * card), then parks on a choice card with the question, the background and one button per answer.
+   */
+  private async askOwner(inv: Invocation, tool: RegisteredTool, args: AskOwnerArgs): Promise<GatewayOutcome> {
+    const alternatives: ApprovalChoice["alternatives"] = [];
+    for (const [i, alt] of args.alternativ.entries()) {
+      const checked = alt.verktyg ? await this.choiceCall(inv, alt.verktyg, alt.argument ?? {}) : alt.argument ? "argument utan verktyg." : null;
+      if (typeof checked === "string") {
+        const msg = `Svar ${i + 1} (${alt.text}): ${checked}`;
+        await this.recordImmediate(inv, tool, args, "error", msg, "invalid_arguments");
+        return result(tool.name, `Fel: ${msg}`);
+      }
+      alternatives.push({ text: alt.text, tool: checked?.tool.name ?? null, action: checked?.action ?? null });
+    }
+    return this.park(inv, tool, args, "choice", undefined, { question: args.fraga, background: args.bakgrund ?? null, alternatives, chosen: null });
+  }
+
+  /**
+   * ask_owner: may an answer run this call on a click? Only a tool the bot has (L-08: a built-in, or a connector tool
+   * it has access to with the owner's own connection), never a G-06 one, not switched off or blocked, and with
+   * arguments valid against the tool's own schema. Returns the reason in Swedish, or the tool and what the call does.
+   */
+  private async choiceCall(inv: Invocation, name: string, rawArgs: Record<string, unknown>): Promise<string | { tool: RegisteredTool; action: string }> {
+    const builtin = this.app.tools.get(name);
+    const resolved = builtin ? null : await this.app.connectors.resolveForBot(inv.botId, inv.ownerId, name);
+    const tool = builtin ?? resolved?.tool;
+    if (!tool) return `verktyget ${name} finns inte.`;
+    if (isForbidden(tool.categories)) return FORBIDDEN_RESULT;
+    if (resolved?.refusal) return resolved.refusal;
+    if (resolved?.needsAuth) return `${resolved.connector.name} kräver att ägaren loggar in igen.`;
+    if (inv.toolSearch && tool.connector && !inv.foundTools?.includes(tool.name)) return TOOL_NOT_LOADED_RESULT;
+    if ((tool.needsImageModel && !(await this.imageModelChosen())) || (tool.needsSearch && !this.app.config.searchApiKey)) {
+      return `verktyget ${name} finns inte.`;
+    }
+    if (!choosable(tool)) return CHOICE_TOOL_REFUSED;
+    if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) return PRIMARY_ONLY_RESULT;
+    const eff = await this.effectiveRule(inv.botId, tool);
+    if (!eff.enabled) return "verktyget är avstängt för den här boten.";
+    if (eff.rule === "block") return "ägaren har spärrat det här verktyget för boten.";
+    const parsed = validateToolArgs(tool, rawArgs);
+    if (!parsed.ok) return `ogiltiga argument för ${name}: ${describeFieldErrors(parsed.fields)}`;
+    try {
+      return { tool, action: await tool.describeForApproval(parsed.data, this.toolContext(inv)) };
+    } catch (err) {
+      return err instanceof ToolRefusal || err instanceof ToolError ? err.message : `verktyget ${name} kunde inte förberedas.`;
+    }
+  }
+
+  /**
+   * ask_owner after the owner's answer. A plain answer: the bot is told which. An answer with a call: the call goes
+   * through invoke with every check (G-06, access, rule "block", arguments …) and the click as its approval
+   * (preApproved), so it runs once, exactly as stored on the card, and never makes a second card.
+   */
+  private async completeChoice(approval: ApprovalRow, row: ToolCallRow, inv: Omit<Invocation, "call">): Promise<GatewayOutcome> {
+    const chosen = approval.status === "allowed_once" ? (approval.choice?.chosen ?? null) : null;
+    const alt = chosen === null ? undefined : (approval.arguments as AskOwnerArgs).alternativ[chosen];
+    if (!alt) {
+      if (approval.closedByMessage) {
+        await this.finish(row, "aborted", CLOSED_BY_MESSAGE_NOTE, null, inv);
+        return result(ASK_OWNER, CHOICE_CLOSED_BY_MESSAGE_RESULT);
+      }
+      await this.finish(row, "denied", null, null, inv);
+      return result(ASK_OWNER, CHOICE_DENIED_RESULT);
+    }
+    await this.finish(row, "ok", null, null, inv);
+    const picked = `Ägaren valde: ${alt.text}.`;
+    if (!alt.verktyg) return result(ASK_OWNER, picked);
+    const out = await this.invoke({
+      ...inv,
+      call: { id: `${row.modelCallId}_svar`, name: alt.verktyg, arguments: JSON.stringify(alt.argument ?? {}) },
+      preApproved: true,
+    });
+    if (out.kind !== "result") return result(ASK_OWNER, `${picked} Fel: ${CHOICE_TOOL_REFUSED}`);
+    return { ...out, content: [wrapToolResult(ASK_OWNER, `${picked} Resultat av ${alt.verktyg}:`), out.content].join("\n") };
   }
 
   /**
@@ -1098,11 +1204,17 @@ export class ToolGateway {
     args: Record<string, unknown>,
     reason: ApprovalReason,
     note?: string,
+    choice?: ApprovalChoice,
   ): Promise<GatewayOutcome> {
     // R5: a part of delegate_research never makes a card (the leak guard, a skill's askTools …): refused instead.
     if (inv.researchPart) {
       await this.recordImmediate(inv, tool, args, "refused", PART_REFUSED_RESULT, "refused");
       return result(tool.name, `Fel: ${PART_REFUSED_RESULT}`);
+    }
+    // ask_owner: the click approved the chosen call in place of its rule's (or skill's) card, never another kind of card.
+    if (inv.preApproved) {
+      await this.recordImmediate(inv, tool, args, "refused", CHOICE_TOOL_REFUSED, "refused");
+      return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
     }
     const { db, config, realtime } = this.app;
     // Browser / vault cards: the page, the target and a screenshot, looked up now.
@@ -1115,7 +1227,9 @@ export class ToolGateway {
       }
     }
     const summary =
-      reason === "external_content"
+      reason === "choice"
+        ? tool.summarize(args)
+        : reason === "external_content"
         ? `${note ?? EXTERNAL_CONTENT_NOTE}\n\n${prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv)))}`
         : reason === "confirm"
           ? (prepared?.summary ?? (await tool.describeForApproval(args, this.toolContext(inv))))
@@ -1168,6 +1282,7 @@ export class ToolGateway {
           groupId: runRow?.groupId ?? null,
           arguments: args,
           browser: prepared?.browser ?? null,
+          choice: choice ?? null,
           slack: slackThread ? { slackThreadId: slackThread.id, channelName: slackThread.channelName, isDm: slackThread.isDm } : null,
           expiresAt: new Date(Date.now() + config.approvalTtlMs),
         })
@@ -1182,7 +1297,7 @@ export class ToolGateway {
         objectId: approval!.id,
         botId: inv.botId,
         ownerId: inv.ownerId,
-        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories, reason },
+        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories, reason, ...(choice ? { question: choice.question } : {}) },
       });
       return { row: row!, approval: approval! };
     });
@@ -1194,7 +1309,7 @@ export class ToolGateway {
         userId: inv.ownerId,
         kind: "approval",
         botId: inv.botId,
-        title: "En bot väntar på ditt godkännande",
+        title: choice ? "En bot frågar dig" : "En bot väntar på ditt godkännande",
         body: summary.split("\n")[0]!.slice(0, 300),
         link: { type: "approval", id: approval.id },
       })

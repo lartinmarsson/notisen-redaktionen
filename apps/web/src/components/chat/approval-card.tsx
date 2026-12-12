@@ -15,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Select, TextArea, TextInput } from "../ui/field";
 import { ArgumentsView, displayValue, isLongValue, orderedEntries } from "./arguments-view";
+import { ChoiceCard } from "./choice-card";
 
 type ParamSchema = { type?: string | string[] };
 
@@ -402,6 +403,9 @@ export function ApprovalCard({
   };
 
   const titleId = `approval-${approval.id}-title`;
+
+  // ask_owner: a question with answers as buttons, not an approval.
+  if (approval.choice) return <ChoiceCard approval={approval} choice={approval.choice} context={context} substituteFor={substituteFor} />;
 
   if (approval.status === "cancelled" && approval.closedByMessage) {
     return <ClosedByMessageCard approval={approval} name={name} headline={headline ?? approval.summary} titleId={titleId} context={context} />;
