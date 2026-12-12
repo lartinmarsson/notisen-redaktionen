@@ -284,6 +284,7 @@ export function AutomationMessageCard(props: Props): React.ReactNode {
     case "chat":
     case "handoff":
     case "board_post":
+    case "bot_question":
       return null;
     default:
       return props.message.kind satisfies never;

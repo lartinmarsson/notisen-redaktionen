@@ -13,7 +13,7 @@ import { BotAvatar } from "../ui/avatar";
 import { Button, IconButton } from "../ui/button";
 import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
-import { BoardPostMessageCard, HandoffMessageCard } from "./special-messages";
+import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { RunInfo } from "../proactive/run-info";
 import { ImportantMark } from "../review/review-parts";
@@ -283,6 +283,7 @@ export const MessageItem = memo(function MessageItem({
 
   if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind === "board_post") return <BoardPostMessageCard message={message} anchor={anchor} ring={ring} />;
+  if (message.kind === "bot_question") return <BotQuestionMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind !== "chat") return <AutomationMessageCard message={message} botId={bot.id} anchor={anchor} ring={ring} />;
   if (message.superseded) return <SupersededDraft message={message} anchor={anchor} ring={ring} />;
 

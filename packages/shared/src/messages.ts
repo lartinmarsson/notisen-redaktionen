@@ -30,6 +30,9 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  * brief: the morning brief's row (senderType "system", `briefId`); the main bot's answer follows.
  * board_trigger: the row "Tavla: namn – rubrik" a board trigger's run starts from (`boardTriggerId`, `boardPostId`).
  * connector_trigger (M7 step C): the row "Nytt mejl: namn – 3 nya" a connector trigger's run starts from (`connectorTriggerId`).
+ * bot_question: another bot asked this bot a question (ask_bot) and it has ended (answered, declined, failed):
+ * a copy in the bot's own thread, so its owner sees it there and the bot has it in its history. The sender is
+ * the asking bot, `exchangeId` the question (GET /exchanges/:id); the text is the short line the history shows.
  */
 export const MessageKindSchema = z.enum([
   "chat",
@@ -41,6 +44,7 @@ export const MessageKindSchema = z.enum([
   "brief",
   "board_trigger",
   "connector_trigger",
+  "bot_question",
 ]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
@@ -96,7 +100,7 @@ export const MessageSchema = z.object({
   runId: IdSchema.nullable(),
   status: MessageStatusSchema,
   kind: MessageKindSchema,
-  /** kind "handoff": the hand-over (GET /exchanges/:id). */
+  /** kind "handoff": the hand-over; kind "bot_question": the question (GET /exchanges/:id). */
   exchangeId: IdSchema.nullable(),
   /** kind "board_post": the post (GET /board/:id). */
   boardPostId: IdSchema.nullable(),

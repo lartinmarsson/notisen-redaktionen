@@ -1,14 +1,89 @@
 "use client";
 
 import type { Message } from "@redaktionen/shared";
-import { ArrowRightLeft, ArrowUpRight, StickyNote } from "lucide-react";
+import { ArrowRightLeft, ArrowUpRight, ChevronRight, MessagesSquare, StickyNote } from "lucide-react";
 import Link from "next/link";
-import { formatFull, formatTime } from "@/lib/format";
+import { useState } from "react";
+import { formatFull, formatTime, formatUsd } from "@/lib/format";
 import { BOARD_KIND_LABELS, partyName } from "@/lib/labels";
 import { useBoardPost, useExchange, useMeId } from "@/lib/queries";
-import { ExchangeBlock, ExchangeStatusText, HandoffFiles } from "../exchanges/exchange-parts";
+import { ExchangeAnswer, ExchangeBlock, exchangeReason, ExchangeStatusText, HandoffFiles } from "../exchanges/exchange-parts";
 
 type AnchorProps = { id: string; "data-message-id": string };
+
+/**
+ * Another bot asked this bot a question (kind "bot_question", written when the question ended): the same
+ * collapsed card the asker's thread shows for its ask_bot call, here as "Researchern frågade mig". Expanded:
+ * the question, the context and the answer from the exchange (its recipient's owner sees all of it).
+ */
+export function BotQuestionMessageCard({ message, anchor, ring }: { message: Message; anchor: AnchorProps; ring: string }) {
+  const [open, setOpen] = useState(false);
+  const meId = useMeId();
+  const query = useExchange(message.exchangeId);
+  const ex = query.data?.exchange;
+  const asker = ex ? partyName(ex.asker, meId) : "En annan bot";
+  const reason = ex ? exchangeReason(ex, meId) : null;
+  const contentId = `bot-question-${message.id}`;
+  return (
+    <div {...anchor} className={`pl-9 ${ring}`} data-testid="bot-question-message" data-exchange-id={message.exchangeId ?? undefined}>
+      <div className="rounded-lg border border-line bg-surface">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => setOpen(!open)}
+          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-surface-2"
+        >
+          <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+          <MessagesSquare className="size-3.5 shrink-0 text-text-3" aria-hidden />
+          <span className="min-w-0 font-medium" data-testid="bot-question-title">
+            {asker} frågade mig
+          </span>
+          {ex && <ExchangeStatusText status={ex.status} className="text-[12.5px]" />}
+          <time className="ml-auto text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+            {formatTime(message.createdAt)}
+          </time>
+        </button>
+        {!open && (
+          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[12.5px] text-text-3" title={ex?.question ?? message.text}>
+            {ex?.question ?? message.text}
+          </p>
+        )}
+        {open && (
+          <div id={contentId} className="flex flex-col gap-3 border-t border-line px-3 py-3 sm:pl-[2.6rem]">
+            {ex ? (
+              <>
+                <ExchangeBlock label="Fråga" testId="bot-question-question" tone="quoted">
+                  {ex.question}
+                </ExchangeBlock>
+                {ex.context && (
+                  <ExchangeBlock label="Underlag" tone="quoted">
+                    {ex.context}
+                  </ExchangeBlock>
+                )}
+                {ex.status === "answered" && ex.answer !== null && <ExchangeAnswer text={ex.answer} />}
+                {reason && <p className="text-[13px] text-danger [overflow-wrap:anywhere]">{reason}</p>}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
+                  {ex.costUsd > 0 && <span className="tabular">Kostnad {formatUsd(ex.costUsd)}</span>}
+                  <Link
+                    href={`/fraga/${ex.id}`}
+                    className="inline-flex items-center gap-0.5 font-medium text-accent-text hover:underline"
+                    data-testid="bot-question-open"
+                  >
+                    Öppna frågan
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <p className="text-[13px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">{message.text}</p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /**
  * A hand-over another bot sent to this bot (kind "handoff"): its own card, clearly written by
