@@ -183,7 +183,7 @@ test("three failed runs pause the routine: a card in Väntar på dig and a notif
     await page.getByTestId("pending-link").click();
     const card = page.getByTestId("inbox-routine-paused").filter({ hasText: name });
     await expect(card).toBeVisible();
-    await expect(card).toContainText("Senaste felet: Modelleverantören svarade med ett fel (HTTP 503)");
+    await expect(card).toContainText("Senaste felet: Modellen gick inte att nå just nu (HTTP 503)");
     await card.getByTestId("inbox-routine-resume").click();
     await expect(card).toHaveCount(0);
 

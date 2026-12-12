@@ -97,6 +97,8 @@ export const BotSchema = z.object({
   status: BotStatusSchema,
   /** Swedish explanation of the last failure while status is "error". */
   errorMessage: z.string().nullable(),
+  /** When the bot went into "error" (ISO), so an old failure is not read as a current one; null otherwise. */
+  errorAt: z.string().nullable().optional(),
   /**
    * True when the bot needs its owner: waiting for approval, in error, or a connector it may
    * use needs the owner to sign in again (see connectorsNeedingAuth).

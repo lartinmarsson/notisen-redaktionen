@@ -122,6 +122,9 @@ function httpError(status: number, detail: string): ProviderError {
   if (status === 429) {
     return new ProviderError("http", `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`, "", status);
   }
+  if (status >= 500) {
+    return new ProviderError("http", `Modellen gick inte att nå just nu (HTTP ${status}). Försök igen om en stund.${suffix}`, "", status);
+  }
   return new ProviderError("http", `Modelleverantören svarade med ett fel (HTTP ${status}).${suffix}`, "", status);
 }
 

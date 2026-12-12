@@ -6,6 +6,7 @@ import { useBrowserStatus } from "@/lib/browser-queries";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { dmThreadId, slackThreadIdOf, useConnectors, useInbox, useMeId, useRuns } from "@/lib/queries";
+import { formatWhen } from "@/lib/format";
 import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -72,6 +73,13 @@ function elsewhereText(place: Exclude<WaitingPlace, { where: "dm" }>): string {
   }
 }
 
+/** The failure in one plain line: when it happened, and the explanation without the provider's raw answer (it is on the run). */
+export function errorLine(bot: Pick<Bot, "errorMessage" | "errorAt">): string {
+  const text = (bot.errorMessage ?? "").split(" Svar: ")[0]!.trim();
+  const when = bot.errorAt ? `Misslyckades ${formatWhen(bot.errorAt)}` : "Senaste uppdraget misslyckades";
+  return text ? `${when}: ${text}` : when;
+}
+
 function statusLine(
   bot: Bot,
   run: Run | undefined,
@@ -95,7 +103,7 @@ function statusLine(
     return { text: run.statusLine ?? RUN_STATUS_LABELS[run.status], tone: "work" };
   }
   if (bot.status === "waiting") return { text: "Väntar på dig", tone: "attention" };
-  if (bot.status === "error") return { text: bot.errorMessage ?? "Senaste uppdraget misslyckades", tone: "error" };
+  if (bot.status === "error") return { text: errorLine(bot), tone: "error" };
   if (bot.archived) return { text: "Arkiverad", tone: "muted" };
   if (bot.paused) return { text: "Pausad", tone: "muted" };
   return null;

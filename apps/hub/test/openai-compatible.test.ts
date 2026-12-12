@@ -199,7 +199,7 @@ describe("openai-compatible provider through the hub", () => {
     const bot = await martin.createBot(t, { modelId: modelIds["fake-500"] });
     const run = await martin.waitForRun((await martin.send(bot.id, "Hej")).runId!);
     expect(run.status).toBe("failed");
-    expect(run.error).toMatch(/svarade med ett fel \(HTTP 500\)/);
+    expect(run.error).toMatch(/gick inte att nå just nu \(HTTP 500\)/);
   });
 
   it("HTTP 500 twice before anything streamed: the fallback model answers (B-07)", async () => {

@@ -52,6 +52,8 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     selfCheck: b.selfCheck,
     status: b.status,
     errorMessage: b.errorMessage,
+    // updated_at changes only when the status changes, so in "error" it is when the failure happened.
+    errorAt: b.status === "error" ? b.updatedAt.toISOString() : null,
     attention: b.status === "waiting" || b.status === "error" || needingAuth.length > 0,
     connectorsNeedingAuth: needingAuth,
     paused: b.paused,
