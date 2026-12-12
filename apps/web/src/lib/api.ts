@@ -1,4 +1,5 @@
 import type {
+  FollowupsResponse,
   AdminBotActionRequest,
   AdminBotResponse,
   AdminBotsActionRequest,
@@ -431,6 +432,9 @@ export const api = {
   createRoutine: (botId: string, body: CreateRoutineRequest) => post<RoutineResponse>(`/bots/${botId}/routines`, body),
   updateRoutine: (id: string, body: UpdateRoutineRequest) => patch<RoutineResponse>(`/routines/${id}`, body),
   deleteRoutine: (id: string) => del<OkResponse>(`/routines/${id}`),
+  // follow-ups the bot booked for itself (schedule_followup)
+  followups: (botId: string) => get<FollowupsResponse>(`/bots/${botId}/followups`),
+  deleteFollowup: (id: string) => del<OkResponse>(`/followups/${id}`),
   pauseRoutine: (id: string) => post<RoutineResponse>(`/routines/${id}/pause`),
   resumeRoutine: (id: string) => post<RoutineResponse>(`/routines/${id}/resume`),
   runRoutine: (id: string) => post<RoutineRunResponse>(`/routines/${id}/run`),

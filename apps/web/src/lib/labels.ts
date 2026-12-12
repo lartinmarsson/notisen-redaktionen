@@ -81,6 +81,9 @@ const TOOL_NAMES: Record<string, string> = {
   board_comment: "Kommentera ett inlägg",
   board_done: "Markera ett inlägg som klart",
   propose_routine: "Föreslå en rutin",
+  schedule_followup: "Boka en uppföljning",
+  list_followups: "Visa bokade uppföljningar",
+  cancel_followup: "Ta bort en uppföljning",
   create_suggestion: "Lämna ett förslag",
   team_overview: "Överblick över dina bots",
   create_bot: "Skapa bot",
@@ -143,6 +146,10 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   board_done: "Markerar ett inlägg som klart, med ett kort resultat.",
   propose_routine:
     "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
+  schedule_followup:
+    "Boten bokar en uppföljning åt sig själv, till exempel om 14 dagar. Då får den ett meddelande i sin egen tråd. Inget kort, utom när uppdraget har läst innehåll utifrån. Högst 20 åt gången.",
+  list_followups: "Visar botens bokade uppföljningar.",
+  cancel_followup: "Tar bort en av botens egna bokade uppföljningar.",
   create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
   team_overview:
     "Ger huvudboten en överblick över dina bots: modell, webbläsare, status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
@@ -452,6 +459,8 @@ const PROACTIVITY_EVENT_LABELS: Record<ProactivityActivityEventType, string> = {
   "routine.paused": "Rutin pausades",
   "routine.resumed": "Rutin återupptogs",
   "routine.run_skipped": "En rutinkörning hoppades över",
+  "followup.created": "Uppföljning bokades",
+  "followup.deleted": "Uppföljning togs bort",
   "webhook.created": "Webhook skapades",
   "webhook.updated": "Webhook ändrades",
   "webhook.deleted": "Webhook raderades",

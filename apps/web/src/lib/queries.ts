@@ -111,6 +111,7 @@ export const qk = {
   // Proactivity (milestone 4): see src/lib/proactive-queries.ts.
   routines: (botId: string) => ["routines", botId] as const,
   routineRuns: (routineId: string) => ["routineRuns", routineId] as const,
+  followups: (botId: string) => ["followups", botId] as const,
   webhooks: (botId: string) => ["webhooks", botId] as const,
   webhookEvents: (webhookId: string) => ["webhookEvents", webhookId] as const,
   boardTriggers: (botId: string) => ["boardTriggers", botId] as const,
