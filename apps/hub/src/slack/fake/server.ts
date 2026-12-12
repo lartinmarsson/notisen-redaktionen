@@ -8,7 +8,8 @@ import Fastify, { type FastifyInstance } from "fastify";
  *
  * - the Web API methods the bridge uses, under /api/:method (auth.test, apps.connections.open,
  *   chat.postMessage, chat.update, chat.postEphemeral, conversations.replies, conversations.open,
- *   conversations.info, users.info), with Slack's answers ({ ok, error }), rate limits (429 +
+ *   conversations.info, users.info; for slack_read conversations.list and conversations.history, which
+ *   answer missing_scope like Slack), with Slack's answers ({ ok, error }), rate limits (429 +
  *   Retry-After) and the x-oauth-scopes header;
  * - Socket Mode at /socket/:appId (hello, events_api and interactive envelopes, acks, disconnect);
  * - control endpoints under /_fake/* to set up a workspace and act as people in it (see README:
@@ -60,6 +61,7 @@ export interface FakeChannel {
   name: string | null;
   isIm: boolean;
   members: Set<string>;
+  topic: string | null;
 }
 
 export interface FakeMessage {
@@ -201,12 +203,13 @@ export class FakeSlackState {
     return u;
   }
 
-  createChannel(input: { name: string; members?: string[]; private?: boolean }): FakeChannel {
+  createChannel(input: { name: string; members?: string[]; private?: boolean; topic?: string }): FakeChannel {
     const ch: FakeChannel = {
       id: id(input.private ? "G" : "C"),
       name: input.name.replace(/^#/, ""),
       isIm: false,
       members: new Set(input.members ?? []),
+      topic: input.topic ?? null,
     };
     this.channels.set(ch.id, ch);
     return ch;
@@ -217,7 +220,7 @@ export class FakeSlackState {
     for (const ch of this.channels.values()) {
       if (ch.isIm && ch.members.has(userId) && ch.members.has(botUserId) && ch.members.size === 2) return ch;
     }
-    const ch: FakeChannel = { id: id("D"), name: null, isIm: true, members: new Set([userId, botUserId]) };
+    const ch: FakeChannel = { id: id("D"), name: null, isIm: true, members: new Set([userId, botUserId]), topic: null };
     this.channels.set(ch.id, ch);
     return ch;
   }
@@ -490,6 +493,47 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         const limit = Number(args.limit ?? 100);
         return { ok: true, messages: list.slice(0, limit).map(view), has_more: list.length > limit };
       }
+      case "conversations.history": {
+        const ch = state.channels.get(args.channel ?? "");
+        if (!ch) return { ok: false, error: "channel_not_found" };
+        const scope = ch.isIm ? "im:history" : ch.id.startsWith("G") ? "groups:history" : "channels:history";
+        if (!app.scopes.includes(scope)) return { ok: false, error: "missing_scope", needed: scope, provided: app.scopes.join(",") };
+        // Slack: a private channel the bot is not in does not exist for it.
+        if (!ch.members.has(app.botUserId)) return { ok: false, error: ch.id.startsWith("C") ? "not_in_channel" : "channel_not_found" };
+        const replies = (ts: string) => state.messages.filter((m) => m.channel === ch.id && m.threadTs === ts && m.ts !== ts).length;
+        const top = state.messages.filter((m) => m.channel === ch.id && (!m.threadTs || m.threadTs === m.ts)).reverse();
+        const limit = Number(args.limit ?? 100);
+        return {
+          ok: true,
+          messages: top.slice(0, limit).map((m) => ({ ...view(m), ...(replies(m.ts) ? { reply_count: replies(m.ts) } : {}) })),
+          has_more: top.length > limit,
+        };
+      }
+      case "conversations.list": {
+        const types = (args.types ?? "public_channel").split(",");
+        for (const [type, scope] of [
+          ["public_channel", "channels:read"],
+          ["private_channel", "groups:read"],
+        ] as const) {
+          if (types.includes(type) && !app.scopes.includes(scope)) return { ok: false, error: "missing_scope", needed: scope, provided: app.scopes.join(",") };
+        }
+        // Public channels are listed for everyone, private ones only for their members (as in Slack).
+        const list = [...state.channels.values()].filter((c) =>
+          c.isIm ? false : c.id.startsWith("G") ? types.includes("private_channel") && c.members.has(app.botUserId) : types.includes("public_channel"),
+        );
+        return {
+          ok: true,
+          channels: list.map((c) => ({
+            id: c.id,
+            name: c.name,
+            is_private: c.id.startsWith("G"),
+            is_member: c.members.has(app.botUserId),
+            num_members: c.members.size,
+            topic: { value: c.topic ?? "" },
+          })),
+          response_metadata: { next_cursor: "" },
+        };
+      }
       case "conversations.open": {
         const user = (args.users ?? "").split(",")[0] ?? "";
         if (!state.users.has(user)) return { ok: false, error: "user_not_found" };
@@ -506,6 +550,8 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
             is_im: ch.isIm,
             is_member: ch.members.has(app.botUserId),
             is_private: ch.id.startsWith("G"),
+            num_members: ch.members.size,
+            topic: { value: ch.topic ?? "" },
           },
         };
       }
@@ -543,7 +589,7 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     return { ok: true };
   });
   server.post<{ Body: FakeUserInput }>("/_fake/users", async (req) => ({ ok: true, ...state.createUser(req.body) }));
-  server.post<{ Body: { name: string; members?: string[]; private?: boolean } }>("/_fake/channels", async (req) => {
+  server.post<{ Body: { name: string; members?: string[]; private?: boolean; topic?: string } }>("/_fake/channels", async (req) => {
     const ch = state.createChannel(req.body);
     return { ok: true, id: ch.id, name: ch.name };
   });

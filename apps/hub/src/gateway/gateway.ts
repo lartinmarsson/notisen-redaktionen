@@ -185,6 +185,7 @@ export const REFLECTION_READ_ONLY_RESULT =
 export const REFLECTION_ONLY_RESULT = "Förbättringsförslag kan bara göras under en veckoreflektion.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
+export const SLACK_OFF_RESULT = "Boten har ingen Slack-koppling som är på.";
 
 /** The leak guard's card (web_fetch / browser_open with an address the run has not seen). */
 export function addressNote(url: string): string {
@@ -284,6 +285,7 @@ export class ToolGateway {
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
     const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
     const searchOff = !!tool.needsSearch && !this.app.config.searchApiKey;
+    const slackOff = !!tool.needsSlack && !(await this.app.slack.toolsOn(botId));
     const offered =
       canReach &&
       eff.enabled &&
@@ -296,7 +298,8 @@ export class ToolGateway {
       (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
       !browserOff &&
       !imageOff &&
-      !searchOff;
+      !searchOff &&
+      !slackOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -320,7 +323,9 @@ export class ToolGateway {
           ? "Ingen bildmodell är vald. En admin väljer den under Inställningar → Admin."
           : searchOff
             ? "Sökning är inte inställd. En admin lägger in en söknyckel på servern."
-            : null,
+            : slackOff
+              ? "Boten har ingen Slack-koppling som är på. Koppla en Slack-app under botens inställningar → Slack."
+              : null,
       // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
       ...(tool.connector ? { searchable: offered } : {}),
     };
@@ -562,10 +567,12 @@ export class ToolGateway {
     const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     const imageModel = await this.imageModelChosen();
+    const slackOn = await this.app.slack.toolsOn(botId);
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
+      if (tool.needsSlack && !slackOn) continue;
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.
@@ -651,6 +658,10 @@ export class ToolGateway {
         await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "browser_disabled");
         return result(tool.name, `Fel: ${msg}`);
       }
+    }
+    if (tool.needsSlack && !(await this.app.slack.toolsOn(inv.botId))) {
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", SLACK_OFF_RESULT, "refused");
+      return result(tool.name, `Fel: ${SLACK_OFF_RESULT}`);
     }
     if (rawArgs === null) {
       const msg = "Argumenten var inte giltig JSON.";
@@ -955,6 +966,7 @@ export class ToolGateway {
     if ((tool.needsImageModel && !(await this.imageModelChosen())) || (tool.needsSearch && !this.app.config.searchApiKey)) {
       return `verktyget ${name} finns inte.`;
     }
+    if (tool.needsSlack && !(await this.app.slack.toolsOn(inv.botId))) return SLACK_OFF_RESULT;
     if (!choosable(tool)) return CHOICE_TOOL_REFUSED;
     if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) return PRIMARY_ONLY_RESULT;
     const eff = await this.effectiveRule(inv.botId, tool);

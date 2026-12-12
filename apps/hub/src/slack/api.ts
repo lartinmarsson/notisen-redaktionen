@@ -12,6 +12,8 @@ export class SlackApiError extends Error {
     /** Slack's error code ("invalid_auth", "channel_not_found", "not_in_channel", "ratelimited", …) or "network". */
     readonly code: string,
     message?: string,
+    /** missing_scope: the scope(s) Slack says the call needs ("channels:history"). */
+    readonly needed?: string,
   ) {
     super(message ?? code);
   }
@@ -59,6 +61,20 @@ export interface SlackReply {
   text: string;
   subtype: string | null;
   files: boolean;
+  /** Replies in the thread this message starts (0 if none). */
+  replyCount: number;
+  /** A bot's post without a user: the name it posted as. */
+  username: string | null;
+}
+
+/** A channel as conversations.list / conversations.info give it (slack_read). */
+export interface SlackChannel {
+  id: string;
+  name: string | null;
+  isPrivate: boolean;
+  isMember: boolean;
+  topic: string | null;
+  members: number | null;
 }
 
 export class SlackApi {
@@ -100,7 +116,7 @@ export class SlackApi {
       } catch {
         throw new SlackApiError("bad_response", `Slack svarade med status ${res.status}.`);
       }
-      if (!json.ok) throw new SlackApiError(json.error ?? "unknown_error");
+      if (!json.ok) throw new SlackApiError(json.error ?? "unknown_error", undefined, typeof json.needed === "string" ? json.needed : undefined);
       // auth.test: the token's scopes come in a header.
       if (method === "auth.test") json["__scopes"] = res.headers.get("x-oauth-scopes") ?? "";
       return json;
@@ -153,16 +169,31 @@ export class SlackApi {
   /** A thread's messages, oldest first (at most `limit`). */
   async replies(channel: string, ts: string, limit = 100): Promise<SlackReply[]> {
     const r = await this.call("conversations.replies", { channel, ts, limit });
-    const list = Array.isArray(r.messages) ? (r.messages as Record<string, unknown>[]) : [];
-    return list.map((m) => ({
-      ts: String(m.ts ?? ""),
-      threadTs: str(m.thread_ts),
-      user: str(m.user),
-      botId: str(m.bot_id),
-      text: String(m.text ?? ""),
-      subtype: str(m.subtype),
-      files: Array.isArray(m.files) && m.files.length > 0,
-    }));
+    return messagesOf(r);
+  }
+
+  /** slack_read: a channel's latest top-level messages, newest first (needs channels:history / groups:history). */
+  async history(channel: string, limit: number): Promise<SlackReply[]> {
+    return messagesOf(await this.call("conversations.history", { channel, limit }));
+  }
+
+  /** slack_read: the workspace's channels the bot can see, not archived (needs channels:read and groups:read). */
+  async listChannels(maxPages = 10): Promise<SlackChannel[]> {
+    const out: SlackChannel[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const r = await this.call("conversations.list", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, cursor });
+      for (const ch of Array.isArray(r.channels) ? (r.channels as Record<string, unknown>[]) : []) out.push(channelOf(ch));
+      cursor = str(((r.response_metadata ?? {}) as Record<string, unknown>).next_cursor) ?? undefined;
+      if (!cursor) break;
+    }
+    return out;
+  }
+
+  /** slack_read: one channel by id (needs channels:read / groups:read). */
+  async channel(id: string): Promise<SlackChannel> {
+    const r = await this.call("conversations.info", { channel: id });
+    return channelOf((r.channel ?? { id }) as Record<string, unknown>);
   }
 
   /** The DM channel between the bot and a user. */
@@ -220,6 +251,33 @@ function userFrom(u: Record<string, unknown>, fallbackId: string): SlackUserInfo
  */
 export function fullMemberOf(info: SlackUserInfo, teamId: string): boolean {
   return info.teamId === teamId && !info.deleted && !info.isBot && !info.restricted && !info.stranger;
+}
+
+function messagesOf(r: SlackResponse): SlackReply[] {
+  const list = Array.isArray(r.messages) ? (r.messages as Record<string, unknown>[]) : [];
+  return list.map((m) => ({
+    ts: String(m.ts ?? ""),
+    threadTs: str(m.thread_ts),
+    user: str(m.user),
+    botId: str(m.bot_id),
+    text: String(m.text ?? ""),
+    subtype: str(m.subtype),
+    files: Array.isArray(m.files) && m.files.length > 0,
+    replyCount: typeof m.reply_count === "number" ? m.reply_count : 0,
+    username: str(m.username) ?? str(((m.bot_profile ?? {}) as Record<string, unknown>).name),
+  }));
+}
+
+function channelOf(ch: Record<string, unknown>): SlackChannel {
+  const topic = str(((ch.topic ?? {}) as Record<string, unknown>).value);
+  return {
+    id: String(ch.id ?? ""),
+    name: str(ch.name),
+    isPrivate: ch.is_private === true,
+    isMember: ch.is_member === true,
+    topic,
+    members: typeof ch.num_members === "number" ? ch.num_members : null,
+  };
 }
 
 function str(v: unknown): string | null {
