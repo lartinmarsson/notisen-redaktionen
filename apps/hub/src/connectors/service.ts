@@ -2,12 +2,15 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type {
+  AcceptConnectorToolsResponse,
+  ActionCategory,
   AdminConnector,
   AnyActivityEventType,
   BotConnector,
   ConnectionStatus,
   Connector,
   ConnectorAccess,
+  ConnectorWriteRule,
   ConnectorAuthMode,
   ConnectorTool,
   ConnectorUsageResponse,
@@ -1184,6 +1187,64 @@ export class ConnectorService {
     return toConnectorTool(updated!);
   }
 
+  /**
+   * "Godta appens märkning": reviews every available tool no admin has reviewed yet as the server
+   * labels it (suggestFromAnnotations), recorded like a single review. Never less cautious than what
+   * is stored: write wins over read and stored categories stay (never-allowed mappings included).
+   * A tool whose content changes later drops its review as usual. One activity entry for the lot.
+   */
+  async acceptSuggestions(user: UserRow, connectorId: string): Promise<AcceptConnectorToolsResponse> {
+    const row = await this.load(connectorId);
+    const counts = { reviewed: 0, reads: 0, writes: 0, forbidden: 0 };
+    // One at a time with syncs of the same connector, so a tool list arriving meanwhile is not overwritten.
+    const prev = this.syncing.get(row.id) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() =>
+      this.app.db.transaction(async (tx) => {
+        const pending = await tx
+          .select()
+          .from(connectorTools)
+          .where(and(eq(connectorTools.connectorId, row.id), eq(connectorTools.available, true), eq(connectorTools.reviewed, false)))
+          .for("update");
+        const now = new Date();
+        for (const tool of pending) {
+          const toolClass = tool.toolClass === "write" || tool.suggestedClass === "write" ? "write" : "read";
+          const categories = [...new Set<ActionCategory>([...tool.suggestedCategories, ...tool.categories])];
+          await tx
+            .update(connectorTools)
+            .set({
+              toolClass,
+              categories,
+              reviewed: true,
+              reviewedBy: user.id,
+              reviewedAt: now,
+              reviewedHash: tool.contentHash,
+              reviewedDescription: tool.description,
+              updatedAt: now,
+            })
+            .where(eq(connectorTools.id, tool.id));
+          counts.reviewed++;
+          if (isForbidden(categories)) counts.forbidden++;
+          else if (toolClass === "read") counts.reads++;
+          else counts.writes++;
+        }
+        if (counts.reviewed > 0) {
+          await this.log({ type: "user", user }, "connector.tools_reviewed", row, { count: counts.reviewed, reads: counts.reads, writes: counts.writes, forbidden: counts.forbidden }, tx);
+        }
+      }),
+    );
+    this.syncing.set(row.id, next);
+    try {
+      await next;
+    } finally {
+      if (this.syncing.get(row.id) === next) this.syncing.delete(row.id);
+    }
+    if (counts.reviewed > 0) {
+      this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
+      await this.publishBotsUsing(row.id);
+    }
+    return { tools: await this.listTools(row.id), ...counts };
+  }
+
   /** Who would be affected by deleting or changing a connector: public facts only (U-04). */
   async usage(connectorId: string): Promise<ConnectorUsageResponse> {
     const row = await this.load(connectorId);
@@ -1214,19 +1275,40 @@ export class ConnectorService {
   // ---------------------------------------------------------------- bots
 
   async access(botId: string, connectorId: string): Promise<ConnectorAccess> {
-    const [row] = await this.app.db
-      .select({ access: botConnectors.access })
-      .from(botConnectors)
-      .where(and(eq(botConnectors.botId, botId), eq(botConnectors.connectorId, connectorId)));
-    return row?.access ?? "off";
+    return (await this.accessAndWriteRule(botId, connectorId)).access;
   }
 
-  async setAccess(user: UserRow, bot: BotRow, connectorId: string, access: ConnectorAccess): Promise<void> {
+  private async accessAndWriteRule(botId: string, connectorId: string): Promise<{ access: ConnectorAccess; writeRule: ConnectorWriteRule }> {
+    const [row] = await this.app.db
+      .select({ access: botConnectors.access, writeRule: botConnectors.writeRule })
+      .from(botConnectors)
+      .where(and(eq(botConnectors.botId, botId), eq(botConnectors.connectorId, connectorId)));
+    return { access: row?.access ?? "off", writeRule: row?.access === "read_write" ? row.writeRule : "ask" };
+  }
+
+  /**
+   * The bot's access to a connector. Called for the owner's own choice (PUT /bots/:id/connectors, which
+   * always passes `writeRule`) and from update_bot after the owner's yes on a card (which never does,
+   * L-08). Without `writeRule` a bot that stays at read_write keeps its setting and anything else gets
+   * "ask": that path can never bring "allow" back or give it anew.
+   */
+  async setAccess(
+    user: UserRow,
+    bot: BotRow,
+    connectorId: string,
+    access: ConnectorAccess,
+    writeRule?: ConnectorWriteRule,
+  ): Promise<void> {
     const row = await this.load(connectorId);
+    const kept = writeRule === undefined && access === "read_write" ? (await this.accessAndWriteRule(bot.id, row.id)).writeRule : "ask";
+    const rule: ConnectorWriteRule = access === "read_write" ? (writeRule ?? kept) : "ask";
     await this.app.db
       .insert(botConnectors)
-      .values({ botId: bot.id, connectorId: row.id, access })
-      .onConflictDoUpdate({ target: [botConnectors.botId, botConnectors.connectorId], set: { access, updatedAt: new Date() } });
+      .values({ botId: bot.id, connectorId: row.id, access, writeRule: rule })
+      .onConflictDoUpdate({
+        target: [botConnectors.botId, botConnectors.connectorId],
+        set: { access, writeRule: rule, updatedAt: new Date() },
+      });
     await logActivity(this.app.db, {
       actorType: "user",
       actorId: user.id,
@@ -1235,7 +1317,7 @@ export class ConnectorService {
       objectId: row.id,
       botId: bot.id,
       ownerId: bot.ownerId,
-      payload: { access },
+      payload: { access, writeRule: rule },
     });
     await publishBot(this.app, bot.id);
   }
@@ -1250,9 +1332,9 @@ export class ConnectorService {
   }
 
   async botConnector(bot: BotRow, row: ConnectorRow, appIds?: Map<string, string>): Promise<BotConnector> {
-    const [connector, access, toolRows] = await Promise.all([
+    const [connector, { access, writeRule }, toolRows] = await Promise.all([
       this.toPersonal(row, bot.ownerId, appIds),
-      this.access(bot.id, row.id),
+      this.accessAndWriteRule(bot.id, row.id),
       this.app.db
         .select()
         .from(connectorTools)
@@ -1266,7 +1348,7 @@ export class ConnectorService {
       const reachable = row.enabled && connected && accessAllows(access, tool.toolClass);
       tools.push(await this.app.gateway.describe(bot.id, tool, reachable));
     }
-    return { connector, access, tools };
+    return { connector, access, writeRule, tools };
   }
 
   /**
@@ -1441,7 +1523,12 @@ export class ConnectorService {
       categories: eff.categories,
       returnsExternalContent: true,
       writesMemory: false,
-      connector: { id: connector.id, name: connector.name },
+      connector: {
+        id: connector.id,
+        name: connector.name,
+        // Only the card's wording: the categories (send_external) and the rule are unchanged.
+        internal: row.reviewed && row.annotations.openWorldHint === false,
+      },
       reviewed: row.reviewed,
       changedSinceReview: !row.reviewed && row.reviewedHash !== null && row.reviewedHash !== row.contentHash,
       // The usual default from class and categories: unreviewed tools carry send_external and

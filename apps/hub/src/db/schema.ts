@@ -9,6 +9,7 @@ import type {
   ApprovalStatus,
   Avatar,
   ConnectorAccess,
+  ConnectorWriteRule,
   ConnectorAuthMode,
   ConnectorKind,
   ConnectorTransport,
@@ -550,6 +551,8 @@ export const approvals = pgTable(
     /** Connector tools: which connector (no FK, the card outlives a deleted connector). */
     connectorId: uuid("connector_id"),
     connectorName: text("connector_name"),
+    /** Reviewed connector tool whose server says it stays inside the app (openWorldHint false): "Ändrar i <app>". */
+    connectorInternal: boolean("connector_internal").notNull().default(false),
     /** The server's display title for a connector tool (null for built-ins). */
     toolTitle: text("tool_title"),
     /** Set when the run answers another bot's question. */
@@ -861,6 +864,8 @@ export const botConnectors = pgTable(
       .notNull()
       .references(() => connectors.id, { onDelete: "cascade" }),
     access: text("access").$type<ConnectorAccess>().notNull(),
+    /** With read_write: "allow" lets reviewed writes without delete/pay/sign through without a card (owner only). */
+    writeRule: text("write_rule").$type<ConnectorWriteRule>().notNull().default("ask"),
     updatedAt: updatedAt(),
   },
   (t) => [primaryKey({ columns: [t.botId, t.connectorId] })],

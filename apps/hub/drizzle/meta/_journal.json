@@ -260,6 +260,13 @@
       "when": 1797056206723,
       "tag": "0036_valkort",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797059780874,
+      "tag": "0037_appregler",
+      "breakpoints": true
     }
   ]
 }

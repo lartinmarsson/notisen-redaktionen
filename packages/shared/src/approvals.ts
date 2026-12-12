@@ -97,6 +97,12 @@ export const ApprovalSchema = z.object({
   /** Set when the tool comes from a connector: the card names it. */
   connectorId: IdSchema.nullable(),
   connectorName: z.string().nullable(),
+  /**
+   * True when the connector tool is reviewed and its server says it stays inside the app
+   * (openWorldHint false): the card says "Ändrar i <app>" instead of "Skickar något utanför
+   * Redaktionen". The category is unchanged. Optional for cards made before it existed.
+   */
+  connectorInternal: z.boolean().optional(),
   reason: ApprovalReasonSchema,
   /** The exact arguments the bot asked to run the tool with. */
   arguments: JsonObjectSchema,

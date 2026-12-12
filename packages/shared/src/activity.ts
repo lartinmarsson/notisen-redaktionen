@@ -52,6 +52,8 @@ export const ConnectorActivityEventTypeSchema = z.enum([
   "connector.sync_failed",
   "connector.tool_changed",
   "connector.tool_reviewed",
+  /** "Godta appens märkning": every unreviewed tool reviewed at once (payload: count, reads, writes, forbidden). */
+  "connector.tools_reviewed",
   "connection.connected",
   "connection.disconnected",
   "connection.needs_auth",
