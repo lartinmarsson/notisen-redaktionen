@@ -30,9 +30,12 @@ const TITLES: Record<SettingsSection, string> = {
 
 export function SettingsDialog({
   section,
+  preset,
   onSectionChange,
 }: {
   section: SettingsSection | null;
+  /** Kopplingar: a ready-made connector's key to open the add form with. */
+  preset?: string | null;
   onSectionChange: (s: SettingsSection | null) => void;
 }) {
   const { me } = useShell();
@@ -87,7 +90,7 @@ export function SettingsDialog({
               {current === "people" && <PeopleSection />}
               {current === "bots" && <BotsAdminSection />}
               {current === "admin" && <AdminSection />}
-              {current === "connectors" && <ConnectorsAdmin />}
+              {current === "connectors" && <ConnectorsAdmin initialPreset={preset} />}
               {current === "outbox" && <OutboxSection />}
             </div>
           </div>

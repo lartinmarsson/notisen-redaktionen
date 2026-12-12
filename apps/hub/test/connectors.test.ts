@@ -111,6 +111,9 @@ describe("each bot acts with its owner's account", () => {
     expect(ok.status).toBe(200);
     expect(ConnectorSchema.parse(ok.body.connector)).toMatchObject({ status: "connected", secretLabel: "API-nyckel" });
     expect(JSON.stringify(ok.body)).not.toContain("nyckel-martin");
+    // Everyone sees the server's host name (for the app's logo), never the rest of the address.
+    expect(ok.body.connector.host).toBe(new URL(keyed.mcpUrl).hostname);
+    expect(JSON.stringify(ok.body)).not.toContain(new URL(keyed.mcpUrl).pathname);
     await review(martin, connector.id, "list_notes", { toolClass: "read", categories: [] });
     await review(martin, connector.id, "send_message", { toolClass: "write", categories: ["send_external"] });
     const notesTool = await modelName(martin, connector.id, "list_notes");

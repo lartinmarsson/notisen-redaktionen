@@ -484,7 +484,7 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
   return (
     <div className="flex flex-col gap-6" data-testid="app-page" data-connector-name={first.name}>
       <div className="flex items-start gap-3.5">
-        <ConnectorIcon icon={first.icon} size={56} className={status === "disabled" ? "opacity-60" : undefined} />
+        <ConnectorIcon icon={first.icon} host={first.host} size={56} className={status === "disabled" ? "opacity-60" : undefined} />
         <div className="min-w-0 flex-1">
           <h1 className="text-[20px] leading-tight font-semibold [overflow-wrap:anywhere]">{first.name}</h1>
           {first.description && <p className="mt-1 text-[14px] text-text-2">{first.description}</p>}
