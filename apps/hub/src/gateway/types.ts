@@ -197,6 +197,11 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   startsExchange?: boolean;
   /** hand_off: the gateway hands the task to another bot; the run does not park. */
   startsHandoff?: boolean;
+  /**
+   * task_submit / task_verify: offered only while the bot has a task in that role (assignee: taken; verifier:
+   * waiting for its check). Keeps the prompt small; the tool itself still checks the task on every call.
+   */
+  needsTaskRole?: "assignee" | "verifier";
   /** handoff_accept / handoff_decline: offered and allowed only in a run handling a hand-over. */
   onlyInHandoff?: boolean;
   /** handoff_decline: once it succeeds the run ends without another model turn. */

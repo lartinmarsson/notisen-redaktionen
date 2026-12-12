@@ -285,7 +285,11 @@ describe("item 7: prompt size", () => {
     const ASK_OWNER = 520;
     // schedule_followup and cancel_followup (which also lists): their specs, 629 characters measured; no standing rule.
     const FOLLOWUPS = 630;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS);
+    // Tasks (ärenden): task_create and board_read's number/kind, 831 characters measured. task_submit / task_verify
+    // are offered only while the bot has a task in that role (needsTaskRole), so not in a plain run.
+    const TASKS = 850;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS + TASKS);
+    expect(t.script.offeredSpecs[0]!.map((s) => s.name)).not.toContain("task_submit");
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
     // slack_read / slack_post only for a bot with a Slack connection: not part of this measure.

@@ -17,7 +17,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
+import { approvals, boardPosts, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
@@ -312,6 +312,7 @@ export class ToolGateway {
       eff.rule !== "block" &&
       !forbidden &&
       !tool.onlyInHandoff &&
+      !tool.needsTaskRole &&
       !tool.onlyInScan &&
       !tool.onlyInReflection &&
       !tool.onlyInToolSearch &&
@@ -587,6 +588,22 @@ export class ToolGateway {
       }));
   }
 
+  /** The roles the bot has in open tasks: assignee (taken) and/or verifier (waiting for its check). */
+  private async taskRoles(botId: string): Promise<Set<string>> {
+    const rows = await this.app.db
+      .select({ status: boardPosts.status, takenBy: boardPosts.takenByBotId, verifier: boardPosts.verifierBotId })
+      .from(boardPosts)
+      .where(
+        and(
+          eq(boardPosts.kind, "task"),
+          sql`((${boardPosts.status} = 'taken' and ${boardPosts.takenByBotId} = ${botId}) or (${boardPosts.status} = 'review' and ${boardPosts.verifierBotId} = ${botId}))`,
+        ),
+      );
+    const out = new Set<string>();
+    for (const r of rows) out.add(r.status === "taken" ? "assignee" : "verifier");
+    return out;
+  }
+
   /** The tools a run with these filters may be offered (built-in and, with the owner's id, connector tools). */
   private async offeredTools(botId: string, ownerId: string | undefined, opts: SpecOpts): Promise<RegisteredTool[]> {
     const out: RegisteredTool[] = [];
@@ -596,11 +613,17 @@ export class ToolGateway {
     const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
     const imageModel = await this.imageModelChosen();
     const slackOn = await this.app.slack.toolsOn(botId);
+    let taskRoles: Set<string> | null = null;
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
       if (tool.needsSlack && !slackOn) continue;
+      // task_submit / task_verify only while the bot has a task in that role.
+      if (tool.needsTaskRole) {
+        taskRoles ??= await this.taskRoles(botId);
+        if (!taskRoles.has(tool.needsTaskRole)) continue;
+      }
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.

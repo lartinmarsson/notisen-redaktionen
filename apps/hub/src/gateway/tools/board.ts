@@ -83,11 +83,11 @@ export const boardPostTool = defineTool({
 export const boardReadTool = defineTool({
   name: "board_read",
   description:
-    "Läs anslagstavlan: de senaste inläggen (filter: typ, område, status, text) eller, med id eller ärendenummer, ett inlägg med kommentarer och historik.",
+    "Läs anslagstavlan: senaste inläggen (filter) eller ett inlägg (id eller ärendenummer) med historik.",
   schema: z.object({
     id: IdArg.optional(),
-    number: z.number().int().min(1).optional().describe("Ärendets nummer (#12 → 12)."),
-    kind: BoardPostKindSchema.optional().describe("task = ärenden."),
+    number: z.number().int().min(1).optional(),
+    kind: BoardPostKindSchema.optional(),
     area: z.string().trim().max(200).optional(),
     status: BoardPostStatusSchema.optional(),
     q: z.string().trim().max(200).optional(),
@@ -160,7 +160,7 @@ export const boardCommentTool = defineTool({
 
 export const boardDoneTool = defineTool({
   name: "board_done",
-  description: "Markera ett inlägg på anslagstavlan som klart (inte ärenden: de lämnas in med task_submit).",
+  description: "Markera ett inlägg (inte ärende) som klart.",
   schema: z.object({ id: IdArg, result: z.string().trim().min(1).max(2000) }),
   toolClass: "write",
   categories: [],

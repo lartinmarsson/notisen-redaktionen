@@ -2,7 +2,7 @@ import { TaskPrioritySchema } from "@redaktionen/shared";
 import { z } from "zod";
 import { MAX_TASK_CHAIN } from "../../collab/board.js";
 import { stockholmDate } from "../../lib/time.js";
-import { defineTool, ToolRefusal } from "../types.js";
+import { defineTool, type RegisteredTool, ToolRefusal } from "../types.js";
 import { boardCall, botAuthor } from "./board.js";
 
 const IdArg = z.string().uuid();
@@ -28,17 +28,16 @@ export function parseDeadline(s: string): Date | null {
 export const taskCreateTool = defineTool({
   name: "task_create",
   description:
-    "Skapa ett ärende på anslagstavlan: en ansvarig bot, \"Klart när\" och en kontrollant som godkänner. " +
-    "Är en annan bot ansvarig får den ärendet i sin tråd och börjar arbeta. Utan kontrollant kontrollerar din ägare.",
+    "Skapa ett ärende: ansvarig bot, \"Klart när\" och kontrollant. Annan ansvarig bot börjar direkt. Utan kontrollant kontrollerar din ägare.",
   schema: z.object({
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(10000).optional(),
-    expected: z.string().trim().min(1).max(2000).describe("Klart när: hur man ser att det är löst."),
-    assignee: z.string().trim().min(1).max(200).optional().describe("Ansvarig bot (namn eller id). Utelämnat = du."),
-    verifier: z.string().trim().min(1).max(200).optional().describe("Kontrollant: en annan bot än den ansvariga."),
+    expected: z.string().trim().min(1).max(2000).describe("Hur man ser att det är löst."),
+    assignee: z.string().trim().min(1).max(200).optional().describe("Bot. Utelämnat = du."),
+    verifier: z.string().trim().min(1).max(200).optional().describe("Annan bot än ansvarig."),
     priority: TaskPrioritySchema.optional(),
-    deadline: z.string().trim().max(40).optional().describe("ÅÅÅÅ-MM-DD eller ISO-tid."),
-    affects: z.string().trim().max(500).optional().describe("Berörda sajter/system."),
+    deadline: z.string().trim().max(40).optional().describe("ÅÅÅÅ-MM-DD"),
+    affects: z.string().trim().max(500).optional().describe("Sajter/system."),
   }),
   toolClass: "write",
   categories: [],
@@ -90,7 +89,8 @@ export const taskCreateTool = defineTool({
   },
 });
 
-export const taskSubmitTool = defineTool({
+export const taskSubmitTool: RegisteredTool = {
+  ...defineTool({
   name: "task_submit",
   description:
     "Lämna in ett ärende du är ansvarig för: bevis på vad du gjort och hur du själv kontrollerat det mot \"Klart när\". " +
@@ -107,9 +107,12 @@ export const taskSubmitTool = defineTool({
       ? `Ärende #${post.task!.number} väntar nu på kontroll av ${verifier.name}.`
       : `Ärende #${post.task!.number} väntar nu på kontroll av ${post.author.userName}.`;
   },
-});
+  }),
+  needsTaskRole: "assignee",
+};
 
-export const taskVerifyTool = defineTool({
+export const taskVerifyTool: RegisteredTool = {
+  ...defineTool({
   name: "task_verify",
   description:
     "Som kontrollant: godkänn eller underkänn ett ärende som väntar på kontroll. Kontrollera själv mot \"Klart när\" med dina verktyg " +
@@ -133,4 +136,6 @@ export const taskVerifyTool = defineTool({
       ? `Ärende #${n} är underkänt och tillbaka hos ${post.takenBy?.botName ?? "den ansvariga"} med ditt skäl.`
       : `Ärende #${n} är underkänt ${post.task!.reopenCount} gånger och har fastnat: inga fler automatiska uppdrag startar. Ägaren ser det.`;
   },
-});
+  }),
+  needsTaskRole: "verifier",
+};
