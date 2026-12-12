@@ -1,7 +1,7 @@
 import { ApprovalSchema, BotToolSchema, BotToolsResponseSchema, limitText, type ToolLimit } from "@redaktionen/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { brokenLimit, parseLimitNumber } from "../src/gateway/limits.js";
-import { addConnector, enable, review, toolCall, tools } from "./support/connectors.js";
+import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
