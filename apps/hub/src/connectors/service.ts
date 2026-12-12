@@ -291,6 +291,7 @@ export class ConnectorService {
       appId: (appIds ?? (await this.appIds())).get(row.id) ?? row.id,
       // Only the person's own row is ever read here (statusFor), and never for shared sign-ins.
       accountLabel: st.conn && !isSharedAuth(row.authMode) ? st.conn.accountLabel : null,
+      host: row.kind === "remote" && row.url ? hostOf(row.url) : null,
     };
   }
 
@@ -1570,6 +1571,15 @@ function resolvePrefix(input: string | null | undefined, mode: ConnectorAuthMode
 /** Same server, whatever case or trailing slash the stored address has (as the app's sameConnectorUrl). */
 function normalizeUrl(url: string): string {
   return url.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+/** Only the host name of a server address: the rest (path, query) may carry a key and stays with admins. */
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname || null;
+  } catch {
+    return null;
+  }
 }
 
 function defaultPrefix(mode: string, headerName: string | null): string | null {

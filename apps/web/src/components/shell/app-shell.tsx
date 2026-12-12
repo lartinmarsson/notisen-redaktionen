@@ -43,6 +43,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
+  // Kopplingar's add form, filled in from this ready-made connector; gone once the dialog moves on.
+  const [settingsPreset, setSettingsPreset] = useState<string | null>(null);
   const [renameBot, setRenameBot] = useState<Bot | null>(null);
   const [deleteBot, setDeleteBot] = useState<Bot | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -59,6 +61,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Settings can be opened by link: ?installningar=<section> (e.g. kopplingar). Sections a
   // person may not see (admin ones for members) fall back to Allmänt in the dialog.
+  // ?installningar=kopplingar&preset=<key> opens the add form filled in from a ready-made connector.
   useEffect(() => {
     if (!me.data) return;
     const params = new URLSearchParams(window.location.search);
@@ -77,7 +80,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       utkorg: "outbox",
     };
     setSettings(map[wanted] ?? "general");
+    setSettingsPreset(map[wanted] === "connectors" ? params.get("preset") : null);
     params.delete("installningar");
+    params.delete("preset");
     const rest = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
   }, [me.data]);
@@ -118,9 +123,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               setSidebarOpen(false);
               setCreateGroupOpen(true);
             },
-            openSettings: (section = "general") => {
+            openSettings: (section = "general", preset) => {
               setSidebarOpen(false);
               setSettings(section);
+              setSettingsPreset(section === "connectors" ? (preset ?? null) : null);
             },
             openRename: setRenameBot,
             openDelete: setDeleteBot,
@@ -168,7 +174,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
       <CreateBotDialog open={createOpen} onOpenChange={setCreateOpen} />
       <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
-      <SettingsDialog section={settings} onSectionChange={setSettings} />
+      <SettingsDialog
+        section={settings}
+        preset={settingsPreset}
+        onSectionChange={(s) => {
+          setSettings(s);
+          setSettingsPreset(null);
+        }}
+      />
       <SkillSheetHost />
       {renameBot && <RenameBotDialog bot={renameBot} onClose={() => setRenameBot(null)} />}
       {deleteBot && <DeleteBotDialog bot={deleteBot} onClose={() => setDeleteBot(null)} />}

@@ -75,6 +75,11 @@ export const ConnectorSchema = z.object({
   appId: IdSchema,
   /** The requesting person's own name for the account they connected here; null when unset or not connected. */
   accountLabel: z.string().nullable(),
+  /**
+   * The server's host name (e.g. gmailmcp.googleapis.com), never the rest of the address; null for
+   * commands. The app uses it to know which ready-made app this is (its logo, and not offering it twice).
+   */
+  host: z.string().nullable(),
 });
 export type Connector = z.infer<typeof ConnectorSchema>;
 

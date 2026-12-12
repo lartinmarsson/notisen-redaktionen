@@ -195,7 +195,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       aria-labelledby={`cg-${connector.id}`}
     >
       <div className="flex items-start gap-2.5">
-        <ConnectorIcon icon={connector.icon} size={28} />
+        <ConnectorIcon icon={connector.icon} host={connector.host} size={28} />
         <div className="min-w-0 flex-1">
           <h3 id={`cg-${connector.id}`} className="text-[14px] font-semibold">
             {connector.name}
