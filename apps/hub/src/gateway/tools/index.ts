@@ -17,6 +17,7 @@ import { runCodeTool } from "./code.js";
 import { createImageTool } from "./create-image.js";
 import { createBotTool, updateBotTool } from "./manage-bots.js";
 import { shareFileTool } from "./share-file.js";
+import { tableAppendTool, tableReadTool } from "./table.js";
 import { deleteFileTool, listFilesTool, readFileTool, writeFileTool } from "./workspace.js";
 
 export function builtinTools(): RegisteredTool[] {
@@ -30,6 +31,8 @@ export function builtinTools(): RegisteredTool[] {
     readFileTool,
     writeFileTool,
     deleteFileTool,
+    tableAppendTool,
+    tableReadTool,
     shareFileTool,
     createImageTool,
     runCodeTool,

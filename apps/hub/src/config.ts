@@ -54,7 +54,7 @@ const EnvSchema = z.object({
   PROVIDERS_FILE: z.string().default(path.join(repoRoot, "providers.local.json")),
   EMAIL_TRANSPORT: z.enum(["dev-outbox"]).default("dev-outbox"),
   APPROVAL_TTL_HOURS: z.coerce.number().positive().default(24),
-  CONTEXT_HISTORY_TOKENS: z.coerce.number().int().positive().default(8000),
+  CONTEXT_HISTORY_TOKENS: z.coerce.number().int().positive().default(24000),
   /** M6 step C: how many of the latest earlier runs in the history carry their tool trace (0 = none). */
   CONTEXT_TOOL_TRACE_RUNS: z.coerce.number().int().min(0).default(5),
   /**
