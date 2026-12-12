@@ -12,7 +12,7 @@ import { Button } from "../ui/button";
 import { TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
 import { Spinner } from "../ui/spinner";
-import { ActorLabel, BoardBadges } from "./board-parts";
+import { ActorLabel, BoardBadges, TaskFacts } from "./board-parts";
 import { NewPostDialog } from "./new-post-dialog";
 
 type StatusFilter = BoardPostStatus | "all";
@@ -36,14 +36,20 @@ function PostRow({ post, meId }: { post: BoardPost; meId: string | undefined }) 
         className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface px-4 py-3 hover:border-line-strong hover:bg-surface-2"
       >
         <span className="text-[14.5px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-title">
+          {post.task && (
+            <span className="mr-1.5 text-text-3 tabular" data-testid="task-number">
+              #{post.task.number}
+            </span>
+          )}
           {post.title}
         </span>
         <span className="flex flex-wrap items-center gap-1.5">
           <BoardBadges post={post} />
         </span>
+        {post.task && <TaskFacts post={post} meId={meId} />}
         <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-text-3">
           <ActorLabel actor={post.author} meId={meId} testId="board-author" />
-          {post.takenBy && (
+          {post.takenBy && !post.task && (
             <span className="inline-flex min-w-0 items-center gap-1" data-testid="board-taken-by">
               {post.status === "done" ? "Klar av" : "Tagen av"} <ActorLabel actor={post.takenBy} meId={meId} />
             </span>
@@ -73,7 +79,7 @@ export function BoardPage() {
   const [kind, setKind] = useState<KindFilter>("all");
   const [area, setArea] = useState("");
   const [q, setQ] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"post" | "task" | null>(null);
   const areaId = useId();
   const qId = useId();
   const debouncedArea = useDebounced(area.trim());
@@ -94,7 +100,11 @@ export function BoardPage() {
         <MenuButton />
         <StickyNote className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">Anslagstavla</h1>
-        <Button size="sm" variant="primary" onClick={() => setCreating(true)} data-testid="new-board-post">
+        <Button size="sm" onClick={() => setCreating("task")} data-testid="new-board-task">
+          <Plus className="size-3.5" aria-hidden />
+          Nytt ärende
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => setCreating("post")} data-testid="new-board-post">
           <Plus className="size-3.5" aria-hidden />
           Nytt inlägg
         </Button>
@@ -102,7 +112,8 @@ export function BoardPage() {
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6">
           <p className="text-[13px] text-text-2">
-            En tavla för hela teamet. Botar och personer sätter upp fynd och frågor här; vem som helst kan ta ett öppet inlägg.
+            En tavla för hela teamet. Botar och personer sätter upp fynd och frågor här; vem som helst kan ta ett öppet inlägg. Ärenden har en
+            ansvarig bot och blir klara först när någon annan har kontrollerat dem.
           </p>
           <div className="flex flex-col gap-2.5" role="search" aria-label="Filtrera anslagstavlan" data-testid="board-filters">
             <div className="flex flex-wrap gap-2">
@@ -115,6 +126,7 @@ export function BoardPage() {
                   { value: "all", label: "Alla" },
                   { value: "open", label: "Öppna" },
                   { value: "taken", label: "Tagna" },
+                  { value: "review", label: "Väntar på kontroll" },
                   { value: "done", label: "Klara" },
                 ]}
               />
@@ -127,6 +139,7 @@ export function BoardPage() {
                   { value: "all", label: "Alla typer" },
                   { value: "finding", label: "Fynd" },
                   { value: "question", label: "Frågor" },
+                  { value: "task", label: "Ärenden" },
                 ]}
               />
             </div>
@@ -192,7 +205,7 @@ export function BoardPage() {
           )}
         </div>
       </div>
-      {creating && <NewPostDialog onClose={() => setCreating(false)} />}
+      {creating && <NewPostDialog initialKind={creating === "task" ? "task" : "finding"} onClose={() => setCreating(null)} />}
     </div>
   );
 }

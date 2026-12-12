@@ -131,6 +131,8 @@ import type {
   BoardPostsResponse,
   BoardPostStatus,
   CreateBoardPostRequest,
+  CreateBoardTaskRequest,
+  VerifyBoardTaskRequest,
   CreateGroupRequest,
   GroupResponse,
   GroupsResponse,
@@ -363,6 +365,8 @@ export const api = {
   updateBoardPost: (id: string, body: UpdateBoardPostRequest) => patch<BoardPostResponse>(`/board/${id}`, body),
   deleteBoardPost: (id: string) => del<OkResponse>(`/board/${id}`),
   assignBoardPost: (id: string, botId: string) => post<AssignBoardPostResponse>(`/board/${id}/assign`, { botId }),
+  createBoardTask: (body: CreateBoardTaskRequest) => post<BoardPostResponse>("/board/tasks", body),
+  verifyBoardTask: (id: string, body: VerifyBoardTaskRequest) => post<BoardPostResponse>(`/board/${id}/verify`, body),
 
   // group chats: one person and 2–6 of their own bots
   groups: () => get<GroupsResponse>("/groups"),
