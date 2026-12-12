@@ -82,7 +82,6 @@ const TOOL_NAMES: Record<string, string> = {
   board_done: "Markera ett inlägg som klart",
   propose_routine: "Föreslå en rutin",
   schedule_followup: "Boka en uppföljning",
-  list_followups: "Visa bokade uppföljningar",
   cancel_followup: "Ta bort en uppföljning",
   create_suggestion: "Lämna ett förslag",
   team_overview: "Överblick över dina bots",
@@ -148,8 +147,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
     "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
   schedule_followup:
     "Boten bokar en uppföljning åt sig själv, till exempel om 14 dagar. Då får den ett meddelande i sin egen tråd. Inget kort, utom när uppdraget har läst innehåll utifrån. Högst 20 åt gången.",
-  list_followups: "Visar botens bokade uppföljningar.",
-  cancel_followup: "Tar bort en av botens egna bokade uppföljningar.",
+  cancel_followup: "Visar botens bokade uppföljningar, eller tar bort en av dem.",
   create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
   team_overview:
     "Ger huvudboten en överblick över dina bots: modell, webbläsare, status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",

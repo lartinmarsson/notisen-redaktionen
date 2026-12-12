@@ -257,7 +257,7 @@ describe("schedule_followup", () => {
     const theirs = await createFollowup(t.hub.ctx, (await findBot(t.hub.ctx.db, other.id))!, { nar: "i morgon 9", vad: "Annan bot", namn: "Annan" });
     if (!a.ok || !b.ok || !theirs.ok) throw new Error("not booked");
     t.script.push(
-      { toolCalls: [{ name: "list_followups", args: {} }] },
+      { toolCalls: [{ name: "cancel_followup", args: {} }] },
       { toolCalls: [{ name: "cancel_followup", args: { followup: "acme" } }] },
       { toolCalls: [{ name: "cancel_followup", args: { followup: theirs.followup.id } }] },
       { toolCalls: [{ name: "cancel_followup", args: { followup: b.followup.id } }] },
@@ -267,7 +267,7 @@ describe("schedule_followup", () => {
     await martin.waitForRun(sent.runId!);
     const calls = (await martin.get(`/runs/${sent.runId}`)).body.toolCalls;
     expect(calls.map((c: { tool: string; outcome: string }) => `${c.tool}:${c.outcome}`)).toEqual([
-      "list_followups:ok",
+      "cancel_followup:ok",
       "cancel_followup:ok",
       "cancel_followup:error",
       "cancel_followup:ok",

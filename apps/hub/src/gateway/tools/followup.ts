@@ -1,4 +1,4 @@
-import { FOLLOWUP_MAX_DAYS, FOLLOWUP_MAX_PER_BOT, type Followup } from "@redaktionen/shared";
+import { FOLLOWUP_MAX_PER_BOT, type Followup } from "@redaktionen/shared";
 import { z } from "zod";
 import {
   createFollowup,
@@ -7,7 +7,6 @@ import {
   listFollowups,
   removeFollowup,
 } from "../../automation/followups.js";
-import { WHEN_EXAMPLES } from "../../automation/when.js";
 import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
 import { defineTool, ToolError } from "../types.js";
@@ -26,9 +25,9 @@ function listText(list: Followup[]): string {
 }
 
 const scheduleSchema = z.object({
-  nar: z.string().trim().min(1).max(100).describe(`När, svensk tid. T.ex. ${WHEN_EXAMPLES}. Dag utan klockslag = kl. 09.`),
-  vad: z.string().trim().min(1).max(1000).describe("Vad du ska göra då, så att du förstår det utan sammanhang."),
-  namn: z.string().trim().min(1).max(60).optional().describe("Kort namn."),
+  nar: z.string().trim().min(1).max(100).describe('Svensk tid: "om 14 dagar", "i morgon 9", "måndag 8:00", "2026-12-28 10:00".'),
+  vad: z.string().trim().min(1).max(1000).describe("Vad du ska göra då."),
+  namn: z.string().trim().min(1).max(60).optional(),
 });
 
 /**
@@ -37,7 +36,7 @@ const scheduleSchema = z.object({
  */
 export const scheduleFollowupTool = defineTool({
   name: "schedule_followup",
-  description: `Boka en uppföljning åt dig själv: vid tiden får du ett meddelande i din egen tråd och gör det du skrev. Minst 5 minuter, högst ${FOLLOWUP_MAX_DAYS} dagar fram.`,
+  description: "Boka en uppföljning åt dig själv: vid tiden får du ett meddelande i din tråd och gör det du skrev.",
   schema: scheduleSchema,
   toolClass: "write",
   categories: [],
@@ -71,29 +70,21 @@ export const scheduleFollowupTool = defineTool({
   },
 });
 
-export const listFollowupsTool = defineTool({
-  name: "list_followups",
-  description: "Visa dina bokade uppföljningar (tid, id och vad).",
-  schema: z.object({}),
-  toolClass: "read",
-  categories: [],
-  statusLine: () => "Läser uppföljningarna …",
-  summarize: () => "Visa bokade uppföljningar",
-  async execute(_a, ctx) {
-    return listText(await listFollowups(ctx.app, ctx.botId));
-  },
-});
-
+/**
+ * One tool for both, to keep the prompt small: without an argument it lists the bot's pending
+ * follow-ups (time, id, what), with one it removes that follow-up (id or name) and lists the rest.
+ */
 export const cancelFollowupTool = defineTool({
   name: "cancel_followup",
-  description: "Ta bort en av dina bokade uppföljningar, med id eller namn.",
-  schema: z.object({ followup: z.string().trim().min(1).max(100).describe("Uppföljningens id eller namn.") }),
+  description: "Ta bort en bokad uppföljning (id eller namn). Utan argument: visa dina uppföljningar.",
+  schema: z.object({ followup: z.string().trim().min(1).max(100).optional() }),
   toolClass: "write",
   categories: [],
   defaultRule: "allow",
-  statusLine: () => "Tar bort en uppföljning …",
-  summarize: (a) => `Ta bort uppföljningen ${a.followup}`,
+  statusLine: (a) => (a.followup ? "Tar bort en uppföljning …" : "Läser uppföljningarna …"),
+  summarize: (a) => (a.followup ? `Ta bort uppföljningen ${a.followup}` : "Visa bokade uppföljningar"),
   async execute(a, ctx) {
+    if (!a.followup) return listText(await listFollowups(ctx.app, ctx.botId));
     const row = await findPendingFollowup(ctx.app, ctx.botId, a.followup);
     if (row === "ambiguous") throw new ToolError(`Flera uppföljningar heter "${a.followup}". Ange id i stället.`);
     if (!row) throw new ToolError(`Du har ingen bokad uppföljning med id eller namn "${a.followup}".\n${listText(await listFollowups(ctx.app, ctx.botId))}`);
