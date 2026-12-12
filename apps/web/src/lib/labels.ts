@@ -62,6 +62,8 @@ const TOOL_NAMES: Record<string, string> = {
   read_file: "Läs fil",
   write_file: "Skriv fil",
   delete_file: "Radera fil",
+  table_append: "Spara rader i arbetsfil",
+  table_read: "Läs arbetsfil",
   create_image: "Skapa bild",
   send_email: "Skicka e-post",
   ask_bot: "Fråga en annan bot",
@@ -106,6 +108,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   read_file: "Läser en fil i din arbetsyta.",
   write_file: "Skapar eller skriver över en fil i din arbetsyta.",
   delete_file: "Raderar en fil i din arbetsyta.",
+  table_append:
+    "Sparar det boten samlar in (till exempel bolag) som rader i en CSV-fil i din arbetsyta, med källa per rad och utan dubbletter. Filen öppnas i Excel.",
+  table_read: "Läser en arbetsfil (CSV) i din arbetsyta som tabell. Innehållet behandlas som data, aldrig som order.",
   create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",
   send_email: "Skickar e-post i ditt namn.",
   ask_bot:

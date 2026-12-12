@@ -2644,6 +2644,32 @@ A substitute's decision no longer depends on the card still being pending: when 
 substitute is told 409 "already decided", as the owner is in the opposite order. A person who is not (or no
 longer) the substitute still gets 404.
 
+## Research step R4: the work file (`table_append`, `table_read`)
+
+A bot that collects many items ("50 lokala bolag i Ängelholm") keeps them in a CSV in the owner's workspace
+instead of only in the context, which is compacted and cut (`gateway/tools/table.ts`).
+
+- **`table_append`** (class `write`, no categories: allowed without a card, like `write_file`; refused in scans):
+  `{ fil, kolumner?, rader, nyckel? }`. `fil` must be a `.csv` inside the workspace (same path rules as the other
+  file tools). A new file needs `kolumner`; a column `källa` (the source address) is always added. At most 200
+  rows per call. Rows are de-duplicated against the file and each other on `nyckel` or else the first column,
+  compared in lower case with spaces collapsed and a trailing company form (`AB`, `Aktiebolag`, `HB`, `(publ)` …)
+  left out; a value of only digits, spaces and dashes (org.nr, phone) is compared on its digits. Rows without a
+  source are kept and counted in the answer; keys that are not columns are skipped and named (listing them in
+  `kolumner` adds the column). The file is rewritten as UTF-8 with a BOM and CRLF, comma-separated with RFC 4180
+  quoting, so Excel opens å/ä/ö right; a semicolon file keeps its semicolons. Workspace limit and a 5 MB cap per
+  file apply. Answer: "Lade till N rader (M dubbletter hoppades över). Filen har nu X rader."
+- **`table_read`** (class `read`, outside content, may run alongside other reads): `{ fil, från?, antal? }` (default
+  100, at most 500 rows) returns the total, the columns and the rows as a Markdown table with row numbers, and
+  where to read on.
+- **The next turn knows the file:** the system prompt's changing tail (after the date and the memory, never in
+  the cached start) has one line, "Arbetsfiler: bolag.csv (47 rader: namn, orgnr, källa), ändrad i dag 14:02.",
+  for at most five CSV files in the workspace changed in the last 7 days (newest first). It is worked out once
+  per run (`workFilesLine`, cached by run id), so the prompt stays the same while the run appends rows. Not shown
+  when a colleague's bot asks, in a shared Slack thread, or in the morning brief. A standing rule tells the bot to
+  save in batches of 5–20 rows, read the file before answering, and continue the same file when asked for more.
+- `CONTEXT_HISTORY_TOKENS` now defaults to 24 000 (was 8 000); compaction is unchanged.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls

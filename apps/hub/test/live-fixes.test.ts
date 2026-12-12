@@ -276,7 +276,10 @@ describe("item 7: prompt size", () => {
       .join("\n");
     const tools = JSON.stringify(t.script.offeredSpecs[0]!);
     const total = sys.length + tools.length;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7));
+    // Plan step R4: the work file's two tools (table_append, table_read, about 1 100 characters of schema) and
+    // its one standing rule (about 170) are worth their size: without them a long collection is lost to compaction.
+    const R4_WORK_FILE = 1_300;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE);
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
     for (const n of ["handoff_accept", "handoff_decline", "propose_improvement", "create_suggestion"]) expect(names).not.toContain(n);

@@ -191,7 +191,7 @@ export const TOOL_SEARCH_OFF_RESULT = "Verktygssökningen används inte i det h�
  * Speed: the built-in tools that may run alongside others (see ToolGateway.concurrency). Plain reads
  * that touch no shared resource and change nothing in the run; every other built-in runs alone.
  */
-const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "web_search", "get_current_time", "board_read", "list_files", "read_file", "search_conversations"]);
+const CONCURRENT_BUILTINS: ReadonlySet<string> = new Set(["web_fetch", "web_search", "get_current_time", "board_read", "list_files", "read_file", "search_conversations", "table_read"]);
 
 export const FORBIDDEN_RESULT =
   "Åtgärden är spärrad och utförs aldrig, oavsett regler eller godkännanden (flytta pengar, ändra säkerhetsinställningar eller handla med värdepapper). Be ägaren göra det själv.";

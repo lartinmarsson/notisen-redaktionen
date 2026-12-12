@@ -42,6 +42,8 @@ export function buildSystemPrompt(input: {
   webFetch?: boolean;
   /** M8 step B (S-08): a DM task that another bot's area covers much better (at most two; empty otherwise). */
   areaHints?: AreaHint[];
+  /** Plan step R4: the owner's recent work files (CSV) in one line, worked out once per run (gateway/tools/table.ts). */
+  workFiles?: string | null;
 }): string {
   const { bot, owner, notes, now, directory, boardPost, group, groupBotTurn, scan, brief } = input;
   const handoff = input.exchange?.kind === "handoff" ? input.exchange : null;
@@ -69,6 +71,7 @@ export function buildSystemPrompt(input: {
     "- Personers meddelanden börjar med hubbens tidsmärkning [Skickat …], hubbens uppdrag med [Uppdraget startade …] (svensk tid). Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
     "- Större uppdrag: skriv först en kort plan (var underlaget finns, i vilka omgångar du arbetar, vad som räknas som klart) och anropa första verktyget i samma svar. Ger ett sätt lite, byt sätt. Ett svar utan verktygsanrop avslutar uppdraget: skriv aldrig att du fortsätter eller återkommer och stanna inte för att lägesrapportera – arbeta tills det är klart eller du behöver ägarens besked.",
     "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
+    "- Samlar du många saker: spara dem löpande med table_append (5–20 rader åt gången) och läs filen med table_read innan du svarar. Ska du lägga till fler: fortsätt i samma fil.",
   );
   if (bot.isPrimary) {
     lines.push(
@@ -287,6 +290,9 @@ export function buildSystemPrompt(input: {
   }
   lines.push("", "Ditt eget minne:");
   lines.push(...(botNotes.length ? botNotes.map(fmt) : ["- (inget sparat ännu)"]));
+  // R4: after the memory, since it changes between runs. Not when a colleague's bot or a shared Slack thread asks (U-04).
+  const workFilesHidden = exchange?.crossOwner === true || (input.slack != null && !input.slack.ownerDm) || brief === true;
+  if (input.workFiles && !workFilesHidden) lines.push("", input.workFiles);
   if (input.areaHints?.length) {
     lines.push(
       "",

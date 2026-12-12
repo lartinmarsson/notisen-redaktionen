@@ -94,6 +94,7 @@ import { type SkillSnapshot, skillText } from "../skills/service.js";
 import type { GatewayOutcome } from "../gateway/gateway.js";
 import { concurrentGroup, GROUP_STATUS_LINE, runGroup } from "./parallel-tools.js";
 import { timingOf } from "./model-timing.js";
+import { workFilesLine } from "../gateway/tools/table.js";
 
 export const MAX_STEPS = 25;
 /**
@@ -1659,6 +1660,7 @@ export class RunEngine implements AgentEngine {
       toolSearch: runTools.search,
       webFetch: tools.some((t) => t.name === "web_fetch"),
       areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
+      workFiles: await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
     const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
 

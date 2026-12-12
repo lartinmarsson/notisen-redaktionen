@@ -12,7 +12,7 @@ export function workspaceRoot(dataDir: string, userId: string): string {
   return path.join(dataDir, "workspaces", userId);
 }
 
-async function ensureRoot(ctx: ToolContext): Promise<string> {
+export async function ensureRoot(ctx: ToolContext): Promise<string> {
   const root = workspaceRoot(ctx.app.config.dataDir, ctx.ownerId);
   await mkdir(root, { recursive: true });
   return realpath(root);
@@ -51,7 +51,7 @@ export async function resolveInWorkspace(root: string, input: string): Promise<s
   return resolved;
 }
 
-const display = (root: string, p: string) => `/workspace/${path.relative(root, p).split(path.sep).join("/")}`;
+export const display = (root: string, p: string) => `/workspace/${path.relative(root, p).split(path.sep).join("/")}`;
 
 const PathSchema = z.string().min(1).max(500).describe('T.ex. "anteckningar/idé.txt".');
 
