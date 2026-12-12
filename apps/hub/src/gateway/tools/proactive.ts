@@ -108,7 +108,7 @@ export const teamOverviewTool: RegisteredTool = {
       for (const b of own) {
         const [last] = await db.select().from(runs).where(eq(runs.botId, b.id)).orderBy(desc(runs.createdAt)).limit(1);
         const cards = pending.filter((p) => p.botId === b.id);
-        const rs = routineRows.filter((r) => r.botId === b.id);
+        const rs = routineRows.filter((r) => r.botId === b.id && r.schedule.kind !== "once");
         const active = rs.filter((r) => r.status === "active" && r.nextRunAt).sort((x, y) => x.nextRunAt!.getTime() - y.nextRunAt!.getTime());
         const openSuggestions = await ctx.app.suggestions.openCount(b.id);
         lines.push(

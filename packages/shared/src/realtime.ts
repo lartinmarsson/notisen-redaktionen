@@ -130,6 +130,8 @@ export const RealtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("routine.updated"), botId: IdSchema, routine: RoutineSchema }),
   z.object({ type: z.literal("routine.deleted"), botId: IdSchema, routineId: IdSchema }),
   z.object({ type: z.literal("routine.run.updated"), botId: IdSchema, run: RoutineRunSchema }),
+  /** The bot's follow-ups changed (booked, started or removed): fetch GET /bots/:id/followups again. */
+  z.object({ type: z.literal("followups.changed"), botId: IdSchema }),
   z.object({ type: z.literal("webhook.updated"), botId: IdSchema, webhook: WebhookSchema }),
   z.object({ type: z.literal("webhook.deleted"), botId: IdSchema, webhookId: IdSchema }),
   z.object({ type: z.literal("webhook.event.updated"), botId: IdSchema, event: WebhookEventSchema }),

@@ -778,6 +778,8 @@ export class ToolGateway {
     // After outside content the card says so first (propose_skill: like memory writes).
     if (tool.alwaysAsk)
       return inv.tainted && tool.taintNote ? this.park(inv, tool, args, "external_content", tool.taintNote) : this.park(inv, tool, args, "confirm");
+    // G-07: a tool with a taint note (schedule_followup) needs no card, except after outside content.
+    if (tool.taintNote && inv.tainted && !inv.preApproved) return this.park(inv, tool, args, "external_content", tool.taintNote);
     // R-10: the skill in use makes these tools ask every call, whatever the rule or a site rule.
     if (inv.skill?.askTools.includes(tool.name) && !inv.preApproved) {
       return this.park(

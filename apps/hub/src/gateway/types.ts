@@ -138,7 +138,10 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   needsSearch?: boolean;
   /** slack_read / slack_post: offered only while the bot's own Slack connection is on. */
   needsSlack?: boolean;
-  /** alwaysAsk tools: in a tainted run the card says so first (reason external_content), with this note. */
+  /**
+   * In a tainted run the card says so first (reason external_content), with this note. alwaysAsk tools always
+   * ask; any other tool with a note asks only in a tainted run, whatever the rule (schedule_followup).
+   */
   taintNote?: string;
 }
 

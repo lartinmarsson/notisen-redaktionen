@@ -28,6 +28,7 @@ import type { UserRow } from "../services/serialize.js";
 import { iso } from "../lib/time.js";
 import { nextWorkDayAt } from "../proactive/notifications.js";
 import { scanScheduleOf, workHoursOf } from "../proactive/worktime.js";
+import { isOnce } from "./routines.js";
 import { describeSchedule, nextOccurrence } from "./schedule.js";
 
 type LastRun = AutomationItem["lastRun"];
@@ -156,6 +157,8 @@ export async function automationsFor(ctx: AppContext, user: UserRow, days: numbe
     }
 
     for (const r of routineRows) {
+      // Follow-ups the bots booked for themselves have their own list (GET /bots/:id/followups).
+      if (isOnce(r.schedule)) continue;
       const l = lastRoutine.get(r.id);
       const lastRun = last(l, l?.createdAt);
       const next = r.status === "active" ? r.nextRunAt : null;
