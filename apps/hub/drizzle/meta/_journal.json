@@ -267,6 +267,13 @@
       "when": 1797059780874,
       "tag": "0037_appregler",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797080000000,
+      "tag": "0038_arenden",
+      "breakpoints": true
     }
   ]
 }

@@ -7,11 +7,16 @@ import {
   BoardQuerySchema,
   CreateBoardCommentRequestSchema,
   CreateBoardPostRequestSchema,
+  CreateBoardTaskRequestSchema,
+  VerifyBoardTaskRequestSchema,
   type OkResponse,
   UpdateBoardPostRequestSchema,
 } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
+import { eq } from "drizzle-orm";
 import { requireUser } from "../auth/sessions.js";
+import { bots } from "../db/schema.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import type { AppContext } from "../context.js";
 import { paramId, parse } from "../lib/validate.js";
 
@@ -33,6 +38,48 @@ export function registerBoardRoutes(app: FastifyInstance, ctx: AppContext): void
     const post = await ctx.board.create({ type: "user", user }, body);
     reply.code(201);
     return { post, comments: [] };
+  });
+
+  /** A task ("ärende") for one of your own bots; the verifier (optional) is another of your own bots. */
+  app.post("/board/tasks", async (req, reply): Promise<BoardPostResponse> => {
+    const user = requireUser(req);
+    const body = parse(CreateBoardTaskRequestSchema, req.body);
+    const own = async (id: string, role: string) => {
+      const [bot] = await ctx.db.select().from(bots).where(eq(bots.id, id));
+      if (!bot) throw notFound("Boten");
+      if (bot.ownerId !== user.id) throw forbidden(`Du kan bara välja dina egna bots som ${role}.`);
+      if (bot.archived) throw conflict(`${bot.name} är arkiverad.`);
+      return bot;
+    };
+    const assignee = await own(body.assigneeBotId, "ansvarig");
+    if (!assignee.modelId) throw conflict(`${assignee.name} har ingen modell vald och kan inte arbeta.`);
+    const verifier = body.verifierBotId ? await own(body.verifierBotId, "kontrollant") : null;
+    if (verifier?.id === assignee.id) throw badRequest("Kontrollanten får inte vara samma bot som den ansvariga.");
+    const { post } = await ctx.board.createTask(
+      { type: "user", user },
+      {
+        title: body.title,
+        body: body.body,
+        area: body.area ?? null,
+        expected: body.expected,
+        priority: body.priority,
+        deadline: body.deadline ? new Date(body.deadline) : null,
+        affects: body.affects?.trim() || null,
+        assignee,
+        verifier,
+        chain: [],
+      },
+    );
+    reply.code(201);
+    return { post, comments: [] };
+  });
+
+  app.post("/board/:id/verify", async (req): Promise<BoardPostResponse> => {
+    const user = requireUser(req);
+    const body = parse(VerifyBoardTaskRequestSchema, req.body);
+    const id = paramId(req.params, "Inlägget");
+    await ctx.board.verifyTask({ type: "user", user }, id, { approve: body.approve, reason: body.reason ?? null });
+    return ctx.board.get(id);
   });
 
   app.post("/board/:id/comments", async (req, reply): Promise<BoardCommentResponse> => {

@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { approvals, bots, routines, runs } from "../../db/schema.js";
+import { STUCK_TEXT } from "../../collab/board.js";
 import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
 import { listModels } from "../../services/providers.js";
@@ -79,7 +80,7 @@ export const teamOverviewTool: RegisteredTool = {
   ...defineTool({
     name: "team_overview",
     description:
-      "Överblick över din ägares egna bots: modell, webbläsare, status, senaste uppdrag, öppna godkännanden, rutiner och förslag. " +
+      "Överblick över din ägares egna bots: modell, webbläsare, status, senaste uppdrag, öppna godkännanden, rutiner, förslag och fastnade ärenden. " +
       "Bara huvudboten har verktyget. Fördela arbete med hand_off eller ask_bot.",
     schema: z.object({}),
     toolClass: "read",
@@ -122,6 +123,16 @@ export const teamOverviewTool: RegisteredTool = {
             `  Öppna förslag: ${openSuggestions}`,
           ].join("\n"),
         );
+      }
+      // Tasks ("ärenden") that are stuck and concern the owner: created by them, or one of their bots works on or checks it.
+      const stuck = await ctx.app.board.stuckTasksFor(self.ownerId);
+      if (stuck.length) {
+        lines.push(`Fastnade ärenden (${stuck.length}):`);
+        for (const { row, reason } of stuck.slice(0, 15)) {
+          // Only titles the owner (or an untainted bot of theirs) wrote; others' text stays out of the overview (G-07).
+          const title = !row.tainted && row.authorUserId === self.ownerId ? ` ${row.title.replace(/\s+/g, " ").slice(0, 120)}` : "";
+          lines.push(`- #${row.taskNumber}${title} – ${STUCK_TEXT[reason]}${row.takenByBotName ? `, ansvarig ${row.takenByBotName}` : ""}`);
+        }
       }
       return lines.join("\n");
     },

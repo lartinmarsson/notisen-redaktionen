@@ -1,21 +1,26 @@
-import type {
-  AnyActivityEventType,
-  BoardActor,
-  BoardComment,
-  BoardPost,
-  BoardPostKind,
-  BoardPostStatus,
-  BoardQuery,
+import {
+  type AnyActivityEventType,
+  type BoardActor,
+  type BoardComment,
+  type BoardCommentKind,
+  type BoardPost,
+  type BoardPostKind,
+  type BoardPostStatus,
+  type BoardQuery,
+  TASK_MAX_REJECTIONS,
+  type TaskPriority,
+  type TaskStuckReason,
 } from "@redaktionen/shared";
-import { and, count, desc, eq, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { boardComments, boardPosts, bots, runQueue, users } from "../db/schema.js";
-import { conflict, forbidden, notFound } from "../lib/errors.js";
+import type { DbOrTx } from "../db/client.js";
+import { boardComments, boardPosts, bots, runQueue, runs, users } from "../db/schema.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { privateThreadId, setBotStatus } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
-import type { BotRow, UserRow } from "../services/serialize.js";
+import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
 
 type PostRow = typeof boardPosts.$inferSelect;
 type CommentRow = typeof boardComments.$inferSelect;
@@ -24,12 +29,50 @@ type CommentRow = typeof boardComments.$inferSelect;
 export type BoardAuthor =
   | { type: "user"; user: UserRow }
   | { type: "bot"; bot: BotRow; tainted: boolean; runId: string };
+type BotAuthor = Extract<BoardAuthor, { type: "bot" }>;
+
+/** A task's new fields; the responsible bot and the verifier are already checked by the caller (S-03). */
+export interface NewTask {
+  title: string;
+  body: string;
+  area: string | null;
+  expected: string;
+  priority: TaskPriority;
+  deadline: Date | null;
+  affects: string | null;
+  assignee: BotRow;
+  verifier: BotRow | null;
+  /** Bots that led to this task (the creating bot last); see taskChainForRun. */
+  chain: string[];
+}
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const DAY_MS = 24 * 3600_000;
+/** S-09: at most this many bots in a chain of tasks (A gives B a task, B gives C one …). */
+export const MAX_TASK_CHAIN = 6;
+
+/** Why a task is stuck ("Fastnat"), or null. */
+export function taskStuck(r: Pick<PostRow, "kind" | "status" | "reopenCount" | "deadline" | "submittedAt">, now: Date): TaskStuckReason | null {
+  if (r.kind !== "task" || r.status === "done") return null;
+  if (r.reopenCount >= TASK_MAX_REJECTIONS) return "rejected";
+  if (r.deadline && r.deadline.getTime() < now.getTime()) return "deadline";
+  if (r.status === "review" && r.submittedAt && now.getTime() - r.submittedAt.getTime() > DAY_MS) return "review_wait";
+  return null;
+}
+
+export const STUCK_TEXT: Record<TaskStuckReason, string> = {
+  deadline: "deadline har passerat",
+  rejected: `underkänt ${TASK_MAX_REJECTIONS} gånger, inga fler automatiska uppdrag`,
+  review_wait: "väntat på kontroll i mer än ett dygn",
+};
 
 /**
  * The team's board (S-10, S-11). One board, everyone sees every post. Posts and comments
  * written by a bot in a tainted run are marked (G-07). What a bot reads here is data from others.
+ *
+ * Tasks ("ärenden", kind "task") are posts with a responsible bot (takenBy), "Klart när", evidence and a check
+ * by someone else: open → taken (the bot works) → review (evidence handed in) → done, or back to taken when
+ * the check says no. After TASK_MAX_REJECTIONS no more automatic runs start (stuck).
  */
 export class BoardService {
   constructor(private readonly app: AppContext) {}
@@ -72,12 +115,71 @@ export class BoardService {
     return row;
   }
 
+  /** A task by its number (#12). */
+  async findTaskByNumber(n: number): Promise<PostRow> {
+    const [row] = await this.app.db.select().from(boardPosts).where(eq(boardPosts.taskNumber, n));
+    if (!row) throw notFound(`Ärende #${n}`);
+    return row;
+  }
+
+  /** Tasks not done that concern the person (created by them, or their bot is responsible or checks it) and are stuck. */
+  async stuckTasksFor(userId: string): Promise<{ row: PostRow; reason: TaskStuckReason }[]> {
+    const rows = await this.app.db
+      .select()
+      .from(boardPosts)
+      .where(
+        and(
+          eq(boardPosts.kind, "task"),
+          ne(boardPosts.status, "done"),
+          or(eq(boardPosts.authorUserId, userId), eq(boardPosts.takenByUserId, userId), eq(boardPosts.verifierUserId, userId)),
+        ),
+      )
+      .orderBy(boardPosts.taskNumber);
+    const now = this.app.clock.now();
+    return rows.flatMap((row) => {
+      const reason = taskStuck(row, now);
+      return reason ? [{ row, reason }] : [];
+    });
+  }
+
+  /** Väntar på dig: tasks waiting for this person's own check (no verifier bot, they or their bot created it). */
+  async reviewInbox(user: UserRow): Promise<BoardPost[]> {
+    const rows = await this.app.db
+      .select()
+      .from(boardPosts)
+      .where(
+        and(
+          eq(boardPosts.kind, "task"),
+          eq(boardPosts.status, "review"),
+          eq(boardPosts.authorUserId, user.id),
+          sql`${boardPosts.verifierBotId} is null`,
+        ),
+      )
+      .orderBy(boardPosts.submittedAt);
+    return this.views(rows);
+  }
+
+  /**
+   * The task chain a new task created in this run carries: the parent task's chain when the run works on (or
+   * checks) a task, plus a question/hand-over chain the run belongs to.
+   */
+  async taskChainForRun(runId: string, exchangeChain: string[] = []): Promise<string[]> {
+    const [run] = await this.app.db.select({ trigger: runs.trigger, boardPostId: runs.boardPostId }).from(runs).where(eq(runs.id, runId));
+    let parent: string[] = [];
+    if (run?.trigger === "board_post" && run.boardPostId) {
+      const [p] = await this.app.db.select({ chain: boardPosts.taskChain, kind: boardPosts.kind }).from(boardPosts).where(eq(boardPosts.id, run.boardPostId));
+      if (p?.kind === "task") parent = p.chain;
+    }
+    return [...new Set([...exchangeChain, ...parent])];
+  }
+
   // ------------------------------------------------------------------ writing
 
   async create(
     author: BoardAuthor,
     input: { title: string; body: string; area?: string | null; kind: BoardPostKind },
   ): Promise<BoardPost> {
+    if (input.kind === "task") throw badRequest("Ärenden skapas med POST /board/tasks.");
     const who = this.authorFields(author);
     const area = input.area?.trim() || (author.type === "bot" ? author.bot.area?.trim() || null : null);
     // R-08: a post written by a board trigger's run carries that trigger chain (no loops).
@@ -89,6 +191,55 @@ export class BoardService {
     const view = await this.changed(row!, author, "board.post_created");
     await this.app.boardTriggers.onPost(row!);
     return view;
+  }
+
+  /**
+   * A task: taken by the responsible bot at once. If that is another bot than the one creating it, the task
+   * goes to that bot's thread and starts a run there (queued if the thread is busy).
+   */
+  async createTask(author: BoardAuthor, t: NewTask): Promise<{ post: BoardPost; runId: string | null; started: boolean }> {
+    if (t.verifier && t.verifier.id === t.assignee.id) throw conflict("Kontrollanten får inte vara samma bot som den ansvariga.");
+    const who = this.authorFields(author);
+    const area = t.area?.trim() || t.assignee.area?.trim() || null;
+    const triggerChain = author.type === "bot" ? await this.app.boardTriggers.chainForRun(author.runId) : [];
+    const selfAssigned = author.type === "bot" && author.bot.id === t.assignee.id;
+    const now = new Date();
+    const out = await this.app.db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(boardPosts)
+        .values({
+          title: t.title,
+          body: t.body,
+          area,
+          kind: "task",
+          status: "taken",
+          ...who,
+          takenByUserId: t.assignee.ownerId,
+          takenByBotId: t.assignee.id,
+          takenByBotName: t.assignee.name,
+          takenAt: now,
+          triggerChain,
+          taskNumber: sql`nextval('board_task_number_seq')`,
+          priority: t.priority,
+          deadline: t.deadline,
+          affects: t.affects,
+          expected: t.expected,
+          verifierBotId: t.verifier?.id ?? null,
+          verifierBotName: t.verifier?.name ?? null,
+          verifierUserId: t.verifier?.ownerId ?? null,
+          taskChain: t.chain,
+        })
+        .returning();
+      const queued = selfAssigned ? null : await this.enqueue(tx, t.assignee.id, row!.id, taskMessage(row!, "Nytt ärende"));
+      return { row: row!, queued };
+    });
+    const view = await this.changed(out.row, author, "board.post_created", {
+      taskNumber: out.row.taskNumber,
+      assigneeBotId: t.assignee.id,
+      verifierBotId: t.verifier?.id ?? null,
+    });
+    const runId = out.queued ? await this.kick(t.assignee, out.queued) : null;
+    return { post: view, runId, started: !!out.queued };
   }
 
   async comment(author: BoardAuthor, postId: string, text: string): Promise<BoardComment> {
@@ -106,8 +257,9 @@ export class BoardService {
   }
 
   /** A bot takes an open post (board_take). */
-  async take(author: Extract<BoardAuthor, { type: "bot" }>, postId: string): Promise<BoardPost> {
+  async take(author: BotAuthor, postId: string): Promise<BoardPost> {
     const post = await this.find(postId);
+    if (post.kind === "task") throw conflict("Ärenden tas inte med board_take: de har redan en ansvarig bot.");
     if (post.status === "done") throw conflict("Inlägget är redan markerat som klart.");
     if (post.status === "taken" && post.takenByBotId !== author.bot.id) throw conflict("Någon annan har redan tagit inlägget.");
     const row = await this.setTaken(postId, { userId: author.bot.ownerId, botId: author.bot.id, botName: author.bot.name });
@@ -115,8 +267,9 @@ export class BoardService {
   }
 
   /** A bot marks a post done with a short result (board_done). */
-  async done(author: Extract<BoardAuthor, { type: "bot" }>, postId: string, result: string): Promise<BoardPost> {
+  async done(author: BotAuthor, postId: string, result: string): Promise<BoardPost> {
     const post = await this.find(postId);
+    if (post.kind === "task") throw conflict("Ett ärende blir klart först när det har kontrollerats: lämna bevis med task_submit.");
     if (post.status === "done") throw conflict("Inlägget är redan markerat som klart.");
     if (post.status === "taken" && post.takenByBotId !== author.bot.id) throw conflict("Någon annan har tagit inlägget.");
     const now = new Date();
@@ -136,9 +289,97 @@ export class BoardService {
     return this.changed(row!, author, "board.post_done");
   }
 
+  /**
+   * task_submit: the responsible bot hands in its evidence; the task waits for the check. A verifier bot gets
+   * the task in its thread and a run (queued if busy); without one, the creator checks it in the app.
+   */
+  async submitTask(author: BotAuthor, postId: string, evidence: string): Promise<{ post: BoardPost; verifier: BotRow | null }> {
+    const post = await this.find(postId);
+    if (post.kind !== "task") throw conflict("Det här är inget ärende. Använd board_done för vanliga inlägg.");
+    if (post.takenByBotId !== author.bot.id) throw conflict("Bara den ansvariga boten kan lämna bevis på ärendet.");
+    if (post.status === "review") throw conflict("Ärendet väntar redan på kontroll.");
+    if (post.status === "done") throw conflict("Ärendet är redan klart.");
+    const [verifier] = post.verifierBotId ? await this.app.db.select().from(bots).where(eq(bots.id, post.verifierBotId)) : [];
+    const checker = verifier && !verifier.archived ? verifier : null;
+    const now = new Date();
+    const out = await this.app.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(boardPosts)
+        .set({ status: "review", evidence, submittedAt: now, updatedAt: now })
+        .where(and(eq(boardPosts.id, postId), eq(boardPosts.status, post.status)))
+        .returning();
+      if (!row) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
+      await tx.insert(boardComments).values({ postId, kind: "evidence", text: evidence, ...this.authorFields(author) });
+      const queued = checker ? await this.enqueue(tx, checker.id, postId, taskMessage(row, "Ärende att kontrollera")) : null;
+      return { row, queued };
+    });
+    const view = await this.changed(out.row, author, "board.task_submitted", { verifierBotId: checker?.id ?? null });
+    if (out.queued && checker) await this.kick(checker, out.queued);
+    if (!checker) this.app.realtime.scheduleInbox(out.row.authorUserId);
+    return { post: view, verifier: checker };
+  }
+
+  /**
+   * The check: approved → done; rejected → taken again with the reason, reopenCount + 1, and (below the limit)
+   * a run for the responsible bot with the reason. By the verifier bot (task_verify) or a person (POST /verify).
+   */
+  async verifyTask(
+    author: BoardAuthor,
+    postId: string,
+    v: { approve: boolean; reason: string | null },
+  ): Promise<{ post: BoardPost; reassigned: boolean }> {
+    const post = await this.find(postId);
+    if (post.kind !== "task") throw conflict("Det här är inget ärende.");
+    if (author.type === "bot") {
+      if (post.verifierBotId !== author.bot.id) throw conflict("Bara ärendets kontrollant kan godkänna eller underkänna det.");
+    } else {
+      const may = author.user.role === "admin" || (!post.verifierBotId && post.authorUserId === author.user.id);
+      if (!may) {
+        throw forbidden(
+          post.verifierBotId
+            ? `${post.verifierBotName ?? "En bot"} kontrollerar ärendet.`
+            : "Bara den som skapade ärendet (eller ägaren till boten som gjorde det) eller en admin kan kontrollera det.",
+        );
+      }
+    }
+    if (post.status !== "review") throw conflict("Ärendet väntar inte på kontroll.");
+    if (!v.approve && !v.reason?.trim()) throw badRequest("Skriv varför ärendet underkänns.");
+    const now = new Date();
+    const reopenCount = v.approve ? post.reopenCount : post.reopenCount + 1;
+    const [assignee] = post.takenByBotId ? await this.app.db.select().from(bots).where(eq(bots.id, post.takenByBotId)) : [];
+    // Below the limit, a rejection starts the responsible bot again; at the limit the task is stuck.
+    const restart = !v.approve && reopenCount < TASK_MAX_REJECTIONS && !!assignee && !assignee.archived;
+    const out = await this.app.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(boardPosts)
+        .set(
+          v.approve
+            ? { status: "done", doneAt: now, result: post.evidence, updatedAt: now }
+            : { status: "taken", reopenCount, updatedAt: now },
+        )
+        .where(and(eq(boardPosts.id, postId), eq(boardPosts.status, "review")))
+        .returning();
+      if (!row) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
+      await tx.insert(boardComments).values({
+        postId,
+        kind: v.approve ? "approved" : "rejected",
+        text: v.approve ? (v.reason?.trim() || "Godkänt.") : v.reason!.trim(),
+        ...this.authorFields(author),
+      });
+      const queued = restart ? await this.enqueue(tx, assignee!.id, postId, taskMessage(row, "Ärendet underkändes", v.reason!.trim())) : null;
+      return { row, queued };
+    });
+    const view = await this.changed(out.row, author, "board.task_verified", { approved: v.approve, reopenCount });
+    if (out.queued && assignee) await this.kick(assignee, out.queued);
+    this.app.realtime.scheduleInbox(out.row.authorUserId);
+    return { post: view, reassigned: !!out.queued };
+  }
+
   /** PATCH /board/:id — anyone in the team: taken (by you), open again, or done with a result. */
   async setStatus(user: UserRow, postId: string, status: BoardPostStatus, result?: string | null): Promise<BoardPost> {
     const post = await this.find(postId);
+    if (post.kind === "task") throw conflict("Ett ärendes status ändras genom att det lämnas in och kontrolleras (Godkänn / Underkänn).");
+    if (status === "review") throw badRequest("Bara ärenden kan vänta på kontroll.");
     // authorUserId / takenByUserId hold the bot's owner when a bot posted or took it.
     const allowed =
       user.role === "admin" ||
@@ -183,11 +424,13 @@ export class BoardService {
     await this.app.db.delete(boardPosts).where(eq(boardPosts.id, postId));
     await this.log({ type: "user", user }, "board.post_deleted", post);
     this.app.realtime.toAll({ type: "board.deleted", postId });
+    if (post.kind === "task" && post.status === "review") this.app.realtime.scheduleInbox(post.authorUserId);
   }
 
   /**
    * POST /board/:id/assign — give a post to one of your own bots. The post becomes taken by the
    * bot, a row (kind board_post) is added to the bot's thread and a run is queued for it.
+   * A task: the bot becomes the responsible one and starts again (also after it got stuck).
    */
   async assign(user: UserRow, postId: string, botId: string): Promise<{ post: BoardPost; messageId: string; runId: string | null }> {
     const post = await this.find(postId);
@@ -196,34 +439,30 @@ export class BoardService {
     if (bot.ownerId !== user.id) throw forbidden("Du kan bara ge inlägg till dina egna bots.");
     if (bot.archived) throw conflict(`${bot.name} är arkiverad och tar inte emot uppdrag.`);
     if (post.status === "done") throw conflict("Inlägget är redan markerat som klart.");
+    if (post.kind === "task") {
+      if (post.status === "review") throw conflict("Ärendet väntar på kontroll.");
+      if (post.verifierBotId === bot.id) throw conflict("Kontrollanten kan inte också vara ansvarig för ärendet.");
+      if (post.authorUserId !== user.id && post.takenByUserId !== user.id && user.role !== "admin") {
+        throw forbidden("Bara den som skapade ärendet, ägaren till den ansvariga boten eller en admin kan ge det till en annan bot.");
+      }
+    }
 
-    const threadId = await privateThreadId(this.app.db, bot.id);
     const now = new Date();
-    const { message, row } = await this.app.db.transaction(async (tx) => {
+    const { queued, row } = await this.app.db.transaction(async (tx) => {
       const [row] = await tx
         .update(boardPosts)
         .set({ status: "taken", takenByUserId: user.id, takenByBotId: bot.id, takenByBotName: bot.name, takenAt: now, updatedAt: now })
         .where(eq(boardPosts.id, postId))
         .returning();
-      const message = await insertMessageRow(tx, {
-        threadId,
-        senderType: "system",
-        text: `Inlägg från anslagstavlan: ${post.title}${post.body ? `\n\n${post.body}` : ""}`,
-        kind: "board_post",
-        boardPostId: postId,
-      });
-      await tx.insert(runQueue).values({ botId: bot.id, threadId, trigger: "board_post", messageId: message.id, boardPostId: postId });
-      return { message, row: row! };
+      const text =
+        post.kind === "task" ? taskMessage(row!, "Ärende") : `Inlägg från anslagstavlan: ${post.title}${post.body ? `\n\n${post.body}` : ""}`;
+      const queued = await this.enqueue(tx, bot.id, postId, text);
+      return { queued, row: row! };
     });
-    publishMessageCreated(this.app, bot, message);
+    publishMessageCreated(this.app, bot, queued.message);
     const view = await this.changed(row, { type: "user", user }, "board.post_assigned", { assignedBotId: bot.id });
-    await this.app.engine.drain(threadId);
-    await setBotStatus(this.app, bot.id, "working"); // queued behind a busy thread counts as working
-    const [queued] = await this.app.db
-      .select({ runId: runQueue.runId })
-      .from(runQueue)
-      .where(eq(runQueue.messageId, message.id));
-    return { post: view, messageId: message.id, runId: queued?.runId ?? null };
+    const runId = await this.kick(bot, queued, false);
+    return { post: view, messageId: queued.message.id, runId };
   }
 
   // ------------------------------------------------------------------ views
@@ -237,7 +476,8 @@ export class BoardService {
       .where(inArray(boardComments.postId, ids))
       .groupBy(boardComments.postId);
     const byPost = new Map(counts.map((c) => [c.postId, Number(c.n)]));
-    const names = await this.userNames(rows.flatMap((r) => [r.authorUserId, r.takenByUserId]));
+    const names = await this.userNames(rows.flatMap((r) => [r.authorUserId, r.takenByUserId, r.verifierUserId]));
+    const now = this.app.clock.now();
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -254,6 +494,21 @@ export class BoardService {
       updatedAt: iso(r.updatedAt),
       takenAt: isoOrNull(r.takenAt),
       doneAt: isoOrNull(r.doneAt),
+      task:
+        r.kind === "task"
+          ? {
+              number: r.taskNumber ?? 0,
+              priority: r.priority ?? "normal",
+              deadline: isoOrNull(r.deadline),
+              affects: r.affects,
+              expected: r.expected ?? "",
+              verifier: r.verifierUserId && r.verifierBotName ? actor(r.verifierBotId, r.verifierBotName, r.verifierUserId, names) : null,
+              evidence: r.evidence,
+              submittedAt: isoOrNull(r.submittedAt),
+              reopenCount: r.reopenCount,
+              stuck: taskStuck(r, now),
+            }
+          : null,
     }));
   }
 
@@ -262,6 +517,7 @@ export class BoardService {
     return rows.map((r) => ({
       id: r.id,
       postId: r.postId,
+      kind: r.kind as BoardCommentKind,
       author: actor(r.authorBotId, r.authorBotName, r.authorUserId, names),
       text: r.text,
       tainted: r.tainted,
@@ -292,6 +548,23 @@ export class BoardService {
       .where(eq(boardPosts.id, postId))
       .returning();
     return row!;
+  }
+
+  /** A row (kind board_post) in the bot's own thread and a queued run for it (trigger board_post). */
+  private async enqueue(tx: DbOrTx, botId: string, postId: string, text: string): Promise<{ threadId: string; message: MessageRow }> {
+    const threadId = await privateThreadId(tx, botId);
+    const message = await insertMessageRow(tx, { threadId, senderType: "system", text, kind: "board_post", boardPostId: postId });
+    await tx.insert(runQueue).values({ botId, threadId, trigger: "board_post", messageId: message.id, boardPostId: postId });
+    return { threadId, message };
+  }
+
+  /** Starts the queued run if the thread is free; returns its id, or null while it waits. */
+  private async kick(bot: BotRow, q: { threadId: string; message: MessageRow }, publish = true): Promise<string | null> {
+    if (publish) publishMessageCreated(this.app, bot, q.message);
+    await this.app.engine.drain(q.threadId);
+    await setBotStatus(this.app, bot.id, "working"); // queued behind a busy thread counts as working
+    const [queued] = await this.app.db.select({ runId: runQueue.runId }).from(runQueue).where(eq(runQueue.messageId, q.message.id));
+    return queued?.runId ?? null;
   }
 
   /** Logs, sends board.updated to everyone and returns the view. */
@@ -332,6 +605,11 @@ export class BoardService {
       },
     });
   }
+}
+
+/** The row shown in a bot's thread for a task (the run gets the full task as data, see prompt.ts). */
+function taskMessage(row: PostRow, what: string, reason?: string): string {
+  return [`${what} #${row.taskNumber}: ${row.title}`, ...(reason ? [`Skäl: ${reason}`] : []), `Klart när: ${row.expected ?? ""}`].join("\n");
 }
 
 function actor(botId: string | null, botName: string | null, userId: string, names: Map<string, string>): BoardActor {

@@ -1,18 +1,19 @@
-import { BoardPostKindSchema, BoardPostStatusSchema, type BoardPost } from "@redaktionen/shared";
+import { BoardNoteKindSchema, BoardPostKindSchema, BoardPostStatusSchema, type BoardComment, type BoardPost } from "@redaktionen/shared";
 import { z } from "zod";
-import type { BoardAuthor } from "../../collab/board.js";
+import { type BoardAuthor, STUCK_TEXT } from "../../collab/board.js";
 import { AppError } from "../../lib/errors.js";
+import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
-async function botAuthor(ctx: ToolContext): Promise<Extract<BoardAuthor, { type: "bot" }>> {
+export async function botAuthor(ctx: ToolContext): Promise<Extract<BoardAuthor, { type: "bot" }>> {
   const bot = await findBot(ctx.app.db, ctx.botId);
   if (!bot) throw new ToolError("Boten finns inte.");
   return { type: "bot", bot, tainted: ctx.tainted, runId: ctx.runId };
 }
 
 /** Service errors (404, 409) become refusals the model can read. */
-async function boardCall<T>(fn: () => Promise<T>): Promise<T> {
+export async function boardCall<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
@@ -23,14 +24,28 @@ async function boardCall<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-const statusText: Record<BoardPost["status"], string> = { open: "öppet", taken: "taget", done: "klart" };
-const kindText: Record<BoardPost["kind"], string> = { finding: "fynd", question: "fråga" };
+const statusText: Record<BoardPost["status"], string> = { open: "öppet", taken: "taget", review: "väntar på kontroll", done: "klart" };
+const taskStatusText: Record<BoardPost["status"], string> = { open: "öppet", taken: "pågår", review: "väntar på kontroll", done: "klart" };
+const kindText: Record<BoardPost["kind"], string> = { finding: "fynd", question: "fråga", task: "ärende" };
+const priorityText = { low: "låg", normal: "normal", high: "hög", urgent: "akut" } as const;
+const commentKindText: Record<BoardComment["kind"], string> = { comment: "", evidence: "Bevis", approved: "Godkänt", rejected: "Underkänt" };
 
-function who(a: BoardPost["author"]): string {
+export function who(a: BoardPost["author"]): string {
   return a.type === "bot" ? `${a.botName} (${a.userName}s bot)` : a.userName;
 }
 
-function line(p: BoardPost): string {
+function taskLine(p: BoardPost): string {
+  const t = p.task!;
+  return (
+    `- #${t.number} [id: ${p.id}] ${p.title} – ärende, ${taskStatusText[p.status]}, prioritet ${priorityText[t.priority]}` +
+    `${t.deadline ? `, deadline ${formatStockholm(new Date(t.deadline))}` : ""}` +
+    `${p.takenBy ? `, ansvarig ${who(p.takenBy)}` : ""}, kontrollant ${t.verifier ? who(t.verifier) : `${p.author.userName} (person)`}` +
+    `${t.reopenCount ? `, underkänt ${t.reopenCount} gånger` : ""}${t.stuck ? `, FASTNAT: ${STUCK_TEXT[t.stuck]}` : ""}`
+  );
+}
+
+export function line(p: BoardPost): string {
+  if (p.task) return taskLine(p);
   return (
     `- [id: ${p.id}] ${p.title} – ${kindText[p.kind]}, ${statusText[p.status]}` +
     `${p.area ? `, område: ${p.area}` : ""}, av ${who(p.author)}` +
@@ -47,7 +62,7 @@ export const boardPostTool = defineTool({
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(10000).optional(),
     area: z.string().trim().max(200).optional().describe("Utelämnat = ditt område."),
-    kind: BoardPostKindSchema.optional(),
+    kind: BoardNoteKindSchema.optional(),
   }),
   toolClass: "write",
   categories: [],
@@ -67,9 +82,12 @@ export const boardPostTool = defineTool({
 
 export const boardReadTool = defineTool({
   name: "board_read",
-  description: "Läs anslagstavlan: de senaste inläggen (filter: område, status, text) eller, med id, ett inlägg med kommentarer.",
+  description:
+    "Läs anslagstavlan: de senaste inläggen (filter: typ, område, status, text) eller, med id eller ärendenummer, ett inlägg med kommentarer och historik.",
   schema: z.object({
     id: IdArg.optional(),
+    number: z.number().int().min(1).optional().describe("Ärendets nummer (#12 → 12)."),
+    kind: BoardPostKindSchema.optional().describe("task = ärenden."),
     area: z.string().trim().max(200).optional(),
     status: BoardPostStatusSchema.optional(),
     q: z.string().trim().max(200).optional(),
@@ -79,21 +97,27 @@ export const boardReadTool = defineTool({
   categories: [],
   returnsExternalContent: true,
   statusLine: () => "Läser anslagstavlan …",
-  summarize: (a) => (a.id ? `Läs inlägget ${a.id}` : "Läs anslagstavlan"),
+  summarize: (a) => (a.id ? `Läs inlägget ${a.id}` : a.number ? `Läs ärende #${a.number}` : "Läs anslagstavlan"),
   async execute(args, ctx) {
-    if (args.id) {
-      const { post, comments } = await boardCall(() => ctx.app.board.get(args.id!));
+    if (args.id || args.number) {
+      const id = args.id ?? (await boardCall(() => ctx.app.board.findTaskByNumber(args.number!))).id;
+      const { post, comments } = await boardCall(() => ctx.app.board.get(id));
+      const t = post.task;
       return [
         line(post),
         post.body ? `\n${post.body}` : "",
+        t ? `\nKlart när: ${t.expected}` : "",
+        t?.affects ? `Berört: ${t.affects}` : "",
+        t?.evidence ? `Senaste bevis: ${t.evidence}` : "",
         post.result ? `\nResultat: ${post.result}` : "",
-        comments.length ? "\nKommentarer:" : "\nInga kommentarer.",
-        ...comments.map((c) => `- ${who(c.author)}: ${c.text}`),
+        comments.length ? (t ? "\nHistorik:" : "\nKommentarer:") : "\nInga kommentarer.",
+        ...comments.map((c) => `- ${commentKindText[c.kind] ? `${commentKindText[c.kind]} – ` : ""}${who(c.author)}: ${c.text}`),
       ]
         .filter(Boolean)
         .join("\n");
     }
     const { posts } = await ctx.app.board.list({
+      kind: args.kind,
       area: args.area,
       status: args.status,
       q: args.q,
@@ -136,7 +160,7 @@ export const boardCommentTool = defineTool({
 
 export const boardDoneTool = defineTool({
   name: "board_done",
-  description: "Markera ett inlägg på anslagstavlan som klart.",
+  description: "Markera ett inlägg på anslagstavlan som klart (inte ärenden: de lämnas in med task_submit).",
   schema: z.object({ id: IdArg, result: z.string().trim().min(1).max(2000) }),
   toolClass: "write",
   categories: [],

@@ -4,12 +4,33 @@ import { IdSchema, TimestampSchema } from "./common.js";
 // ---------------------------------------------------------------------------------------------
 // The board (anslagstavlan, S-10, S-11): one board for the whole team.
 
-/** finding: something worth knowing ("fynd"). question: something someone wants help with. */
-export const BoardPostKindSchema = z.enum(["finding", "question"]);
+/**
+ * finding: something worth knowing ("fynd"). question: something someone wants help with.
+ * task: an "ärende" with a responsible bot, "Klart när", evidence and a check by someone else.
+ */
+export const BoardPostKindSchema = z.enum(["finding", "question", "task"]);
 export type BoardPostKind = z.infer<typeof BoardPostKindSchema>;
 
-export const BoardPostStatusSchema = z.enum(["open", "taken", "done"]);
+/** The kinds a plain post (POST /board, board_post) may have; tasks are created with POST /board/tasks or task_create. */
+export const BoardNoteKindSchema = z.enum(["finding", "question"]);
+export type BoardNoteKind = z.infer<typeof BoardNoteKindSchema>;
+
+/** review: only tasks — the responsible bot has handed in evidence and waits for the check ("Väntar på kontroll"). */
+export const BoardPostStatusSchema = z.enum(["open", "taken", "review", "done"]);
 export type BoardPostStatus = z.infer<typeof BoardPostStatusSchema>;
+
+export const TaskPrioritySchema = z.enum(["low", "normal", "high", "urgent"]);
+export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
+
+/**
+ * Why a task counts as stuck ("Fastnat"): deadline passed and not done; rejected three times or more
+ * (no more automatic runs start); or waiting for the check for more than 24 hours.
+ */
+export const TaskStuckReasonSchema = z.enum(["deadline", "rejected", "review_wait"]);
+export type TaskStuckReason = z.infer<typeof TaskStuckReasonSchema>;
+
+/** After this many rejections no more automatic runs start for a task; it is stuck until a person acts. */
+export const TASK_MAX_REJECTIONS = 3;
 
 /** Who wrote or took something: a bot (with its owner) or a person (bot fields null). */
 export const BoardActorSchema = z.object({
@@ -21,6 +42,31 @@ export const BoardActorSchema = z.object({
   userName: z.string(),
 });
 export type BoardActor = z.infer<typeof BoardActorSchema>;
+
+/** The task part of a post (kind "task"); the responsible bot is the post's takenBy. */
+export const BoardTaskSchema = z.object({
+  /** Running number, shown as #12. */
+  number: z.number().int(),
+  priority: TaskPrioritySchema,
+  deadline: TimestampSchema.nullable(),
+  /** Affected sites or systems (free text). */
+  affects: z.string().nullable(),
+  /** "Klart när": how to see that it is solved. */
+  expected: z.string(),
+  /**
+   * The bot that checks the work (never the responsible bot). Null: the person who created the task
+   * (or the creating bot's owner) checks it in the app.
+   */
+  verifier: BoardActorSchema.nullable(),
+  /** What the responsible bot handed in last (task_submit). */
+  evidence: z.string().nullable(),
+  submittedAt: TimestampSchema.nullable(),
+  /** Times the check said no. */
+  reopenCount: z.number().int(),
+  /** Set when the task is stuck ("Fastnat"); null otherwise. */
+  stuck: TaskStuckReasonSchema.nullable(),
+});
+export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
 export const BoardPostSchema = z.object({
   id: IdSchema,
@@ -45,12 +91,19 @@ export const BoardPostSchema = z.object({
   updatedAt: TimestampSchema,
   takenAt: TimestampSchema.nullable(),
   doneAt: TimestampSchema.nullable(),
+  /** Set on tasks (kind "task"), null on other posts. */
+  task: BoardTaskSchema.nullable(),
 });
 export type BoardPost = z.infer<typeof BoardPostSchema>;
+
+/** comment: an ordinary comment. On tasks also: evidence (handed in), approved, rejected (the reason is the text). */
+export const BoardCommentKindSchema = z.enum(["comment", "evidence", "approved", "rejected"]);
+export type BoardCommentKind = z.infer<typeof BoardCommentKindSchema>;
 
 export const BoardCommentSchema = z.object({
   id: IdSchema,
   postId: IdSchema,
+  kind: BoardCommentKindSchema,
   author: BoardActorSchema,
   text: z.string(),
   tainted: z.boolean(),
@@ -83,9 +136,38 @@ export const CreateBoardPostRequestSchema = z.object({
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
   area: z.string().trim().max(200).nullable().optional(),
-  kind: BoardPostKindSchema.default("finding"),
+  kind: BoardNoteKindSchema.default("finding"),
 });
 export type CreateBoardPostRequest = z.infer<typeof CreateBoardPostRequestSchema>;
+
+/**
+ * POST /board/tasks — a person creates a task ("ärende") for one of their own bots. The task goes to the
+ * bot's thread and starts a run there (queued if the thread is busy). verifierBotId: another of your own
+ * bots that checks the work; leave it out and you check it yourself in the app. Response: BoardPostResponse (201).
+ */
+export const CreateBoardTaskRequestSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  body: z.string().trim().max(10000).default(""),
+  expected: z.string().trim().min(1).max(2000),
+  assigneeBotId: IdSchema,
+  verifierBotId: IdSchema.nullable().optional(),
+  priority: TaskPrioritySchema.default("normal"),
+  deadline: TimestampSchema.nullable().optional(),
+  affects: z.string().trim().max(500).nullable().optional(),
+  area: z.string().trim().max(200).nullable().optional(),
+});
+export type CreateBoardTaskRequest = z.infer<typeof CreateBoardTaskRequestSchema>;
+
+/**
+ * POST /board/:id/verify — a person checks a task that waits for the check (status review). Allowed when the
+ * task has no verifier bot and you created it (or own the bot that did), or you are an admin. approve: done;
+ * otherwise back to the responsible bot with the reason (a new run, unless it has been rejected three times).
+ * Response: BoardPostResponse.
+ */
+export const VerifyBoardTaskRequestSchema = z
+  .object({ approve: z.boolean(), reason: z.string().trim().max(2000).optional() })
+  .refine((v) => v.approve || !!v.reason, { message: "Skriv varför ärendet underkänns.", path: ["reason"] });
+export type VerifyBoardTaskRequest = z.infer<typeof VerifyBoardTaskRequestSchema>;
 
 /** POST /board/:id/comments */
 export const CreateBoardCommentRequestSchema = z.object({ text: z.string().trim().min(1).max(5000) });
