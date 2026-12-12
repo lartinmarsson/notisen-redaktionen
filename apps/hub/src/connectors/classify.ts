@@ -64,11 +64,44 @@ export interface ToolAnnotationsLike {
 }
 
 /**
- * The server's suggestion: readOnlyHint true → read; otherwise write, with `delete` when
- * destructiveHint is true and `send_external` for every write (it leaves our system).
+ * Tools of well-known servers whose class we know from the provider's documentation, whatever
+ * their annotations say. Slack's MCP server (mcp.slack.com): searching and reading is read;
+ * sending, scheduling, drafts, canvases, reactions and new conversations act as the person.
  */
-export function suggestFromAnnotations(a: ToolAnnotationsLike): { toolClass: ToolClass; categories: ActionCategory[] } {
-  if (a.readOnlyHint === true) return { toolClass: "read", categories: [] };
+const KNOWN_TOOLS: Record<string, ToolClass> = {
+  slack_search_public: "read",
+  slack_search_public_and_private: "read",
+  slack_search_channels: "read",
+  slack_search_users: "read",
+  slack_search_emojis: "read",
+  slack_read_channel: "read",
+  slack_read_thread: "read",
+  slack_read_canvas: "read",
+  slack_read_file: "read",
+  slack_read_user_profile: "read",
+  slack_list_channel_members: "read",
+  slack_get_reactions: "read",
+  slack_send_message: "write",
+  slack_send_message_draft: "write",
+  slack_schedule_message: "write",
+  slack_create_canvas: "write",
+  slack_update_canvas: "write",
+  slack_create_conversation: "write",
+  slack_add_reaction: "write",
+};
+
+/**
+ * The suggestion before an admin's review: a known tool (above) by name; otherwise the
+ * server's annotations: readOnlyHint true → read. Every write gets `send_external` (it leaves
+ * our system, so it asks first), and `delete` when destructiveHint is true.
+ */
+export function suggestFromAnnotations(
+  a: ToolAnnotationsLike,
+  name?: string,
+): { toolClass: ToolClass; categories: ActionCategory[] } {
+  const known = name ? KNOWN_TOOLS[name] : undefined;
+  if (known === "read" && a.destructiveHint !== true) return { toolClass: "read", categories: [] };
+  if (!known && a.readOnlyHint === true) return { toolClass: "read", categories: [] };
   const categories: ActionCategory[] = ["send_external"];
   if (a.destructiveHint === true) categories.push("delete");
   return { toolClass: "write", categories };

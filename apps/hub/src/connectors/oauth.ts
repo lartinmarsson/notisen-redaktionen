@@ -36,6 +36,14 @@ export class OAuthSetupError extends Error {
   }
 }
 
+/** The provider refuses the app itself: client id, secret, redirect address or scopes. An admin must fix it. */
+export class OAuthClientRejectedError extends OAuthSetupError {
+  constructor(message: string) {
+    super(message);
+    this.name = "OAuthClientRejectedError";
+  }
+}
+
 export interface ResolvedOAuth {
   authorizationServerUrl: string;
   metadata: AuthorizationServerMetadata | undefined;
@@ -194,7 +202,7 @@ export async function exchangeCode(
     authorizationCode: opts.code,
     codeVerifier: opts.codeVerifier,
     redirectUri: opts.redirectUri,
-    fetchFn: o.fetchFn,
+    fetchFn: webApiTokenResponses(o.fetchFn),
     ...(o.resource ? { resource: o.resource } : {}),
   });
 }
@@ -204,9 +212,73 @@ export async function refreshTokens(o: ResolvedOAuth, refreshToken: string): Pro
     metadata: o.metadata,
     clientInformation: o.clientInformation,
     refreshToken,
-    fetchFn: o.fetchFn,
+    fetchFn: webApiTokenResponses(o.fetchFn),
     ...(o.resource ? { resource: o.resource } : {}),
   });
+}
+
+/**
+ * Token endpoints in the style of a web API (Slack's oauth.v2.user.access): HTTP 200 with an
+ * `ok` flag, errors as `{ ok: false, error: "<code>" }`, and the user token either at the top
+ * level or under `authed_user`. Such a response becomes a standard OAuth token response, or a
+ * clear error. Recognised by its shape, not its host; every other response passes untouched.
+ */
+export function webApiTokenResponses(inner: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const res = await inner(input, init);
+    if (res.status !== 200 || !(res.headers.get("content-type") ?? "").includes("json")) return res;
+    const text = await res.text();
+    const again = (body: string) =>
+      new Response(body, { status: res.status, statusText: res.statusText, headers: { "content-type": "application/json" } });
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return again(text);
+    }
+    if (!body || typeof body !== "object" || typeof (body as { ok?: unknown }).ok !== "boolean") return again(text);
+    const b = body as Record<string, unknown>;
+    if (b.ok === false) throw webApiTokenError(b.error);
+    // The user token: top level (oauth.v2.user.access) or under authed_user (oauth.v2.access).
+    const user = b.authed_user && typeof b.authed_user === "object" ? (b.authed_user as Record<string, unknown>) : null;
+    const src = typeof b.access_token === "string" ? b : user && typeof user.access_token === "string" ? user : null;
+    if (!src) throw new OAuthSetupError("Tjänsten svarade utan någon användartoken. Kontrollera att kopplingen ber om användarbehörigheter.");
+    const tokens: Record<string, unknown> = {
+      access_token: src.access_token,
+      // Slack has sent both "Bearer" and "user"; the hub always sends the token as Bearer.
+      token_type: typeof src.token_type === "string" ? src.token_type : "Bearer",
+    };
+    for (const k of ["refresh_token", "expires_in", "scope"] as const) if (src[k] !== undefined && src[k] !== null) tokens[k] = src[k];
+    return again(JSON.stringify(tokens));
+  };
+}
+
+const WEB_API_CLIENT_ERRORS: Record<string, string> = {
+  bad_client_secret: "Klienthemligheten stämmer inte.",
+  invalid_client_id: "Klient-id:t stämmer inte.",
+  invalid_client: "Klient-id eller klienthemlighet stämmer inte.",
+  bad_redirect_uri: "Omdirigeringsadressen är inte registrerad i appen (OAuth & Permissions → Redirect URLs).",
+  no_user_scopes: "Kopplingen ber inte om några användarbehörigheter (scope).",
+  invalid_scope: "Någon av behörigheterna (scope) finns inte eller är inte tillagd i appen.",
+};
+const WEB_API_USER_ERRORS: Record<string, string> = {
+  invalid_code: "Inloggningskoden gick inte att använda. Logga in igen.",
+  code_already_used: "Inloggningskoden var redan använd. Logga in igen.",
+  invalid_code_verifier: "Inloggningen kunde inte bekräftas (PKCE). Logga in igen.",
+  invalid_refresh_token: "Inloggningen har gått ut eller dragits tillbaka. Logga in igen.",
+  invalid_grant_type: "Tjänsten godtar inte den här typen av inloggning.",
+};
+
+function webApiTokenError(raw: unknown): Error {
+  const code = typeof raw === "string" ? raw.replace(/[^a-z0-9_.-]/gi, "").slice(0, 60) : "";
+  const shown = code || "okänt fel";
+  if (code === "ratelimited") {
+    // Not a rejection: the connection stays and the next attempt may succeed.
+    return new Error(`Tjänsten begränsar antalet inloggningsanrop just nu (${shown}). Försök igen om en stund.`);
+  }
+  const client = WEB_API_CLIENT_ERRORS[code];
+  if (client) return new OAuthClientRejectedError(`Tjänsten godtog inte appen (${shown}): ${client} Be en admin kontrollera kopplingen.`);
+  return new OAuthSetupError(`Tjänsten nekade inloggningen (${shown}). ${WEB_API_USER_ERRORS[code] ?? "Logga in igen."}`);
 }
 
 /** Best effort (RFC 7009): tells the server to forget a token. Never throws. */
