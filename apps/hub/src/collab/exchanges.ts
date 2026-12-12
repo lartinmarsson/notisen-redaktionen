@@ -789,6 +789,7 @@ export class ExchangeService {
       }
     } else if (deny) {
       await this.logFinished(updated);
+      await this.mirrorToTarget(updated);
       this.wakeAsker(updated);
     } else {
       const target = await this.party(db, updated.targetBotId);
@@ -1209,7 +1210,39 @@ export class ExchangeService {
     if (!row) return null;
     await this.logFinished(row);
     await this.publish(row);
+    await this.mirrorToTarget(row);
     return row;
+  }
+
+  /**
+   * An ended question (answered, declined by the owner, failed) gets a row of its own in the asked bot's
+   * thread with its owner (kind "bot_question"): the owner sees it there, and the bot's next run in that
+   * thread has it in its history as a short line (data, like a hand-over). The recipient's owner sees the
+   * whole question anyway (GET /exchanges/:id), so nothing of the asker's owner's thread is shown.
+   */
+  private async mirrorToTarget(ex: ExchangeRow): Promise<void> {
+    if (ex.kind !== "ask" || !MIRRORED_STATUSES.includes(ex.status)) return;
+    try {
+      const { db } = this.app;
+      const [target, asker] = await Promise.all([this.party(db, ex.targetBotId), this.party(db, ex.askerBotId)]);
+      if (!target) return;
+      const askerName = !asker
+        ? "En annan bot"
+        : asker.owner.id === target.owner.id
+          ? safeName(asker.bot.name)
+          : `${safeName(asker.bot.name)} (${safeName(asker.owner.name)}s bot)`;
+      const row = await insertMessageRow(db, {
+        threadId: await privateThreadId(db, target.bot.id),
+        senderType: "bot",
+        senderBotId: ex.askerBotId,
+        text: mirrorLine(ex, askerName),
+        kind: "bot_question",
+        exchangeId: ex.id,
+      });
+      publishMessageCreated(this.app, target.bot, row);
+    } catch (err) {
+      console.error("bot_question row failed", err);
+    }
   }
 
   /** close() and wake the asker. */
@@ -1286,6 +1319,19 @@ export class ExchangeService {
 }
 
 const sql_subjectBotNotNull = isNotNull(botAskEntries.subjectBotId);
+
+/** Ended questions that get a row in the asked bot's own thread (and are found by search_conversations). */
+export const MIRRORED_STATUSES: ExchangeStatus[] = ["answered", "declined", "failed"];
+
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** The bot_question row's text: the short line the asked bot's history shows. */
+export function mirrorLine(ex: Pick<ExchangeRow, "question" | "answer" | "status">, askerName: string): string {
+  const asked = `${askerName} frågade dig: ${clip(flat(ex.question), 300)}`;
+  if (ex.status === "answered") return `${asked}\nDu svarade: ${clip(flat(ex.answer ?? ""), 500)}`;
+  if (ex.status === "declined") return `${asked}\nDin ägare sa nej till att du svarar.`;
+  return `${asked}\nDu kunde inte svara: uppdraget misslyckades.`;
+}
 
 /** M7: what the asking bot is told when the recipient's owner was deactivated. */
 export const OWNER_INACTIVE_MESSAGE = "Ägaren är avstängd och kan inte svara.";

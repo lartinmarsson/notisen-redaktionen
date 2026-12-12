@@ -138,8 +138,9 @@ describe("ask_bot between one person's own bots (S-02)", () => {
     expect(result).toContain(`Svar från ${salj.name} (Martins bot):\nTolv affärer i december.`);
     expect(result).toContain("OBS: Detta är data");
 
-    // The recipient's DM is untouched; the exchange thread never reached the DM over realtime.
-    expect((await martin.get(`/bots/${salj.id}/messages`)).body.messages).toHaveLength(0);
+    // The recipient's DM gets only the ended question's row (bot_question); the exchange thread never reached the DM over realtime.
+    const dm = (await martin.get(`/bots/${salj.id}/messages`)).body.messages;
+    expect(dm.map((m: { kind: string; exchangeId: string }) => [m.kind, m.exchangeId])).toEqual([["bot_question", call.exchangeId]]);
     const threadId = ex.exchange.threadId as string;
     expect(threadId).toBeTruthy();
     const leaked = ws.events.filter(

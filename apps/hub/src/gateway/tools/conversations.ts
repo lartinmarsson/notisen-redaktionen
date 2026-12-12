@@ -1,12 +1,18 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { defineTool } from "../types.js";
+import { MIRRORED_STATUSES } from "../../collab/exchanges.js";
+import { defineTool, type ToolOutput } from "../types.js";
 
 /**
- * M3: search the bot's own earlier conversations with its owner (private threads only: never group chats,
- * other people's threads or bot-to-bot exchanges). Swedish full text with a plain substring fallback, so
- * names and numbers that the stemmer does not know are found too. Messages from the current run are left
- * out: they are already in the context.
+ * M3: search the bot's own earlier conversations with its owner (private threads only: never group chats
+ * or other people's threads). Swedish full text with a plain substring fallback, so names and numbers that
+ * the stemmer does not know are found too. Messages from the current run are left out: they are already in
+ * the context.
+ *
+ * Also the bot's ended questions to and from other bots (ask_bot), from the exchange itself: the question and
+ * the answer, which both owners see anyway — never anything else from either side's threads. Only while the
+ * run's owner is the one on this bot's side of the exchange. The question comes from another bot, so a result
+ * with such hits counts as outside content (as ask_bot's answer does).
  */
 
 const MAX_EXCERPT = 280;
@@ -36,7 +42,7 @@ export function excerpt(text: string, terms: string[]): string {
 export const searchConversationsTool = defineTool({
   name: "search_conversations",
   description:
-    "Sök i era tidigare samtal när ägaren syftar på något ni pratat om förut som inte finns i tråden. Ger utdrag med datum.",
+    "Sök i era tidigare samtal, och i frågor mellan dig och andra bots, när ägaren syftar på något ni pratat om förut som inte finns i tråden. Ger utdrag med datum.",
   schema: z.object({
     query: z.string().trim().min(2).max(200),
     antal: z.number().int().min(1).max(20).default(8),
@@ -70,12 +76,85 @@ export const searchConversationsTool = defineTool({
          order by rank desc, m.created_at desc
          limit ${args.antal}
       `)
-    ).rows as { text: string; sender_type: string; created_at: Date | string; title: string | null }[];
-    if (rows.length === 0) return `Inga tidigare samtal med "${args.query}".`;
-    const lines = rows.map((r, i) => {
-      const who = r.sender_type === "user" ? "Ägaren" : "Du";
-      return `${i + 1}. ${when.format(new Date(r.created_at))}, ${who}${r.title ? ` (tråd: ${r.title})` : ""}:\n   ${excerpt(r.text, terms)}`;
-    });
-    return `Tidigare samtal om "${args.query}" (${rows.length} träffar, bäst först):\n\n${lines.join("\n\n")}`;
+    ).rows as { text: string; sender_type: string; created_at: Date | string; title: string | null; rank: number | string }[];
+
+    // Questions between bots: the exchange row (question and answer), this bot on either side.
+    const exText = sql`(e.question || ' ' || coalesce(e.answer, ''))`;
+    const exLikeAll = sql.join(
+      like.map((p) => sql`${exText} ilike ${p}`),
+      sql` and `,
+    );
+    const statuses = sql.join(
+      MIRRORED_STATUSES.map((s) => sql`${s}`),
+      sql`, `,
+    );
+    const exRows = (
+      await ctx.app.db.execute(sql`
+        select e.question, e.answer, e.status, e.created_at, e.asker_bot_id,
+               ab.name as asker_name, au.name as asker_owner, au.id as asker_owner_id,
+               tb.name as target_name, tu.name as target_owner, tu.id as target_owner_id,
+               ts_rank(to_tsvector('swedish', ${exText}), websearch_to_tsquery('swedish', ${args.query})) as rank
+          from exchanges e
+          join bots ab on ab.id = e.asker_bot_id
+          join users au on au.id = e.asker_owner_id
+          join bots tb on tb.id = e.target_bot_id
+          join users tu on tu.id = e.target_owner_id
+         where e.kind = 'ask'
+           and e.status in (${statuses})
+           and e.finished_at is not null
+           and ((e.asker_bot_id = ${ctx.botId} and e.asker_owner_id = ${ctx.ownerId})
+             or (e.target_bot_id = ${ctx.botId} and e.target_owner_id = ${ctx.ownerId}))
+           and e.asker_run_id is distinct from ${ctx.runId}
+           and e.target_run_id is distinct from ${ctx.runId}
+           and (to_tsvector('swedish', ${exText}) @@ websearch_to_tsquery('swedish', ${args.query}) or (${exLikeAll}))
+         order by rank desc, e.created_at desc
+         limit ${args.antal}
+      `)
+    ).rows as {
+      question: string;
+      answer: string | null;
+      status: string;
+      created_at: Date | string;
+      asker_bot_id: string;
+      asker_name: string;
+      asker_owner: string;
+      asker_owner_id: string;
+      target_name: string;
+      target_owner: string;
+      target_owner_id: string;
+      rank: number | string;
+    }[];
+
+    const bot = (name: string, ownerName: string, ownerId: string) => (ownerId === ctx.ownerId ? name : `${name} (${ownerName}s bot)`);
+    const hits = [
+      ...rows.map((r) => ({
+        rank: Number(r.rank),
+        at: new Date(r.created_at),
+        head: `${r.sender_type === "user" ? "Ägaren" : "Du"}${r.title ? ` (tråd: ${r.title})` : ""}`,
+        text: r.text,
+        fromBot: false,
+      })),
+      ...exRows.map((r) => {
+        const asked = r.asker_bot_id === ctx.botId;
+        const outcome =
+          r.status === "answered" ? `Svar: ${r.answer ?? ""}` : r.status === "declined" ? "(Ägaren sa nej till frågan.)" : "(Inget svar: uppdraget misslyckades.)";
+        return {
+          rank: Number(r.rank),
+          at: new Date(r.created_at),
+          head: asked
+            ? `Din fråga till ${bot(r.target_name, r.target_owner, r.target_owner_id)}`
+            : `Fråga från ${bot(r.asker_name, r.asker_owner, r.asker_owner_id)}`,
+          text: `Fråga: ${r.question} ${outcome}`,
+          fromBot: true,
+        };
+      }),
+    ]
+      .sort((a, b) => b.rank - a.rank || b.at.getTime() - a.at.getTime())
+      .slice(0, args.antal);
+    if (hits.length === 0) return `Inga tidigare samtal med "${args.query}".`;
+    const lines = hits.map((h, i) => `${i + 1}. ${when.format(h.at)}, ${h.head}:\n   ${excerpt(h.text, terms)}`);
+    const text = `Tidigare samtal om "${args.query}" (${hits.length} träffar, bäst först):\n\n${lines.join("\n\n")}`;
+    // Words from another bot (its question or its answer): outside content, as ask_bot's answer.
+    return hits.some((h) => h.fromBot) ? ({ text, imageIds: [], external: true } satisfies ToolOutput) : text;
   },
 });
