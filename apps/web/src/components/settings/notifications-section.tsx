@@ -27,7 +27,7 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   brief: "När morgonbriefen är klar.",
   browser_login: "När en bot behöver att du loggar in åt den i webbläsaren.",
   improvement: "När veckoreflektionen har lämnat förbättringsförslag.",
-  trigger_paused: "När en mejl- eller filbevakning har pausats, efter tre fel i rad eller för att kopplingen inte längre går att kontrollera.",
+  trigger_paused: "När en bevakning eller webhook har pausats efter tre fel i rad, eller en mejl- eller filbevakning inte längre går att kontrollera eller fick hoppa över något.",
   bot_transferred: "När en admin har flyttat en bot till dig från en annan person.",
   budget_reached: "När en bots dagsbudget har tagit slut och boten har slutat arbeta för i dag.",
   budget_warning: "När en bot har använt 80 % av sin dagsbudget.",

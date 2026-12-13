@@ -996,7 +996,8 @@ export const SKIP_REASON_LABELS: Record<AutomationSkipReason, string> = {
   owner_inactive: "botens ägare var avstängd",
   cancelled: "körningen ställdes in",
   loop: "det kom från bevakningens egen kedja – det hade blivit en loop",
-  over_limit: "fler nya än bevakningen får ta på en gång (20 per kontroll, 100 per dygn)",
+  over_limit: "fler än bevakningen får ta emot (mejl och filer: 20 per kontroll, 100 per dygn; tavlan: 20 i timmen)",
+  stale: "boten var upptagen med annat för länge, så tiden hade gått",
 };
 
 export const PROACTIVE_SKIP_LABELS: Record<ProactiveSkipReason, string> = {
@@ -1034,7 +1035,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   brief: "Morgonbrief",
   browser_login: "En bot ber dig logga in",
   improvement: "Förbättringsförslag från veckoreflektionen",
-  trigger_paused: "Mejl- och filbevakningar som pausats",
+  trigger_paused: "Bevakningar och webhooks som pausats",
   bot_transferred: "En bot har flyttats till dig",
   budget_reached: "En bots dagsbudget är slut",
   budget_warning: "En bot har använt 80 % av dagsbudgeten",

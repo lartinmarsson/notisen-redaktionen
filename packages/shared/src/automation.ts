@@ -234,6 +234,8 @@ export const AutomationSkipReasonSchema = z.enum([
   "loop",
   /** M7 step C, connector triggers: more new items than 20 in one poll or 100 a day (also the loop guard's rate cap). */
   "over_limit",
+  /** A scheduled routine run that waited in the bot's queue (behind an open card or a long task) past the catch-up window. */
+  "stale",
 ]);
 export type AutomationSkipReason = z.infer<typeof AutomationSkipReasonSchema>;
 

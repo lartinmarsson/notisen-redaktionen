@@ -40,6 +40,10 @@ export interface AgentEngine {
   interruptApprovals(threadId: string, botId: string): Promise<void>;
   /** Starts the oldest queued hand-over or board post in the thread if it is free (see run_queue). */
   drain(threadId: string): Promise<void>;
+  /** drain() for every thread with something queued. */
+  drainAll(): Promise<void>;
+  /** Settles routine and trigger history rows left queued or running when their run ended (see RunEngine). */
+  reconcileAutomation(graceMs?: number): Promise<void>;
   /** Boot-time recovery of runs left behind by a previous process. */
   recover(): Promise<void>;
   expireApprovals(): Promise<void>;
