@@ -1735,7 +1735,52 @@ the hub with `SLACK_API_BASE=http://127.0.0.1:4010/api`. In code: `startFakeSlac
 The hub's tests point `SLACK_API_BASE` at a closed local port unless a test starts the fake, so no test can
 reach the real Slack.
 
-### How to connect a real Slack app
+### "Anslut": a bot into Slack with one button
+
+The easy way. An admin connects the Slack workspace once; after that the bot's owner presses **Anslut** under the
+bot's Slack settings, allows the app in Slack, and the bot is in Slack as its own app (its own name, always online,
+DMs and @-mentions, the same tools, files and memory as in Redaktionen). The manual way below still works.
+
+**Once, as admin (Inställningar → Admin → Slack-arbetsyta):**
+
+1. Open <https://api.slack.com/apps>, signed in to the right workspace (you must be allowed to create apps there).
+2. Under **Your App Configuration Tokens**, press **Generate Token** and pick the workspace.
+3. Copy the **Access Token** (`xoxe.xoxp-…`) and the **Refresh Token** (`xoxe-…`) into the two fields and press
+   **Spara**. The hub checks them by rotating once (`tooling.tokens.rotate`): the status says
+   "Ansluten till <arbetsyta> · förnyas automatiskt", or Slack's reason.
+
+The configuration token lives 12 hours. The hub rotates it when less than an hour is left (the minute timer) and
+before each use when less than ten minutes are left, storing the new pair (encrypted) before using it — the old
+refresh token is spent at once. If Slack rejects a rotation (the pair was used elsewhere, or revoked), the admin view
+shows the reason and **Anslut** is unavailable until an admin pastes a new pair. Use the pair in one hub only.
+
+**Per bot (the owner):** Inställningar → Slack → **Anslut**. The hub creates the bot's app from a manifest
+(`apps.manifest.create` with `generate_app_token`: display name = the bot's name, description = its label, bot user
+always online, Socket Mode on, App Home messages tab on, the scopes and bot events listed in the manual steps below,
+interactivity on, `redirect_urls` = the callback) and opens Slack's "Allow" page in a new window. After **Allow**, Slack
+sends the browser to `${WEB_ORIGIN}/api/slack/oauth/callback` (`SLACK_OAUTH_REDIRECT_URI` to override); the hub checks
+the state (single use, 30 minutes, the owner's own browser session), exchanges the code (`oauth.v2.access` with the new
+app's client id and secret), stores the bot token and the app-level token like the manual way, connects, and the
+window ends on `/slack-klar`, which closes itself.
+
+- API (owner only, a bot has no tool for it — L-08): `GET /bots/:id/slack/install` → `{install: {available, teamName,
+  appId, installed}}`; `POST /bots/:id/slack/install` → `{authorizationUrl}`; `GET /slack/oauth/callback` → 302 to
+  `/slack-klar?status=ok|error&reason=…`. Admin: `GET/PUT/DELETE /admin/slack/workspace` (`{configToken, refreshToken}`;
+  400 `slack_workspace_failed` with Slack's reason). No token is ever returned (G-10).
+- An app created but not yet allowed is reused by the next **Anslut** (creating apps with a configuration token is
+  limited to about one a minute). **Koppla från** deletes the app in Slack (`apps.manifest.delete`, best effort) and
+  forgets it.
+- The app gets no picture: change it in Slack (api.slack.com/apps → the app → Basic Information). `apps.icon.set` is
+  for manager apps and Slack's agent view needs an extra scope (`assistant:write`), so neither is used.
+- Tables: `slack_workspace` (one row), `slack_apps` (one per bot); both in `rotate-secrets`.
+- The fake Slack serves `tooling.tokens.rotate`, `apps.manifest.create/delete`, `/oauth/v2/authorize` (allows at once)
+  and `oauth.v2.access`; control: `POST /_fake/config-tokens {ttlSeconds?}` → `{token, refreshToken}`,
+  `POST /_fake/oauth/deny-next`. Tests: `test/slack-install.test.ts`.
+
+**Only tested against the fake Slack.** Real Slack: the configuration-token flow follows Slack's documentation
+(read 2026-12-13) but has not been run against a real workspace.
+
+### How to connect a real Slack app (manual)
 
 **Only tested against the fake Slack.** Everything below follows Slack's documentation, but this hub
 has not been run against a real Slack workspace yet.
