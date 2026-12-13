@@ -27,7 +27,7 @@ export function SlackDone() {
     <div className="max-w-sm rounded-xl border border-line bg-surface p-5 text-center" role="status" data-testid="slack-done" data-ok={ok}>
       <h1 className="text-[15px] font-semibold">{ok ? "Klart! Boten finns nu i Slack." : "Det gick inte att ansluta"}</h1>
       <p className="mt-1 text-[13px] text-text-2">
-        {ok ? "Du kan stänga fönstret." : (REASONS[reason] ?? "Slack eller Redaktionen svarade med ett fel. Försök igen om en stund.")}
+        {ok ? "Du kan stänga fönstret." : (REASONS[reason] ?? "Slack eller Stringer svarade med ett fel. Försök igen om en stund.")}
       </p>
     </div>
   );

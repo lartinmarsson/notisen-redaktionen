@@ -215,7 +215,7 @@ function Addressing({ message, names }: { message: Message; names: Map<string, s
 type SlackOtherFrom = "person" | "stranger" | "bot" | "own_bot" | "external_bot";
 const SLACK_FROM_LABELS: Record<SlackOtherFrom, string> = {
   person: "Kollega",
-  stranger: "Okänd i Redaktionen",
+  stranger: "Okänd i Stringer",
   bot: "Kollegas bot",
   own_bot: "Din bot",
   external_bot: "Extern bot",

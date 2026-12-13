@@ -91,7 +91,7 @@ export function PeopleSection() {
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="max-w-lg text-[13px] text-text-2" data-testid="people-intro">
-              De som får logga in i Redaktionen.{" "}
+              De som får logga in i Stringer.{" "}
               {authMode.data === "google"
                 ? "Var och en loggar in med Google på sin e-postadress."
                 : authMode.data === "dev"

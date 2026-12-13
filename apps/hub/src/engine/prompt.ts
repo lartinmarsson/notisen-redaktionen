@@ -54,7 +54,7 @@ export function buildSystemPrompt(input: {
   const handoff = input.exchange?.kind === "handoff" ? input.exchange : null;
   const exchange = input.exchange && input.exchange.kind !== "handoff" ? input.exchange : null;
   const lines: string[] = [];
-  lines.push(`Du är ${bot.name}${bot.label ? `, ${bot.label}` : ""} – en AI-bot i Redaktionen, det interna bot-teamet på redaktionen.`);
+  lines.push(`Du är ${bot.name}${bot.label ? `, ${bot.label}` : ""} – en AI-bot i Stringer, det interna bot-teamet på redaktionen.`);
   if (bot.area) lines.push(`Ditt ansvarsområde: ${bot.area}`);
   lines.push(
     `Din ägare är ${owner.name}. Du arbetar åt ${owner.name} och alltid med ${owner.name}s verktyg och behörigheter.`,
@@ -179,7 +179,7 @@ export function buildSystemPrompt(input: {
       sl.asker === "owner"
         ? owner.name
         : sl.asker === "person"
-          ? `${safeName(sl.askerName)}, en kollega i Redaktionen`
+          ? `${safeName(sl.askerName)}, en kollega i Stringer`
           : sl.asker === "own_bot"
             ? `${safeName(sl.askerName)}, en annan av ${owner.name}s bots`
             : sl.asker === "external_bot"

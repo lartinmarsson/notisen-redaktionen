@@ -53,7 +53,7 @@ export function SettingsDialog({
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-[min(88dvh,720px)] sm:w-[min(calc(100vw-32px),920px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:border-line sm:shadow-pop"
           data-testid="settings-dialog"
         >
-          <RDialog.Description className="sr-only">Inställningar för ditt konto och Redaktionen</RDialog.Description>
+          <RDialog.Description className="sr-only">Inställningar för ditt konto och Stringer</RDialog.Description>
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
             <RDialog.Title className="text-base font-semibold">Inställningar</RDialog.Title>
             <RDialog.Close aria-label="Stäng" className="inline-flex size-8 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2">

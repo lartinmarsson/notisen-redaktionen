@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { SlackDone } from "@/components/slack/slack-done";
 
-export const metadata = { title: "Slack · Redaktionen" };
+export const metadata = { title: "Slack · Stringer" };
 
 /** Where Slack's "Allow" window ends ("Anslut" on a bot): says how it went and closes itself. */
 export default function Page() {

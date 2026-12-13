@@ -4,8 +4,8 @@ import { ServiceWorkerSetup } from "@/components/pwa/service-worker-setup";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Redaktionen",
-  description: "Redaktionens bot-team",
+  title: "Stringer",
+  description: "Notisens bot-team",
   // N-01: installed on the home screen (iOS reads these; the manifest is app/manifest.ts).
   appleWebApp: { capable: true, title: "Stringer", statusBarStyle: "default" },
   icons: {

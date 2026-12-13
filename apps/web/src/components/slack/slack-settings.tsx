@@ -299,8 +299,8 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid="slack-disconnect-confirm">
           <span className="text-[13px]">
             {hubApp
-              ? "Koppla från Slack? Appen tas bort ur Slack. Samtalen från Slack finns kvar i Redaktionen."
-              : "Koppla från Slack? Nycklarna raderas. Samtalen från Slack finns kvar i Redaktionen."}
+              ? "Koppla från Slack? Appen tas bort ur Slack. Samtalen från Slack finns kvar i Stringer."
+              : "Koppla från Slack? Nycklarna raderas. Samtalen från Slack finns kvar i Stringer."}
           </span>
           <Button
             size="sm"

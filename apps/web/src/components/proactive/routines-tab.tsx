@@ -45,7 +45,7 @@ export function NewRoutine({ bot, onDone }: { bot: Bot; onDone?: () => void }) {
     return (
       <section className="rounded-xl border border-accent/40 bg-surface p-3.5" data-testid="routine-proposal" aria-label="Förslag på rutin">
         <p className="mb-3 text-[13px] text-text-2">
-          Så här tolkade Redaktionen det du skrev. Ändra det som inte stämmer och spara.
+          Så här tolkade Stringer det du skrev. Ändra det som inte stämmer och spara.
         </p>
         <RoutineEditor
           botId={bot.id}

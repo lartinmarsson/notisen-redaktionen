@@ -134,7 +134,7 @@ export function SlackWorkspaceAdmin() {
               data-testid="slack-refresh-token"
             />
           </Field>
-          <p className="text-xs text-text-3">Sparas krypterat och visas aldrig igen. Redaktionen förnyar token själv var tolfte timme.</p>
+          <p className="text-xs text-text-3">Sparas krypterat och visas aldrig igen. Stringer förnyar token själv var tolfte timme.</p>
           <ErrorText error={error} />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" size="sm" disabled={busy || !ready} data-testid="slack-workspace-save">

@@ -208,7 +208,7 @@ const label = { textAnchor: "middle", fontSize: 9.5, letterSpacing: 1.2, fill: "
 export function SignInFlow() {
   return (
     <section
-      aria-label="Så arbetar Redaktionen"
+      aria-label="Så arbetar Stringer"
       className="relative hidden min-h-dvh flex-1 overflow-hidden lg:block"
       style={{
         color: PAPER,

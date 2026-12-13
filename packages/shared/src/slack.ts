@@ -274,7 +274,7 @@ export const SlackRequestResponseSchema = z.object({ request: SlackRequestSchema
 export type SlackRequestResponse = z.infer<typeof SlackRequestResponseSchema>;
 
 /** The one line a bot answers a Slack user the hub does not know (no model call). */
-export const SLACK_STRANGER_LINE = "Jag svarar bara personer i Redaktionen.";
+export const SLACK_STRANGER_LINE = "Jag svarar bara personer i Stringer.";
 /** At most this many bot messages in a row in a Slack thread without a person writing (X-07; as in group chat). */
 export const SLACK_MAX_BOT_TURNS = GROUP_MAX_BOT_TURNS;
 

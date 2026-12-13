@@ -39,7 +39,7 @@ export function HomeRedirect() {
   }
   return (
     <>
-      <MobileTopBar title="Redaktionen" />
+      <MobileTopBar title="Stringer" />
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-[15px] font-medium">Du har inga aktiva bots.</p>
         <Button variant="primary" onClick={shell.openCreateBot}>

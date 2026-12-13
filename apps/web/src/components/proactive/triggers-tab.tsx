@@ -33,7 +33,7 @@ export function SecretReveal({ secret, webhook, onClose }: { secret: string; web
     <div className="flex flex-col gap-2.5 rounded-xl border border-attention-line bg-attention-soft/60 p-3.5" data-testid="webhook-secret-reveal">
       <p className="text-[13px] font-semibold">Hemligheten visas bara nu</p>
       <p className="text-[12.5px] text-text-2">
-        Kopiera den och lägg in den hos avsändaren. Redaktionen sparar den krypterad och kan inte visa den igen – tappar du bort den
+        Kopiera den och lägg in den hos avsändaren. Stringer sparar den krypterad och kan inte visa den igen – tappar du bort den
         byter du till en ny.
       </p>
       <CopyField label="Adress" value={webhook.url} testId="webhook-url" />

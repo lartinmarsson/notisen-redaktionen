@@ -265,7 +265,7 @@ export class WebhookService {
   /** The owner's test event: runs like a real one, without signature or rate limit. */
   async test(row: WebhookRow, payload: Record<string, unknown> | undefined): Promise<WebhookEvent> {
     if (row.paused) throw new AppError(409, "webhook_paused", `Webhooken "${row.name}" är pausad. Återuppta den för att skicka ett testevent.`);
-    const body = JSON.stringify(payload ?? { test: true, message: "Testevent från Redaktionen" });
+    const body = JSON.stringify(payload ?? { test: true, message: "Testevent från Stringer" });
     const out = await this.accept(row.id, `test-${randomUUID()}`, Buffer.from(body), { test: true });
     if (out.kind === "not_found") throw notFound("Webhooken");
     if (out.kind !== "event") throw new AppError(409, "webhook_paused", `Webhooken "${row.name}" är pausad.`);

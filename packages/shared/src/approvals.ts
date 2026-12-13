@@ -100,7 +100,7 @@ export const ApprovalSchema = z.object({
   /**
    * True when the connector tool is reviewed and its server says it stays inside the app
    * (openWorldHint false): the card says "Ändrar i <app>" instead of "Skickar något utanför
-   * Redaktionen". The category is unchanged. Optional for cards made before it existed.
+   * Stringer". The category is unchanged. Optional for cards made before it existed.
    */
   connectorInternal: z.boolean().optional(),
   reason: ApprovalReasonSchema,

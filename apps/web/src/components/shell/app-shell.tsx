@@ -149,7 +149,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex h-dvh items-center justify-center text-text-2">
         {me.error && !unauthorized ? (
           <p role="alert" className="max-w-sm text-center text-sm">
-            {me.error instanceof ApiError ? me.error.message : "Kunde inte ladda Redaktionen."}
+            {me.error instanceof ApiError ? me.error.message : "Kunde inte ladda Stringer."}
           </p>
         ) : (
           <Spinner className="size-5" label="Laddar" />
@@ -197,13 +197,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The tab's title carries how many things wait for you: "(3) Redaktionen" (seen from another tab, and on a phone). */
+/** The tab's title carries how many things wait for you: "(3) Stringer" (seen from another tab, and on a phone). */
 function PendingTitle() {
   const count = useInbox().data?.count ?? 0;
   const pathname = usePathname();
   useEffect(() => {
     // Set again on navigation: the page's metadata may have put the plain title back.
-    document.title = count > 0 ? `(${count}) Redaktionen` : "Redaktionen";
+    document.title = count > 0 ? `(${count}) Stringer` : "Stringer";
   }, [count, pathname]);
   // N-01: the installed app's icon shows the same count (where the platform supports badges).
   useEffect(() => {
@@ -211,6 +211,6 @@ function PendingTitle() {
     if (count > 0) nav.setAppBadge?.(count).catch(() => undefined);
     else nav.clearAppBadge?.().catch(() => undefined);
   }, [count]);
-  useEffect(() => () => void (document.title = "Redaktionen"), []);
+  useEffect(() => () => void (document.title = "Stringer"), []);
   return null;
 }

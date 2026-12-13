@@ -88,7 +88,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full w-full flex-col">
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
-        <span className="pl-1 text-[15px] font-semibold tracking-tight">Redaktionen</span>
+        <span className="pl-1 text-[15px] font-semibold tracking-tight">Stringer</span>
         <NotificationBell onNavigate={onNavigate} />
         <span className="flex-1" />
         <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">

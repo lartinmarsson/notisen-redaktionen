@@ -256,7 +256,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
                 );
               })}
             </ul>
-            <p className="mt-0.5 text-[11.5px] text-text-3">Länkarna öppnas hos källan. Redaktionen hämtar eller bäddar aldrig in dem.</p>
+            <p className="mt-0.5 text-[11.5px] text-text-3">Länkarna öppnas hos källan. Stringer hämtar eller bäddar aldrig in dem.</p>
           </Block>
         )}
         <Block label="Föreslagen åtgärd" testId="suggestion-action">

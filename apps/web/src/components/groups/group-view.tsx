@@ -64,7 +64,7 @@ function EmptyGroup({ group, bots }: { group: Group; bots: Bot[] }) {
           <span className="font-medium text-text">@alla</span> låter alla svara, en i taget.
         </li>
         <li>Svarar du på en bots meddelande är det den boten som svarar.</li>
-        <li>Annars väljer Redaktionen vem som passar bäst.</li>
+        <li>Annars väljer Stringer vem som passar bäst.</li>
       </ul>
     </div>
   );

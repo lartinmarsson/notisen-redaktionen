@@ -52,7 +52,7 @@ export function botManifest(bot: { name: string; label: string | null }, redirec
   return {
     display_information: {
       name,
-      description: cut(bot.label?.trim() || `${bot.name} från Redaktionen`, 140),
+      description: cut(bot.label?.trim() || `${bot.name} från Stringer`, 140),
     },
     features: {
       app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },

@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: "Stringer",
     short_name: "Stringer",
-    description: "Redaktionens bot-team",
+    description: "Notisens bot-team",
     lang: "sv",
     start_url: "/",
     scope: "/",

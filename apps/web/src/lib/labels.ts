@@ -315,7 +315,7 @@ export function argLabel(key: string): string {
 }
 
 export const CATEGORY_LABELS: Record<ActionCategory, string> = {
-  send_external: "Skickar något utanför Redaktionen",
+  send_external: "Skickar något utanför Stringer",
   pay_or_book: "Betalar eller bokför",
   sign: "Signerar",
   delete: "Raderar",
@@ -629,7 +629,7 @@ const LOGIN_REFUSAL_LABELS: Record<string, string> = {
   provider_error: "Google slutförde inte inloggningen",
   token: "svaret från Google gick inte att kontrollera",
   email_unverified: "e-postadressen är inte bekräftad hos Google",
-  unknown_person: "personen finns inte i Redaktionen",
+  unknown_person: "personen finns inte i Stringer",
   deactivated: "kontot är avstängt",
   account_mismatch: "adressen är kopplad till ett annat Google-konto",
   rate_limited: "för många försök från samma adress",
@@ -1052,7 +1052,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {
   model: "Skriven av huvudboten",
-  template: "Sammanställd av Redaktionen",
+  template: "Sammanställd av Stringer",
   empty: "Inget nytt",
 };
 

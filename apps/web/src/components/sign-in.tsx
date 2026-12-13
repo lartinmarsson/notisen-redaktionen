@@ -66,7 +66,7 @@ export function SignIn() {
 }
 
 function Wordmark() {
-  return <h1 className="text-2xl font-semibold tracking-tight">Redaktionen</h1>;
+  return <h1 className="text-2xl font-semibold tracking-tight">Stringer</h1>;
 }
 
 function GoogleSignIn({ loginUrl, returnTo }: { loginUrl: string; returnTo: string }) {

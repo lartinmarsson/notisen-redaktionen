@@ -24,7 +24,7 @@ export function PublicBotView({ botId }: { botId: string }) {
     const gone = q.error instanceof ApiError && q.error.status === 404;
     return (
       <>
-        <MobileTopBar title="Redaktionen" />
+        <MobileTopBar title="Stringer" />
         <div className="flex flex-1 items-center justify-center p-6 text-center">
           <p role="alert" className="text-sm text-text-2">
             {gone ? "Boten finns inte längre." : q.error ? errorMessage(q.error) : "Boten finns inte."}

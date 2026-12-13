@@ -170,7 +170,7 @@ export async function resolveOAuth(
           metadata,
           fetchFn,
           clientMetadata: {
-            client_name: "Redaktionen",
+            client_name: "Stringer",
             redirect_uris: [opts.redirectUri],
             grant_types: ["authorization_code", "refresh_token"],
             response_types: ["code"],

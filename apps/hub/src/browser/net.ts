@@ -255,7 +255,7 @@ export class BrowserNetLock {
 
   private blockPage(res: http.ServerResponse, profile: string, host: string, reason: string): void {
     this.opts.onBlocked(profile, host, reason);
-    const body = `<!doctype html><meta charset="utf-8"><title>Spärrad</title><h1>Spärrad av Redaktionen</h1><p>${escapeHtml(reason)}</p>`;
+    const body = `<!doctype html><meta charset="utf-8"><title>Spärrad</title><h1>Spärrad av Stringer</h1><p>${escapeHtml(reason)}</p>`;
     res.writeHead(403, { "content-type": "text/html; charset=utf-8", "x-redaktionen-blocked": "1", "content-length": Buffer.byteLength(body) });
     res.end(body);
   }

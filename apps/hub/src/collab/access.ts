@@ -112,12 +112,12 @@ export async function saveAskEntry(
     const [other] = await db.select().from(bots).where(eq(bots.id, subject.botId));
     if (!other) throw badRequest("Boten finns inte.");
     const [owner] = await db.select({ deactivatedAt: users.deactivatedAt }).from(users).where(eq(users.id, other.ownerId));
-    if (owner?.deactivatedAt) throw badRequest("Botens ägare är avstängd i Redaktionen.");
+    if (owner?.deactivatedAt) throw badRequest("Botens ägare är avstängd i Stringer.");
     if (other.ownerId === bot.ownerId) throw badRequest("Dina egna bots får alltid fråga varandra; de behöver ingen post i listan.");
   } else {
     const [other] = await db.select().from(users).where(eq(users.id, subject.userId));
     if (!other) throw badRequest("Personen finns inte.");
-    if (other.deactivatedAt) throw badRequest("Personen är avstängd i Redaktionen.");
+    if (other.deactivatedAt) throw badRequest("Personen är avstängd i Stringer.");
     if (other.id === bot.ownerId) throw badRequest("Dina egna bots får alltid fråga varandra; de behöver ingen post i listan.");
   }
   const now = new Date();

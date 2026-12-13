@@ -57,16 +57,16 @@ const REFUSAL_TEXT: Record<RefusalReason, { title: string; body: string }> = {
     body: "Google har inte bekräftat e-postadressen på kontot du valde. Logga in med ditt jobbkonto, eller bekräfta adressen hos Google först.",
   },
   unknown_person: {
-    title: "Du har inte tillgång till Redaktionen",
-    body: "Kontot du loggade in med finns inte bland personerna i Redaktionen. Be en administratör att lägga till din e-postadress, och logga sedan in igen med samma konto.",
+    title: "Du har inte tillgång till Stringer",
+    body: "Kontot du loggade in med finns inte bland personerna i Stringer. Be en administratör att lägga till din e-postadress, och logga sedan in igen med samma konto.",
   },
   deactivated: {
     title: "Ditt konto är avstängt",
-    body: "En administratör har stängt av ditt konto i Redaktionen. Kontakta en administratör om du behöver tillgång igen.",
+    body: "En administratör har stängt av ditt konto i Stringer. Kontakta en administratör om du behöver tillgång igen.",
   },
   account_mismatch: {
     title: "Kontot hör till någon annan",
-    body: "E-postadressen är redan kopplad till ett annat Google-konto i Redaktionen. Kontakta en administratör.",
+    body: "E-postadressen är redan kopplad till ett annat Google-konto i Stringer. Kontakta en administratör.",
   },
   rate_limited: {
     title: "För många inloggningsförsök",
@@ -87,7 +87,7 @@ export function refusalPage(reason: RefusalReason): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${escapeHtml(t.title)} – Redaktionen</title>
+<title>${escapeHtml(t.title)} – Stringer</title>
 <meta name="color-scheme" content="light dark">
 <style>
 :root{color-scheme:light dark;--bg:#f6f6f4;--fg:#1c1c1a;--card:#fff;--line:#e4e4e0;--btn:#1c1c1a;--btn-fg:#fff}
@@ -101,7 +101,7 @@ a{display:inline-block;background:var(--btn);color:var(--btn-fg);text-decoration
 </style>
 </head>
 <body>
-<div class="wordmark" aria-label="Redaktionen">Redaktionen</div>
+<div class="wordmark" aria-label="Stringer">Stringer</div>
 <main>
 <h1>${escapeHtml(t.title)}</h1>
 <p>${escapeHtml(t.body)}</p>
