@@ -130,10 +130,10 @@ describe("fallback model (B-07)", () => {
     expect(await run(bot.id, "Igen")).toMatchObject({ modelId: t.scriptedModelId, fallbackFromModelName: null });
   });
 
-  it("a Lätt tier without its own fallback uses Standard's; 429 counts as not answering", async () => {
+  it("a Lätt tier without its own fallback uses Standard's; 429 (after its waits) counts as not answering", async () => {
     const bot = await martin.createBot(t, { lightModelId: light, standardFallbackModelId: backup, lockedTier: "light" });
     const busy = { error: new ProviderError("http", "HTTP 429", "", 429) };
-    t.script.push(busy, busy, { text: "Reserv." });
+    t.script.push(busy, busy, busy, busy, { text: "Reserv." });
     expect(await run(bot.id, "Hej")).toMatchObject({ status: "completed", modelId: backup, fallbackFromModelName: "Lätt testmodell" });
   });
 

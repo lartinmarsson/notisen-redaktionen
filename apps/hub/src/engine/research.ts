@@ -2,7 +2,9 @@ import type { GatewayOutcome, Invocation, RunTools, ToolGateway } from "../gatew
 import { PART_REFUSED_RESULT } from "../gateway/gateway.js";
 import { mergeSeen } from "../gateway/links.js";
 import { wrapToolResult } from "../gateway/wrap.js";
-import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelToolCall } from "../providers/types.js";
+import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelToolCall, type ProviderError } from "../providers/types.js";
+import { type Compactable, compactTurns } from "./compact.js";
+import { callWithRetry } from "./model-retry.js";
 import type { RunRow } from "../services/serialize.js";
 import { concurrentGroup, runGroup } from "./parallel-tools.js";
 import { StopSignal } from "./signals.js";
@@ -51,6 +53,10 @@ export interface ResearchHost {
   /** Model steps per part; the last one writes the summary without tools. */
   maxSteps: number;
   parallel: boolean;
+  /** The wait before a retry (config.providerRetryDelayMs). */
+  retryDelayMs: number;
+  /** B-07: the run's fallback model once `failed` gave up (shared with the main loop); null: none. */
+  fallback(err: ProviderError, failed: ResolvedModel): Promise<ResolvedModel | null>;
 }
 
 /** A part's summary is cut here (about 2 000 tokens) so the main context stays small. */
@@ -121,7 +127,9 @@ async function runPartSafely(host: ResearchHost, args: ResearchArgs, index: numb
 }
 
 async function runPart(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal): Promise<PartResult> {
-  const turns: ChatMessage[] = [{ role: "user", content: partTurn(args, index, host.maxSteps) }];
+  // The part's own context, cut like the main loop's when it grows (compact.ts).
+  const ctx: Compactable = { turns: [{ role: "user", content: partTurn(args, index, host.maxSteps) }] };
+  const turns = ctx.turns;
   let tainted = host.base.tainted;
   let seenUrls = [...(host.base.seenUrls ?? [])];
   const foundTools = [...(host.base.foundTools ?? [])];
@@ -130,17 +138,29 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
     await host.checkLimits();
     const last = step >= host.maxSteps;
     if (last) turns.push({ role: "user", content: LAST_STEP_NOTE });
+    compactTurns(ctx);
     const offered: RunTools = last ? { specs: [], search: false } : await host.tools(foundTools);
-    const m = host.model();
-    const chat: ChatMessage[] = [{ role: "system", content: host.system }, ...turns];
-    const turn = await m.provider.streamTurn({
-      model: m.model.name,
-      messages: chat,
-      tools: offered.specs,
+    let chat: ChatMessage[] = [];
+    // Nothing of a part is shown while it runs: the main loop's retries and fallback apply to every call.
+    const { value: turn, model: m } = await callWithRetry({
+      model: host.model(),
+      call: (mm) => {
+        chat = [{ role: "system", content: host.system }, ...turns];
+        return mm.provider.streamTurn({
+          model: mm.model.name,
+          messages: chat,
+          tools: offered.specs,
+          signal,
+          onDelta: () => undefined,
+          promptCache: mm.model.promptCaching,
+          reasoningEffort: mm.model.reasoningEffort ?? undefined,
+        });
+      },
+      visible: () => false,
       signal,
-      onDelta: () => undefined,
-      promptCache: m.model.promptCaching,
-      reasoningEffort: m.model.reasoningEffort ?? undefined,
+      baseDelayMs: host.retryDelayMs,
+      fallback: (err, failed) => host.fallback(err, failed),
+      compact: () => compactTurns(ctx, { force: true }),
     });
     const usage = turn.usage ?? {
       inputTokens: estimateMessagesTokens(chat, offered.specs),

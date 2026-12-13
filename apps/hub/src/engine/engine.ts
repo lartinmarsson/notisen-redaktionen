@@ -24,7 +24,6 @@ import {
   ProviderError,
   estimateMessagesTokens,
   estimateTokens,
-  isTransientProviderError,
   type ChatMessage,
   type ModelToolCall,
   type ModelTurn,
@@ -44,7 +43,7 @@ import { notesForPrompt } from "../services/memory.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
-import { sleep, within } from "../lib/time.js";
+import { within } from "../lib/time.js";
 import { AppError } from "../lib/errors.js";
 import { sameVendor, vendorOf } from "../lib/vendor.js";
 import { buildHistory, traceOutcome, withFileNote } from "./history.js";
@@ -89,6 +88,7 @@ import {
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
 import { isDemoModelId, landQuickCall, quickAckApplies, startQuickAck } from "./ack.js";
 import { compactTurns } from "./compact.js";
+import { callWithRetry } from "./model-retry.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
@@ -112,6 +112,14 @@ function maxSteps(run: Pick<RunRow, "trigger" | "groupId">): number {
 /** Put after the bot's answer to a message the owner wrote while it worked (RunState.steerPending). */
 export const CONTINUE_NOTE =
   "[Hubbens anteckning] Du har svarat på det ägaren skrev medan du arbetade. Uppdraget du höll på med är inte avslutat för det: fortsätt nu där du var genom att anropa nästa verktyg, och ta med det ägaren skrev. Skriv inget om att du fortsätter. Bara om hela uppdraget redan är klart, eller ägaren bad dig sluta, svarar du med en kort slutredovisning.";
+
+/** The run's last allowed step: the model is called without tools and asked to answer now. */
+export const FINAL_STEP_NOTE =
+  "[Hubbens anteckning] Stegen för uppdraget är slut. Svara nu, utan verktygsanrop: det du har gjort och hittat, och vad som återstår.";
+/** The model gave an empty answer and no tool call (asked once per run). */
+export const EMPTY_ANSWER_NOTE = "[Hubbens anteckning] Ditt svar var tomt. Skriv svaret nu, eller anropa nästa verktyg.";
+/** The answer stopped at the provider's length limit (asked once per run). */
+export const LENGTH_NOTE = "[Hubbens anteckning] Svaret klipptes vid längdgränsen. Fortsätt exakt där det slutade, utan att upprepa.";
 
 /** A message that starts like this asks the bot to stop, not to do something more. */
 const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
@@ -137,6 +145,8 @@ interface RunCtx {
   ackLine?: string;
   /** R5: the latest model call's system prompt, lent to delegate_research's parts (memory only). */
   system?: string;
+  /** B-07: the switch to the fallback model, shared by calls that fail at the same time (research parts). */
+  switching?: Promise<ResolvedModel | null>;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -725,15 +735,38 @@ export class RunEngine implements AgentEngine {
       if (rc.run.steps >= cap) {
         throw new RunFailure(`Uppdraget avbröts efter ${cap} steg utan att bli klart. Dela gärna upp uppgiften i mindre delar.`);
       }
+      // The last allowed step: no tools, and the bot writes what it has (the work is not lost).
+      const finalStep = rc.run.steps >= cap - 1;
+      if (finalStep && rc.state.turns.at(-1)?.content !== FINAL_STEP_NOTE) rc.state.turns.push({ role: "user", content: FINAL_STEP_NOTE });
       if (compactTurns(rc.state)) await this.saveState(rc);
       // Not repeated when the run already shows it (drive set it): a repeated "Tänker …" could land after the
       // quick line and replace it.
       const statusLine = (rc.run.steps === 0 && rc.ackLine) || "Tänker …";
       if (rc.run.statusLine !== statusLine) await this.updateRun(rc, { statusLine });
-      const turn = await this.callModel(rc);
+      const turn = await this.callModel(rc, { noTools: finalStep });
 
-      if (turn.toolCalls.length === 0) {
+      if (finalStep) {
+        // No checks or nudges here: they would need more steps.
         rc.state.turns.push({ role: "assistant", content: turn.text });
+        if (await this.tryComplete(rc)) return;
+        continue;
+      }
+      if (turn.toolCalls.length === 0) {
+        // An empty answer is no answer: asked once to write it (or go on).
+        if (!turn.text.trim() && !rc.state.emptyNudged) {
+          rc.state.emptyNudged = true;
+          rc.state.turns.push({ role: "user", content: EMPTY_ANSWER_NOTE });
+          await this.saveState(rc);
+          continue;
+        }
+        rc.state.turns.push({ role: "assistant", content: turn.text });
+        // Cut at the provider's length limit: asked once to go on where it stopped.
+        if (turn.finishReason === "length" && turn.text.trim() && !rc.state.lengthContinued) {
+          rc.state.lengthContinued = true;
+          rc.state.turns.push({ role: "user", content: LENGTH_NOTE });
+          await this.saveState(rc);
+          continue;
+        }
         // The owner wrote while the bot worked and this answers that: the task itself is not done because
         // of it. Asked once to go on; an answer without a tool call after that is the task's end.
         if (rc.state.steerPending) {
@@ -1603,7 +1636,7 @@ export class RunEngine implements AgentEngine {
   }
 
   /**
-   * B-07: the model did not answer (network, 5xx, 429 after one retry) before anything streamed:
+   * B-07: the model did not answer (after the retries in model-retry.ts) before anything visible streamed:
    * the tier's fallback takes over for the rest of the run, with a system row in the thread.
    * Returns null when there is no usable fallback (or one was already used).
    */
@@ -1629,6 +1662,20 @@ export class RunEngine implements AgentEngine {
       payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind },
     });
     return fb;
+  }
+
+  /**
+   * The model to go on with after `failed` gave up: the run's current one when another call (a research part)
+   * already switched, else the fallback (once per run, shared by calls failing at the same time).
+   */
+  private async fallbackFor(rc: RunCtx, err: ProviderError, failed: ResolvedModel): Promise<ResolvedModel | null> {
+    if (rc.model && rc.model.model.id !== failed.model.id) return rc.model;
+    rc.switching ??= this.switchToFallback(rc, err).then((fb) => {
+      if (fb) rc.model = fb;
+      return fb;
+    });
+    const fb = await rc.switching;
+    return fb && fb.model.id !== failed.model.id ? fb : null;
   }
 
   /** Step D: the prompt's notes for the self-check, the owner's and the bot's apart (owner's null when not shown). */
@@ -1661,8 +1708,8 @@ export class RunEngine implements AgentEngine {
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
-  private async callModel(rc: RunCtx): Promise<ModelTurn> {
-    let { model, provider } = rc.model!;
+  private async callModel(rc: RunCtx, opts: { noTools?: boolean } = {}): Promise<ModelTurn> {
+    let { model } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
     const notes = await this.promptNotes(rc);
@@ -1713,7 +1760,10 @@ export class RunEngine implements AgentEngine {
       workFiles: await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
     rc.system = system;
-    const chat: ChatMessage[] = [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
+    const buildChat = (): ChatMessage[] => [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
+    let chat = buildChat();
+    // The last allowed step offers no tools (the prompt still describes them).
+    const offered = opts.noTools ? [] : tools;
 
     let text = "";
     let created: Promise<MessageRow> | null = null;
@@ -1756,52 +1806,46 @@ export class RunEngine implements AgentEngine {
       publishMessageCompleted(this.app, rc.bot, updated!);
     };
 
-    let turn!: ModelTurn;
-    let retried = false;
-    for (;;) {
-      try {
-        const messages = model.supportsImages ? await this.withImages(chat, rc.owner.id) : chat;
-        started = Date.now();
-        firstDeltaMs = null;
-        turn = await provider.streamTurn({
-          model: model.name,
-          messages,
-          tools,
-          signal: rc.signal,
-          onDelta,
-          promptCache: model.promptCaching,
-          reasoningEffort: model.reasoningEffort ?? undefined,
-        });
-        break;
-      } catch (err) {
-        // Nothing streamed yet and the provider is down or busy: one retry, then the fallback (B-07).
-        if (!created && !rc.signal.aborted && isTransientProviderError(err)) {
-          if (!retried) {
-            retried = true;
-            await sleep(this.app.config.providerRetryDelayMs, rc.signal).catch(() => undefined);
-            rc.signal.throwIfAborted();
-            continue;
-          }
-          const fb = await this.switchToFallback(rc, err);
-          if (fb) {
-            rc.model = fb;
-            ({ model, provider } = fb);
-            retried = false;
-            continue;
-          }
-        }
-        const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
-        await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
-        if (partial) {
-          await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, tools), outputTokens: estimateTokens(partial) }, true);
-        }
-        throw err;
+    let turn: ModelTurn;
+    try {
+      // Nothing visible shown yet and the provider is down, busy or cut the stream: retries, then the
+      // fallback (B-07); a request too long for the model is compacted in full once (model-retry.ts).
+      ({ value: turn } = await callWithRetry({
+        model: rc.model!,
+        call: async (m) => {
+          model = m.model;
+          chat = buildChat();
+          const messages = model.supportsImages ? await this.withImages(chat, rc.owner.id) : chat;
+          started = Date.now();
+          firstDeltaMs = null;
+          return m.provider.streamTurn({
+            model: model.name,
+            messages,
+            tools: offered,
+            signal: rc.signal,
+            onDelta,
+            promptCache: model.promptCaching,
+            reasoningEffort: model.reasoningEffort ?? undefined,
+          });
+        },
+        visible: () => created !== null,
+        signal: rc.signal,
+        baseDelayMs: this.app.config.providerRetryDelayMs,
+        fallback: (err, failed) => this.fallbackFor(rc, err, failed),
+        compact: () => compactTurns(rc.state, { force: true }),
+      }));
+    } catch (err) {
+      const partial = err instanceof ProviderError && err.partialText ? err.partialText : text;
+      await finishMessage(partial, rc.signal.aborted ? "stopped" : "failed");
+      if (partial) {
+        await this.account(rc, model, { inputTokens: estimateMessagesTokens(chat, offered), outputTokens: estimateTokens(partial) }, true);
       }
+      throw err;
     }
     const ended = Date.now();
     const estimated = turn.usage === null;
     const usage = turn.usage ?? {
-      inputTokens: estimateMessagesTokens(chat, tools),
+      inputTokens: estimateMessagesTokens(chat, offered),
       outputTokens: estimateTokens(turn.text + turn.toolCalls.map((c) => c.name + c.arguments).join("")),
     };
     await this.account(rc, model, usage, estimated);
@@ -2052,6 +2096,8 @@ export class RunEngine implements AgentEngine {
           status: (statusLine) => this.updateRun(rc, { statusLine }),
           maxSteps: this.app.config.researchPartSteps,
           parallel: this.app.config.parallelTools,
+          retryDelayMs: this.app.config.providerRetryDelayMs,
+          fallback: (err, failed) => this.fallbackFor(rc, err, failed),
         },
         args,
         signal,
