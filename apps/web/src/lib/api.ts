@@ -97,6 +97,7 @@ import type {
   ErrorBody,
   FeedbackRequest,
   FeedbackResponse,
+  ImportMemoryResponse,
   MemoryNoteResponse,
   MemoryResponse,
   MemoryScope,
@@ -540,6 +541,7 @@ export const api = {
   memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
   updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
   deleteMemory: (id: string) => del<OkResponse>(`/memory/${id}`),
+  importMemory: (text: string) => post<ImportMemoryResponse>("/memory/import", { text }),
 
   // substitutes (M8 step A, G-04): for everyone
   substitutes: () => get<SubstitutesResponse>("/substitutes"),

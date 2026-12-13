@@ -72,11 +72,14 @@ function NoteItem({ note }: { note: MemoryNote }) {
               <q className="text-text-2">{note.sourceExcerpt}</q>
             </span>
           </p>
+        ) : note.createdBy === "import" ? (
+          <p>Från det du klistrade in från en annan AI-assistent.</p>
         ) : (
           <p>Källmeddelandet finns inte längre.</p>
         )}
         <p data-testid="memory-created-by" data-created-by={note.createdBy}>
-          {note.createdBy === "auto" ? "Sparad automatiskt" : "Sparad på din begäran"} {formatWhen(note.createdAt)}
+          {note.createdBy === "auto" ? "Sparad automatiskt" : note.createdBy === "import" ? "Importerad" : "Sparad på din begäran"}{" "}
+          {formatWhen(note.createdAt)}
           {note.updatedAt !== note.createdAt ? ` · ändrad ${formatWhen(note.updatedAt)}` : ""}
         </p>
       </div>

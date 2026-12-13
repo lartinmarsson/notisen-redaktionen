@@ -1,4 +1,6 @@
 import {
+  ImportMemoryRequestSchema,
+  type ImportMemoryResponse,
   MemoryQuerySchema,
   type MemoryNoteResponse,
   type MemoryResponse,
@@ -14,7 +16,7 @@ import { notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { logActivity } from "../services/activity.js";
 import { loadOwnedBot } from "../services/bots.js";
-import { findActiveNote, listNotes, loadNoteView, publishMemoryChange } from "../services/memory.js";
+import { findActiveNote, importNotes, listNotes, loadNoteView, publishMemoryChange } from "../services/memory.js";
 import type { MemoryRow, UserRow } from "../services/serialize.js";
 
 /** Memory is only ever visible to its owner; for anyone else a note does not exist. */
@@ -32,6 +34,13 @@ export function registerMemoryRoutes(app: FastifyInstance, ctx: AppContext): voi
     const q = parse(MemoryQuerySchema, req.query);
     if (q.botId) await loadOwnedBot(db, q.botId, user);
     return { notes: await listNotes(db, user.id, q) };
+  });
+
+  /** Always into the caller's own user-scope memory: there is no owner or bot to name. */
+  app.post("/memory/import", async (req): Promise<ImportMemoryResponse> => {
+    const user = requireUser(req);
+    const { text } = parse(ImportMemoryRequestSchema, req.body);
+    return importNotes(ctx, user.id, text);
   });
 
   app.patch("/memory/:id", async (req): Promise<MemoryNoteResponse> => {

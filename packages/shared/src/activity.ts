@@ -26,6 +26,7 @@ export const ActivityEventTypeSchema = z.enum([
   "memory.replaced",
   "memory.updated",
   "memory.deleted",
+  "memory.imported",
   "budget.reached",
   "emergency_stop.activated",
   "emergency_stop.cleared",
