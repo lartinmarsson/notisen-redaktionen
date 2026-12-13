@@ -4,7 +4,15 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runs } from "../src/db/schema.js";
 import { decodeBody, extractPage, findContacts, splitParts } from "../src/gateway/tools/page-reader.js";
-import { BROWSER_USER_AGENT, type FetchedPage, formatPart, keepPageLinks, PART_CHARS } from "../src/gateway/tools/web-fetch.js";
+import {
+  BROWSER_USER_AGENT,
+  contentKind,
+  type FetchedPage,
+  fetchPage,
+  formatPart,
+  keepPageLinks,
+  PART_CHARS,
+} from "../src/gateway/tools/web-fetch.js";
 import { ToolError } from "../src/gateway/types.js";
 import { type ChatMessage, ProviderError } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -122,6 +130,29 @@ describe("extractPage", () => {
     expect(p.markdown).toContain("Upp");
     expect(p.markdown).not.toContain("javascript");
     expect(p.markdown).not.toContain("](https://cdn.se/sv/#top)");
+  });
+
+  it("strips news-site boilerplate inside the article: related, promos, ads, comments, paywall prompts", () => {
+    const html = `<html><body class="has-ads"><main class="ads-enabled"><article>
+      <h1>Ny förskola i centrum</h1>
+      <div class="paywall-content"><p>${"Kommunen bygger en ny förskola i centrum av staden. ".repeat(5)}</p></div>
+      <div class="ad-slot"><p>Annons: Köp bil nu</p></div>
+      <div id="advert"><p>Annons två</p></div>
+      <section class="related-articles"><h2>Läs också</h2><p>En annan nyhet om skolor</p></section>
+      <div class="article__recommended"><p>Rekommenderat för dig</p></div>
+      <aside-like class="promo-box"><p>Prenumerera för 1 kr</p></aside-like>
+      <div class="paywall-prompt"><p>Logga in för att läsa vidare</p></div>
+      <div id="comments"><p>Kommentar: bra beslut!</p></div>
+      <div class="most-read"><p>Mest läst idag</p></div>
+      <p>${"Bygget startar i vår och blir klart om två år. ".repeat(3)}</p>
+    </article></main></body></html>`;
+    const p = extractPage(html, "https://tidning.se/nyhet");
+    expect(p.markdown).toContain("# Ny förskola i centrum");
+    expect(p.markdown).toContain("Kommunen bygger en ny förskola");
+    expect(p.markdown).toContain("Bygget startar i vår");
+    for (const noise of ["Annons", "Läs också", "Rekommenderat", "Prenumerera", "Logga in för att läsa", "Kommentar", "Mest läst"]) {
+      expect(p.markdown).not.toContain(noise);
+    }
   });
 });
 
@@ -293,5 +324,62 @@ describe("web_fetch end to end", () => {
     expect(run.status).toBe("completed");
     expect(t.script.models).toEqual(["scripted", "scripted"]);
     expect(toolResult(t.script.requests[1]!)).toContain("# Vi bygger hus");
+  });
+});
+
+describe("web_fetch: what is not text", () => {
+  let site: http.Server;
+  let origin: string;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+  const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]);
+  const routes: Record<string, [string | null, Buffer | string]> = {
+    "/rapport.pdf": ["application/pdf", "%PDF-1.7\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\n"],
+    "/ladda-ner": ["application/octet-stream", "%PDF-1.4\n1 0 obj\n"],
+    "/bild.png": ["image/png", png],
+    "/arkiv.zip": ["application/zip", zip],
+    "/okand": ["application/octet-stream", zip],
+    "/data.json": ["application/json; charset=utf-8", '{"namn":"Bygg & Co AB","ort":"Umeå"}'],
+    "/flode.xml": ["application/rss+xml", "<rss><channel><title>Nyheter från Umeå</title></channel></rss>"],
+    "/text": [null, "Bara vanlig text utan typ."],
+  };
+  beforeAll(async () => {
+    site = http.createServer((req, res) => {
+      const [type, body] = routes[req.url ?? ""] ?? [null, ""];
+      res.writeHead(200, type ? { "content-type": type } : {});
+      res.end(body);
+    });
+    await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
+    origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  });
+  afterAll(() => site.close());
+  const get = (path: string) => fetchPage(`${origin}${path}`, { allowLoopback: true }, new AbortController().signal);
+
+  it("refuses a PDF clearly (by type or by its first bytes) and suggests the browser", async () => {
+    for (const path of ["/rapport.pdf", "/ladda-ner"]) {
+      const err = await get(path).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ToolError);
+      expect((err as Error).message).toContain("PDF-fil");
+      expect((err as Error).message).toContain("browser_open");
+    }
+  });
+
+  it("refuses images and other binary files clearly", async () => {
+    await expect(get("/bild.png")).rejects.toThrow("Adressen leder till en bild (image/png)");
+    await expect(get("/arkiv.zip")).rejects.toThrow("inte är text (application/zip)");
+    await expect(get("/okand")).rejects.toThrow("inte är text (application/octet-stream)");
+  });
+
+  it("reads JSON, XML and untyped text as text", async () => {
+    expect((await get("/data.json")).text).toBe('{"namn":"Bygg & Co AB","ort":"Umeå"}');
+    expect((await get("/flode.xml")).text).toContain("Nyheter från Umeå");
+    expect((await get("/text")).text).toBe("Bara vanlig text utan typ.");
+  });
+
+  it("contentKind", () => {
+    expect(contentKind("text/html; charset=utf-8", Buffer.from("<html>"))).toBe("text");
+    expect(contentKind("application/xhtml+xml", Buffer.from("<html>"))).toBe("text");
+    expect(contentKind("application/ld+json", Buffer.from("{}"))).toBe("text");
+    expect(contentKind("video/mp4", Buffer.from("abc"))).toBe("binary");
+    expect(contentKind("", Buffer.from("%PDF-1.5"))).toBe("pdf");
   });
 });

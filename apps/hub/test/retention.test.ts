@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bots, connectors, connectorTriggers, events, triggerPolls, vaultUsage } from "../src/db/schema.js";
+import { bots, connectors, connectorTriggers, events, slackEvents, triggerPolls, vaultUsage } from "../src/db/schema.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 let t: TestHub;
@@ -178,5 +178,17 @@ describe("G-09: retention of the log tables (M9 step C)", () => {
     await db.delete(bots).where(eq(bots.id, bot.id));
     const [usage] = await db.select().from(vaultUsage).where(eq(vaultUsage.id, ids.usage[1]!));
     expect(usage!.botId).toBeNull();
+  });
+
+  it("Slack's dedup keys (slack_events) are kept a week", async () => {
+    const { db } = t.hub.ctx;
+    const bot = await martin.createBot(t);
+    await db.insert(slackEvents).values([
+      { botId: bot.id, key: `${TAG}:gammal`, createdAt: new Date(Date.now() - 8 * DAY) },
+      { botId: bot.id, key: `${TAG}:ny`, createdAt: new Date(Date.now() - 6 * DAY) },
+    ]);
+    await t.hub.ctx.retention.pruneSlackEvents();
+    const keys = (await db.select().from(slackEvents).where(eq(slackEvents.botId, bot.id))).map((r) => r.key);
+    expect(keys).toEqual([`${TAG}:ny`]);
   });
 });

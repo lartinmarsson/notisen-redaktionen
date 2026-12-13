@@ -178,6 +178,42 @@ describe("OAuth connectors", () => {
     ws.close();
   });
 
+  it("a provider outage during refresh keeps the connection; a later call refreshes", async () => {
+    const connector = await addConnector(martin, fake, { mode: "oauth" });
+    await callback(martin, await signInAtProvider(martin, connector.id, "martin@avbrott"));
+    expect((await martin.post(`/admin/connectors/${connector.id}/sync`)).status).toBe(200);
+    await review(martin, connector.id, "list_notes", { toolClass: "read", categories: [] });
+    const bot = await martin.createBot(t);
+    await martin.put(`/bots/${bot.id}/connectors/${connector.id}`, { access: "read" });
+    const notes = `${connector.slug}__list_notes`;
+    const expire = () =>
+      t.hub.ctx.db
+        .update(connectorConnections)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(connectorConnections.connectorId, connector.id));
+    const outages = [
+      { status: 503, contentType: "text/html", body: "<html><body>Service Unavailable</body></html>" },
+      { status: 400, contentType: "application/json", body: JSON.stringify({ error: "temporarily_unavailable" }) },
+      { status: 429, contentType: "application/json", body: JSON.stringify({ error: "too_many_requests" }) },
+      { status: 500, contentType: "application/json", body: JSON.stringify({ error: "server_error" }) },
+    ];
+    for (const [i, outage] of outages.entries()) {
+      await expire();
+      fake.tokenOutage = outage;
+      t.script.push(toolCall(notes), { text: "Jag försöker senare." });
+      await martin.waitForRun((await martin.send(bot.id, `avbrott ${i}`)).runId!);
+      expect(lastToolResult(t.script.requests.at(-1)!)).not.toContain("loggar in igen");
+      expect((await martin.get(`/connectors/${connector.id}`)).body.connector.status).toBe("connected");
+    }
+    fake.tokenOutage = null;
+    const refreshesBefore = fake.tokenRequests.filter((r) => r.grant === "refresh_token").length;
+    t.script.push(toolCall(notes), { text: "Klart." });
+    await martin.waitForRun((await martin.send(bot.id, "igen")).runId!);
+    expect(lastToolResult(t.script.requests.at(-1)!)).toContain("hemligt-martin@avbrott");
+    expect(fake.tokenRequests.filter((r) => r.grant === "refresh_token").length).toBe(refreshesBefore + 1);
+    expect((await martin.get(`/connectors/${connector.id}`)).body.connector.status).toBe("connected");
+  });
+
   it("an unfinished sign-in expires after 10 minutes", async () => {
     const connector = await addConnector(martin, fake, { mode: "oauth" });
     const cb = await signInAtProvider(martin, connector.id, "martin@konto");

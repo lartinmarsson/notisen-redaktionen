@@ -329,7 +329,15 @@ export class FakeSlackState {
     const set = this.sockets.get(appId);
     if (!set) return;
     const data = JSON.stringify(envelope);
-    for (const s of set) if (s.readyState === 1) s.send(data);
+    for (const s of set) if (s.readyState === 1 && !this.muted.has(s)) s.send(data);
+  }
+
+  /** Sockets that silently lose everything sent to them but stay open: a half-open TCP drop. */
+  readonly muted = new WeakSet<Socket>();
+
+  /** The app's open Socket Mode connections go silent (nothing reaches them, nothing closes). */
+  mute(appId: string): void {
+    for (const s of this.sockets.get(appId) ?? []) this.muted.add(s);
   }
 
   /** Closes an app's Socket Mode connections (refresh: Slack's own "disconnect" first). */
@@ -653,6 +661,10 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
   });
   server.post<{ Body: { appId: string; refresh?: boolean } }>("/_fake/disconnect", async (req) => {
     state.disconnect(req.body.appId, req.body.refresh === true);
+    return { ok: true };
+  });
+  server.post<{ Body: { appId: string } }>("/_fake/mute", async (req) => {
+    state.mute(req.body.appId);
     return { ok: true };
   });
   server.get("/_fake/state", async () => ({

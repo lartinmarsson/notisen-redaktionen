@@ -16,6 +16,7 @@ import {
   MAX_READ_CHARS,
   maskFieldValues,
   MODEL_MASK_SELECTOR,
+  readParts,
   REF_PATTERN,
   type RefInfo,
   scrubSecrets,
@@ -24,6 +25,10 @@ import {
 } from "./page.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
+/** After a failed launch the profile waits this long before trying again (a missing Chromium is permanent). */
+export const LAUNCH_RETRY_MS = 60_000;
+/** Pages already given their listeners (a page can reach setupPage both from launch and from the context event). */
+const SET_UP = new WeakSet<Page>();
 const ACTIVE = ["queued", "running", "waiting_approval"];
 /** "Logga ut från sajt": every kind of site storage CDP's Storage.clearDataForOrigin knows, except cookies. */
 const SITE_STORAGE_TYPES = "file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage,interest_groups,shared_storage,storage_buckets";
@@ -48,8 +53,11 @@ export interface LiveHandle {
 export interface PageRead {
   url: string;
   title: string;
+  /** One part of the page's text. */
   text: string;
-  truncated: boolean;
+  /** Which part this is (from 1), and how many there are. */
+  part: number;
+  parts: number;
   /** A visible password field: the page asks for a login. */
   loginForm: boolean;
 }
@@ -107,6 +115,8 @@ class Profile {
   focus: { editable: boolean; password: boolean } | null = null;
   focusCheckedAt = 0;
   focusChecking = false;
+  /** The last failed launch: the profile is unavailable until launchRetryMs has passed. */
+  launchFailure: { message: string; at: number } | null = null;
   constructor(readonly ownerId: string) {}
 }
 
@@ -116,7 +126,8 @@ export class PlaywrightBrowserService implements BrowserService {
   private blockedDomains = new Set<string>();
   private blockedLoaded = false;
   private executable: string | null | undefined;
-  private launchError: string | null = null;
+  /** How long a profile waits after a failed launch (tests shorten it). */
+  launchRetryMs = LAUNCH_RETRY_MS;
   private closing = false;
 
   constructor(
@@ -150,6 +161,7 @@ export class PlaywrightBrowserService implements BrowserService {
     return this.executable;
   }
 
+  /** Only a missing Chromium makes the browser unavailable for everyone; a failed launch is per profile (launchCooldown). */
   unavailableReason(): string | null {
     if (!this.executablePath()) {
       const configured = this.app.config.browser.executablePath;
@@ -157,7 +169,16 @@ export class PlaywrightBrowserService implements BrowserService {
         ? `Webbläsaren finns inte på hubben: ingen Chromium på ${configured} (BROWSER_EXECUTABLE_PATH).`
         : "Webbläsaren finns inte på hubben: ingen Chromium hittades. Ange sökvägen i BROWSER_EXECUTABLE_PATH.";
     }
-    return this.launchError;
+    return null;
+  }
+
+  /** The profile's last launch failed less than launchRetryMs ago: why, and when it tries again. */
+  private launchCooldown(p: Profile): string | null {
+    const f = p.launchFailure;
+    if (!f) return null;
+    const left = f.at + this.launchRetryMs - Date.now();
+    if (left <= 0) return null;
+    return `${f.message} Nytt försök om ${Math.max(1, Math.ceil(left / 1000))} sekunder.`;
   }
 
   private profile(ownerId: string): Profile {
@@ -171,7 +192,7 @@ export class PlaywrightBrowserService implements BrowserService {
 
   status(ownerId: string): BrowserProfileStatus {
     const p = this.profiles.get(ownerId);
-    const reason = this.unavailableReason();
+    const reason = this.unavailableReason() ?? (p ? this.launchCooldown(p) : null);
     const entry = (e: BrowserQueueEntry): BrowserQueueEntry => ({ botId: e.botId, botName: e.botName, runId: e.runId, since: e.since });
     return {
       available: reason === null,
@@ -231,6 +252,8 @@ export class PlaywrightBrowserService implements BrowserService {
     const reason = this.unavailableReason();
     if (reason) throw new ToolError(reason, { code: "browser_unavailable" });
     const p = this.profile(ownerId);
+    const cooling = this.launchCooldown(p);
+    if (cooling) throw new ToolError(cooling, { code: "browser_unavailable" });
     if (p.holder?.runId !== holder.runId) {
       // Free the profile if its holder's run has already ended (e.g. stopped while parked).
       if (p.holder && !(await this.runActive(p.holder.runId))) this.releaseHolder(p);
@@ -360,15 +383,9 @@ export class PlaywrightBrowserService implements BrowserService {
           "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
       });
-      this.launchError = null;
+      p.launchFailure = null;
       p.context = context;
-      context.on("page", (page) => {
-        // A popup or new tab becomes the page the bot and the live view see.
-        p.page = page;
-        this.setupPage(p, page);
-        void this.restartScreencast(p);
-        this.publish(p);
-      });
+      context.on("page", (page) => void this.adoptPage(p, page));
       context.on("close", () => {
         if (p.context !== context) return;
         p.context = null;
@@ -380,12 +397,38 @@ export class PlaywrightBrowserService implements BrowserService {
       this.setupPage(p, p.page);
       this.publish(p);
     } catch (err) {
-      this.launchError = `Webbläsaren kunde inte starta: ${(err as Error).message.split("\n")[0]}`;
-      throw new ToolError(this.launchError, { code: "browser_unavailable" });
+      p.launchFailure = { message: `Webbläsaren kunde inte starta: ${(err as Error).message.split("\n")[0]}`, at: Date.now() };
+      this.publish(p);
+      throw new ToolError(p.launchFailure.message, { code: "browser_unavailable" });
     }
   }
 
+  /**
+   * A new page in the profile. A popup or new tab from the page the bot is on becomes the page the
+   * bot and the live view see; a page opened by some other page (a background tab's popup) is
+   * closed. At most two pages stay open: the current one and the one that opened it (so a sign-in
+   * popup can still report back to its opener).
+   */
+  private async adoptPage(p: Profile, page: Page): Promise<void> {
+    const opener = await page.opener().catch(() => null);
+    const current = p.page && !p.page.isClosed() ? p.page : null;
+    if (current && opener && opener !== current) {
+      await page.close().catch(() => undefined);
+      return;
+    }
+    if (page.isClosed()) return;
+    p.page = page;
+    this.setupPage(p, page);
+    for (const other of page.context().pages()) {
+      if (other !== page && other !== current && !other.isClosed()) await other.close().catch(() => undefined);
+    }
+    void this.restartScreencast(p);
+    this.publish(p);
+  }
+
   private setupPage(p: Profile, page: Page): void {
+    if (SET_UP.has(page)) return;
+    SET_UP.add(page);
     page.on("dialog", (d) => void d.dismiss().catch(() => undefined));
     // Uploads are off: a file chooser is swallowed and nothing is ever chosen.
     page.on("filechooser", () => undefined);
@@ -537,7 +580,7 @@ export class PlaywrightBrowserService implements BrowserService {
     const p = this.profile(ownerId);
     const key = {};
     p.viewers.set(key, viewer);
-    const reason = this.unavailableReason();
+    const reason = this.unavailableReason() ?? this.launchCooldown(p);
     if (reason) {
       safeSend(viewer, { type: "error", message: reason });
     } else {
@@ -843,18 +886,19 @@ export class BrowserSession {
     return { url: page.url(), title: this.scrub(await page.title().catch(() => "")) };
   }
 
-  async read(signal: AbortSignal): Promise<PageRead> {
+  /** Reads the page; a long page comes in parts of MAX_READ_CHARS (`part` counts from 1). Refs cover the whole page. */
+  async read(signal: AbortSignal, part = 1): Promise<PageRead> {
     const page = await this.page(signal);
     await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => undefined);
     const raw = await page.ariaSnapshot({ mode: "ai", timeout: 10_000 }).catch((err: Error) => {
       throw new ToolError(`Sidan kunde inte läsas: ${err.message.split("\n")[0]}`);
     });
     this.p.refs = indexRefs(raw);
-    let text = this.scrub(maskFieldValues(raw));
-    const truncated = text.length > MAX_READ_CHARS;
-    if (truncated) text = text.slice(0, MAX_READ_CHARS);
+    const parts = readParts(this.scrub(maskFieldValues(raw)), MAX_READ_CHARS);
+    const n = parts.length;
+    if (part > n) throw new ToolError(`Sidan har bara ${n} ${n === 1 ? "del" : "delar"}. Läs del 1${n > 1 ? `–${n}` : ""}.`);
     const loginForm = await this.hasVisible(page, 'input[type="password" i]');
-    return { url: page.url(), title: this.scrub(await page.title().catch(() => "")), text, truncated, loginForm };
+    return { url: page.url(), title: this.scrub(await page.title().catch(() => "")), text: parts[part - 1]!, part, parts: n, loginForm };
   }
 
   private async hasVisible(page: Page, selector: string): Promise<boolean> {

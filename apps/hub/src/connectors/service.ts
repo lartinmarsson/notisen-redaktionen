@@ -1,5 +1,4 @@
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type {
   AcceptConnectorToolsResponse,
@@ -57,6 +56,7 @@ import {
 import {
   buildAuthorizationUrl,
   exchangeCode,
+  isRefreshRejected,
   OAuthClientRejectedError,
   OAuthSetupError,
   refreshTokens,
@@ -961,7 +961,9 @@ export class ConnectorService {
       const o = await this.oauthFor(row);
       tokens = await refreshTokens(o, decryptSecret(conn.refreshTokenEnc, this.key));
     } catch (err) {
-      if (err instanceof OAuthError || err instanceof OAuthSetupError) throw new RefreshRejected();
+      // Only a provider saying the refresh token or client is no longer good forces a new sign-in;
+      // outages, rate limits, timeouts and DNS failures leave the connection for the next call.
+      if (isRefreshRejected(err)) throw new RefreshRejected();
       throw new ConnectorUnavailableError(`Kunde inte förnya inloggningen hos ${row.name}: ${describeError(err)}`);
     }
     await this.app.db

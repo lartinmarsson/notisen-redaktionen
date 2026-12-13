@@ -9,7 +9,22 @@
  * - the exact strings of passwords the vault has filled (scrubbed from all text).
  */
 
+/** browser_read returns a long page in parts of at most this many characters (the tool's `del`). */
 export const MAX_READ_CHARS = 12_000;
+
+/** Splits the page text into parts of at most `size` characters, at line breaks (the indentation is kept). */
+export function readParts(text: string, size = MAX_READ_CHARS): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size * 0.5) cut = size;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^\n/, "");
+  }
+  parts.push(rest);
+  return parts;
+}
 
 /** Roles whose inline value is something typed into a field. */
 const VALUE_ROLES = /^(\s*- (?:textbox|searchbox|spinbutton|combobox)\b.*?\[ref=[a-z0-9]+\](?: \[[^\]]*\])*)(: .*)$/i;

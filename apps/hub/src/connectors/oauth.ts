@@ -5,6 +5,7 @@ import {
   registerClient,
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
+import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type {
   AuthorizationServerMetadata,
   OAuthClientInformationMixed,
@@ -30,18 +31,57 @@ import type { ConnectorRow } from "./types.js";
  */
 
 export class OAuthSetupError extends Error {
-  constructor(message: string) {
+  /** The provider's own error code, when the provider answered with one (web-API style token endpoints). */
+  readonly providerCode: string | null;
+  constructor(message: string, providerCode: string | null = null) {
     super(message);
     this.name = "OAuthSetupError";
+    this.providerCode = providerCode;
   }
 }
 
 /** The provider refuses the app itself: client id, secret, redirect address or scopes. An admin must fix it. */
 export class OAuthClientRejectedError extends OAuthSetupError {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, providerCode: string | null = null) {
+    super(message, providerCode);
     this.name = "OAuthClientRejectedError";
   }
+}
+
+/** Every OAuth request (discovery, registration, tokens) gives up after this long. */
+export const OAUTH_FETCH_TIMEOUT_MS = 15_000;
+
+/** Wraps a fetch so that every request is aborted after `ms`, also when the caller passes its own signal. */
+export function withTimeout(inner: typeof fetch, ms: number): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const timeout = AbortSignal.timeout(ms);
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    return inner(input, { ...init, signal });
+  }) as typeof fetch;
+}
+
+/**
+ * Error codes by which the provider says the refresh token (or the client) is no longer good:
+ * only a new sign-in helps. The web-API spellings (Slack) are included.
+ */
+const REFRESH_REJECTED_CODES = new Set([
+  "invalid_grant",
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_refresh_token",
+  "invalid_client_id",
+  "bad_client_secret",
+]);
+
+/**
+ * True when a failed refresh means the sign-in is gone. Everything else (5xx, HTML pages,
+ * temporarily_unavailable, rate limits, timeouts, DNS and network failures) is transient:
+ * the connection stays and the next call tries again.
+ */
+export function isRefreshRejected(err: unknown): boolean {
+  if (err instanceof OAuthError) return REFRESH_REJECTED_CODES.has(err.errorCode);
+  if (err instanceof OAuthSetupError) return err.providerCode !== null && REFRESH_REJECTED_CODES.has(err.providerCode);
+  return false;
 }
 
 export interface ResolvedOAuth {
@@ -77,7 +117,8 @@ export async function resolveOAuth(
   // A connector on a public address may only make the hub call public https addresses.
   const strict = (await hostScope(new URL(connector.url), opts.net)) === "public";
   const violations: Error[] = [];
-  const fetchFn: typeof fetch = strict ? guardedFetch(opts.net, violations) : fetch;
+  // Always with a time limit: a hung request must not leave a refresh (cached per connection) hanging.
+  const fetchFn = withTimeout(strict ? guardedFetch(opts.net, violations) : fetch, OAUTH_FETCH_TIMEOUT_MS);
   const refuse = (err: unknown): never => {
     if (err instanceof ConnectorNetError) throw new OAuthSetupError(err.message);
     throw err;
@@ -277,8 +318,8 @@ function webApiTokenError(raw: unknown): Error {
     return new Error(`Tjänsten begränsar antalet inloggningsanrop just nu (${shown}). Försök igen om en stund.`);
   }
   const client = WEB_API_CLIENT_ERRORS[code];
-  if (client) return new OAuthClientRejectedError(`Tjänsten godtog inte appen (${shown}): ${client} Be en admin kontrollera kopplingen.`);
-  return new OAuthSetupError(`Tjänsten nekade inloggningen (${shown}). ${WEB_API_USER_ERRORS[code] ?? "Logga in igen."}`);
+  if (client) return new OAuthClientRejectedError(`Tjänsten godtog inte appen (${shown}): ${client} Be en admin kontrollera kopplingen.`, code || null);
+  return new OAuthSetupError(`Tjänsten nekade inloggningen (${shown}). ${WEB_API_USER_ERRORS[code] ?? "Logga in igen."}`, code || null);
 }
 
 /** Best effort (RFC 7009): tells the server to forget a token. Never throws. */

@@ -207,21 +207,26 @@ export const browserOpenTool = defineTool({
 export const browserReadTool = defineTool({
   name: "browser_read",
   description:
-    "Läs sidan som är öppen i webbläsaren: text och klickbara element och fält med ref (t.ex. e12) att använda i browser_click och browser_type. Värden i fält visas aldrig.",
-  schema: z.object({}),
+    "Läs sidan som är öppen i webbläsaren: text och klickbara element och fält med ref (t.ex. e12) att använda i browser_click och browser_type. En lång sida kommer i delar (del, 1 är första). Värden i fält visas aldrig.",
+  schema: z.object({ del: z.number().int().min(1).max(999).optional() }),
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
   yieldsLinks: true,
   browser: true,
-  statusLine: () => "Läser sidan …",
-  summarize: () => "Läs sidan i webbläsaren",
-  async execute(_args, ctx) {
+  statusLine: (a) => (a.del && a.del > 1 ? `Läser del ${a.del} av sidan …` : "Läser sidan …"),
+  summarize: (a) => `Läs sidan i webbläsaren${a.del && a.del > 1 ? ` (del ${a.del})` : ""}`,
+  async execute(args, ctx) {
     const s = await session(ctx);
     if (s.url() === "about:blank") return "Ingen sida är öppen. Öppna en med browser_open.";
-    const page = await s.read(ctx.signal);
-    const lines = [pageLine(page), "", page.text];
-    if (page.truncated) lines.push("", "[Sidan är avkortad.]");
+    const page = await s.read(ctx.signal, args.del ?? 1);
+    const partLine =
+      page.parts === 1
+        ? null
+        : page.part < page.parts
+          ? `Del ${page.part} av ${page.parts}. Läs nästa med browser_read och del: ${page.part + 1}.`
+          : `Del ${page.part} av ${page.parts} (sista delen).`;
+    const lines = [pageLine(page), ...(partLine ? [partLine] : []), "", page.text];
     if (page.loginForm) {
       const logins = await ctx.app.vault.usableFor(ctx.botId, ctx.ownerId, page.url);
       lines.push(

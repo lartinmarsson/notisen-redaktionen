@@ -137,6 +137,8 @@ export class FakeMcpServer {
   readonly pkceVerified: string[] = [];
   readonly tokenRequests: { grant: string; clientId: string | null }[] = [];
   readonly revocations: string[] = [];
+  /** When set, the token endpoint answers every request with this (an outage), until cleared. */
+  tokenOutage: { status: number; contentType: string; body: string } | null = null;
 
   // Live MCP sessions and their registered tools (to change descriptions mid-session).
   private readonly streamable = new Map<string, StreamableHTTPServerTransport>();
@@ -715,6 +717,11 @@ export class FakeMcpServer {
     const form = new URLSearchParams(await readText(req));
     const client = this.clientFrom(req, form);
     this.tokenRequests.push({ grant: form.get("grant_type") ?? "", clientId: client?.clientId ?? null });
+    if (this.tokenOutage) {
+      res.writeHead(this.tokenOutage.status, { "content-type": this.tokenOutage.contentType });
+      res.end(this.tokenOutage.body);
+      return;
+    }
     const web = this.opts.webApiTokens;
     // A standard OAuth error, or the web API's HTTP 200 with ok: false and its own code.
     const fail = (status: number, error: string, webCode: string, description?: string) =>

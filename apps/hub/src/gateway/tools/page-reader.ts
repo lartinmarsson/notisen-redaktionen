@@ -33,6 +33,14 @@ const DROP_ROLES = new Set(["navigation", "banner", "contentinfo", "complementar
 /** A class or id token that marks a menu, a cookie banner or other chrome. */
 const NOISE_TOKEN =
   /cookie|consent|gdpr|^(nav|navbar|navigation|menu|main-?menu|site-?menu|mobile-?menu|breadcrumbs?|skip-?link|share|sharing|social|social-?share|newsletter|popup|modal|offcanvas|sidebar|site-?header|site-?footer)$/i;
+/**
+ * News-site boilerplate that sits inside <article>/<main>: related and recommended articles,
+ * promos, ads, comments and paywall prompts. Ad words count only as the whole token (or with a
+ * container suffix), so "ads-enabled" on a page wrapper is kept; a bare "paywall" or
+ * "paywall-content" often holds the article itself and is kept too, only the prompt is dropped.
+ */
+const NEWS_NOISE_TOKEN =
+  /^(ads?|advert(isement)?s?|ad-?(slot|unit|container|wrapper|box|banner|label)|paywall-?(prompt|banner|overlay|offer|box|message)|outbrain|taboola)$|(^|[-_])(related|recommend(ed|ations?)?|promo(tion)?s?|sponsored|comments?|most-?read|more-?stories)([-_]?(box|block|section|container|wrapper|list|area|widget|module|teasers?|articles?|posts?|content|links?|stories|items?))?$/i;
 const CONSENT_TOKEN = /cookie|consent|gdpr/i;
 
 const ENTITIES: Record<string, string> = {
@@ -169,7 +177,7 @@ function isNoise(e: El): boolean {
   if (e.tag === "header") return !hasAncestor(e, CONTENT);
   const role = e.attrs.role?.toLowerCase();
   if (role && DROP_ROLES.has(role)) return true;
-  return tokens(e).some((t) => NOISE_TOKEN.test(t));
+  return tokens(e).some((t) => NOISE_TOKEN.test(t) || NEWS_NOISE_TOKEN.test(t));
 }
 
 /** Visible text of an element, noise excluded (for choosing the main block). */
