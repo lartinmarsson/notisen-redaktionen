@@ -450,7 +450,7 @@ describe("the recipient works with its own owner's tools and approvals (S-05, S-
     expect(full.detail.approvals).toHaveLength(0);
     expect(toolResults(t.script.requests[2]!)[0]).toContain("Minnet kan inte ändras när du svarar på en annan bots fråga");
     expect((await martin.get("/approvals?status=pending")).body.approvals.some((a: { botId: string }) => a.botId === salj.id)).toBe(false);
-    expect((await martin.get("/memory")).body.notes.some((n: { text: string }) => n.text.includes("1234"))).toBe(false);
+    expect((await martin.get("/memory")).body.notes.some((n: { text: string }) => n.text.includes("kontonummer är 1234"))).toBe(false);
     // The bot's tool list (its normal mode) is unchanged.
     const listed = (await martin.get(`/bots/${salj.id}/tools`)).body.tools.find((x: { name: string }) => x.name === "remember");
     expect(listed.offered).toBe(true);

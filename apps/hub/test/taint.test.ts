@@ -161,7 +161,13 @@ describe("memory after outside content (M-04/G-07)", () => {
     const m2 = await second.login("Martin");
     await m2.post(`/approvals/${a1.id}/decision`, { decision: "allow_once" });
     // The second remember in the same (restored) run must also ask.
-    await m2.waitForRun(runId!, ["waiting_approval"]);
+    // The run is still waiting_approval (on a1) right after the decision: wait for the new card itself.
+    let pending: { id: string }[] = [];
+    for (let i = 0; i < 100; i++) {
+      pending = (await m2.get(`/approvals?botId=${bot.id}&status=pending`)).body.approvals;
+      if (pending.some((p) => p.id !== a1.id)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
     const a2 = await pendingApproval(m2, bot.id);
     expect(a2.id).not.toBe(a1.id);
     expect(a2.reason).toBe("external_content");

@@ -1,7 +1,7 @@
 import type { Notification, Run, ScanSettings, Suggestion } from "@redaktionen/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bots, runs, users } from "../src/db/schema.js";
+import { bots, notifications, runs, users } from "../src/db/schema.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -30,6 +30,8 @@ beforeAll(async () => {
   t = await startHub({ clock });
   martin = await t.login("Martin");
   fredrik = await t.login("Fredrik");
+  // This file runs on a clock in March 2026: earlier files' notifications (delivered later) would push this file's off the newest-first list.
+  await t.hub.ctx.db.delete(notifications).where(inArray(notifications.userId, [martin.user.id, fredrik.user.id]));
   const [primary] = await t.hub.ctx.db
     .select()
     .from(bots)
