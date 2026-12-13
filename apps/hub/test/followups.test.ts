@@ -171,8 +171,9 @@ describe("schedule_followup", () => {
       "routine/system: Uppföljning: Acme AB",
       "chat/bot: Acme har inte svarat. Jag mejlar dem ett utkast.",
     ]);
-    const turn = JSON.stringify(t.script.requests.at(-1)!.at(-1));
-    expect(turn).toContain("Uppföljning du bokade 12 december");
+    // The run's own request (a self-check may follow it); the booking date is the database's, not the test clock's.
+    const turn = JSON.stringify(t.script.requests.map((r) => r.at(-1)).find((m) => JSON.stringify(m).includes("Uppföljning du bokade")));
+    expect(turn).toMatch(/Uppföljning du bokade \d{1,2} \p{L}+/u);
     expect(turn).toContain("Följ upp Acme AB: har de bestämt sig om annonspaketet?");
     expect(await followupsOf(martin, bot.id)).toEqual([]);
 
