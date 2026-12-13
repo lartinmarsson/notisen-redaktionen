@@ -3,7 +3,19 @@ import { SLACK_STRANGER_LINE } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { approvals, botAskEntries, bots, memoryNotes, messages, routineRuns, runs, slackConnections, slackThreads, users } from "../src/db/schema.js";
+import {
+  approvals,
+  botAskEntries,
+  bots,
+  memoryNotes,
+  messages,
+  routineRuns,
+  runs,
+  slackConnections,
+  slackEvents,
+  slackThreads,
+  users,
+} from "../src/db/schema.js";
 import { defineTool } from "../src/gateway/types.js";
 import { markdownToMrkdwn, slackToPlain } from "../src/slack/format.js";
 import { type FakeSlack, startFakeSlack } from "../src/slack/fake/server.js";
@@ -279,6 +291,16 @@ describe("answering (X-03, X-04)", () => {
       .where(and(eq(slackThreads.botId, botA.id), eq(slackThreads.threadTs, ts)));
     const stored = await t.hub.ctx.db.select().from(messages).where(eq(messages.threadId, st!.threadId));
     expect(stored.length).toBe(2);
+    // The dedup key is stored for the message the bot took part in.
+    const keys = await t.hub.ctx.db.select().from(slackEvents).where(eq(slackEvents.botId, botA.id));
+    expect(keys.some((k) => k.key === `msg:${channel}:${ts}`)).toBe(true);
+  });
+
+  it("a message in a conversation the bot is not in leaves no dedup row", async () => {
+    const ts = await say(martinS, "Bara mellan människor, inget omnämnande.");
+    expect(t.script.requests.length).toBe(0);
+    const keys = await t.hub.ctx.db.select().from(slackEvents).where(eq(slackEvents.botId, botA.id));
+    expect(keys.some((k) => k.key.endsWith(`:${ts}`))).toBe(false);
   });
 
   it("respects Slack's rate limit answer and still posts", async () => {

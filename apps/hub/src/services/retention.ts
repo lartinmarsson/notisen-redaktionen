@@ -1,7 +1,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { stockholmParts } from "../automation/schedule.js";
 import type { AppContext } from "../context.js";
-import { events, triggerPolls, vaultUsage } from "../db/schema.js";
+import { events, slackEvents, triggerPolls, vaultUsage } from "../db/schema.js";
 import { pruneTranscripts } from "../engine/transcripts.js";
 import { stockholmDayStart } from "../proactive/worktime.js";
 import { logActivity } from "./activity.js";
@@ -10,7 +10,8 @@ import { logActivity } from "./activity.js";
  * The pure log tables retention applies to. Each is append-only in the database (migrations 0001 and 0030):
  * no UPDATE, no TRUNCATE, and DELETE only from this job (and, for trigger_polls and vault_usage, their foreign
  * keys' referential actions). Tables that hold history other rows point at (runs, messages, approvals,
- * notifications, webhook/board/connector trigger events, routine runs, Slack events) are not logs and are kept.
+ * notifications, webhook/board/connector trigger events, routine runs) are not logs and are kept. Slack's dedup
+ * keys (slack_events) are not a log either: they go after a week (pruneSlackEvents).
  */
 export const RETAINED_LOGS = ["events", "trigger_polls", "vault_usage"] as const;
 export type RetainedLog = (typeof RETAINED_LOGS)[number];
@@ -27,6 +28,9 @@ export interface RetentionResult {
 const RETENTION_LOCK = 0x52_45_54_4e; // "RETN"
 
 const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Slack's duplicate deliveries come within minutes: a week of dedup keys (slack_events) is plenty. */
+export const SLACK_EVENTS_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
 /**
  * G-09 (milestone 9 step C): once a Stockholm day, rows older than ACTIVITY_RETENTION_MONTHS months are deleted
@@ -52,6 +56,15 @@ export class RetentionService {
    */
   async pruneTranscripts(): Promise<number> {
     return pruneTranscripts(this.app.db, new Date(this.app.clock.now().getTime() - this.app.config.transcriptRetentionMs));
+  }
+
+  /**
+   * Slack's dedup keys (slack_events) older than SLACK_EVENTS_RETENTION_MS go on every scheduler pass, like the
+   * transcripts. Not a log (no summary row). Returns how many were deleted.
+   */
+  async pruneSlackEvents(): Promise<number> {
+    const cutoff = new Date(this.app.clock.now().getTime() - SLACK_EVENTS_RETENTION_MS);
+    return (await this.app.db.delete(slackEvents).where(lt(slackEvents.createdAt, cutoff)).returning({ key: slackEvents.key })).length;
   }
 
   async prune(opts: { oncePerDay?: boolean } = {}): Promise<RetentionResult | null> {

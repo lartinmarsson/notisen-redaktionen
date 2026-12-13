@@ -683,7 +683,6 @@ export class SlackService {
     const slackUserId = typeof ev.user === "string" ? ev.user : null;
     const slackBotId = typeof ev.bot_id === "string" ? ev.bot_id : null;
     if ((slackUserId && slackUserId === conn.botUserId) || (slackBotId && slackBotId === conn.slackBotId)) return; // its own post
-    if (!(await this.firstTime(botId, `msg:${channel}:${ts}`))) return;
     await db.update(slackConnections).set({ lastEventAt: new Date() }).where(eq(slackConnections.botId, botId));
 
     const rawText = String(ev.text ?? "");
@@ -693,6 +692,9 @@ export class SlackService {
     const mentioned = !!conn.botUserId && mentionedIds(rawText).includes(conn.botUserId);
     let st = await this.findThread(botId, channel, threadTs);
     if (!st && !isDm && !mentioned) return; // not a conversation the bot is in
+    // Deduplicated only now: no row for every message in every channel the bot can see. A second
+    // delivery waits behind the first (serial per thread key), so it finds the thread too.
+    if (!(await this.firstTime(botId, `msg:${channel}:${ts}`))) return;
 
     const bot = await findBot(db, botId);
     if (!bot) return;

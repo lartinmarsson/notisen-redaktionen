@@ -44,6 +44,8 @@ export class ProactiveScheduler {
       ["retention", () => this.app.retention.tick()],
       // Speed: replayed run transcripts are kept TRANSCRIPT_RETENTION_HOURS.
       ["transcripts", () => this.app.retention.pruneTranscripts()],
+      // Slack's dedup keys are kept a week.
+      ["slack_events", () => this.app.retention.pruneSlackEvents()],
       // M1: due memory extractions; started, not awaited (a model call must not hold up the other steps).
       [
         "auto_memory",
