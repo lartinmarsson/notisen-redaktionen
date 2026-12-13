@@ -62,3 +62,31 @@ Nycklar och tokens lagras krypterade med `SECRETS_KEY` och visas aldrig igen.
 
 Testerna använder en skriptad testmodell och fejkade tjänster (OpenAI, MCP, Slack, Google-inloggning)
 – inga nycklar eller nätverk behövs.
+
+## Appen och pushnotiser
+
+Appen heter **Stringer** när den installeras. Den är en webbapp (PWA) med vanliga webbpushnotiser
+(VAPID): ingen appbutik, inget Firebase-konto, ingen extern pushtjänst att registrera sig hos.
+
+**Installera**
+
+- **iPhone/iPad** (iOS 16.4 eller senare): öppna appens adress i **Safari** → Dela → **Lägg till på
+  hemskärmen**. Öppna Stringer från hemskärmen och slå på pushnotiser där. På iOS fungerar push bara i
+  den installerade appen, inte i Safari.
+- **Android**: Chrome → menyn → **Installera app** (eller **Lägg till på startskärmen**).
+- **Dator**: Chrome eller Edge → installationsikonen i adressfältet, eller knappen **Installera Stringer**
+  i tipset högst upp i appen (visas en gång).
+
+**Slå på push:** Inställningar → Notiser → **Pushnotiser på den här enheten** → **Slå på**. Där finns
+också **Skicka en testnotis** och listan över dina enheter. Pushen följer samma val som notiserna i appen
+(sorter, per bot, arbetstid): det som levereras i appen går samtidigt till enheterna, och det som sparas
+till arbetstidens början pushas först då. Godkännanden kommer alltid, men utan kortets innehåll
+(mottagare, belopp och text visas bara i appen). Appikonen visar hur många saker som väntar på dig.
+
+**Drift:** hubben skapar ett VAPID-nyckelpar första gången och sparar det krypterat med `SECRETS_KEY`
+(det följer med `secrets:rotate`). Vill du styra nycklarna själv: sätt `VAPID_PUBLIC_KEY` och
+`VAPID_PRIVATE_KEY` (base64url, som `npx web-push generate-vapid-keys` skriver ut). Byts nyckelparet måste
+varje enhet slå på push igen. `VAPID_SUBJECT` (valfri, `mailto:` eller `https://`) är kontaktadressen
+pushtjänsterna ser; standard är `https://` + appens domän. Hubben skickar bara till de kända
+pushtjänsterna (Google, Mozilla, Apple, Microsoft) över https, så servern behöver kunna nå dem utåt.
+Push kräver https (eller `localhost` vid utveckling).
