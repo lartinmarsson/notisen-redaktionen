@@ -84,6 +84,12 @@ export async function startFakeSite(password = "Pw-Unik-7x9q2"): Promise<FakeSit
           `<style>body{margin:0}input{position:fixed;inset:0;width:100vw;height:100vh;background:#ff0000;color:#ff0000;border:0;font-size:200px}</style>
            <input aria-label="Stort" value="SYNLIGT">`,
         );
+      case "/lang":
+        return html(
+          "Lång sida",
+          Array.from({ length: 300 }, (_, i) => `<p>Stycke ${i + 1}: ${"text på sidan ".repeat(8)}</p>`).join("") +
+            `<a href="/cookie">Sista länken</a>`,
+        );
       default:
         res.writeHead(404, { "content-type": "text/plain" });
         return res.end("finns inte");
