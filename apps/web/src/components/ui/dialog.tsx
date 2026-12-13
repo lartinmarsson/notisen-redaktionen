@@ -69,8 +69,10 @@ export function Sheet({
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30 dark:bg-black/60" />
         <RDialog.Content
-          className={`fixed inset-y-0 z-40 flex w-[min(100vw,420px)] flex-col bg-surface shadow-pop focus:outline-none ${
-            side === "left" ? "left-0 w-[min(88vw,320px)] border-r border-line" : "right-0 border-l border-line"
+          className={`fixed inset-y-0 z-40 flex w-[min(100vw,420px)] flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none ${
+            side === "left"
+              ? "left-0 w-[min(88vw,320px)] border-r border-line pl-[env(safe-area-inset-left)]"
+              : "right-0 border-l border-line pr-[env(safe-area-inset-right)]"
           }`}
         >
           <RDialog.Title className="sr-only">{title}</RDialog.Title>

@@ -5,6 +5,7 @@ import { ChevronsUpDown, FolderOpen, LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { api } from "@/lib/api";
+import { disablePush } from "@/lib/push";
 import { markSigningOut } from "@/lib/return-to";
 import { useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
@@ -21,6 +22,8 @@ export function AccountMenu() {
   const logout = async () => {
     markSigningOut(true);
     try {
+      // N-01: a signed-out device gets no more pushes (bounded: signing out never waits long on it).
+      await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 2000))]);
       await api.logout();
       qc.clear();
       router.replace("/logga-in");
