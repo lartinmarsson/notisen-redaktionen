@@ -157,7 +157,7 @@ export function askedInSlackNote(ctx: SlackRunContext): string {
     ctx.asker === "bot"
       ? `${ctx.askerName} (${ctx.askerOwnerName ?? "en kollega"}s bot)`
       : ctx.asker === "external_bot"
-        ? `${ctx.askerName} (extern bot utanför Redaktionen)`
+        ? `${ctx.askerName} (extern bot utanför Stringer)`
         : ctx.askerName;
   return (
     `Boten svarar i Slack${ctx.channelName ? ` (${ctx.channelName})` : ""} på en fråga från ${who} och vill göra det här med dina verktyg och behörigheter. ` +

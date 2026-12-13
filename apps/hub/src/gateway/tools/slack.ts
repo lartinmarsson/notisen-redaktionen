@@ -104,7 +104,7 @@ async function channelList(c: SlackToolClient): Promise<string> {
 /** The external bots the owner allowed (another system's Slack apps), so the bot knows whom it may @mention. */
 async function externalLine(c: SlackToolClient): Promise<string> {
   const names = await c.externalBots();
-  return names.length ? `\n\nExterna botar (utanför Redaktionen) som du får tilltala med @Namn i slack_post: ${names.join(", ")}.` : "";
+  return names.length ? `\n\nExterna botar (utanför Stringer) som du får tilltala med @Namn i slack_post: ${names.join(", ")}.` : "";
 }
 
 async function line(c: SlackToolClient, m: SlackReply, thread: boolean): Promise<string> {
@@ -168,7 +168,7 @@ export const slackReadTool = defineTool({
 export const slackPostTool = defineTool({
   name: "slack_post",
   description:
-    "Posta ett inlägg i Slack som boten, i en kanal den är med i (trad: svara i en tråd). @Namn blir ett omnämnande av en person, en bot i Redaktionen eller en tillåten extern bot.",
+    "Posta ett inlägg i Slack som boten, i en kanal den är med i (trad: svara i en tråd). @Namn blir ett omnämnande av en person, en bot i Stringer eller en tillåten extern bot.",
   schema: z.object({
     kanal,
     text: z.string().trim().min(1).max(4000),

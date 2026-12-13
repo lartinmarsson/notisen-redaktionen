@@ -1199,7 +1199,7 @@ export class SlackService {
           : from === "bot" || from === "own_bot"
             ? `${m.slack!.name}, ${from === "own_bot" ? `${owner.name}s` : "en kollegas"} bot`
             : from === "external_bot"
-              ? `${m.slack!.name}, extern bot utanför Redaktionen`
+              ? `${m.slack!.name}, extern bot utanför Stringer`
               : `${m.slack!.name}, okänd i Redaktionen`;
       turns.push({
         role: "user",
@@ -2078,7 +2078,7 @@ export class SlackService {
       botId: bot.id,
       title: `${name} försökte prata med ${bot.name} i Slack`,
       body:
-        `${name} är en bot utanför Redaktionen och fick svaret att ${bot.name} bara svarar personer i Redaktionen. ` +
+        `${name} är en bot utanför Stringer och fick svaret att ${bot.name} bara svarar personer i Stringer. ` +
         `Vill du att ${bot.name} ska svara den? Tillåt den under botens inställningar → Slack → Externa botar.`,
       link: { type: "bot", id: bot.id },
     });
@@ -2086,12 +2086,12 @@ export class SlackService {
     if (!ownerSlack) return;
     try {
       const channel = await live.api.openDm(ownerSlack);
-      const text = `${name} (en bot utanför Redaktionen) försökte prata med ${bot.name} i Slack.`;
+      const text = `${name} (en bot utanför Stringer) försökte prata med ${bot.name} i Slack.`;
       await live.api.postMessage({
         channel,
         text,
         blocks: [
-          { type: "section", text: { type: "mrkdwn", text: `*${name}* (en bot utanför Redaktionen) försökte prata med ${bot.name} i Slack.` } },
+          { type: "section", text: { type: "mrkdwn", text: `*${name}* (en bot utanför Stringer) försökte prata med ${bot.name} i Slack.` } },
           {
             type: "actions",
             elements: [{ type: "button", text: { type: "plain_text", text: "Tillåt" }, style: "primary", action_id: ACTION_EXT_ALLOW, value: entry.id }],
@@ -2203,7 +2203,7 @@ export class SlackService {
     }
     if (!info.isBot || info.deleted || info.id === "USLACKBOT") throw new AppError(400, "bad_request", "Det är inte en bot i Slack.");
     if ((await this.ownBotUserIds()).has(info.id)) {
-      throw new AppError(400, "bad_request", "Det är en bot i Redaktionen. Den pratar redan med de här botarna enligt deras frågeinställningar.");
+      throw new AppError(400, "bad_request", "Det är en bot i Stringer. Den pratar redan med de här botarna enligt deras frågeinställningar.");
     }
     const now = this.app.clock.now();
     const [row] = await this.app.db
