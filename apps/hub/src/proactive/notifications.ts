@@ -38,6 +38,8 @@ class InAppChannel implements NotificationChannel {
 }
 
 const MANDATORY = new Set<NotificationKind>(MANDATORY_NOTIFICATION_KINDS);
+/** Delivered at once, also outside working hours, like an urgent one. */
+const ALWAYS_NOW = new Set<NotificationKind>(["approval"]);
 
 export interface NotifyInput {
   userId: string;
@@ -53,7 +55,7 @@ export interface NotifyInput {
 /**
  * In-app notifications (N-01, N-02, P-10). Each person chooses which kinds notify them, also per
  * bot; approvals and errors always do. Outside the person's working hours a notification is held
- * and delivered when they start (release()), unless it is urgent.
+ * and delivered when they start (release()), unless it is urgent or an approval.
  */
 export class NotificationService {
   private readonly channels: NotificationChannel[];
@@ -89,7 +91,8 @@ export class NotificationService {
     const [bot] = input.botId ? await db.select().from(bots).where(eq(bots.id, input.botId)) : [];
     if (!this.wants(input.kind, user, bot ?? null)) return null;
     const now = this.now();
-    const deliver = !!input.urgent || inWorkHours(now, workHoursOf(user));
+    // An approval card (also ask_owner's question) expires: its notice is never held until the next working day.
+    const deliver = !!input.urgent || ALWAYS_NOW.has(input.kind) || inWorkHours(now, workHoursOf(user));
     const [row] = await db
       .insert(notifications)
       .values({
