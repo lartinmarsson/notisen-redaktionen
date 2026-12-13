@@ -68,6 +68,8 @@ import { registerConnectorTriggerRoutes } from "./routes/connector-triggers.js";
 import { registerTeamRoutes } from "./routes/team.js";
 import { SubstituteService } from "./team/substitutes.js";
 import { TransferService } from "./team/transfer.js";
+import { PushService } from "./push/service.js";
+import { registerPushRoutes } from "./routes/push.js";
 export interface BuildOptions {
   config: Config;
   /** Substitute model providers (tests use a scripted model). */
@@ -110,6 +112,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   ctx.scans = new ScanService(ctx);
   ctx.suggestions = new SuggestionService(ctx);
   ctx.notifications = new NotificationService(ctx);
+  ctx.push = new PushService(ctx);
+  ctx.notifications.addChannel(ctx.push);
   ctx.briefs = new BriefService(ctx);
   ctx.boardTriggers = new BoardTriggerService(ctx);
   ctx.connectorTriggers = new ConnectorTriggerService(ctx);
@@ -220,6 +224,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerSlackRoutes(app, ctx);
   registerConnectorTriggerRoutes(app, ctx);
   registerTeamRoutes(app, ctx);
+  registerPushRoutes(app, ctx);
 
   app.addHook("onReady", async () => {
     await ctx.proactive.init();
@@ -230,6 +235,8 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     if (config.schedulerIntervalMs > 0) await ctx.proactive.tick();
     ctx.routines.startTimer();
     await ctx.slack.init();
+    // N-01: the VAPID pair is read (or generated once) at start, so a broken key shows in the log at once.
+    await ctx.push.keys().catch((err: unknown) => console.error("web push disabled:", err instanceof Error ? err.message : String(err)));
   });
   // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
   // this process (bounded), close MCP sessions (bounded), then the database.
@@ -241,6 +248,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     await ctx.autoMemory.shutdown();
     await ctx.engine.shutdown();
     await ctx.browser.shutdown();
+    await within(ctx.push.idle(), 2000);
   });
   app.addHook("onClose", async () => {
     await ctx.connectors.pool.shutdown();

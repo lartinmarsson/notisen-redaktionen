@@ -175,6 +175,19 @@ const EnvSchema = z.object({
   SLACK_REQUEST_TTL_HOURS: z.coerce.number().positive().default(24),
   /** "Anslut": Slack's redirect back to the hub. Default ${WEB_ORIGIN}/api/slack/oauth/callback. */
   SLACK_OAUTH_REDIRECT_URI: z.url().optional(),
+  /**
+   * N-01, web push: the VAPID key pair (base64url, as `npx web-push generate-vapid-keys` prints them). Left out:
+   * the hub generates a pair once and keeps it in the database (the private key encrypted with SECRETS_KEY).
+   */
+  VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+  /** The push services' contact for this hub: mailto:… or https://…. Default https://<WEB_ORIGIN's host>. */
+  VAPID_SUBJECT: z
+    .string()
+    .regex(/^(mailto:|https:\/\/)/, "VAPID_SUBJECT måste börja med mailto: eller https://")
+    .optional(),
+  /** Tests and local fakes only: push to any address (normally only the known push services over https). */
+  PUSH_ALLOW_ANY_ENDPOINT: boolFromEnv,
   /** V-06, run_code: wall time, memory, source and output limits. */
   CODE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   CODE_MEMORY_MB: z.coerce.number().int().positive().default(64),
@@ -259,6 +272,18 @@ export interface Config {
   slack: SlackConfig;
   /** M7 step B: connector tools loaded on demand (search_tools). */
   toolSearch: ToolSearchConfig;
+  /** N-01: web push. */
+  push: PushConfig;
+}
+
+export interface PushConfig {
+  /** Both from env, or both null: generated once and kept in the database. */
+  vapidPublicKey: string | null;
+  vapidPrivateKey: string | null;
+  /** The VAPID `sub` claim (mailto: or https:). */
+  subject: string;
+  allowAnyEndpoint: boolean;
+  timeoutMs: number;
 }
 
 /**
@@ -481,6 +506,13 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       maxRetryAfterMs: 60_000,
       oauthRedirectUri: e.SLACK_OAUTH_REDIRECT_URI ?? `${webOrigin}/api/slack/oauth/callback`,
       doneUrl: `${webOrigin}/slack-klar`,
+    },
+    push: {
+      vapidPublicKey: e.VAPID_PUBLIC_KEY && e.VAPID_PRIVATE_KEY ? e.VAPID_PUBLIC_KEY : null,
+      vapidPrivateKey: e.VAPID_PUBLIC_KEY && e.VAPID_PRIVATE_KEY ? e.VAPID_PRIVATE_KEY : null,
+      subject: e.VAPID_SUBJECT ?? `https://${originUrl.host}`,
+      allowAnyEndpoint: e.PUSH_ALLOW_ANY_ENDPOINT,
+      timeoutMs: 10_000,
     },
     code: {
       timeoutMs: e.CODE_TIMEOUT_MS,

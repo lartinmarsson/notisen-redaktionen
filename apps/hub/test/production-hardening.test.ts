@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase } from "../src/db/client.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { RotationError, rotateSecrets } from "../src/db/rotate-secrets.js";
-import { bots, connectorConnections, connectors, providers, slackConnections, users, vaultItems, webhooks } from "../src/db/schema.js";
+import { bots, connectorConnections, connectors, providers, pushVapid, slackConnections, users, vaultItems, webhooks } from "../src/db/schema.js";
 import { decryptSecret, encryptSecret } from "../src/lib/crypto.js";
 import { requestLogSerializers } from "../src/security.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -161,6 +161,8 @@ describe("SECRETS_KEY rotation", () => {
         .insert(slackConnections)
         .values({ botId: b!.id, ownerId: u!.id, teamId: "T", appTokenEnc: enc("xapp"), botTokenEnc: enc("xoxb") } as never);
 
+      await db.insert(pushVapid).values({ publicKey: "pub", privateKeyEnc: enc("vapid-private") });
+
       const out = await rotateSecrets(db, oldKey, newKey);
       expect(out.rotated).toMatchObject({
         providers: 1,
@@ -169,6 +171,7 @@ describe("SECRETS_KEY rotation", () => {
         webhooks: 1,
         vault_items: 1,
         slack_connections: 2,
+        push_vapid: 1,
         connector_oauth_clients: 1,
       });
       const [p2] = await db.select().from(providers).where(eq(providers.id, p!.id));
@@ -182,7 +185,7 @@ describe("SECRETS_KEY rotation", () => {
       // Running it again (e.g. after a crash before SECRETS_KEY was changed) does nothing harmful.
       const again = await rotateSecrets(db, oldKey, newKey);
       expect(Object.values(again.rotated).reduce((a, n) => a + n, 0)).toBe(0);
-      expect(again.alreadyNew).toBe(9);
+      expect(again.alreadyNew).toBe(10);
 
       // A value under a third key: the rotation stops and nothing changes.
       await db.update(vaultItems).set({ passwordEncrypted: encryptSecret("pw", randomBytes(32)) });
