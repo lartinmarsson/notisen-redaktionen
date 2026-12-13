@@ -157,6 +157,9 @@ export const qk = {
   slack: (botId: string) => ["slack", botId] as const,
   /** "Anslut" (GET /bots/:id/slack/install). */
   slackInstall: (botId: string) => ["slack", botId, "install"] as const,
+  /** External Slack bots the owner allowed (and seen ones), and the workspace bots to pick from. */
+  slackExternal: (botId: string) => ["slack", botId, "external"] as const,
+  slackWorkspaceBots: (botId: string) => ["slack", botId, "workspaceBots"] as const,
   slackThreads: (botId: string) => ["slackThreads", botId] as const,
   /** One Slack conversation, as a one-page thread (the same shape as a DM's pages). */
   slackThread: (id: string) => ["slackThread", id] as const,

@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { ErrorText, Field, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { SlackExternalBots } from "./slack-external-bots";
 
 /** The summary line under Inställningar → Slack: "Ansluten · Notisen", "Av", "Fel: …", "Ansluter …". */
 export function useSlackSummary(bot: Bot): string {
@@ -333,6 +334,7 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
           </button>
         </div>
       )}
+      <SlackExternalBots bot={bot} />
     </div>
   );
 }

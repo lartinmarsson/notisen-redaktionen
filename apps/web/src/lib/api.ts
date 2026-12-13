@@ -24,6 +24,9 @@ import type {
   SlackRequestResponse,
   SlackThreadDetailResponse,
   SlackThreadResponse,
+  SlackExternalBotResponse,
+  SlackExternalBotsResponse,
+  SlackWorkspaceBotsResponse,
   SlackThreadsResponse,
   SlackUnreadResponse,
   SaveSlackWorkspaceRequest,
@@ -536,6 +539,11 @@ export const api = {
   /** "Anslut": whether it works here, and the bot's Slack app made by the hub. */
   slackInstall: (botId: string) => get<SlackInstallStatusResponse>(`/bots/${botId}/slack/install`),
   startSlackInstall: (botId: string) => post<SlackInstallResponse>(`/bots/${botId}/slack/install`),
+  slackExternalBots: (botId: string) => get<SlackExternalBotsResponse>(`/bots/${botId}/slack/external-bots`),
+  slackWorkspaceBots: (botId: string) => get<SlackWorkspaceBotsResponse>(`/bots/${botId}/slack/workspace-bots`),
+  allowSlackExternalBot: (botId: string, slackUserId: string) =>
+    post<SlackExternalBotResponse>(`/bots/${botId}/slack/external-bots`, { slackUserId }),
+  removeSlackExternalBot: (botId: string, entryId: string) => del<null>(`/bots/${botId}/slack/external-bots/${entryId}`),
   slackThreads: (botId: string, before?: string) => get<SlackThreadsResponse>(`/bots/${botId}/slack/threads${qs({ limit: 30, before })}`),
   slackThread: (id: string) => get<SlackThreadDetailResponse>(`/slack/threads/${id}`),
   readSlackThread: (id: string) => post<SlackThreadResponse>(`/slack/threads/${id}/read`),

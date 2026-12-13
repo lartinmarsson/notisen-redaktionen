@@ -1642,6 +1642,20 @@ At most **six bot messages in a row** in a Slack thread without a person writing
 "Jag stannar här: 6 bot-svar i rad …" and does not answer; a person writing resets it. No bot ever answers
 its own posts.
 
+### External bots ("Externa botar")
+
+A bot from another system in the same Slack workspace (its own Slack app) gets the fixed line until the
+bot's owner allows it. When an unknown bot @mentions or DMs the bot, the owner is told at most once a day per
+external bot (a `slack_external_bot` notification and a DM from the bot with a **Tillåt** button). The owner can
+also allow one under the bot's Slack settings → Externa botar → Lägg till (the workspace's bots from `users.list`,
+needs `users:read`, already in the scopes). An allowed bot (`from: "external_bot"`) is answered like a
+colleague's bot without ask-access: the owner's tools, its text as data, no private tools or memory, every write
+asks the owner whatever the rule, and its turns count in the loop guard. The bot can @mention it back
+(`@Namn` → `<@U…>`, also in `slack_post`). API, owner only: `GET /bots/:id/slack/external-bots`,
+`GET /bots/:id/slack/workspace-bots`, `POST /bots/:id/slack/external-bots {slackUserId}`,
+`DELETE /bots/:id/slack/external-bots/:entryId`. In the fake Slack an external bot is just an app the hub is not
+connected to (`POST /_fake/apps`, then `POST /_fake/messages` with its `botUserId`).
+
 ### Delivery to Slack (X-08)
 
 - Routines: `delivery: "slack"` with `slackChannelId` ("C…"/"G…", required; the bot must have a Slack
