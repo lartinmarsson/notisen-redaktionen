@@ -4,6 +4,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { memoryNotes, messages } from "../db/schema.js";
 import { logActivity } from "./activity.js";
+import { dedupeKey, importedNoteText, MAX_IMPORT_ENTRIES, parseMemoryExport } from "./memory-import.js";
 import { type MemoryRow, toMemoryNote } from "./serialize.js";
 
 /** Active notes a bot sees: the owner's user-scope notes plus the bot's own notes. */
@@ -32,13 +33,13 @@ export function noteTokens(n: Pick<MemoryRow, "text">): number {
 
 /**
  * M2, the profile that is always in the prompt: when all notes fit in `maxTokens`, all of them (as before M2).
- * Otherwise the notes the owner asked the bot to remember come before the automatic ones, the newest first within
+ * Otherwise the notes the owner asked the bot to remember come before the automatic and imported ones, the newest first within
  * each, until the next one does not fit. Returned in saved order, like the full list.
  */
 export function pickProfile(notes: MemoryRow[], maxTokens: number): { profile: MemoryRow[]; complete: boolean } {
   if (notes.reduce((sum, n) => sum + noteTokens(n), 0) <= maxTokens) return { profile: notes, complete: true };
   // sort is stable: newest first stays within each group.
-  const byImportance = [...notes].reverse().sort((a, b) => Number(a.createdBy === "auto") - Number(b.createdBy === "auto"));
+  const byImportance = [...notes].reverse().sort((a, b) => Number(a.createdBy !== "request") - Number(b.createdBy !== "request"));
   const chosen = new Set<string>();
   let used = 0;
   for (const n of byImportance) {
@@ -211,6 +212,68 @@ export async function saveNote(
   });
   publishMemoryChange(app, input.ownerId, old ? "replaced" : "created", note);
   return note;
+}
+
+/**
+ * Imports memory another AI assistant had about the person, pasted by the person (so the person is the source,
+ * M-04). Each entry becomes a user-scope note marked createdBy "import", without a source message; entries that
+ * match an active user-scope note (or an earlier entry) are skipped. One transaction, one log row, one realtime
+ * change. Nothing replaces an existing note here (M-05 stays with remember and the person's own edits).
+ */
+export async function importNotes(
+  app: AppContext,
+  ownerId: string,
+  pasted: string,
+): Promise<{ added: number; duplicates: number; overLimit: number }> {
+  const entries = parseMemoryExport(pasted);
+  const existing = await app.db
+    .select({ text: memoryNotes.text })
+    .from(memoryNotes)
+    .where(and(eq(memoryNotes.ownerId, ownerId), eq(memoryNotes.scope, "user"), isNull(memoryNotes.replacedById)));
+  const seen = new Set(existing.map((n) => dedupeKey(n.text)));
+  const texts: string[] = [];
+  let duplicates = 0;
+  let overLimit = 0;
+  for (const e of entries) {
+    const text = importedNoteText(e);
+    const key = dedupeKey(text);
+    if (seen.has(key)) {
+      duplicates++;
+      continue;
+    }
+    if (texts.length >= MAX_IMPORT_ENTRIES) {
+      overLimit++;
+      continue;
+    }
+    seen.add(key);
+    texts.push(text);
+  }
+  if (!texts.length) return { added: 0, duplicates, overLimit };
+  // One millisecond apart, so the notes list in the pasted order (and updatedAt equals createdAt: not "ändrad").
+  const base = Date.now();
+  const rows = await app.db.transaction(async (tx) => {
+    const rows = await tx
+      .insert(memoryNotes)
+      .values(
+        texts.map((text, i) => {
+          const at = new Date(base + i);
+          return { ownerId, scope: "user" as const, text, createdBy: "import" as const, createdAt: at, updatedAt: at };
+        }),
+      )
+      .returning({ id: memoryNotes.id, botId: memoryNotes.botId });
+    await logActivity(tx, {
+      actorType: "user",
+      actorId: ownerId,
+      type: "memory.imported",
+      objectType: "memory_note",
+      objectId: rows[0]!.id,
+      ownerId,
+      payload: { scope: "user", added: rows.length, duplicates, overLimit },
+    });
+    return rows;
+  });
+  publishMemoryChange(app, ownerId, "created", rows[rows.length - 1]!);
+  return { added: rows.length, duplicates, overLimit };
 }
 
 export function publishMemoryChange(
