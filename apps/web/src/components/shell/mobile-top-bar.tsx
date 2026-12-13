@@ -1,15 +1,31 @@
 "use client";
 
 import { Menu } from "lucide-react";
+import { useInbox } from "@/lib/queries";
 import { IconButton } from "../ui/button";
 import { useShell } from "./shell-context";
 
-/** Opens the sidebar drawer on small screens. */
+/** Opens the sidebar drawer on small screens; shows how many things wait for you (the count is otherwise only in the drawer). */
 export function MenuButton() {
   const { setSidebarOpen } = useShell();
+  const pending = useInbox().data?.count ?? 0;
   return (
-    <IconButton label="Öppna menyn" className="md:hidden" onClick={() => setSidebarOpen(true)} data-testid="open-sidebar">
+    <IconButton
+      label={pending > 0 ? `Öppna menyn – ${pending} väntar på dig` : "Öppna menyn"}
+      className="relative md:hidden"
+      onClick={() => setSidebarOpen(true)}
+      data-testid="open-sidebar"
+    >
       <Menu className="size-5" aria-hidden />
+      {pending > 0 && (
+        <span
+          aria-hidden
+          data-testid="menu-pending-count"
+          className="tabular absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-attention px-1 text-center text-[10px] leading-4 font-semibold text-white dark:text-[#1c1405]"
+        >
+          {pending > 99 ? "99+" : pending}
+        </span>
+      )}
     </IconButton>
   );
 }

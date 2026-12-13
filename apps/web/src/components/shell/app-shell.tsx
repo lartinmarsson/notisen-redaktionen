@@ -1,10 +1,10 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { useMe } from "@/lib/queries";
+import { useInbox, useMe } from "@/lib/queries";
 import { useRealtime } from "@/lib/realtime";
 import { isSigningOut, loginHref } from "@/lib/return-to";
 import { CreateBotDialog } from "../dialogs/create-bot-dialog";
@@ -160,6 +160,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ShellContext.Provider value={shell}>
       <div className="flex h-dvh flex-col overflow-hidden">
+        <PendingTitle />
         <EmergencyBanner />
         <ConnectionBanner state={connection} />
         <div className="flex min-h-0 flex-1">
@@ -188,4 +189,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <ProviderNotice userId={shell.me.id} />
     </ShellContext.Provider>
   );
+}
+
+/** The tab's title carries how many things wait for you: "(3) Redaktionen" (seen from another tab, and on a phone). */
+function PendingTitle() {
+  const count = useInbox().data?.count ?? 0;
+  const pathname = usePathname();
+  useEffect(() => {
+    // Set again on navigation: the page's metadata may have put the plain title back.
+    document.title = count > 0 ? `(${count}) Redaktionen` : "Redaktionen";
+  }, [count, pathname]);
+  useEffect(() => () => void (document.title = "Redaktionen"), []);
+  return null;
 }
