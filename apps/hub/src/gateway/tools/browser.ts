@@ -65,9 +65,45 @@ function bankIdGuard(text: string): void {
   }
 }
 
-/** Checks the element a click/type points at (G-06, A-03, uploads off). */
-function guardElement(facts: ElementFacts, action: "click" | "type"): void {
+/** A phrase as whole words (\b does not know å/ä/ö), case-insensitive. */
+const words = (src: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?![\\p{L}\\p{N}])`, "iu");
+
+/**
+ * G-06 in the browser: buttons, links and fields whose name clearly means moving money between accounts, changing a
+ * password or security settings, or trading securities. Kept tight: paying (G-01) is not here, and only short names
+ * count (a control, not a headline on a news site that mentions a transfer).
+ */
+const G06_ELEMENT = [
+  // Moving money.
+  words("överför(?:a|ing|ingar)?|flytta pengar|skicka pengar|transfer (?:money|funds)|(?:wire|bank|new|make a) transfer|send money|move money"),
+  // Password and security settings.
+  words(
+    "(?:byt|byta|ändra|nytt|återställ) lösenord(?:et)?|lösenordsbyte|tvåstegsverifiering|tvåfaktorsautentisering|säkerhetsinställningar|" +
+      "(?:change|reset|update|new) password|two-factor|two-step verification|2fa|security settings",
+  ),
+  // Trading securities.
+  words(
+    "(?:köp|köpa|sälj|sälja|handla) (?:aktie|aktier|aktien|fond|fonder|fonden|fondandelar|värdepapper|certifikat|derivat)|köporder|säljorder|" +
+      "(?:buy|sell|trade) (?:shares|stocks?|funds?|securities)",
+  ),
+];
+const G06_MAX_WORDS = 6;
+
+export const BROWSER_FORBIDDEN_RESULT =
+  "Det här ser ut att flytta pengar, ändra lösenord eller säkerhetsinställningar eller handla med värdepapper. " +
+  "Sådant gör en bot aldrig, oavsett godkännande eller inställning. Be ägaren göra det själv.";
+
+/** Whether an element's name means a G-06 action (exported for tests). */
+export function forbiddenElementName(name: string): boolean {
+  const clean = name.replace(/\s+/g, " ").trim();
+  if (!clean || clean.split(" ").length > G06_MAX_WORDS) return false;
+  return G06_ELEMENT.some((re) => re.test(clean));
+}
+
+/** Checks the element a click/type points at (G-06, A-03, uploads off). Exported for tests. */
+export function guardElement(facts: ElementFacts, action: "click" | "type"): void {
   bankIdGuard(facts.name);
+  if (forbiddenElementName(facts.name)) throw new ToolRefusal(BROWSER_FORBIDDEN_RESULT, "forbidden");
   if (facts.file) throw new ToolRefusal("Filuppladdning är avstängd i webbläsaren.", "refused");
   if (action === "type" && facts.password) {
     throw new ToolRefusal(

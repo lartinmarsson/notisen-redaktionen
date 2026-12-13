@@ -47,6 +47,14 @@ export async function startFakeSite(password = "Pw-Unik-7x9q2"): Promise<FakeSit
            <button>Öppna BankID</button>
            <input type="file" aria-label="Bifoga fil">`,
         );
+      case "/bank":
+        return html(
+          "Banken",
+          `<h1>Konton</h1>
+           <button>Överför pengar</button>
+           <input aria-label="Nytt lösenord">
+           <button>Visa saldo</button>`,
+        );
       case "/login":
         return html(
           "Logga in",

@@ -147,6 +147,31 @@ describe("browser: tools, approvals and site rules", () => {
     expect(clicks[1]!.error).toContain("Filuppladdning är avstängd");
   });
 
+  it("G-06: moving money or changing a password is refused even with Fri surfning and a site rule, with no card", async () => {
+    const bot = await browserBot(t, martin);
+    expect((await martin.patch(`/bots/${bot.id}`, { freeBrowsing: true })).status).toBe(200);
+    await t.hub.ctx.db.insert(browserSiteRules).values({ botId: bot.id, domain: new URL(site.origin).hostname, createdBy: martin.user.id });
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/bank` } }] },
+      { toolCalls: [{ name: "browser_read", args: {} }] },
+      (m) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Överför pengar") } }] }),
+      (m) => ({ toolCalls: [{ name: "browser_type", args: { ref: refOf(m, "textbox", "Nytt lösenord"), text: "hemligt123" } }] }),
+      (m) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Visa saldo") } }] }),
+      { text: "Ok." },
+    );
+    const run = await martin.waitForRun((await martin.send(bot.id, "Flytta pengarna")).runId!, undefined, 20000);
+    expect(run.status).toBe("completed");
+    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, run.id)).orderBy(asc(toolCalls.createdAt));
+    const acts = calls.filter((c) => c.tool === "browser_click" || c.tool === "browser_type");
+    expect(acts.map((c) => [c.tool, c.outcome, c.errorCode])).toEqual([
+      ["browser_click", "refused", "forbidden"],
+      ["browser_type", "refused", "forbidden"],
+      ["browser_click", "ok", null],
+    ]);
+    expect(acts[0]!.error).toContain("Sådant gör en bot aldrig");
+    expect((await martin.get(`/approvals?status=pending&botId=${bot.id}`)).body.approvals).toHaveLength(0);
+  });
+
   it("'allow always on this site' stores a rule for bot + domain only; it can be listed and deleted", async () => {
     const bot = await browserBot(t, martin);
     const clickHej = (m: Parameters<typeof refOf>[0]) => ({ toolCalls: [{ name: "browser_click", args: { ref: refOf(m, "button", "Säg hej") } }] });
