@@ -2738,6 +2738,31 @@ instead of only in the context, which is compacted and cut (`gateway/tools/table
   save in batches of 5–20 rows, read the file before answering, and continue the same file when asked for more.
 - `CONTEXT_HISTORY_TOKENS` now defaults to 24 000 (was 8 000); compaction is unchanged.
 
+## Web push (N-01)
+
+Standard Web Push: payloads encrypted with `aes128gcm` (RFC 8291) and VAPID (RFC 8292), written with node's own
+crypto (`push/webpush.ts`, checked against RFC 8291's example). No dependency, no push-service account.
+
+- **Keys:** `VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (base64url) from env, else a pair generated once and kept in
+  `push_vapid` (private key encrypted with `SECRETS_KEY`, G-10; included in `secrets:rotate`). `VAPID_SUBJECT`
+  (mailto:/https:) defaults to `https://<WEB_ORIGIN host>`. The private key never leaves the hub or reaches a log.
+- **Routes** (signed in; everyone only their own devices): `GET /push/public-key` → `{ publicKey }`;
+  `POST /push/subscribe` `{ endpoint, keys: { p256dh, auth } }` → `{ device }` (the same endpoint again updates it
+  and moves it to the person subscribing; at most 20 devices per person); `DELETE /push/subscribe` `{ endpoint }`;
+  `GET /push/devices` → `{ devices: [{ id, label, createdAt, lastOkAt, failures }] }` (no endpoints or keys);
+  `DELETE /push/devices/:id`; `POST /push/test` → `{ sent, failed, removed }`.
+- **Endpoints:** only `https` on the push services' hosts (`fcm.googleapis.com`, `*.push.services.mozilla.com`,
+  `*.push.apple.com`, `*.notify.windows.com`, …), checked on subscribe and on every send (no SSRF).
+  `PUSH_ALLOW_ANY_ENDPOINT=true` is for tests and local fakes only.
+- **Delivery:** `PushService` is a channel of `NotificationService`, so a notification is pushed exactly when it is
+  delivered in the app: at once, or when held notifications are released at the start of working hours; turned-off
+  kinds and bots are never pushed. Fire and forget (never blocks the notification path), 10 s timeout. Payload:
+  `{ title: bot name | "Stringer", body (≤ 150 chars, secrets redacted; an approval's card text never, only its
+  title), url (the same deep link as the notification list), tag: bot-<id>, badge: "Väntar på dig" count }`, TTL
+  12 h (24 h and `Urgency: high` for approvals and urgent ones). 404/410 delete the device; other failures are
+  counted and a device with 25 in a row is dropped. Always sent (no "is the person looking right now" check): the
+  tag collapses repeats per bot.
+
 ## Model providers
 
 `ModelProvider.streamTurn()` streams one model turn. `openai-compatible` calls
