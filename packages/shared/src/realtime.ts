@@ -42,6 +42,8 @@ import {
 export const RealtimeEventSchema = z.discriminatedUnion("type", [
   /** Sent once right after the connection is accepted. */
   z.object({ type: z.literal("hello"), userId: IdSchema }),
+  /** Sent to every open socket every 25 s, so the app can tell a dead connection from a quiet one. */
+  z.object({ type: z.literal("ping") }),
   z.object({ type: z.literal("message.created"), botId: IdSchema, message: MessageSchema }),
   /** A chunk of streamed bot text. Append `delta` to the message's text. */
   z.object({

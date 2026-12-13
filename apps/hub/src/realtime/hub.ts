@@ -68,6 +68,11 @@ export class RealtimeHub {
   /** M7 step B: which session (hash of its token) opened each socket, so logout closes only that session's. */
   private readonly socketSessions = new WeakMap<RealtimeSocket, string>();
 
+  /** Heartbeat: a `ping` to every open socket while any is connected (the app reconnects when they stop). */
+  private pingTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly pingMs = 25_000) {}
+
   add(userId: string, socket: RealtimeSocket, sessionKey?: string): () => void {
     let set = this.sockets.get(userId);
     if (!set) {
@@ -76,10 +81,37 @@ export class RealtimeHub {
     }
     set.add(socket);
     if (sessionKey) this.socketSessions.set(socket, sessionKey);
+    this.startPing();
     return () => {
       set.delete(socket);
       if (set.size === 0 && this.sockets.get(userId) === set) this.sockets.delete(userId);
     };
+  }
+
+  /** Sends a ping to every open socket now (the timer calls this; stops itself when no one is connected). */
+  ping(): void {
+    if (this.sockets.size === 0) {
+      if (this.pingTimer) clearInterval(this.pingTimer);
+      this.pingTimer = null;
+      return;
+    }
+    const data = JSON.stringify({ type: "ping" } satisfies RealtimeEvent);
+    for (const set of this.sockets.values()) {
+      for (const s of set) {
+        if (s.readyState !== OPEN) continue;
+        try {
+          s.send(data);
+        } catch {
+          // a socket that is going away; its close handler removes it
+        }
+      }
+    }
+  }
+
+  private startPing(): void {
+    if (this.pingTimer) return;
+    this.pingTimer = setInterval(() => this.ping(), this.pingMs);
+    this.pingTimer.unref();
   }
 
   /** M7 step B: the person logged out in one browser: that session's sockets close (4401); others stay. */

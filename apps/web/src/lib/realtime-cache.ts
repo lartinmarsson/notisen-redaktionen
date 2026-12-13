@@ -137,6 +137,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
   if (pendingDeltas.size > 0 && event.type !== "message.delta" && event.type !== "group.message.delta") flushDeltas();
   switch (event.type) {
     case "hello":
+    case "ping":
       return;
     case "message.created":
     case "message.completed":

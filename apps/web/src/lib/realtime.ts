@@ -3,10 +3,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { RealtimeEvent } from "@redaktionen/shared";
 import { useEffect, useState } from "react";
-import { refresh } from "./queries";
+import { qk, refresh } from "./queries";
 import { applyRealtimeEvent } from "./realtime-cache";
 
 export type ConnectionState = "connecting" | "open" | "reconnecting";
+
+/** The hub pings every 25 s: this long without a word means the connection is dead. */
+const SILENT_MS = 60_000;
 
 /**
  * The WebSocket goes through the same origin as everything else (`/api/ws`, proxied to the
@@ -38,7 +41,8 @@ function parseEvent(data: unknown): RealtimeEvent | null {
  * One socket for the whole app. Reconnects with exponential backoff (1 s → 30 s, jittered);
  * whenever the hub says hello (the first time too) every query is invalidated: the hub delivers
  * every event from before "hello" on, but data loaded before the socket opened, or while it was
- * down, may have missed some.
+ * down, may have missed some. A socket that hears nothing (not even the hub's ping) for 60 s is
+ * replaced, also when the tab comes back after a long gap.
  */
 export function useRealtime(enabled: boolean, onUnauthorized: () => void): ConnectionState {
   const qc = useQueryClient();
@@ -51,14 +55,21 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
 
+    // When the socket last heard anything (the hub pings every 25 s). A connection that died
+    // without a close (sleep, a dropped network, a proxy) gives no event: the watchdog notices.
+    let lastHeard = Date.now();
+
     const connect = () => {
       if (stopped) return;
+      lastHeard = Date.now();
       socket = new WebSocket(socketUrl());
       socket.onopen = () => {
         attempt = 0;
+        lastHeard = Date.now();
         setState("open");
       };
       socket.onmessage = (e) => {
+        lastHeard = Date.now();
         const event = parseEvent(e.data);
         // Nothing is missed from "hello" on; anything loaded earlier (before the first socket, or
         // during a break) may be stale, so refetch it all.
@@ -87,8 +98,34 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
         connect();
       }
     };
+
+    // A socket that has heard nothing for longer than SILENT_MS is dead even if it looks open:
+    // drop it (its close may never come) and open a new one; "hello" then refetches everything.
+    const silent = () => socket !== null && Date.now() - lastHeard > SILENT_MS;
+    const replaceDead = () => {
+      const dead = socket;
+      if (!dead || stopped) return;
+      dead.onopen = dead.onmessage = dead.onclose = null;
+      try {
+        dead.close();
+      } catch {
+        // already closing
+      }
+      socket = null;
+      setState("reconnecting");
+      kick();
+    };
+    const watchdog = setInterval(() => {
+      if (silent()) replaceDead();
+    }, 10_000);
+
     const onVisible = () => {
-      if (document.visibilityState === "visible") kick();
+      if (document.visibilityState !== "visible") return;
+      // Back after a long gap (a sleeping laptop, a phone in a pocket): show what waits for you now,
+      // whatever state the socket is in.
+      if (Date.now() - lastHeard > SILENT_MS) void refresh(qc, { queryKey: qk.inbox });
+      if (silent()) replaceDead();
+      else kick();
     };
 
     connect();
@@ -97,6 +134,7 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
+      clearInterval(watchdog);
       window.removeEventListener("online", kick);
       document.removeEventListener("visibilitychange", onVisible);
       socket?.close();
