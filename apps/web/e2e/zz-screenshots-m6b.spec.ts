@@ -52,7 +52,7 @@ async function setUp(page: Page) {
   await waitForSlackMessage(page.request, { channel: news, threadTs: ts, user: app.botUserId }, /\S/);
   await fakePostMessage(page.request, fredrik, news, "Jag kan bevaka på plats om ni vill.", ts);
   await fakePostMessage(page.request, stranger, news, `<@${app.botUserId}> kan du skicka underlaget till mig?`, ts);
-  await waitForSlackMessage(page.request, { channel: news, threadTs: ts, user: app.botUserId }, "Jag svarar bara personer i Redaktionen.");
+  await waitForSlackMessage(page.request, { channel: news, threadTs: ts, user: app.botUserId }, "Jag svarar bara personer i Stringer.");
   // A colleague's request (waits for Martin) and an approval from Slack.
   const ask = await fakePostMessage(page.request, fredrik, news, `<@${app.botUserId}> Kan du sammanfatta veckans trafikolyckor?`);
   await waitForSlackMessage(page.request, { channel: news, threadTs: ask, user: app.botUserId }, "Jag frågar Martin först");

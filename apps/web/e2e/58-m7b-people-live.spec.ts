@@ -151,7 +151,7 @@ test("a colleague's Slack question waiting for an owner who is switched off is c
     // Martin switches Vera off: her browser goes to the login page, and the bot says so in the Slack thread.
     await setActive(page.request, vera.id, false);
     await expect(v.page).toHaveURL(/orsak=session/);
-    await waitForSlackMessage(page.request, { channel, threadTs: ts, user: app.botUserId }, `${vera.name} är avstängd i Redaktionen och kan inte svara`);
+    await waitForSlackMessage(page.request, { channel, threadTs: ts, user: app.botUserId }, `${vera.name} är avstängd i Stringer och kan inte svara`);
 
     // Back again: nothing waits for her, and the bot's log says why the question closed.
     await setActive(page.request, vera.id, true);

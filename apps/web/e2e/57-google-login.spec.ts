@@ -54,7 +54,7 @@ test("google: signed out → login page with returnTo → Google → back where 
   await page.goto("/automationer");
   await expect(page).toHaveURL(`${BASE}/logga-in?returnTo=%2Fautomationer`);
   const card = page.getByTestId("google-sign-in");
-  await expect(card.getByRole("heading", { name: "Redaktionen" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Stringer" })).toBeVisible();
   await expect(card).toContainText("Logga in med ditt jobbkonto");
   // A plain link to the hub's start address, carrying where to come back to.
   await expect(page.getByTestId("google-sign-in-button")).toHaveAttribute("href", "/api/auth/google/start?returnTo=%2Fautomationer");
@@ -74,7 +74,7 @@ test("google: signed out → login page with returnTo → Google → back where 
 test("google: an unknown person and a deactivated one get the hub's refusal page, which leads back to login", async ({ page }) => {
   await page.goto("/logga-in");
   await googleSignIn(page, "okand@example.com");
-  await expect(page.getByRole("heading", { name: "Du har inte tillgång till Redaktionen" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Du har inte tillgång till Stringer" })).toBeVisible();
   await page.getByRole("link", { name: "Till inloggningen" }).click();
   await expect(page).toHaveURL(`${BASE}/logga-in`);
   await expect(page.getByTestId("google-sign-in-button")).toBeVisible();
@@ -104,7 +104,7 @@ test("google: the admin sees Google linked, the refusals with reason and e-mail,
   await expect(note).toHaveClass(/bg-attention-soft/);
 
   const refused = section.getByTestId("people-event").filter({ hasText: "Inloggning nekades" });
-  await expect(refused.filter({ hasText: "okand@example.com" })).toContainText("Orsak: personen finns inte i Redaktionen · okand@example.com");
+  await expect(refused.filter({ hasText: "okand@example.com" })).toContainText("Orsak: personen finns inte i Stringer · okand@example.com");
   await expect(refused.filter({ hasText: "disa@redaktionen.local" })).toContainText("Orsak: kontot är avstängt · disa@redaktionen.local");
 });
 

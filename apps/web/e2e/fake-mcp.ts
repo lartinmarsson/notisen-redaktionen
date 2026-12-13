@@ -353,7 +353,7 @@ export class FakeMcp {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(`<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Fejktjänsten – logga in</title></head>
 <body style="font-family:sans-serif;max-width:420px;margin:60px auto">
-<h1>Fejktjänsten</h1><p>Redaktionen vill komma åt dina anteckningar.</p>
+<h1>Fejktjänsten</h1><p>Stringer vill komma åt dina anteckningar.</p>
 <form method="get" action="/authorize/approve">${hidden}
 <label>Konto <input name="account" value="martin"></label>
 <button type="submit" name="decision" value="allow">Godkänn</button>

@@ -108,7 +108,7 @@ test("connect: the steps, two tokens with format hints, the hub's errors in word
 
   // Koppla från: asked first, saying the conversations stay.
   await g.getByTestId("slack-disconnect").click();
-  await expect(g.getByTestId("slack-disconnect-confirm")).toContainText("Samtalen från Slack finns kvar i Redaktionen");
+  await expect(g.getByTestId("slack-disconnect-confirm")).toContainText("Samtalen från Slack finns kvar i Stringer");
   await g.getByTestId("slack-disconnect-yes").click();
   await expect(g.getByTestId("group-slack-summary")).toHaveText("Av");
   await expect(g.getByTestId("slack-token-form")).toBeVisible();
@@ -134,7 +134,7 @@ test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-sam
   await waitForSlackMessage(page.request, { channel, threadTs: ts, user: app.botUserId }, /\S/);
   // A stranger is answered with the fixed line, without the model.
   await fakePostMessage(page.request, stranger, channel, `<@${app.botUserId}> vem är du?`, ts);
-  await waitForSlackMessage(page.request, { channel, threadTs: ts, user: app.botUserId }, "Jag svarar bara personer i Redaktionen.");
+  await waitForSlackMessage(page.request, { channel, threadTs: ts, user: app.botUserId }, "Jag svarar bara personer i Stringer.");
 
   await page.goto(`/bot/${bot.id}`);
   const panel = await openDetails(page, "Aktivitet");
@@ -168,8 +168,8 @@ test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-sam
   const theirs = view.getByTestId("slack-other-message").filter({ hasText: "vem är du?" });
   await expect(theirs).toHaveAttribute("data-from", "stranger");
   await expect(theirs.getByTestId("message-sender")).toHaveText("Okänd Person");
-  await expect(theirs.getByTestId("slack-from")).toHaveText("Okänd i Redaktionen");
-  await expect(view.getByTestId("bot-message").filter({ hasText: "Jag svarar bara personer i Redaktionen." })).toHaveCount(1);
+  await expect(theirs.getByTestId("slack-from")).toHaveText("Okänd i Stringer");
+  await expect(view.getByTestId("bot-message").filter({ hasText: "Jag svarar bara personer i Stringer." })).toHaveCount(1);
   await expect(view.getByTestId("bot-message")).toHaveCount(2);
   await expect(page.getByTestId("composer-input")).toHaveCount(0);
   await expect(view.getByRole("button", { name: "Svara på meddelandet" })).toHaveCount(0);
@@ -371,7 +371,7 @@ test("Ditt Slack-id: how to find it, the format, saved; an admin sets a colleagu
   const ids = fredrik.getByTestId("person-slack");
   await ids.getByTestId("person-slack-input").fill(mine);
   await ids.getByTestId("person-slack-save").click();
-  await expect(ids.getByRole("alert")).toHaveText("Det Slack-medlems-id:t hör redan till en annan person i Redaktionen.");
+  await expect(ids.getByRole("alert")).toHaveText("Det Slack-medlems-id:t hör redan till en annan person i Stringer.");
   const theirs = memberId();
   await ids.getByTestId("person-slack-input").fill(theirs.toLowerCase());
   await expect(ids.getByTestId("person-slack-input")).toHaveValue(theirs);

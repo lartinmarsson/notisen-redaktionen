@@ -107,7 +107,7 @@ test("scan: settings, Kör nu gives a suggestion, history; all four answers; the
     await expect(card.getByTestId("suggestion-why")).toContainText("anslagstavlan");
     await expect(card.getByTestId("suggestion-sources")).toContainText(`Anslagstavlan: ${title}`);
     await expect(card.getByTestId("suggestion-action")).toContainText("Jag tar inlägget");
-    await expect(card).toContainText("Redaktionen hämtar eller bäddar aldrig in dem");
+    await expect(card).toContainText("Stringer hämtar eller bäddar aldrig in dem");
   }
   // Four from one bot: one group under Förslag that opens.
   const suggestSection = page.locator('[data-testid="pending-section"][data-section="suggest"]');

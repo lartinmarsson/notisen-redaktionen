@@ -77,7 +77,7 @@ async function shootGoogle(browser: Browser, scheme: "light" | "dark", device: "
     await shot("141-logga-in-google");
 
     await google(page, "okand@example.com");
-    await expect(page.getByRole("heading", { name: "Du har inte tillgång till Redaktionen" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Du har inte tillgång till Stringer" })).toBeVisible();
     await shot("142-nekad-okand-person");
     await page.goto("/logga-in");
     await google(page, "vera@redaktionen.local");

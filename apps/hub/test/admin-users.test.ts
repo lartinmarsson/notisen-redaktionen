@@ -450,7 +450,7 @@ describe("/admin/users (M7)", () => {
 
     await martin.patch(`/admin/users/${p.id}`, { active: false });
     const [off] = await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id));
-    expect(off).toMatchObject({ enabled: true, status: "off", statusReason: "Ägaren är avstängd i Redaktionen." });
+    expect(off).toMatchObject({ enabled: true, status: "off", statusReason: "Ägaren är avstängd i Stringer." });
     // It stays off (no reconnect from a running transport).
     await new Promise((r) => setTimeout(r, 300));
     expect((await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id)))[0]!.status).toBe("off");
@@ -501,9 +501,9 @@ describe("/admin/users (M7)", () => {
     const [closed] = await t.hub.ctx.db.select().from(slackRequests).where(eq(slackRequests.id, req!.id));
     expect(closed!.status).toBe("cancelled");
     const thread = (await ctl<{ messages: { text: string; user: string }[] }>("GET", `/_fake/messages?channel=${channel}&threadTs=${ts}`)).messages;
-    expect(thread.some((m) => m.user === app.botUserId && m.text.includes("är avstängd i Redaktionen och kan inte svara"))).toBe(true);
+    expect(thread.some((m) => m.user === app.botUserId && m.text.includes("är avstängd i Stringer och kan inte svara"))).toBe(true);
 
-    // Back, and now the colleague is deactivated: in Slack they are no longer a person in Redaktionen.
+    // Back, and now the colleague is deactivated: in Slack they are no longer a person in Stringer.
     await martin.patch(`/admin/users/${p.id}`, { active: true });
     await until(
       async () => (await t.hub.ctx.db.select().from(slackConnections).where(eq(slackConnections.botId, bot.id)))[0]!.status === "connected",

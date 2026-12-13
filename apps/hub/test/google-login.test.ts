@@ -234,7 +234,7 @@ describe("Google sign-in (M7, U-01)", () => {
     const email = `okand-${uniq()}@example.com`;
     const r = await signIn({ sub: `sub-${uniq()}`, email, email_verified: true, name: "Okänd" });
     expect(r.status).toBe(403);
-    expect(r.html).toContain("Du har inte tillgång till Redaktionen");
+    expect(r.html).toContain("Du har inte tillgång till Stringer");
     expect(r.html).toContain('<html lang="sv">');
     const ev = await lastRefusal();
     expect(ev.payload).toEqual({ method: "google", reason: "unknown_person", email });
@@ -361,7 +361,7 @@ describe("Google sign-in (M7, U-01)", () => {
     expect(r.headers.get("cache-control")).toBe("no-store");
     // M7 step B: the wordmark, a dark mode, and still no script; the closed CSP allows the inline <style> only.
     const html = await r.text();
-    expect(html).toContain('<div class="wordmark" aria-label="Redaktionen">Redaktionen</div>');
+    expect(html).toContain('<div class="wordmark" aria-label="Stringer">Stringer</div>');
     expect(html).toContain("@media (prefers-color-scheme:dark)");
     expect(html).not.toMatch(/<script|\son\w+=|javascript:|<link|url\(|@import/i);
     const csp = r.headers.get("content-security-policy")!;

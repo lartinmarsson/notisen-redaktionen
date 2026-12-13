@@ -62,7 +62,7 @@ async function setUp(page: Page) {
 /** A new line from the stranger, so the conversation is unread again for the next device. */
 async function unreadAgain(page: Page) {
   await fakePostMessage(page.request, ids.stranger, ids.channel, `<@${ids.botUser}> När börjar mötet?`, ids.ts);
-  await waitForSlackMessage(page.request, { channel: ids.channel, threadTs: ids.ts, user: ids.botUser }, "Jag svarar bara personer i Redaktionen.");
+  await waitForSlackMessage(page.request, { channel: ids.channel, threadTs: ids.ts, user: ids.botUser }, "Jag svarar bara personer i Stringer.");
 }
 
 async function shoot(browser: Browser, setupPage: Page, scheme: "light" | "dark", device: "desktop" | "phone") {

@@ -132,7 +132,7 @@ test("morning brief: on, a time, Kör brief nu: its own card in the main bot's t
   await brief.getByTestId("brief-time").blur();
   await expect(brief.getByTestId("brief-next")).toContainText("06:45");
 
-  // Nothing has happened yet: a short brief from Redaktionen, as its own card.
+  // Nothing has happened yet: a short brief from Stringer, as its own card.
   await brief.getByTestId("brief-run-now").click();
   await expect(page.getByText("Morgonbriefen är klar. Den finns i huvudbotens tråd.")).toBeVisible();
   await page.keyboard.press("Escape");
