@@ -262,8 +262,10 @@ describe("weekly reflection (L-04)", () => {
     expect(again.proposalCount).toBe(0);
     const refusals = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, again.runId));
     expect(refusals.map((c) => c.errorCode)).toEqual(["improvement_refused", "improvement_refused"]);
-    expect(refusals[0]!.error).toMatch(/fick nej för mindre än 4 veckor sedan \(skäl: Vi har redan ett rapportverktyg\)/);
-    expect(refusals[1]!.error).toMatch(/finns redan och väntar/);
+    // No order by: Postgres may return the two rows in either order.
+    const errors = refusals.map((c) => c.error ?? "");
+    expect(errors.filter((e) => /fick nej för mindre än 4 veckor sedan \(skäl: Vi har redan ett rapportverktyg\)/.test(e))).toHaveLength(1);
+    expect(errors.filter((e) => /finns redan och väntar/.test(e))).toHaveLength(1);
     const material = JSON.stringify(t.script.requests.at(-3));
     expect(material).toContain("Vi har redan ett rapportverktyg");
   });
