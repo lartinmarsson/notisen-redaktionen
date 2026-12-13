@@ -147,7 +147,8 @@ function GroupChat({ group }: { group: Group }) {
   const [stopping, setStopping] = useState(false);
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
-  const key = qk.groupMessages(group.id);
+  // Stable across renders: it is a prop of every message row (memo), and a dependency below.
+  const key = useMemo(() => qk.groupMessages(group.id), [group.id]);
   const { fetchNextPage, fetchPreviousPage, hasNextPage, hasPreviousPage, isFetchingNextPage, isFetchingPreviousPage } = messagesQuery;
 
   useMarkGroupRead(group);
@@ -160,13 +161,21 @@ function GroupChat({ group }: { group: Group }) {
     return map;
   }, [own, group.members]);
 
+  // The same Speaker object for the same bot on every render, so memoized message rows stay put.
+  const removedSpeakers = useMemo(() => new Map<string, Speaker>(), [names]);
   const speakerFor = useCallback(
     (m: Message): Speaker => {
       const b = own.find((x) => x.id === m.senderBotId);
       if (b) return b;
-      return { id: m.senderBotId ?? "okand", name: (m.senderBotId && names.get(m.senderBotId)) || "Borttagen bot", avatar: REMOVED_AVATAR };
+      const id = m.senderBotId ?? "okand";
+      let s = removedSpeakers.get(id);
+      if (!s) {
+        s = { id, name: (m.senderBotId && names.get(m.senderBotId)) || "Borttagen bot", avatar: REMOVED_AVATAR };
+        removedSpeakers.set(id, s);
+      }
+      return s;
     },
-    [own, names],
+    [own, names, removedSpeakers],
   );
 
   const mentions = useMemo<MentionOption[]>(
@@ -247,6 +256,8 @@ function GroupChat({ group }: { group: Group }) {
     [qc, key, group.id, toast],
   );
 
+  const onJump = useCallback((id: string) => void jumpTo(id), [jumpTo]);
+
   const onReply = useCallback((m: Message) => {
     setReplyTo(m);
     composer.current?.focus();
@@ -266,7 +277,7 @@ function GroupChat({ group }: { group: Group }) {
           groupId={group.id}
           botName={group.name}
           nameOf={(m) => speakerFor(m).name}
-          onPick={(id) => void jumpTo(id)}
+          onPick={onJump}
           onClose={() => setSearchOpen(false)}
         />
       )}
@@ -290,7 +301,7 @@ function GroupChat({ group }: { group: Group }) {
         onShowLatest={showLatest}
         highlightId={highlightId}
         onReply={onReply}
-        onJump={(id) => void jumpTo(id)}
+        onJump={onJump}
       />
       {group.archived ? (
         <div className="shrink-0 border-t border-line px-3 py-3 text-center text-[13px] text-text-2 sm:px-6" data-testid="group-archived-note">
