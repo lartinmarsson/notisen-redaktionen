@@ -208,6 +208,11 @@ import type {
   WebhookResponse,
   WebhookSecretResponse,
   WebhooksResponse,
+  PushDeviceResponse,
+  PushDevicesResponse,
+  PushPublicKeyResponse,
+  PushSubscribeRequest,
+  PushTestResponse,
 } from "@redaktionen/shared";
 
 /**
@@ -296,6 +301,13 @@ function qs(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
+  // N-01: web push on this device
+  pushPublicKey: () => get<PushPublicKeyResponse>("/push/public-key"),
+  pushSubscribe: (body: PushSubscribeRequest) => post<PushDeviceResponse>("/push/subscribe", body),
+  pushUnsubscribe: (endpoint: string) => del<OkResponse>("/push/subscribe", { endpoint }),
+  pushDevices: () => get<PushDevicesResponse>("/push/devices"),
+  removePushDevice: (id: string) => del<OkResponse>(`/push/devices/${id}`),
+  pushTest: () => post<PushTestResponse>("/push/test"),
   // auth & system
   /** Public: how the login page signs people in (dev picker or Google). */
   authConfig: () => get<AuthConfigResponse>("/auth/config"),

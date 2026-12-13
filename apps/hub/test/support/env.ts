@@ -3,11 +3,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Config, configFromEnv } from "../../src/config.js";
+import { generateVapidKeys } from "../../src/push/webpush.js";
 
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://redaktionen:redaktionen@127.0.0.1:5432/redaktionen_test";
 
 /** One key per test process, so separate app instances can read each other's secrets. */
 const SECRETS_KEY = randomBytes(32).toString("base64");
+/** N-01: a VAPID pair per test process (no test file generates and stores one in the shared database). */
+const VAPID = generateVapidKeys();
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
   const base = configFromEnv({
@@ -37,6 +40,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     ACTIVITY_RETENTION_MONTHS: "0",
     // No test may reach the real Slack: an address nothing listens on unless a test points it at the fake.
     SLACK_API_BASE: "http://127.0.0.1:9/api",
+    VAPID_PUBLIC_KEY: VAPID.publicKey,
+    VAPID_PRIVATE_KEY: VAPID.privateKey,
   });
   return { ...base, ...overrides };
 }

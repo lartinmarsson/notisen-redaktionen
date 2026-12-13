@@ -2234,3 +2234,37 @@ export const runTranscripts = pgTable(
   },
   (t) => [index("run_transcripts_thread_idx").on(t.threadId, t.createdAt)],
 );
+
+/**
+ * N-01: web push. One row per browser/app install that turned push on (the browser's PushSubscription).
+ * The endpoint is the push service's address for that device; p256dh/auth encrypt the payload (RFC 8291).
+ * A device belongs to whoever subscribed from it last (endpoint is unique).
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    /** Swedish, short: "iPhone · Safari". */
+    label: text("label").notNull(),
+    createdAt: createdAt(),
+    lastOkAt: ts("last_ok_at"),
+    /** Failed deliveries in a row (reset by a delivered one). */
+    failures: integer("failures").notNull().default(0),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/** N-01: the hub's VAPID key pair when it is not given by env (generated once; the private key encrypted, G-10). */
+export const pushVapid = pgTable("push_vapid", {
+  id: text("id").primaryKey().default("default"),
+  publicKey: text("public_key").notNull(),
+  privateKeyEnc: text("private_key_enc").notNull(),
+  createdAt: createdAt(),
+});

@@ -32,6 +32,7 @@ import type { ReflectionService } from "./improvement/reflection.js";
 import type { SlackService } from "./slack/service.js";
 import type { SubstituteService } from "./team/substitutes.js";
 import type { TransferService } from "./team/transfer.js";
+import type { PushService } from "./push/service.js";
 
 /** Everything a request handler, the engine or a tool may use. Built once per app. */
 export interface AppContext {
@@ -78,6 +79,8 @@ export interface AppContext {
   /** Milestone 8 step A: substitutes for approval cards (G-04) and moving bots between people (U-08). */
   substitutes: SubstituteService;
   transfers: TransferService;
+  /** N-01: web push to the person's devices (a channel of `notifications`). */
+  push: PushService;
   /** Scheduler and webhook time (tests control it). */
   clock: Clock;
 }

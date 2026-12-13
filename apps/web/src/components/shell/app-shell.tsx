@@ -13,6 +13,7 @@ import { CreateGroupDialog } from "../groups/create-group-dialog";
 import { ProviderNotice } from "../dialogs/provider-notice";
 import { RenameBotDialog } from "../dialogs/rename-bot-dialog";
 import { SettingsDialog } from "../settings/settings-dialog";
+import { InstallHint } from "../pwa/install-hint";
 import { SkillSheetHost } from "../skills/skill-sheet";
 import { Sidebar } from "../sidebar/sidebar";
 import { Sheet } from "../ui/dialog";
@@ -159,12 +160,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <ShellContext.Provider value={shell}>
-      <div className="flex h-dvh flex-col overflow-hidden">
+      {/* Safe areas: the installed app on a phone with a notch or home bar (viewport-fit=cover). */}
+      <div className="flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         <PendingTitle />
         <EmergencyBanner />
         <ConnectionBanner state={connection} />
+        <InstallHint />
         <div className="flex min-h-0 flex-1">
-          <aside className="hidden w-[272px] shrink-0 border-r border-line bg-surface md:flex" aria-label="Sidopanel">
+          <aside
+            className="hidden w-[272px] shrink-0 border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] md:flex"
+            aria-label="Sidopanel"
+          >
             <Sidebar />
           </aside>
           <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen} side="left" title="Sidopanel">
@@ -199,6 +205,12 @@ function PendingTitle() {
     // Set again on navigation: the page's metadata may have put the plain title back.
     document.title = count > 0 ? `(${count}) Redaktionen` : "Redaktionen";
   }, [count, pathname]);
+  // N-01: the installed app's icon shows the same count (where the platform supports badges).
+  useEffect(() => {
+    const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    if (count > 0) nav.setAppBadge?.(count).catch(() => undefined);
+    else nav.clearAppBadge?.().catch(() => undefined);
+  }, [count]);
   useEffect(() => () => void (document.title = "Redaktionen"), []);
   return null;
 }

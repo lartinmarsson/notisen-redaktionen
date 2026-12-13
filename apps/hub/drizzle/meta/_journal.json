@@ -302,6 +302,13 @@
       "when": 1797067000000,
       "tag": "0043_slack_externa_botar",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797068000000,
+      "tag": "0044_webbpush",
+      "breakpoints": true
     }
   ]
 }

@@ -14,6 +14,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { TimeInput } from "../ui/time-input";
 import { useToast } from "../ui/toast";
+import { PushSection } from "./push-section";
 
 const KINDS = Object.keys(NOTIFICATION_KIND_LABELS) as NotificationKind[];
 
@@ -210,6 +211,8 @@ export function NotificationsSection() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-7" data-testid="notifications-section">
+      <PushSection />
+
       <section className="flex flex-col gap-2">
         <h3 className="text-[14px] font-semibold">Arbetstid</h3>
         <p className="text-[13px] text-text-2">
