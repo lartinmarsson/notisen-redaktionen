@@ -235,6 +235,12 @@ export const SlackActivityEventTypeSchema = z.enum([
   "slack.button_pressed",
   /** X-08: delivery to a Slack channel failed (payload: channel, reason code). */
   "slack.delivery_failed",
+  /** "Anslut": an admin saved or removed the Slack workspace's configuration token (payload: teamId). */
+  "slack.workspace_saved",
+  "slack.workspace_removed",
+  /** "Anslut": the hub created the bot's Slack app (payload: appId, teamId); the owner allowed it in Slack (appId). */
+  "slack.app_created",
+  "slack.app_installed",
 ]);
 export type SlackActivityEventType = z.infer<typeof SlackActivityEventTypeSchema>;
 /** M7: sign-in and the people who may sign in (U-01). Payloads hold ids and metadata only — never tokens. */

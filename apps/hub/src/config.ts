@@ -173,6 +173,8 @@ const EnvSchema = z.object({
   SLACK_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   /** How long a colleague's Slack question waits for the owner's decision. */
   SLACK_REQUEST_TTL_HOURS: z.coerce.number().positive().default(24),
+  /** "Anslut": Slack's redirect back to the hub. Default ${WEB_ORIGIN}/api/slack/oauth/callback. */
+  SLACK_OAUTH_REDIRECT_URI: z.url().optional(),
   /** V-06, run_code: wall time, memory, source and output limits. */
   CODE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   CODE_MEMORY_MB: z.coerce.number().int().positive().default(64),
@@ -299,6 +301,13 @@ export interface SlackConfig {
   /** Web API: retries after a rate-limit answer (429 + Retry-After), and the longest wait honoured. */
   maxRetries: number;
   maxRetryAfterMs: number;
+  /**
+   * "Anslut": where Slack sends the browser back after the owner allows the bot's app. Default
+   * ${WEB_ORIGIN}/api/slack/oauth/callback (through the app's /api proxy); it goes into every app's manifest.
+   */
+  oauthRedirectUri?: string;
+  /** The page the callback ends on (it closes the window). Default ${WEB_ORIGIN}/slack-klar. */
+  doneUrl?: string;
 }
 
 export interface CodeConfig {
@@ -470,6 +479,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       requestTtlMs: e.SLACK_REQUEST_TTL_HOURS * 3600 * 1000,
       maxRetries: 3,
       maxRetryAfterMs: 60_000,
+      oauthRedirectUri: e.SLACK_OAUTH_REDIRECT_URI ?? `${webOrigin}/api/slack/oauth/callback`,
+      doneUrl: `${webOrigin}/slack-klar`,
     },
     code: {
       timeoutMs: e.CODE_TIMEOUT_MS,

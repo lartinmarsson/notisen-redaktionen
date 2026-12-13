@@ -1,6 +1,10 @@
 import {
   ConnectSlackRequestSchema,
   DecideSlackRequestSchema,
+  SaveSlackWorkspaceRequestSchema,
+  type SlackInstallResponse,
+  type SlackInstallStatusResponse,
+  type SlackWorkspaceResponse,
   type SlackConnectionResponse,
   type SlackIdentityResponse,
   type SlackRequestResponse,
@@ -13,8 +17,9 @@ import {
   UpdateSlackIdentityRequestSchema,
 } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
-import { requireAdmin, requireUser } from "../auth/sessions.js";
+import { requireAdmin, requireUser, sessionToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
+import { AppError } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { loadOwnedBot } from "../services/bots.js";
 
@@ -46,6 +51,50 @@ export function registerSlackRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     await ctx.slack.remove(user, bot);
+    return reply.code(204).send();
+  });
+
+  // ---------------------------------------------------------------- "Anslut": one button (owner only, never a bot)
+
+  app.get("/bots/:id/slack/install", async (req): Promise<SlackInstallStatusResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    return { install: await ctx.slack.apps.status(bot) };
+  });
+
+  app.post("/bots/:id/slack/install", async (req): Promise<SlackInstallResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const token = sessionToken(ctx, req);
+    if (!token) throw new AppError(401, "unauthorized", "Du är inte inloggad.");
+    return { authorizationUrl: await ctx.slack.apps.begin(user, bot, token) };
+  });
+
+  /** Slack sends the browser here after "Allow" (through the app's /api proxy); it ends on a page that closes itself. */
+  app.get("/slack/oauth/callback", async (req, reply) => {
+    const q = req.query as { state?: unknown; code?: unknown; error?: unknown };
+    const s = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    const out = await ctx.slack.apps.finish({ state: s(q.state), code: s(q.code), error: s(q.error) }, req.user, sessionToken(ctx, req));
+    const target = new URL(ctx.slack.apps.doneUrl());
+    target.searchParams.set("status", out.ok ? "ok" : "error");
+    if (out.reason) target.searchParams.set("reason", out.reason);
+    return reply.redirect(target.toString(), 302);
+  });
+
+  app.get("/admin/slack/workspace", async (req): Promise<SlackWorkspaceResponse> => {
+    requireAdmin(req);
+    return { workspace: await ctx.slack.apps.workspace() };
+  });
+
+  app.put("/admin/slack/workspace", async (req): Promise<SlackWorkspaceResponse> => {
+    const admin = requireAdmin(req);
+    const body = parse(SaveSlackWorkspaceRequestSchema, req.body);
+    return { workspace: await ctx.slack.apps.saveWorkspace(admin, body) };
+  });
+
+  app.delete("/admin/slack/workspace", async (req, reply) => {
+    const admin = requireAdmin(req);
+    await ctx.slack.apps.removeWorkspace(admin);
     return reply.code(204).send();
   });
 

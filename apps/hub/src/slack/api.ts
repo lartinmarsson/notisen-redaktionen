@@ -95,7 +95,11 @@ export class SlackApi {
       try {
         res = await fetch(`${this.config.apiBase}/${method}`, {
           method: "POST",
-          headers: { authorization: `Bearer ${this.token}`, "content-type": "application/x-www-form-urlencoded; charset=utf-8" },
+          // No token: methods that take their credentials as arguments (oauth.v2.access, tooling.tokens.rotate).
+          headers: {
+            ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
+            "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+          },
           body,
           signal: signal ?? AbortSignal.timeout(15_000),
         });
@@ -116,7 +120,13 @@ export class SlackApi {
       } catch {
         throw new SlackApiError("bad_response", `Slack svarade med status ${res.status}.`);
       }
-      if (!json.ok) throw new SlackApiError(json.error ?? "unknown_error", undefined, typeof json.needed === "string" ? json.needed : undefined);
+      if (!json.ok) {
+        // invalid_manifest: Slack lists what is wrong ({message, pointer}).
+        const detail = Array.isArray(json.errors)
+          ? (json.errors as { message?: unknown; pointer?: unknown }[]).map((e) => `${String(e.pointer ?? "")} ${String(e.message ?? "")}`.trim()).join("; ")
+          : undefined;
+        throw new SlackApiError(json.error ?? "unknown_error", detail || undefined, typeof json.needed === "string" ? json.needed : undefined);
+      }
       // auth.test: the token's scopes come in a header.
       if (method === "auth.test") json["__scopes"] = res.headers.get("x-oauth-scopes") ?? "";
       return json;

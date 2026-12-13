@@ -1978,6 +1978,54 @@ export const slackConnections = pgTable("slack_connections", {
   updatedAt: updatedAt(),
 });
 
+/**
+ * The Slack workspace the hub creates bots' Slack apps in (one row, id "default"): an admin's app configuration
+ * token and its refresh token, encrypted (G-10). The token lives 12 hours; the hub rotates it (tooling.tokens.rotate)
+ * and stores the new pair before using it (the old refresh token is spent).
+ */
+export const slackWorkspace = pgTable("slack_workspace", {
+  id: text("id").primaryKey().default("default"),
+  configTokenEnc: text("config_token_enc").notNull(),
+  refreshTokenEnc: text("refresh_token_enc").notNull(),
+  expiresAt: ts("expires_at"),
+  teamId: text("team_id"),
+  teamName: text("team_name"),
+  slackUserId: text("slack_user_id"),
+  /** Swedish: why the token cannot be used (a rejected rotation); null when it works. */
+  lastError: text("last_error"),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * A bot's Slack app created by the hub (apps.manifest.create), installed by the owner with OAuth. Kept after the
+ * install so a second "Anslut" reuses it (no app litter, Tier 1 limit) and "Koppla från" can delete it in Slack.
+ * The OAuth state (single use, bound to the owner and the browser session) is stored on the row.
+ */
+export const slackApps = pgTable("slack_apps", {
+  id: id(),
+  botId: uuid("bot_id")
+    .notNull()
+    .unique()
+    .references(() => bots.id, { onDelete: "cascade" }),
+  appId: text("app_id").notNull(),
+  teamId: text("team_id"),
+  clientId: text("client_id").notNull(),
+  clientSecretEnc: text("client_secret_enc").notNull(),
+  appTokenEnc: text("app_token_enc").notNull(),
+  authorizeUrl: text("authorize_url").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  stateHash: text("state_hash").unique(),
+  stateUserId: uuid("state_user_id").references(() => users.id, { onDelete: "cascade" }),
+  stateSessionHash: text("state_session_hash"),
+  stateExpiresAt: ts("state_expires_at"),
+  installedAt: ts("installed_at"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
 /** A Slack conversation a bot takes part in, stored as a hub thread of type "slack" (X-09). */
 export const slackThreads = pgTable(
   "slack_threads",

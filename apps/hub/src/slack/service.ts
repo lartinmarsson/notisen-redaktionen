@@ -49,6 +49,7 @@ import { decideApproval } from "../services/approvals.js";
 import { type BotRow, type MessageRow, type RunRow, type UserRow, toApproval, toMessage, toRun, toToolCall } from "../services/serialize.js";
 import { AUTH_ERRORS, SlackApi, SlackApiError, fullMemberOf } from "./api.js";
 import { markdownToMrkdwn, mentionedIds, slackToPlain, titleOf } from "./format.js";
+import { SlackAppSetup } from "./install.js";
 import { SocketModeTransport, type SlackEnvelope, type SlackTransport } from "./transport.js";
 
 type ConnectionRow = typeof slackConnections.$inferSelect;
@@ -127,8 +128,11 @@ export class SlackService {
    * at a time, so two quick PATCHes cannot interleave their writes, starts and events.
    */
   private readonly control = new Map<string, Promise<unknown>>();
+  /** "Anslut": the workspace token (admin) and each bot's own Slack app made by the hub. */
+  readonly apps: SlackAppSetup;
 
   constructor(private readonly app: AppContext) {
+    this.apps = new SlackAppSetup(app, this);
     app.realtime.observe((userId, event) => this.observeRealtime(userId, event));
   }
 
@@ -148,6 +152,7 @@ export class SlackService {
     for (const c of conns) this.start(c.conn);
     this.timer = setInterval(() => {
       this.expireRequests().catch((err) => console.error("expire slack requests failed", err));
+      void this.apps.maintain();
     }, 60_000);
     this.timer.unref();
   }
@@ -488,6 +493,8 @@ export class SlackService {
     await this.stop(bot.id);
     const deleted = await this.app.db.delete(slackConnections).where(eq(slackConnections.botId, bot.id)).returning({ id: slackConnections.id });
     if (deleted.length === 0) throw notFound("Slack-kopplingen");
+    // A Slack app the hub made for the bot ("Anslut") is deleted in Slack too (best effort).
+    const appDeleted = await this.apps.deleteApp(bot.id);
     await logActivity(this.app.db, {
       actorType: "user",
       actorId: user.id,
@@ -496,6 +503,7 @@ export class SlackService {
       objectId: bot.id,
       botId: bot.id,
       ownerId: bot.ownerId,
+      payload: { appDeleted },
     });
     this.publishConnection(null, bot.id, bot.ownerId);
   }

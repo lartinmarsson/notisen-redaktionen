@@ -12,6 +12,8 @@ import Fastify, { type FastifyInstance } from "fastify";
  *   answer missing_scope like Slack), with Slack's answers ({ ok, error }), rate limits (429 +
  *   Retry-After) and the x-oauth-scopes header;
  * - Socket Mode at /socket/:appId (hello, events_api and interactive envelopes, acks, disconnect);
+ * - "Anslut": app configuration tokens (tooling.tokens.rotate), apps.manifest.create / apps.manifest.delete, the
+ *   OAuth "Allow" page at /oauth/v2/authorize (allows at once and redirects back) and oauth.v2.access;
  * - control endpoints under /_fake/* to set up a workspace and act as people in it (see README:
  *   "Fejk-Slack").
  *
@@ -28,6 +30,20 @@ export interface FakeApp {
   botId: string;
   scopes: string[];
   revoked: boolean;
+  /** "Anslut": made from a manifest; its bot token works only after the OAuth install. */
+  clientId: string;
+  clientSecret: string;
+  installed: boolean;
+  redirectUrls: string[];
+  manifest: Record<string, unknown> | null;
+}
+
+/** An app configuration token (per user and workspace), with the refresh token that rotates it. */
+export interface FakeConfigToken {
+  token: string;
+  refreshToken: string;
+  expiresAt: number;
+  userId: string;
 }
 
 export interface FakeUser {
@@ -136,6 +152,13 @@ export class FakeSlackState {
   /** envelope_id → acknowledged. */
   acks = new Set<string>();
   sockets = new Map<string, Set<Socket>>();
+  /** Valid configuration tokens (token → entry) and unspent refresh tokens (refresh token → entry). */
+  configTokens = new Map<string, FakeConfigToken>();
+  refreshTokens = new Map<string, FakeConfigToken>();
+  /** OAuth codes waiting for oauth.v2.access (code → app id and redirect). */
+  codes = new Map<string, { appId: string; redirectUri: string }>();
+  /** The next "Allow" page answers like a person pressing Cancel. */
+  denyNextAuthorize = false;
   private clock = 1_700_000_000;
   private seq = 0;
 
@@ -150,6 +173,38 @@ export class FakeSlackState {
     this.calls = [];
     this.acks.clear();
     this.sockets.clear();
+    this.configTokens.clear();
+    this.refreshTokens.clear();
+    this.codes.clear();
+    this.denyNextAuthorize = false;
+  }
+
+  /** A configuration token pair as api.slack.com/apps gives it (lives 12 hours unless told otherwise). */
+  createConfigToken(input: { ttlSeconds?: number } = {}): FakeConfigToken {
+    const entry: FakeConfigToken = {
+      token: `xoxe.xoxp-1-${randomBytes(10).toString("hex")}`,
+      refreshToken: `xoxe-1-${randomBytes(10).toString("hex")}`,
+      expiresAt: Math.floor(Date.now() / 1000) + (input.ttlSeconds ?? 12 * 3600),
+      userId: "U0ADMIN01",
+    };
+    this.configTokens.set(entry.token, entry);
+    this.refreshTokens.set(entry.refreshToken, entry);
+    return entry;
+  }
+
+  /** tooling.tokens.rotate: spends the refresh token, gives a new pair (the old access token stops working). */
+  rotate(refreshToken: string): FakeConfigToken | null {
+    const old = this.refreshTokens.get(refreshToken);
+    if (!old) return null;
+    this.refreshTokens.delete(refreshToken);
+    this.configTokens.delete(old.token);
+    return this.createConfigToken();
+  }
+
+  configToken(token: string): FakeConfigToken | null {
+    const e = this.configTokens.get(token);
+    if (!e) return null;
+    return e.expiresAt * 1000 > Date.now() ? e : null;
   }
 
   nextTs(): string {
@@ -169,6 +224,11 @@ export class FakeSlackState {
       botId: id("B"),
       scopes: input.scopes ?? DEFAULT_SCOPES,
       revoked: false,
+      clientId: `${Math.floor(Math.random() * 1e12)}.${Math.floor(Math.random() * 1e12)}`,
+      clientSecret: randomBytes(16).toString("hex"),
+      installed: true,
+      redirectUrls: [],
+      manifest: null,
     };
     this.apps.set(appId, app);
     this.users.set(botUserId, {
@@ -228,7 +288,8 @@ export class FakeSlackState {
   appByToken(token: string): { app: FakeApp; kind: "app" | "bot" } | null {
     for (const app of this.apps.values()) {
       if (app.appToken === token) return { app, kind: "app" };
-      if (app.botToken === token) return { app, kind: "bot" };
+      // A bot token exists only once the app is installed.
+      if (app.botToken === token && app.installed) return { app, kind: "bot" };
     }
     return null;
   }
@@ -420,6 +481,30 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     socket.send(JSON.stringify({ type: "hello", num_connections: set.size, debug_info: { host: "fake" } }));
   });
 
+  // ------------------------------------------------------------------ "Anslut": Slack's "Allow" page
+  // The real page asks the person; this one allows at once (or, after /_fake/oauth/deny-next, cancels).
+  server.get<{ Querystring: { client_id?: string; scope?: string; redirect_uri?: string; state?: string } }>(
+    "/oauth/v2/authorize",
+    async (req, reply) => {
+      const q = req.query;
+      const app = [...state.apps.values()].find((a) => a.clientId === q.client_id);
+      if (!app) return reply.code(400).type("text/plain").send("invalid_client_id");
+      const redirect = q.redirect_uri ?? app.redirectUrls[0];
+      if (!redirect || !app.redirectUrls.includes(redirect)) return reply.code(400).type("text/plain").send("bad_redirect_uri");
+      const target = new URL(redirect);
+      if (q.state) target.searchParams.set("state", q.state);
+      if (state.denyNextAuthorize) {
+        state.denyNextAuthorize = false;
+        target.searchParams.set("error", "access_denied");
+      } else {
+        const code = randomBytes(12).toString("hex");
+        state.codes.set(code, { appId: app.appId, redirectUri: redirect });
+        target.searchParams.set("code", code);
+      }
+      return reply.redirect(target.toString(), 302);
+    },
+  );
+
   // ------------------------------------------------------------------ the Web API
   server.post<{ Params: { method: string } }>("/api/:method", async (req, reply) => {
     const method = req.params.method;
@@ -430,6 +515,83 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     if (limit && limit.count > 0) {
       limit.count--;
       return reply.code(429).header("retry-after", String(limit.retryAfter)).send({ ok: false, error: "ratelimited" });
+    }
+    {
+      // Methods that take their credentials as arguments, and those that take a configuration token.
+      const args = formBody(req.body);
+      const host = req.headers.host ?? "127.0.0.1";
+      if (method === "tooling.tokens.rotate") {
+        const next = state.rotate(args.refresh_token ?? "");
+        if (!next) return { ok: false, error: "invalid_refresh_token" };
+        return {
+          ok: true,
+          token: next.token,
+          refresh_token: next.refreshToken,
+          team_id: TEAM.id,
+          user_id: next.userId,
+          iat: Math.floor(Date.now() / 1000),
+          exp: next.expiresAt,
+        };
+      }
+      if (method === "oauth.v2.access") {
+        const pending = state.codes.get(args.code ?? "");
+        if (!pending) return { ok: false, error: "invalid_code" };
+        const app = state.apps.get(pending.appId);
+        if (!app || app.clientId !== args.client_id) return { ok: false, error: "invalid_client_id" };
+        if (app.clientSecret !== args.client_secret) return { ok: false, error: "bad_client_secret" };
+        if ((args.redirect_uri ?? pending.redirectUri) !== pending.redirectUri) return { ok: false, error: "bad_redirect_uri" };
+        state.codes.delete(args.code ?? "");
+        app.installed = true;
+        return {
+          ok: true,
+          access_token: app.botToken,
+          token_type: "bot",
+          scope: app.scopes.join(","),
+          bot_user_id: app.botUserId,
+          app_id: app.appId,
+          team: { id: TEAM.id, name: TEAM.name },
+          authed_user: { id: "U0ADMIN01" },
+        };
+      }
+      if (method === "apps.manifest.create" || method === "apps.manifest.delete") {
+        if (!auth) return { ok: false, error: "not_authed" };
+        if (!state.configToken(auth)) return { ok: false, error: state.configTokens.has(auth) ? "token_expired" : "invalid_auth" };
+        if (method === "apps.manifest.delete") {
+          const app = state.apps.get(args.app_id ?? "");
+          if (!app) return { ok: false, error: "app_not_found" };
+          app.revoked = true;
+          state.disconnect(app.appId);
+          state.apps.delete(app.appId);
+          return { ok: true };
+        }
+        let manifest: Record<string, any>;
+        try {
+          manifest = JSON.parse(args.manifest ?? "") as Record<string, any>;
+        } catch {
+          return { ok: false, error: "invalid_manifest", errors: [{ message: "not JSON", pointer: "/" }] };
+        }
+        const name = manifest.display_information?.name;
+        if (typeof name !== "string" || !name || name.length > 35) {
+          return { ok: false, error: "invalid_manifest", errors: [{ message: "must be 1–35 characters", pointer: "/display_information/name" }] };
+        }
+        const generate = args.generate_app_token === "true" || args.generate_app_token === "1";
+        if (generate && manifest.settings?.socket_mode_enabled !== true) return { ok: false, error: "socket_mode_not_enabled" };
+        const scopes: string[] = Array.isArray(manifest.oauth_config?.scopes?.bot) ? manifest.oauth_config.scopes.bot : [];
+        const app = state.createApp({ name: manifest.features?.bot_user?.display_name ?? name, scopes });
+        app.installed = false;
+        app.manifest = manifest;
+        app.redirectUrls = Array.isArray(manifest.oauth_config?.redirect_urls) ? manifest.oauth_config.redirect_urls : [];
+        const authorize = new URL(`http://${host}/oauth/v2/authorize`);
+        authorize.searchParams.set("client_id", app.clientId);
+        authorize.searchParams.set("scope", scopes.join(","));
+        return {
+          ok: true,
+          app_id: app.appId,
+          credentials: { client_id: app.clientId, client_secret: app.clientSecret, verification_token: "fake", signing_secret: "fake" },
+          oauth_authorize_url: authorize.toString(),
+          ...(generate ? { app_token: app.appToken } : {}),
+        };
+      }
     }
     if (!auth) return { ok: false, error: "not_authed" };
     if (!found || found.app.revoked) return { ok: false, error: "invalid_auth" };
@@ -589,6 +751,15 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
     return { ok: true };
   });
   server.post<{ Body: { name: string; scopes?: string[] } }>("/_fake/apps", async (req) => ({ ok: true, ...state.createApp(req.body) }));
+  /** A configuration token pair, as an admin generates it at api.slack.com/apps. */
+  server.post<{ Body: { ttlSeconds?: number } }>("/_fake/config-tokens", async (req) => {
+    const e = state.createConfigToken(req.body ?? {});
+    return { ok: true, token: e.token, refreshToken: e.refreshToken, expiresAt: e.expiresAt };
+  });
+  server.post("/_fake/oauth/deny-next", async () => {
+    state.denyNextAuthorize = true;
+    return { ok: true };
+  });
   server.post<{ Body: { appId: string } }>("/_fake/apps/revoke", async (req, reply) => {
     const app = state.apps.get(req.body.appId);
     if (!app) return bad(reply, "app_not_found");
@@ -669,7 +840,14 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
   });
   server.get("/_fake/state", async () => ({
     ok: true,
-    apps: [...state.apps.values()].map((a) => ({ appId: a.appId, name: a.name, botUserId: a.botUserId, connections: state.connectedCount(a.appId) })),
+    apps: [...state.apps.values()].map((a) => ({
+      appId: a.appId,
+      name: a.name,
+      botUserId: a.botUserId,
+      connections: state.connectedCount(a.appId),
+      installed: a.installed,
+      manifest: a.manifest,
+    })),
     users: [...state.users.values()],
     channels: [...state.channels.values()].map((c) => ({ id: c.id, name: c.name, isIm: c.isIm, members: [...c.members] })),
     calls: state.calls,

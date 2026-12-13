@@ -72,6 +72,8 @@ export const ErrorCodeSchema = z.enum([
   "slack_app_in_use",
   /** M6 step B: delivery to Slack chosen for a bot without a Slack connection. */
   "slack_not_connected",
+  /** "Anslut": the admin's Slack workspace token is missing or Slack rejected it (or creating the app failed). */
+  "slack_workspace_failed",
   /** M7 step B: POST/PATCH /admin/users: another person has that e-mail (any case) (409). */
   "user_email_taken",
   /** M7 step B: PATCH /admin/users/:id: an admin cannot deactivate themselves (409). */

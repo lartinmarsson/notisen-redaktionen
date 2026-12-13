@@ -8,7 +8,9 @@ import {
   connectors,
   type ConnectorOAuthState,
   providers,
+  slackApps,
   slackConnections,
+  slackWorkspace,
   vaultItems,
   webhooks,
 } from "./schema.js";
@@ -48,6 +50,18 @@ const COLUMNS: { name: string; table: PgTable; keys: PgColumn[]; cols: Record<st
     table: slackConnections,
     keys: [slackConnections.id],
     cols: { appTokenEnc: slackConnections.appTokenEnc, botTokenEnc: slackConnections.botTokenEnc },
+  },
+  {
+    name: "slack_workspace",
+    table: slackWorkspace,
+    keys: [slackWorkspace.id],
+    cols: { configTokenEnc: slackWorkspace.configTokenEnc, refreshTokenEnc: slackWorkspace.refreshTokenEnc },
+  },
+  {
+    name: "slack_apps",
+    table: slackApps,
+    keys: [slackApps.id],
+    cols: { clientSecretEnc: slackApps.clientSecretEnc, appTokenEnc: slackApps.appTokenEnc },
   },
 ];
 

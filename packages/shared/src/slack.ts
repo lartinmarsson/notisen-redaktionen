@@ -71,6 +71,63 @@ export const UpdateSlackConnectionRequestSchema = z.object({ enabled: z.boolean(
 export type UpdateSlackConnectionRequest = z.infer<typeof UpdateSlackConnectionRequestSchema>;
 /** DELETE /bots/:id/slack — disconnects and deletes the tokens (204). The bot's Slack threads stay in the hub. */
 
+// ------------------------------------------------------------------ one-button connection ("Anslut")
+
+/**
+ * The Slack workspace where the hub creates each bot's Slack app (admin only). An admin pastes an app configuration
+ * token and its refresh token once (api.slack.com/apps → "Your App Configuration Tokens"); the hub rotates the token
+ * before it expires (12 h) and keeps the new pair. The tokens are stored encrypted and never returned (G-10).
+ */
+export const SlackWorkspaceSchema = z.object({
+  teamId: z.string().nullable(),
+  teamName: z.string().nullable(),
+  /** When the current configuration token expires (the hub rotates it before). */
+  expiresAt: TimestampSchema.nullable(),
+  /** Swedish: why the token cannot be used (Slack rejected the rotation); null when it works. */
+  error: z.string().nullable(),
+  updatedAt: TimestampSchema,
+});
+export type SlackWorkspace = z.infer<typeof SlackWorkspaceSchema>;
+
+/** GET/PUT /admin/slack/workspace — null when none is set. DELETE removes it (204). */
+export const SlackWorkspaceResponseSchema = z.object({ workspace: SlackWorkspaceSchema.nullable() });
+export type SlackWorkspaceResponse = z.infer<typeof SlackWorkspaceResponseSchema>;
+
+/** PUT /admin/slack/workspace — checked with Slack (a rotation) before saving: 400 slack_workspace_failed otherwise. */
+export const SaveSlackWorkspaceRequestSchema = z.object({
+  configToken: z
+    .string()
+    .trim()
+    .regex(/^xoxe\.[A-Za-z0-9.-]+$/, "Konfigurationstoken börjar med xoxe."),
+  refreshToken: z
+    .string()
+    .trim()
+    .regex(/^xoxe-[A-Za-z0-9-]+$/, "Förnyelsetoken börjar med xoxe-"),
+});
+export type SaveSlackWorkspaceRequest = z.infer<typeof SaveSlackWorkspaceRequestSchema>;
+
+/**
+ * GET /bots/:id/slack/install (owner only). available: an admin has set up the workspace, so "Anslut" works.
+ * appId: the bot's Slack app made by the hub (null if none); installed: the owner has allowed it in Slack.
+ */
+export const SlackInstallStatusSchema = z.object({
+  available: z.boolean(),
+  teamName: z.string().nullable(),
+  appId: z.string().nullable(),
+  installed: z.boolean(),
+});
+export type SlackInstallStatus = z.infer<typeof SlackInstallStatusSchema>;
+export const SlackInstallStatusResponseSchema = z.object({ install: SlackInstallStatusSchema });
+export type SlackInstallStatusResponse = z.infer<typeof SlackInstallStatusResponseSchema>;
+
+/**
+ * POST /bots/:id/slack/install (owner only): creates the bot's Slack app (or reuses the one not yet installed) and
+ * returns Slack's "Allow" page. Slack sends the browser back to /slack/oauth/callback, which stores the bot token and
+ * connects; the connection arrives as slack_connection.updated.
+ */
+export const SlackInstallResponseSchema = z.object({ authorizationUrl: z.string() });
+export type SlackInstallResponse = z.infer<typeof SlackInstallResponseSchema>;
+
 // ------------------------------------------------------------------ who is who
 
 /**
