@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { signWebhook } from "../src/automation/webhooks.js";
-import { runs, webhooks } from "../src/db/schema.js";
+import { notifications, runs, webhooks } from "../src/db/schema.js";
+import { ProviderError } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 const clock = {
@@ -158,18 +159,60 @@ describe("webhook triggers (R-06, R-07)", () => {
     await waitEvents(webhook.id, (e) => e.length === 2 && e.every((x) => x.status === "completed"));
   });
 
+  it("a captured request sent again with a new event id is a duplicate (the signature is the same)", async () => {
+    const bot = await martin.createBot(t);
+    const { webhook, secret } = await createHook(bot.id);
+    const body = '{"order":99}';
+    const ts = Math.floor(clock.now().getTime() / 1000) - 60;
+    expect((await deliver(webhook.id, { secret, body, ts, eventId: "evt-a" })).status).toBe(202);
+    // The event id header is not signed: an attacker can change it, nothing else.
+    expect(await deliver(webhook.id, { secret, body, ts, eventId: "evt-b" })).toEqual({ status: 200, body: { status: "duplicate", eventId: "evt-b" } });
+    expect((await deliver(webhook.id, { secret, body, ts, eventId: null })).body.status).toBe("duplicate");
+    // The same body signed at another second is a new request.
+    expect((await deliver(webhook.id, { secret, body, ts: ts + 1, eventId: "evt-c" })).status).toBe(202);
+    await waitEvents(webhook.id, (e) => e.length === 2 && e.every((x) => x.status === "completed"));
+  });
+
+  it("three failed runs in a row pause the webhook (R-05); a completed run resets the count; resuming starts over", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const { webhook, secret } = await createHook(bot.id);
+    const fail = { error: new ProviderError("http", "Ogiltig förfrågan", "", 400) };
+    const send = async (n: number) => {
+      const res = await deliver(webhook.id, { secret, body: JSON.stringify({ n }) });
+      expect(res.status).toBe(202);
+      await waitEvents(webhook.id, (e) => e.length >= 1 && e.every((x) => ["completed", "failed"].includes(x.status)));
+      await t.hub.ctx.engine.idle();
+    };
+    t.script.push(fail, fail, { text: "Klart." }, fail, fail);
+    for (let n = 1; n <= 5; n++) await send(n);
+    // 2 failed, 1 completed (reset), 2 failed: still running.
+    expect((await martin.get(`/webhooks/${webhook.id}`)).body.webhook.paused).toBe(false);
+    t.script.push(fail);
+    await send(6);
+    expect((await martin.get(`/webhooks/${webhook.id}`)).body.webhook.paused).toBe(true);
+    const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.some((m: { text: string }) => m.text.includes('Webhooken "Ordrar" har misslyckats 3 gånger i rad och är pausad'))).toBe(true);
+    expect((await deliver(webhook.id, { secret, body: '{"n":7}' })).status).toBe(409);
+    const notes = await t.hub.ctx.db.select().from(notifications).where(eq(notifications.botId, bot.id));
+    expect(notes.map((n) => n.kind)).toContain("trigger_paused");
+
+    await martin.post(`/webhooks/${webhook.id}/resume`);
+    const [row] = await t.hub.ctx.db.select().from(webhooks).where(eq(webhooks.id, webhook.id));
+    expect(row!.consecutiveFailures).toBe(0);
+  });
+
   it("limits body size and events per hour", async () => {
     const bot = await martin.createBot(t);
     const { webhook, secret } = await createHook(bot.id, { maxPerHour: 2 });
     const big = JSON.stringify({ data: "x".repeat(300 * 1024) });
     expect((await deliver(webhook.id, { secret, body: big })).status).toBe(413);
-    expect((await deliver(webhook.id, { secret })).status).toBe(202);
-    expect((await deliver(webhook.id, { secret })).status).toBe(202);
-    const third = await deliver(webhook.id, { secret });
+    expect((await deliver(webhook.id, { secret, body: '{"order":1}' })).status).toBe(202);
+    expect((await deliver(webhook.id, { secret, body: '{"order":2}' })).status).toBe(202);
+    const third = await deliver(webhook.id, { secret, body: '{"order":3}' });
     expect(third.status).toBe(429);
     expect(third.body.error.code).toBe("rate_limited");
     clock.t = new Date(clock.t.getTime() + 61 * 60_000);
-    expect((await deliver(webhook.id, { secret })).status).toBe(202);
+    expect((await deliver(webhook.id, { secret, body: '{"order":4}' })).status).toBe(202);
     await waitEvents(webhook.id, (e) => e.length === 3 && e.every((x) => x.status === "completed"));
   });
 

@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { BoardPost, BoardTrigger, BoardTriggerEvent, Suggestion } from "@redaktionen/shared";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { boardPosts, boardTriggers, bots, runs } from "../src/db/schema.js";
+import { boardPosts, boardTriggerEvents, boardTriggers, bots, exchanges, runs } from "../src/db/schema.js";
+import { BOARD_TRIGGER_MAX_PER_HOUR } from "../src/proactive/board-triggers.js";
+import { ProviderError } from "../src/providers/types.js";
 import { toolCall } from "./support/connectors.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -290,5 +293,98 @@ describe("board triggers (R-08)", () => {
     expect(answers).toHaveLength(4);
     // Every answer carries the triggers that led to it.
     for (const p of answers) expect(p.triggerChain.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("at most BOARD_TRIGGER_MAX_PER_HOUR runs an hour per trigger; more matching posts are skipped (over_limit)", async () => {
+    const tag = uniq();
+    const bot = await newBot();
+    const trigger = (await martin.post(`/bots/${bot.id}/board-triggers`, { name: "Tak", task: "Läs.", filter: { words: [tag] } })).body
+      .trigger as BoardTrigger;
+    // This hour's runs so far (as rows: the cap counts them, whatever became of them).
+    await t.hub.ctx.db.insert(boardTriggerEvents).values(
+      Array.from({ length: BOARD_TRIGGER_MAX_PER_HOUR }, (_, i) => ({
+        triggerId: trigger.id,
+        botId: bot.id,
+        boardPostId: randomUUID(),
+        postTitle: `Tidigare ${i}`,
+        status: "completed" as const,
+        endedAt: new Date(),
+      })),
+    );
+    const p = await post(fredrik, { title: `En till ${tag}` });
+    const [latest] = await events(martin, trigger.id);
+    expect(latest).toMatchObject({ boardPostId: p.id, status: "skipped", skipReason: "over_limit", runId: null });
+    // An hour later there is room again.
+    await t.hub.ctx.db
+      .update(boardTriggerEvents)
+      .set({ createdAt: new Date(Date.now() - 2 * 3600_000) })
+      .where(and(eq(boardTriggerEvents.triggerId, trigger.id), ne(boardTriggerEvents.boardPostId, p.id)));
+    t.script.push({ text: "Läst." });
+    const q = await post(fredrik, { title: `Och en till ${tag}` });
+    await waitFor(async () => (await events(martin, trigger.id)).find((e) => e.boardPostId === q.id && e.status === "completed"));
+  });
+
+  it("three failed runs in a row pause the trigger (R-05); resuming starts the count over", async () => {
+    const tag = uniq();
+    const bot = await newBot();
+    const trigger = (await martin.post(`/bots/${bot.id}/board-triggers`, { name: "Trasig", task: "Läs.", filter: { words: [tag] } })).body
+      .trigger as BoardTrigger;
+    const fail = { error: new ProviderError("http", "Ogiltig förfrågan", "", 400) };
+    for (let i = 1; i <= 3; i++) {
+      t.script.push(fail);
+      const p = await post(fredrik, { title: `Inlägg ${i} ${tag}` });
+      await waitFor(async () => (await events(martin, trigger.id)).find((e) => e.boardPostId === p.id && e.status === "failed"));
+      await t.hub.ctx.engine.idle();
+      expect((await martin.get(`/board-triggers/${trigger.id}`)).body.trigger.paused).toBe(i === 3);
+    }
+    const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.some((m: { text: string }) => m.text.includes('Tavelbevakningen "Trasig" har misslyckats 3 gånger i rad och är pausad'))).toBe(true);
+    // Paused: a matching post starts nothing.
+    await post(fredrik, { title: `Inlägg 4 ${tag}` });
+    expect(await events(martin, trigger.id)).toHaveLength(3);
+    await martin.post(`/board-triggers/${trigger.id}/resume`);
+    const [row] = await t.hub.ctx.db.select().from(boardTriggers).where(eq(boardTriggers.id, trigger.id));
+    expect(row!.consecutiveFailures).toBe(0);
+  });
+
+  it("the chain follows a hand-over or question: a post by the bot that took over from a trigger's run carries its chain", async () => {
+    const a = await newBot();
+    const b = await newBot(fredrik);
+    const { db } = t.hub.ctx;
+    const trigger = (await martin.post(`/bots/${a.id}/board-triggers`, { name: "Kedja", task: "Läs.", filter: { words: [uniq()] } })).body
+      .trigger as BoardTrigger;
+    const [ev] = await db
+      .insert(boardTriggerEvents)
+      .values({ triggerId: trigger.id, botId: a.id, boardPostId: randomUUID(), postTitle: "x", chain: ["t0", trigger.id], status: "completed" })
+      .returning();
+    const [runA] = await db
+      .insert(runs)
+      .values({ botId: a.id, threadId: a.threadId, trigger: "board_trigger", status: "completed", boardTriggerEventId: ev!.id })
+      .returning();
+    const [ex] = await db
+      .insert(exchanges)
+      .values({
+        kind: "handoff",
+        askerBotId: a.id,
+        askerOwnerId: martin.user.id,
+        askerRunId: runA!.id,
+        targetBotId: b.id,
+        targetOwnerId: fredrik.user.id,
+        question: "Ta över",
+        depth: 1,
+        crossOwner: true,
+        status: "completed",
+        expiresAt: new Date(Date.now() + 3600_000),
+      })
+      .returning();
+    const [runB] = await db
+      .insert(runs)
+      .values({ botId: b.id, threadId: b.threadId, trigger: "handoff", status: "completed", exchangeId: ex!.id })
+      .returning();
+    expect(await t.hub.ctx.boardTriggers.chainForRun(runB!.id)).toEqual(["t0", trigger.id]);
+    expect(await t.hub.ctx.boardTriggers.chainForRun(runA!.id)).toEqual(["t0", trigger.id]);
+    // A run with neither: no chain.
+    const [plain] = await db.insert(runs).values({ botId: b.id, threadId: b.threadId, trigger: "message", status: "completed" }).returning();
+    expect(await t.hub.ctx.boardTriggers.chainForRun(plain!.id)).toEqual([]);
   });
 });

@@ -281,6 +281,13 @@
       "when": 1797063000000,
       "tag": "0039_granser",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797064000000,
+      "tag": "0040_ratt_jobb",
+      "breakpoints": true
     }
   ]
 }

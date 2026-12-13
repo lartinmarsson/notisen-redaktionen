@@ -7,7 +7,7 @@ import type {
   WebhookDeliveryResponse,
   WebhookEvent,
 } from "@redaktionen/shared";
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { groupOf } from "../lib/group.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -20,7 +20,8 @@ import { botBlockReason, findBot, privateThreadId } from "../services/bots.js";
 import { notifyBudgetReached } from "../services/budget-notify.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
-import { type AutomationRunEnd, excerpt, liveStatus, SKIP_FOR_BLOCK } from "./routines.js";
+import { tellPausedAfterFailures } from "./failures.js";
+import { type AutomationRunEnd, excerpt, liveStatus, MAX_CONSECUTIVE_FAILURES, SKIP_FOR_BLOCK } from "./routines.js";
 
 export type WebhookRow = typeof webhooks.$inferSelect;
 export type WebhookEventRow = typeof webhookEvents.$inferSelect;
@@ -225,7 +226,11 @@ export class WebhookService {
   }
 
   async setPaused(row: WebhookRow, paused: boolean): Promise<Webhook> {
-    const [updated] = await this.app.db.update(webhooks).set({ paused, updatedAt: new Date() }).where(eq(webhooks.id, row.id)).returning();
+    const [updated] = await this.app.db
+      .update(webhooks)
+      .set({ paused, ...(paused ? {} : { consecutiveFailures: 0 }), updatedAt: new Date() })
+      .where(eq(webhooks.id, row.id))
+      .returning();
     await this.log(updated!, paused ? "webhook.paused" : "webhook.resumed");
     this.publish(updated!);
     return this.toWebhook(updated!);
@@ -313,7 +318,8 @@ export class WebhookService {
       return unauthorized("Tidsstämpeln saknas eller ligger mer än 5 minuter från hubbens klocka.");
     }
     const eventId = header(EVENT_ID_HEADER).slice(0, 200) || sha256(`${timestamp}.${raw.toString("utf8")}`);
-    const out = await this.accept(row!.id, eventId, raw, { test: false });
+    // The event id is not signed: a captured request sent again with a new id is still the same signed request.
+    const out = await this.accept(row!.id, eventId, raw, { test: false, signatureHash: sha256(signature) });
     switch (out.kind) {
       case "not_found":
         return unauthorized("Ogiltig eller saknad signatur.");
@@ -333,7 +339,7 @@ export class WebhookService {
     webhookId: string,
     eventId: string,
     raw: Buffer,
-    opts: { test: boolean },
+    opts: { test: boolean; signatureHash?: string },
   ): Promise<{ kind: "not_found" | "paused" | "duplicate" } | { kind: "rate_limited"; limit: number } | { kind: "event"; event: WebhookEventRow }> {
     const now = this.now();
     let started: { threadId: string; bot: BotRow; message: MessageRow } | null = null;
@@ -348,7 +354,14 @@ export class WebhookService {
         const [dup] = await tx
           .select({ id: webhookEvents.id })
           .from(webhookEvents)
-          .where(and(eq(webhookEvents.webhookId, hook.id), eq(webhookEvents.eventId, eventId)));
+          .where(
+            and(
+              eq(webhookEvents.webhookId, hook.id),
+              opts.signatureHash
+                ? or(eq(webhookEvents.eventId, eventId), eq(webhookEvents.signatureHash, opts.signatureHash))
+                : eq(webhookEvents.eventId, eventId),
+            ),
+          );
         if (dup) return { kind: "duplicate" as const };
         if (!opts.test) {
           const [{ n }] = (await tx
@@ -370,6 +383,7 @@ export class WebhookService {
           botId: hook.botId,
           eventId,
           test: opts.test,
+          signatureHash: opts.signatureHash ?? null,
           body: raw.toString("utf8"),
           bodyBytes: raw.length,
           receivedAt: now,
@@ -506,5 +520,42 @@ export class WebhookService {
       })
       .where(and(eq(webhookEvents.id, run.webhookEventId), sql`${webhookEvents.endedAt} is null`));
     await this.publishEvent(run.webhookEventId);
+    // R-05: a failed run (or a failed Slack delivery) counts; a completed one resets the count.
+    if (run.webhookId && (end.status === "completed" || end.status === "failed")) {
+      const failed = end.status === "failed" || !!deliveryError;
+      await this.countOutcome(run.webhookId, failed ? (deliveryError ?? run.error ?? null) : null, failed);
+    }
+  }
+
+  /** Three failed runs in a row pause the webhook (as for routines and connector triggers). */
+  private async countOutcome(webhookId: string, error: string | null, failed: boolean): Promise<void> {
+    const { db } = this.app;
+    if (!failed) {
+      await db.update(webhooks).set({ consecutiveFailures: 0 }).where(and(eq(webhooks.id, webhookId), gt(webhooks.consecutiveFailures, 0)));
+      return;
+    }
+    const [counted] = await db
+      .update(webhooks)
+      .set({ consecutiveFailures: sql`${webhooks.consecutiveFailures} + 1` })
+      .where(eq(webhooks.id, webhookId))
+      .returning();
+    if (!counted || counted.paused || counted.consecutiveFailures < MAX_CONSECUTIVE_FAILURES) return;
+    const [paused] = await db
+      .update(webhooks)
+      .set({ paused: true, updatedAt: new Date() })
+      .where(and(eq(webhooks.id, webhookId), eq(webhooks.paused, false)))
+      .returning();
+    if (!paused) return;
+    await logActivity(db, {
+      actorType: "system",
+      type: "webhook.paused",
+      objectType: "webhook",
+      objectId: paused.id,
+      botId: paused.botId,
+      ownerId: paused.ownerId,
+      payload: { reason: "failures", failures: paused.consecutiveFailures },
+    });
+    this.publish(paused);
+    await tellPausedAfterFailures(this.app, { botId: paused.botId, ownerId: paused.ownerId, what: `Webhooken "${paused.name}"`, error });
   }
 }

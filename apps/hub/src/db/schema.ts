@@ -1219,6 +1219,8 @@ export const webhooks = pgTable(
     secretCreatedAt: ts("secret_created_at").notNull(),
     paused: boolean("paused").notNull().default(false),
     maxPerHour: integer("max_per_hour").notNull().default(60),
+    /** R-05: failed runs in a row (a completed run or resuming resets it); three pause the webhook. */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     lastEventAt: ts("last_event_at"),
     /** R-10: the bot's skill every event's run uses. */
     skillId: uuid("skill_id"),
@@ -1254,11 +1256,17 @@ export const webhookEvents = pgTable(
     error: text("error"),
     /** M6 step B: the Slack delivery failed. */
     deliveryError: text("delivery_error"),
+    /** sha256 of the request's signature: the same signed request is accepted once, whatever event id it carries. */
+    signatureHash: text("signature_hash"),
     receivedAt: ts("received_at").notNull(),
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
   },
-  (t) => [uniqueIndex("webhook_events_event_uq").on(t.webhookId, t.eventId), index("webhook_events_received_idx").on(t.webhookId, t.receivedAt)],
+  (t) => [
+    uniqueIndex("webhook_events_event_uq").on(t.webhookId, t.eventId),
+    uniqueIndex("webhook_events_signature_uq").on(t.webhookId, t.signatureHash),
+    index("webhook_events_received_idx").on(t.webhookId, t.receivedAt),
+  ],
 );
 
 // ---------------------------------------------------------------- proactivity, step B
@@ -1389,6 +1397,8 @@ export const boardTriggers = pgTable(
     task: text("task").notNull(),
     filter: jsonb("filter").$type<BoardTriggerFilter>().notNull(),
     paused: boolean("paused").notNull().default(false),
+    /** R-05: failed runs in a row (a completed run or resuming resets it); three pause the trigger. */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     lastEventAt: ts("last_event_at"),
     /** R-10: the bot's skill every matching post's run uses. */
     skillId: uuid("skill_id"),
