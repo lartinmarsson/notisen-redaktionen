@@ -93,10 +93,14 @@ describe("ask_owner: a question with answers as buttons", () => {
     expect(told).toContain("Ägaren valde: Nej.");
     const detail = (await martin.get(`/runs/${runId}`)).body;
     expect(detail.toolCalls.map((c: { tool: string; outcome: string }) => [c.tool, c.outcome])).toEqual([["ask_owner", "ok"]]);
-    // The log: the question when asked, the answer when decided.
+    // The log (admins read it): that a question was asked and which answer was chosen, never their text (U-04).
     const logged = await t.hub.ctx.db.select().from(events).where(eq(events.objectId, approval.id));
-    expect(logged.find((e) => e.type === "approval.created")?.payload).toMatchObject({ reason: "choice", question: "Ska jag dölja kommentaren?" });
-    expect(logged.find((e) => e.type === "approval.decided")?.payload).toMatchObject({ choice: { index: 1, text: "Nej", tool: null } });
+    const created = logged.find((e) => e.type === "approval.created")?.payload as Record<string, unknown>;
+    expect(created).toMatchObject({ reason: "choice" });
+    expect(created).not.toHaveProperty("question");
+    const decided = logged.find((e) => e.type === "approval.decided")?.payload as { choice: Record<string, unknown> };
+    expect(decided.choice).toEqual({ index: 1, tool: null });
+    expect(JSON.stringify(logged.map((e) => e.payload))).not.toContain("dölja kommentaren");
     // A choice index is refused on any other card.
     t.script.push({ toolCalls: [{ name: "send_email", args: mail }] }, { text: "Ok." });
     const other = await martin.send(bot.id, "Mejla kunden");

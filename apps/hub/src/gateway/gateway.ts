@@ -1373,7 +1373,8 @@ export class ToolGateway {
         objectId: approval!.id,
         botId: inv.botId,
         ownerId: inv.ownerId,
-        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories, reason, ...(choice ? { question: choice.question } : {}) },
+        // Never the question's text: it comes from the owner's conversation, and admins read the log (U-04).
+        payload: { tool: tool.name, runId: inv.runId, categories: tool.categories, reason },
       });
       return { row: row!, approval: approval! };
     });

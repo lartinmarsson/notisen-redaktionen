@@ -184,7 +184,8 @@ export async function decideApproval(
       runId: updated.runId,
       reason: updated.reason,
       ruleStored: storesRule,
-      ...(chosenAlt ? { choice: { index: chosen, text: chosenAlt.text, tool: chosenAlt.tool } } : {}),
+      // The index and the tool, never the answer's text: it comes from the owner's conversation (U-04).
+      ...(chosenAlt ? { choice: { index: chosen, tool: chosenAlt.tool } } : {}),
       ...(siteRule ? { siteRule } : {}),
       ...(asSubstitute ? { asSubstitute: true } : {}),
     },
