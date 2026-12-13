@@ -157,12 +157,13 @@ export type SlackIdentityResponse = z.infer<typeof SlackIdentityResponseSchema>;
 /**
  * Who has written in a Slack conversation (the bot itself not included), in order of their first message.
  * kind: owner (you, the bot's owner), person (a colleague in Redaktionen), bot (another bot connected to the hub),
- * stranger (a Slack user the hub does not know, e.g. a freelancer). `known` is true for owner, person and bot.
+ * external_bot (a bot outside Redaktionen the owner has allowed), stranger (a Slack user the hub does not know,
+ * e.g. a freelancer). `known` is true for owner, person and bot.
  * No e-mail addresses. A person's name is their current name in Redaktionen; a stranger's is their Slack name.
  */
 export const SlackParticipantSchema = z.object({
   name: z.string(),
-  kind: z.enum(["owner", "person", "bot", "stranger"]),
+  kind: z.enum(["owner", "person", "bot", "external_bot", "stranger"]),
   known: z.boolean(),
   /** owner/person: the person in Redaktionen. */
   userId: IdSchema.nullable(),
@@ -276,3 +277,55 @@ export type SlackRequestResponse = z.infer<typeof SlackRequestResponseSchema>;
 export const SLACK_STRANGER_LINE = "Jag svarar bara personer i Redaktionen.";
 /** At most this many bot messages in a row in a Slack thread without a person writing (X-07; as in group chat). */
 export const SLACK_MAX_BOT_TURNS = GROUP_MAX_BOT_TURNS;
+
+// ------------------------------------------------------------------ external bots ("Tillåtna externa botar")
+
+/**
+ * A Slack bot outside Redaktionen (another system's app in the same workspace). By default it gets the fixed line
+ * like any stranger; the bot's owner may allow it, and then the bot answers it like a colleague's bot: with the
+ * owner's tools and rules, its text as data, no private tools, every write asked (S-05, S-12, G-07, X-07).
+ * Owner only. `allowed: false` with `lastSeenAt`: it tried to talk with the bot (the owner was told).
+ */
+export const SlackExternalBotSchema = z.object({
+  id: IdSchema,
+  botId: IdSchema,
+  slackUserId: z.string(),
+  slackBotId: z.string().nullable(),
+  name: z.string(),
+  allowed: z.boolean(),
+  /** Who allowed it (the owner's name), when. */
+  addedByName: z.string().nullable(),
+  addedAt: TimestampSchema.nullable(),
+  lastSeenAt: TimestampSchema.nullable(),
+});
+export type SlackExternalBot = z.infer<typeof SlackExternalBotSchema>;
+
+/** GET /bots/:id/slack/external-bots — allowed ones, and those seen trying lately (30 days) that are not allowed. */
+export const SlackExternalBotsResponseSchema = z.object({ allowed: z.array(SlackExternalBotSchema), seen: z.array(SlackExternalBotSchema) });
+export type SlackExternalBotsResponse = z.infer<typeof SlackExternalBotsResponseSchema>;
+
+/**
+ * GET /bots/:id/slack/workspace-bots — the bots in the bot's Slack workspace (users.list: bots, not deleted), without
+ * Slackbot, the bot itself and Redaktionen's own bots. Needs users:read (part of the bridge's scopes).
+ */
+export const SlackWorkspaceBotSchema = z.object({
+  slackUserId: z.string(),
+  slackBotId: z.string().nullable(),
+  name: z.string(),
+  allowed: z.boolean(),
+});
+export type SlackWorkspaceBot = z.infer<typeof SlackWorkspaceBotSchema>;
+export const SlackWorkspaceBotsResponseSchema = z.object({ bots: z.array(SlackWorkspaceBotSchema) });
+export type SlackWorkspaceBotsResponse = z.infer<typeof SlackWorkspaceBotsResponseSchema>;
+
+/** POST /bots/:id/slack/external-bots — allow a bot by its Slack bot user id (checked with Slack: must be a bot). */
+export const AllowSlackExternalBotRequestSchema = z.object({
+  slackUserId: z
+    .string()
+    .trim()
+    .regex(/^[UW][A-Z0-9]{2,30}$/, "Ett Slack-id ser ut som U0123ABCD"),
+});
+export type AllowSlackExternalBotRequest = z.infer<typeof AllowSlackExternalBotRequestSchema>;
+export const SlackExternalBotResponseSchema = z.object({ externalBot: SlackExternalBotSchema });
+export type SlackExternalBotResponse = z.infer<typeof SlackExternalBotResponseSchema>;
+/** DELETE /bots/:id/slack/external-bots/:entryId — no longer allowed (204); it gets the fixed line again. */

@@ -241,6 +241,8 @@ export const NotificationKindSchema = z.enum([
   "budget_reached",
   /** M8 step B (G-12): a bot has used 80 % of its daily budget today (not mandatory; link: the bot). */
   "budget_warning",
+  /** An external Slack bot (another system's app) tried to talk with one of your bots (once a day per bot and external bot; link: the bot). */
+  "slack_external_bot",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 

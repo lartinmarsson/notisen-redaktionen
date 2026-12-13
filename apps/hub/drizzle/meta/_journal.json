@@ -295,6 +295,13 @@
       "when": 1797066000000,
       "tag": "0042_slack_anslut",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797067000000,
+      "tag": "0043_slack_externa_botar",
+      "breakpoints": true
     }
   ]
 }

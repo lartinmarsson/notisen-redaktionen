@@ -31,6 +31,7 @@ const KIND_HINTS: Record<NotificationKind, string> = {
   bot_transferred: "När en admin har flyttat en bot till dig från en annan person.",
   budget_reached: "När en bots dagsbudget har tagit slut och boten har slutat arbeta för i dag.",
   budget_warning: "När en bot har använt 80 % av sin dagsbudget.",
+  slack_external_bot: "När en bot från ett annat system försöker prata med en av dina botar i Slack (högst en gång om dagen per bot).",
 };
 
 function WorkHoursEditor({

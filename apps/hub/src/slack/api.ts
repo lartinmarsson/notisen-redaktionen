@@ -233,6 +233,19 @@ export class SlackApi {
     }
   }
 
+  /** The workspace's members, bots included (users.list; needs users:read). */
+  async listUsers(maxPages = 10): Promise<SlackUserInfo[]> {
+    const out: SlackUserInfo[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const r = await this.call("users.list", { limit: 200, cursor });
+      for (const u of Array.isArray(r.members) ? (r.members as Record<string, unknown>[]) : []) if (str(u.id)) out.push(userFrom(u, String(u.id)));
+      cursor = str(((r.response_metadata ?? {}) as Record<string, unknown>).next_cursor) ?? undefined;
+      if (!cursor) break;
+    }
+    return out;
+  }
+
   async userInfo(user: string): Promise<SlackUserInfo> {
     const r = await this.call("users.info", { user });
     return userFrom((r.user ?? {}) as Record<string, unknown>, user);

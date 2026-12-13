@@ -2121,6 +2121,34 @@ export const slackRequests = pgTable(
   (t) => [index("slack_requests_owner_idx").on(t.ownerId, t.status)],
 );
 
+/**
+ * A Slack bot outside Redaktionen (another system's app in the same workspace) as one of our bots knows it:
+ * allowed by the bot's owner to talk with the bot, or only seen trying to (the owner was told once a day).
+ */
+export const slackExternalBots = pgTable(
+  "slack_external_bots",
+  {
+    id: id(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    /** The external bot's Slack bot user id (U…). */
+    slackUserId: text("slack_user_id").notNull(),
+    /** Its bot id (B…) when known: events may carry only that. */
+    slackBotId: text("slack_bot_id"),
+    name: text("name").notNull(),
+    allowed: boolean("allowed").notNull().default(false),
+    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+    addedAt: ts("added_at"),
+    lastSeenAt: ts("last_seen_at"),
+    /** The owner was last told that it tried to talk with the bot (at most once a day). */
+    notifiedAt: ts("notified_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("slack_external_bots_uq").on(t.botId, t.slackUserId)],
+);
+
 // ------------------------------------------------------------------ substitutes (G-04, milestone 8)
 
 /**

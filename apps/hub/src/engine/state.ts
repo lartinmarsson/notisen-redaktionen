@@ -43,12 +43,15 @@ export interface SlackRunContext {
   isDm: boolean;
   /** A direct message between the owner and the bot: the only place the owner's personal notes are used. */
   ownerDm: boolean;
-  asker: "owner" | "person" | "bot" | "own_bot";
+  /** external_bot: a Slack bot outside Redaktionen that the owner has allowed (crossOwner rules). */
+  asker: "owner" | "person" | "bot" | "own_bot" | "external_bot";
   askerName: string;
   /** For a bot: its owner's name. */
   askerOwnerName: string | null;
   /** Asked by another person in Redaktionen or their bot: every write asks the owner, no memory, no personal notes. */
   crossOwner: boolean;
+  /** External Slack bots the owner has allowed this bot to talk with (names; @Namn mentions them). */
+  externalBots?: string[];
 }
 
 /**

@@ -241,6 +241,11 @@ export const SlackActivityEventTypeSchema = z.enum([
   /** "Anslut": the hub created the bot's Slack app (payload: appId, teamId); the owner allowed it in Slack (appId). */
   "slack.app_created",
   "slack.app_installed",
+  /** An external Slack bot (another system's app) tried to talk with the bot (payload: slackUserId, notified). */
+  "slack.external_bot_seen",
+  /** The owner allowed an external Slack bot, or removed it (payload: slackUserId). */
+  "slack.external_bot_allowed",
+  "slack.external_bot_removed",
 ]);
 export type SlackActivityEventType = z.infer<typeof SlackActivityEventTypeSchema>;
 /** M7: sign-in and the people who may sign in (U-01). Payloads hold ids and metadata only — never tokens. */

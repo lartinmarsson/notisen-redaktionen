@@ -77,7 +77,8 @@ export type FeedbackRating = z.infer<typeof FeedbackRatingSchema>;
 /**
  * M6 step B (X-09): where a message in a Slack thread came from. `from`: owner (the bot's owner: their words),
  * person (another person in Redaktionen), bot (a colleague's bot), own_bot (another of the owner's bots),
- * stranger (a Slack user or bot the hub does not know), self (this bot). Everything but owner and self is
+ * external_bot (a bot outside Redaktionen the owner has allowed), stranger (a Slack user or bot the hub does not
+ * know), self (this bot). Everything but owner and self is
  * outside content to the bot.
  */
 export const SlackMessageInfoSchema = z.object({
@@ -85,7 +86,7 @@ export const SlackMessageInfoSchema = z.object({
   /** The Slack user (or bot user) id; null when Slack gave none. */
   slackUserId: z.string().nullable(),
   name: z.string(),
-  from: z.enum(["owner", "person", "bot", "own_bot", "stranger", "self"]),
+  from: z.enum(["owner", "person", "bot", "own_bot", "external_bot", "stranger", "self"]),
 });
 export type SlackMessageInfo = z.infer<typeof SlackMessageInfoSchema>;
 

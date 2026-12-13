@@ -212,11 +212,13 @@ function Addressing({ message, names }: { message: Message; names: Map<string, s
   );
 }
 
-const SLACK_FROM_LABELS: Record<"person" | "stranger" | "bot" | "own_bot", string> = {
+type SlackOtherFrom = "person" | "stranger" | "bot" | "own_bot" | "external_bot";
+const SLACK_FROM_LABELS: Record<SlackOtherFrom, string> = {
   person: "Kollega",
   stranger: "Okänd i Redaktionen",
   bot: "Kollegas bot",
   own_bot: "Din bot",
+  external_bot: "Extern bot",
 };
 
 /**
@@ -230,12 +232,12 @@ function SlackOtherMessage({
   ring,
 }: {
   message: Message;
-  from: "person" | "stranger" | "bot" | "own_bot";
+  from: SlackOtherFrom;
   anchor: { id: string; "data-message-id": string };
   ring: string;
 }) {
   const name = message.slack?.name || "Okänd";
-  const isBot = from === "bot" || from === "own_bot";
+  const isBot = from === "bot" || from === "own_bot" || from === "external_bot";
   return (
     <div {...anchor} className="mt-1 flex gap-2.5" data-testid="slack-other-message" data-from={from}>
       <div className="w-7 shrink-0 pt-0.5">
@@ -299,7 +301,7 @@ export const MessageItem = memo(function MessageItem({
   }
 
   const slackFrom = message.slack?.from;
-  if (slackFrom === "person" || slackFrom === "stranger" || slackFrom === "bot" || slackFrom === "own_bot") {
+  if (slackFrom === "person" || slackFrom === "stranger" || slackFrom === "bot" || slackFrom === "own_bot" || slackFrom === "external_bot") {
     return <SlackOtherMessage message={message} from={slackFrom} anchor={anchor} ring={ring} />;
   }
 

@@ -1,4 +1,5 @@
 import {
+  AllowSlackExternalBotRequestSchema,
   ConnectSlackRequestSchema,
   DecideSlackRequestSchema,
   SaveSlackWorkspaceRequestSchema,
@@ -6,6 +7,9 @@ import {
   type SlackInstallStatusResponse,
   type SlackWorkspaceResponse,
   type SlackConnectionResponse,
+  type SlackExternalBotResponse,
+  type SlackExternalBotsResponse,
+  type SlackWorkspaceBotsResponse,
   type SlackIdentityResponse,
   type SlackRequestResponse,
   type SlackThreadDetailResponse,
@@ -51,6 +55,35 @@ export function registerSlackRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     await ctx.slack.remove(user, bot);
+    return reply.code(204).send();
+  });
+
+  // ---------------------------------------------------------------- external bots (owner only, never a bot: L-08)
+
+  app.get("/bots/:id/slack/external-bots", async (req): Promise<SlackExternalBotsResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    return ctx.slack.externalBots(bot);
+  });
+
+  app.get("/bots/:id/slack/workspace-bots", async (req): Promise<SlackWorkspaceBotsResponse> => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    return { bots: await ctx.slack.workspaceBots(bot) };
+  });
+
+  app.post("/bots/:id/slack/external-bots", async (req, reply) => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const body = parse(AllowSlackExternalBotRequestSchema, req.body);
+    const out: SlackExternalBotResponse = { externalBot: await ctx.slack.allowExternal(user, bot, body.slackUserId) };
+    return reply.code(201).send(out);
+  });
+
+  app.delete("/bots/:id/slack/external-bots/:entryId", async (req, reply) => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    await ctx.slack.removeExternal(user, bot, paramId(req.params, "Den externa boten", "entryId"));
     return reply.code(204).send();
   });
 

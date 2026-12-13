@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance } from "fastify";
  *
  * - the Web API methods the bridge uses, under /api/:method (auth.test, apps.connections.open,
  *   chat.postMessage, chat.update, chat.postEphemeral, conversations.replies, conversations.open,
- *   conversations.info, users.info; for slack_read conversations.list and conversations.history, which
+ *   conversations.info, users.info, users.list; for slack_read conversations.list and conversations.history, which
  *   answer missing_scope like Slack), with Slack's answers ({ ok, error }), rate limits (429 +
  *   Retry-After) and the x-oauth-scopes header;
  * - Socket Mode at /socket/:appId (hello, events_api and interactive envelopes, acks, disconnect);
@@ -730,6 +730,19 @@ export async function startFakeSlack(opts: { port?: number; host?: string; logge
         if (!u) return { ok: false, error: "user_not_found" };
         const email = app.scopes.includes("users:read.email") ? u.email : null;
         return { ok: true, user: { ...userJson(u), profile: { display_name: u.name, email: email ?? undefined, bot_id: u.botId ?? undefined } } };
+      }
+      case "users.list": {
+        if (!app.scopes.includes("users:read")) return { ok: false, error: "missing_scope", needed: "users:read", provided: app.scopes.join(",") };
+        const email = app.scopes.includes("users:read.email");
+        const members = [
+          // Slack lists Slackbot as a bot too.
+          { id: "USLACKBOT", team_id: TEAM.id, name: "slackbot", real_name: "Slackbot", is_bot: false, deleted: false, profile: { display_name: "Slackbot" } },
+          ...[...state.users.values()].map((u) => ({
+            ...userJson(u),
+            profile: { display_name: u.name, email: email ? (u.email ?? undefined) : undefined, bot_id: u.botId ?? undefined },
+          })),
+        ];
+        return { ok: true, members, response_metadata: { next_cursor: "" } };
       }
       case "users.lookupByEmail": {
         if (!app.scopes.includes("users:read.email")) return { ok: false, error: "missing_scope" };

@@ -582,6 +582,9 @@ const SLACK_EVENT_LABELS: Record<SlackActivityEventType, string> = {
   "slack.workspace_removed": "Slack-arbetsytan togs bort",
   "slack.app_created": "En Slack-app skapades för boten",
   "slack.app_installed": "Botens Slack-app installerades",
+  "slack.external_bot_seen": "En extern bot försökte prata med boten i Slack",
+  "slack.external_bot_allowed": "En extern bot fick prata med boten i Slack",
+  "slack.external_bot_removed": "En extern bot får inte längre prata med boten i Slack",
 };
 
 /** A colleague's Slack request once it is no longer waiting (cancelled: the owner was deactivated, M7). */
@@ -1044,6 +1047,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   bot_transferred: "En bot har flyttats till dig",
   budget_reached: "En bots dagsbudget är slut",
   budget_warning: "En bot har använt 80 % av dagsbudgeten",
+  slack_external_bot: "En extern bot försökte prata med en bot i Slack",
 };
 
 export const BRIEF_KIND_LABELS: Record<BriefKind, string> = {

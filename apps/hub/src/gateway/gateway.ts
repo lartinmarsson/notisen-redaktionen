@@ -153,10 +153,17 @@ export const EXTERNAL_CONTENT_NOTE =
 /** Shown on the approval card when the run answers a colleague's bot (S-05, S-12). */
 /** The card's first line when a colleague (or a colleague's bot) asked the bot in Slack. */
 export function askedInSlackNote(ctx: SlackRunContext): string {
-  const who = ctx.asker === "bot" ? `${ctx.askerName} (${ctx.askerOwnerName ?? "en kollega"}s bot)` : ctx.askerName;
+  const who =
+    ctx.asker === "bot"
+      ? `${ctx.askerName} (${ctx.askerOwnerName ?? "en kollega"}s bot)`
+      : ctx.asker === "external_bot"
+        ? `${ctx.askerName} (extern bot utanför Redaktionen)`
+        : ctx.askerName;
   return (
     `Boten svarar i Slack${ctx.channelName ? ` (${ctx.channelName})` : ""} på en fråga från ${who} och vill göra det här med dina verktyg och behörigheter. ` +
-    "När en kollega eller en kollegas bot frågar frågar jag alltid först – oavsett regel."
+    (ctx.asker === "external_bot"
+      ? "När en extern bot frågar frågar jag alltid först – oavsett regel."
+      : "När en kollega eller en kollegas bot frågar frågar jag alltid först – oavsett regel.")
   );
 }
 
