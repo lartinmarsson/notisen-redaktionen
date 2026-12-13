@@ -223,6 +223,8 @@ function DmView({ bot }: { bot: Bot }) {
     [qc, bot.id, toast],
   );
 
+  const onJump = useCallback((id: string) => void jumpTo(id), [jumpTo]);
+
   const onReply = useCallback((m: Message) => {
     setReplyTo(m);
     composer.current?.focus();
@@ -295,7 +297,7 @@ function DmView({ bot }: { bot: Bot }) {
           onShowLatest={showLatest}
           highlightId={highlightId}
           onReply={onReply}
-          onJump={(id) => void jumpTo(id)}
+          onJump={onJump}
         />
         <Composer
           ref={composer}

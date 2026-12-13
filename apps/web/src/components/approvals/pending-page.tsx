@@ -623,12 +623,25 @@ export function PendingPage() {
             <div className="flex justify-center py-8 text-text-3">
               <Spinner className="size-5" label="Laddar" />
             </div>
-          ) : inbox.error ? (
+          ) : inbox.error && !inbox.data ? (
             <p role="alert" className="text-sm text-danger">
               {errorMessage(inbox.error)}
             </p>
           ) : (
             <>
+              {/* A failed background refetch keeps the loaded list; a note says it may be out of date. */}
+              {inbox.error && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-danger"
+                  data-testid="pending-refetch-error"
+                >
+                  <span className="min-w-0 flex-1">Listan kunde inte uppdateras: {errorMessage(inbox.error)}</span>
+                  <Button size="sm" variant="secondary" disabled={inbox.isFetching} onClick={() => void inbox.refetch()}>
+                    Försök igen
+                  </Button>
+                </div>
+              )}
               {waitingCount === 0 && items.length === 0 && (
                 <div className="py-12 text-center" data-testid="pending-empty">
                   <p className="text-[15px] font-medium">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>

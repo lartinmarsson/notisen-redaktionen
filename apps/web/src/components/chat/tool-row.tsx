@@ -3,7 +3,7 @@
 import type { ToolCall, ToolCallErrorCode, ToolCallSearchHit } from "@redaktionen/shared";
 import { Ban, Check, ChevronRight, CircleAlert, Plug, RefreshCw, Search, Wrench } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { formatDuration } from "@/lib/format";
 import { browserErrorHint, displayToolName, OUTCOME_LABELS, TOOL_ERROR_LABELS } from "@/lib/labels";
 import { findBotTool, useTools } from "@/lib/queries";
@@ -62,10 +62,10 @@ function ConnectorAction({ code, connectorId, connectorName }: { code: ToolCallE
   }
 }
 
-/** Compact inline row for a tool the bot used; expands to arguments and outcome. */
-export function ToolRow({ toolCall }: { toolCall: ToolCall }) {
+/** Compact inline row for a tool the bot used; expands to arguments and outcome. Memoized: a streaming answer re-renders the transcript often. */
+export const ToolRow = memo(function ToolRow({ toolCall }: { toolCall: ToolCall }) {
   return toolCall.tool === "search_tools" ? <SearchToolsRow toolCall={toolCall} /> : <CallRow toolCall={toolCall} />;
-}
+});
 
 /** The hits of a search_tools call (M7 step C: ToolCall.search); null for a refused search or an older run. */
 function searchHits(toolCall: ToolCall): ToolCallSearchHit[] | null {

@@ -3,7 +3,7 @@
 import type { Approval, ApprovalDecision, JsonObject, SubstituteFor, ToolCall } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCheck, GlobeLock, GraduationCap, MessagesSquare, Pencil, RotateCcw, ShieldAlert, X } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatWhen, genitive } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
@@ -294,7 +294,7 @@ function ClosedByMessageCard({
  * The most important component in the product: exactly what will happen, and four equally
  * sized choices. Resolved cards stay in the transcript showing the decision.
  */
-export function ApprovalCard({
+function ApprovalCardView({
   approval,
   toolCall,
   context,
@@ -685,3 +685,6 @@ export function ApprovalCard({
     </section>
   );
 }
+
+/** Memoized: a streaming answer re-renders the transcript many times a second, the cards above it need not. */
+export const ApprovalCard = memo(ApprovalCardView);

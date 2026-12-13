@@ -82,27 +82,62 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
   });
 }
 
+/**
+ * Streamed text waits for the next animation frame and is written once per thread per frame,
+ * not once per token (each write re-renders the open thread). Any other event writes what waits
+ * first, so the order of events is kept (a delta never lands after its message.completed).
+ */
+const pendingDeltas = new Map<string, { qc: QueryClient; key: ThreadKey; parts: Map<string, string> }>();
+let flushFrame: number | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
 function appendDelta(qc: QueryClient, key: ThreadKey, messageId: string, delta: string): void {
   refetchIfFirstLoad(qc, key);
-  qc.setQueryData<MessagesData>(key, (old) => {
-    if (!old) return old;
-    const pages = old.pages.map((p) => {
-      const i = p.messages.findIndex((m) => m.id === messageId);
-      if (i === -1) return p;
-      const messages = p.messages.slice();
-      const prev = messages[i]!;
-      if (prev.status !== "streaming") return p;
-      messages[i] = { ...prev, text: prev.text + delta };
-      return { ...p, messages };
+  const hash = JSON.stringify(key);
+  let entry = pendingDeltas.get(hash);
+  if (!entry) {
+    entry = { qc, key, parts: new Map() };
+    pendingDeltas.set(hash, entry);
+  }
+  entry.parts.set(messageId, (entry.parts.get(messageId) ?? "") + delta);
+  if (flushFrame === null && flushTimer === null) {
+    // A hidden tab gets no animation frames: the timer writes the text there.
+    flushFrame = requestAnimationFrame(flushDeltas);
+    flushTimer = setTimeout(flushDeltas, 250);
+  }
+}
+
+function flushDeltas(): void {
+  if (flushFrame !== null) cancelAnimationFrame(flushFrame);
+  if (flushTimer !== null) clearTimeout(flushTimer);
+  flushFrame = null;
+  flushTimer = null;
+  const entries = [...pendingDeltas.values()];
+  pendingDeltas.clear();
+  for (const { qc, key, parts } of entries) {
+    qc.setQueryData<MessagesData>(key, (old) => {
+      if (!old) return old;
+      let changed = false;
+      const pages = old.pages.map((p) => {
+        if (!p.messages.some((m) => parts.has(m.id) && m.status === "streaming")) return p;
+        changed = true;
+        const messages = p.messages.map((m) => {
+          const delta = parts.get(m.id);
+          return delta !== undefined && m.status === "streaming" ? { ...m, text: m.text + delta } : m;
+        });
+        return { ...p, messages };
+      });
+      return changed ? { ...old, pages } : old;
     });
-    return { ...old, pages };
-  });
+  }
 }
 
 /** Applies one realtime event to the query cache. */
 export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void {
+  if (pendingDeltas.size > 0 && event.type !== "message.delta" && event.type !== "group.message.delta") flushDeltas();
   switch (event.type) {
     case "hello":
+    case "ping":
       return;
     case "message.created":
     case "message.completed":
