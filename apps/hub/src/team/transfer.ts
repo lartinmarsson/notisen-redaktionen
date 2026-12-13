@@ -7,7 +7,9 @@ import {
   approvals,
   boardTriggers,
   botAskEntries,
+  botConnectors,
   bots,
+  browserSiteRules,
   improvementProposals,
   memoryNotes,
   messages,
@@ -19,6 +21,7 @@ import {
   suggestions,
   threadParticipants,
   threadReads,
+  toolRules,
   toolWishes,
   users,
   vaultAccess,
@@ -75,6 +78,9 @@ function folderName(name: string, botId: string): string {
  * - the old owner's per-person secrets: vault access entries for the bot are deleted (the logins stay the old
  *   owner's), the browser profile and its sessions are the person's and stay; screenshots stay the old owner's;
  * - Fri surfning (bots.freeBrowsing): turned off, since it was the old owner's call on their own data;
+ * - for the same reason, everything that let the bot act without asking: tool rules allow, allow_within and
+ *   ask_once_per_run go back to the default, connector write rules back to "ask", and its browser site rules
+ *   ("Tillåt alltid på sajten") are deleted. Block rules and turned-off tools stay: they only restrict;
  * - open suggestions (built from the old owner's accounts): dismissed; the old owner's group chats: the bot leaves;
  *   its own substitute (G-04, chosen by the old owner): removed;
  * - the activity log (G-09): entries keep the owner they were written for.
@@ -251,12 +257,31 @@ export class TransferService {
           .delete(botAskEntries)
           .where(or(eq(botAskEntries.botId, bot.id), eq(botAskEntries.subjectBotId, bot.id)))
           .returning({ id: botAskEntries.id });
+        // "Act without asking" was the old owner's call on their own accounts: the new owner decides it again.
+        const rulesReset = await tx
+          .update(toolRules)
+          .set({ rule: null, limits: null, updatedAt: sql`now()` })
+          .where(and(eq(toolRules.botId, bot.id), inArray(toolRules.rule, ["allow", "allow_within", "ask_once_per_run"])))
+          .returning({ tool: toolRules.tool });
+        const writeRulesReset = await tx
+          .update(botConnectors)
+          .set({ writeRule: "ask", updatedAt: new Date() })
+          .where(and(eq(botConnectors.botId, bot.id), eq(botConnectors.writeRule, "allow")))
+          .returning({ connectorId: botConnectors.connectorId });
+        const siteRules = await tx.delete(browserSiteRules).where(eq(browserSiteRules.botId, bot.id)).returning({ id: browserSiteRules.id });
         // The old owner's logins are theirs: the bot loses access to them.
         const vault = await tx.delete(vaultAccess).where(eq(vaultAccess.botId, bot.id)).returning({ loginId: vaultAccess.loginId });
         // Speed: replayed transcripts hold what the old owner's tools fetched word for word: never replayed for the new one.
         await tx.delete(runTranscripts).where(eq(runTranscripts.botId, bot.id));
         await this.app.exchanges.reassignOwner(tx, bot.id, to.id);
-        closed = { ...closed, askEntriesRemoved: grants.length, vaultAccessRemoved: vault.length };
+        closed = {
+          ...closed,
+          askEntriesRemoved: grants.length,
+          vaultAccessRemoved: vault.length,
+          toolRulesReset: rulesReset.length,
+          connectorWriteRulesReset: writeRulesReset.length,
+          siteRulesRemoved: siteRules.length,
+        };
         return row!;
       });
     } catch (err) {
@@ -290,7 +315,7 @@ export class TransferService {
       title: `${admin.name} har flyttat ${moved.name} till dig`,
       body:
         `${moved.name} tillhörde ${from.name}. Boten har kvar sin historik, sitt eget minne, sina skills, rutiner och triggers, ` +
-        "och använder nu dina kopplingar. Koppla de appar den behöver under Appar.",
+        "och använder nu dina kopplingar. Koppla de appar den behöver under Appar. Regler som lät den göra saker utan att fråga är återställda, så den frågar dig först.",
       link: { type: "bot", id: moved.id },
     });
     await logActivity(db, {

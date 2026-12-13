@@ -6,7 +6,10 @@ import {
   approvals,
   approvalSubstitutes,
   botAskEntries,
+  botConnectors,
   bots,
+  browserSiteRules,
+  connectors,
   events,
   memoryNotes,
   messages,
@@ -15,6 +18,7 @@ import {
   runs,
   skills,
   threadParticipants,
+  toolRules,
   vaultAccess,
 } from "../src/db/schema.js";
 import { suggestBotName } from "../src/team/transfer.js";
@@ -93,6 +97,51 @@ afterAll(async () => {
 beforeEach(() => t.script.reset());
 
 describe("U-08: moving a person's bots", () => {
+  it("what let the bot act without asking was the old owner's call: allow rules, write rules and site rules reset; blocks stay", async () => {
+    const from = await person("Avsändare");
+    const to = await person("Mottagare");
+    const bot = await from.createBot(t, { name: `Regler-${uniq()}` });
+    const { db } = t.hub.ctx;
+    await db.insert(toolRules).values([
+      { botId: bot.id, tool: "send_email", rule: "allow" },
+      { botId: bot.id, tool: "write_file", rule: "allow_within", limits: [{ arg: "path", op: "one_of", values: ["a.txt"] }] },
+      { botId: bot.id, tool: "delete_file", rule: "ask_once_per_run" },
+      { botId: bot.id, tool: "web_fetch", rule: "block" },
+      { botId: bot.id, tool: "run_code", enabled: false, rule: "allow" },
+    ]);
+    const [conn] = await db
+      .insert(connectors)
+      .values({ slug: `app-${uniq()}`, name: `App ${uniq()}`, iconInitial: "A", iconColor: "#123456", kind: "remote", url: "https://mcp.example.com/mcp", authMode: "user_secret" })
+      .returning();
+    await db.insert(botConnectors).values({ botId: bot.id, connectorId: conn!.id, access: "read_write", writeRule: "allow" });
+    await db.insert(browserSiteRules).values({ botId: bot.id, domain: "example.com", createdBy: from.user.id });
+
+    const res = await martin.post(`/admin/users/${from.user.id}/bots/transfer`, { botIds: [bot.id], toUserId: to.user.id });
+    expect(res.status).toBe(200);
+
+    const rules = Object.fromEntries(
+      (await db.select().from(toolRules).where(eq(toolRules.botId, bot.id))).map((r) => [r.tool, { enabled: r.enabled, rule: r.rule, limits: r.limits }]),
+    );
+    expect(rules).toEqual({
+      send_email: { enabled: true, rule: null, limits: null },
+      write_file: { enabled: true, rule: null, limits: null },
+      delete_file: { enabled: true, rule: null, limits: null },
+      web_fetch: { enabled: true, rule: "block", limits: null },
+      run_code: { enabled: false, rule: null, limits: null },
+    });
+    const [access] = await db.select().from(botConnectors).where(eq(botConnectors.botId, bot.id));
+    expect(access).toMatchObject({ access: "read_write", writeRule: "ask" });
+    expect(await db.select().from(browserSiteRules).where(eq(browserSiteRules.botId, bot.id))).toHaveLength(0);
+    // The new owner sees the defaults: send_email asks again.
+    const tools = (await to.get(`/bots/${bot.id}/tools`)).body.tools as { name: string; rule: string; isDefaultRule: boolean }[];
+    expect(tools.find((x) => x.name === "send_email")).toMatchObject({ rule: "ask", isDefaultRule: true });
+    const [ev] = await db
+      .select()
+      .from(events)
+      .where(and(eq(events.type, "bot.transferred"), eq(events.objectId, bot.id)));
+    expect(ev!.payload).toMatchObject({ toolRulesReset: 4, connectorWriteRulesReset: 1, siteRulesRemoved: 1 });
+  });
+
   it("moves a bot with its history, own memory and skills; secrets, user memory and grants stay; what waited closes", async () => {
     const from = await person("Avsändare");
     const to = await person("Mottagare");
