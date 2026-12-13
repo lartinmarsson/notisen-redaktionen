@@ -155,6 +155,8 @@ export const qk = {
   metrics: (botId: string, days: number) => ["metrics", botId, days] as const,
   // Slack (milestone 6 step B): see src/lib/slack-queries.ts.
   slack: (botId: string) => ["slack", botId] as const,
+  /** "Anslut" (GET /bots/:id/slack/install). */
+  slackInstall: (botId: string) => ["slack", botId, "install"] as const,
   slackThreads: (botId: string) => ["slackThreads", botId] as const,
   /** One Slack conversation, as a one-page thread (the same shape as a DM's pages). */
   slackThread: (id: string) => ["slackThread", id] as const,
@@ -176,6 +178,7 @@ export const qk = {
     providers: ["admin", "providers"] as const,
     models: ["admin", "models"] as const,
     blockedDomains: ["admin", "blockedDomains"] as const,
+    slackWorkspace: ["admin", "slackWorkspace"] as const,
   },
 };
 

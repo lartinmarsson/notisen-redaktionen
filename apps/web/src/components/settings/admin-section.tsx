@@ -12,6 +12,7 @@ import { Spinner } from "../ui/spinner";
 import { useSyncedDraft } from "../details/use-synced-draft";
 import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
+import { SlackWorkspaceAdmin } from "./slack-workspace-admin";
 import { DefaultReviewModelField } from "./review-settings";
 import { ToolWishesAdmin } from "./tool-wishes-admin";
 
@@ -191,6 +192,7 @@ export function AdminSection() {
       <EmergencyStop active={live.data?.emergencyStop ?? settings.data.settings.emergencyStop} />
       <GeneralAdmin settings={settings.data.settings} />
       <ProvidersAdmin />
+      <SlackWorkspaceAdmin />
       <BlockedDomainsAdmin />
       <ToolWishesAdmin />
     </div>

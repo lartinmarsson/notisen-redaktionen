@@ -3,10 +3,11 @@
 import type { Bot, SlackConnection } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatFull, formatWhen } from "@/lib/format";
-import { setSlackConnection, slackStatusText, useSlackConnection } from "@/lib/slack-queries";
+import { qk, refresh } from "@/lib/queries";
+import { setSlackConnection, slackStatusText, useSlackConnection, useSlackInstall } from "@/lib/slack-queries";
 import { useShell } from "../shell/shell-context";
 import { Button } from "../ui/button";
 import { ErrorText, Field, TextInput } from "../ui/field";
@@ -161,6 +162,70 @@ function TokenForm({ bot, replacing, onDone }: { bot: Bot; replacing: boolean; o
   );
 }
 
+/**
+ * "Anslut" with one button: the hub creates the bot's own Slack app, Slack's "Allow" page opens in a new window, and
+ * the connection arrives by itself (realtime, with a slow poll as a fallback) when the owner has allowed it.
+ */
+function OneButton({ bot }: { bot: Bot }) {
+  const qc = useQueryClient();
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const windowName = `slack-anslut-${bot.id}`;
+  useEffect(() => {
+    if (!url) return;
+    const timer = setInterval(() => void refresh(qc, { queryKey: qk.slack(bot.id), exact: true }), 3000);
+    return () => clearInterval(timer);
+  }, [url, qc, bot.id]);
+  const start = async () => {
+    // Opened in the click itself, so the browser does not block it; Slack's address follows.
+    const w = window.open("about:blank", windowName);
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.startSlackInstall(bot.id);
+      if (w) w.location.href = res.authorizationUrl;
+      setUrl(res.authorizationUrl);
+      void refresh(qc, { queryKey: qk.slackInstall(bot.id), exact: true });
+    } catch (err) {
+      w?.close();
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (url) {
+    return (
+      <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" role="status" data-testid="slack-install-waiting">
+        <p className="flex items-center gap-2 text-[13px] font-medium">
+          <Spinner className="size-3" />
+          Slutför i webbläsarfönstret som öppnades.
+        </p>
+        <p className="text-[12.5px] text-text-2">Tryck Tillåt i Slack. Den här rutan ändras när {bot.name} är ansluten.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => window.open(url, windowName)} data-testid="slack-install-reopen">
+            Öppna igen
+          </Button>
+          <Button size="sm" onClick={() => setUrl(null)} data-testid="slack-install-cancel">
+            Avbryt
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Button variant="primary" size="sm" disabled={busy} onClick={() => void start()} data-testid="slack-install">
+          {busy && <Spinner className="size-3" />}
+          Anslut
+        </Button>
+      </div>
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
 function Fact({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
     <>
@@ -173,7 +238,7 @@ function Fact({ label, children, testId }: { label: string; children: React.Reac
 }
 
 /** Connected (or turned off, or failing): what it is, on/off, the conversations, Koppla från. */
-function Connected({ bot, c }: { bot: Bot; c: SlackConnection }) {
+function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: boolean }) {
   const qc = useQueryClient();
   const { openDetails } = useShell();
   const [busy, setBusy] = useState(false);
@@ -217,6 +282,11 @@ function Connected({ bot, c }: { bot: Bot; c: SlackConnection }) {
             ? "Känns igen på e-post, eller på Slack-id."
             : "Känns bara igen på Slack-id (appen får inte läsa e-post). Var och en anger sitt Slack-id under Inställningar → Allmänt."}
         </Fact>
+        {hubApp && (
+          <Fact label="Bild" testId="slack-icon">
+            Byt bild i Slack under appens inställningar (api.slack.com/apps → appen → Basic Information).
+          </Fact>
+        )}
         <Fact label="Senast" testId="slack-last-event">
           {c.lastEventAt ? <span title={formatFull(c.lastEventAt)}>{formatWhen(c.lastEventAt)}</span> : "Inget från Slack än"}
         </Fact>
@@ -226,7 +296,11 @@ function Connected({ bot, c }: { bot: Bot; c: SlackConnection }) {
         <TokenForm bot={bot} replacing onDone={() => setReplace(false)} />
       ) : confirm ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid="slack-disconnect-confirm">
-          <span className="text-[13px]">Koppla från Slack? Nycklarna raderas. Samtalen från Slack finns kvar i Redaktionen.</span>
+          <span className="text-[13px]">
+            {hubApp
+              ? "Koppla från Slack? Appen tas bort ur Slack. Samtalen från Slack finns kvar i Redaktionen."
+              : "Koppla från Slack? Nycklarna raderas. Samtalen från Slack finns kvar i Redaktionen."}
+          </span>
           <Button
             size="sm"
             variant="danger"
@@ -266,21 +340,50 @@ function Connected({ bot, c }: { bot: Bot; c: SlackConnection }) {
 /** Inställningar → Slack (X-02): one Slack app per bot, connected with its two tokens. Owner only. */
 export function SlackSettingsSection({ bot }: { bot: Bot }) {
   const connection = useSlackConnection(bot.id);
-  if (connection.isPending) return <Spinner className="size-4 text-text-3" label="Laddar" />;
+  const install = useSlackInstall(bot.id);
+  const [manual, setManual] = useState(false);
+  if (connection.isPending || install.isPending) return <Spinner className="size-4 text-text-3" label="Laddar" />;
   if (connection.error) return <ErrorText error={errorMessage(connection.error)} />;
   const c = connection.data;
+  const oneButton = install.data?.available === true;
   return (
     <div className="flex flex-col gap-4" data-testid="slack-settings">
       {c && c.hasTokens ? (
-        <Connected bot={bot} c={c} />
+        <Connected bot={bot} c={c} hubApp={!!install.data?.appId} />
       ) : (
         <>
           <p className="text-[12.5px] text-text-2">
             Med en egen Slack-app svarar {bot.name} när någon nämner den i en kanal eller skriver direkt till den, med dina verktyg och dina
             regler. Godkännanden kommer till dig.
+            {oneButton && ` Anslut skapar appen ${bot.name} i ${install.data?.teamName ?? "Slack"}.`}
           </p>
-          <SetupSteps bot={bot} />
-          <TokenForm bot={bot} replacing={false} />
+          {oneButton ? (
+            <>
+              <OneButton bot={bot} />
+              <button
+                type="button"
+                className="self-start text-[12.5px] font-medium text-text-3 hover:underline"
+                onClick={() => setManual(!manual)}
+                data-testid="slack-manual-toggle"
+              >
+                {manual ? "Dölj egna nycklar" : "Har du redan en Slack-app? Använd egna nycklar"}
+              </button>
+              {manual && (
+                <>
+                  <SetupSteps bot={bot} />
+                  <TokenForm bot={bot} replacing={false} />
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="text-[12.5px] text-text-3" data-testid="slack-install-unavailable">
+                När en admin har kopplat Slack-arbetsytan (Inställningar → Admin) räcker det att trycka Anslut.
+              </p>
+              <SetupSteps bot={bot} />
+              <TokenForm bot={bot} replacing={false} />
+            </>
+          )}
         </>
       )}
     </div>

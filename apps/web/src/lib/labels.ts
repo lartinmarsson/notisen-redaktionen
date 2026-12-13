@@ -578,6 +578,10 @@ const SLACK_EVENT_LABELS: Record<SlackActivityEventType, string> = {
   "slack.request_decided": "En förfrågan från Slack besvarades",
   "slack.button_pressed": "En knapp trycktes i Slack",
   "slack.delivery_failed": "Leveransen till Slack misslyckades",
+  "slack.workspace_saved": "Slack-arbetsytan kopplades",
+  "slack.workspace_removed": "Slack-arbetsytan togs bort",
+  "slack.app_created": "En Slack-app skapades för boten",
+  "slack.app_installed": "Botens Slack-app installerades",
 };
 
 /** A colleague's Slack request once it is no longer waiting (cancelled: the owner was deactivated, M7). */

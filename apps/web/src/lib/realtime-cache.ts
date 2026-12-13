@@ -420,6 +420,7 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     // The Slack bridge (milestone 6 step B): owner only.
     case "slack_connection.updated":
       setSlackConnection(qc, event.botId, event.connection);
+      void qc.invalidateQueries({ queryKey: qk.slackInstall(event.botId) });
       return;
     case "slack_thread.updated":
       upsertSlackThread(qc, event.thread);

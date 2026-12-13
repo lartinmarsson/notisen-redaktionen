@@ -28,6 +28,11 @@ export function useSlackConnection(botId: string, enabled = true) {
   return useQuery({ queryKey: qk.slack(botId), queryFn: () => api.slack(botId), select: (d) => d.connection, enabled });
 }
 
+/** "Anslut": whether the admin has set up the Slack workspace, and the bot's own Slack app made by the hub. */
+export function useSlackInstall(botId: string, enabled = true) {
+  return useQuery({ queryKey: qk.slackInstall(botId), queryFn: () => api.slackInstall(botId), select: (d) => d.install, enabled });
+}
+
 /**
  * The newer copy wins (by updatedAt): the answer to PATCH can arrive after slack_connection.updated
  * already said "connected", and must not take it back to "connecting".
