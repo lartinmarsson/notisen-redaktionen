@@ -7,14 +7,32 @@ import {
   listFollowups,
   removeFollowup,
 } from "../../automation/followups.js";
+import { eq } from "drizzle-orm";
+import { isOnce } from "../../automation/routines.js";
+import { routines, runs } from "../../db/schema.js";
 import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
-import { defineTool, ToolError } from "../types.js";
+import { defineTool, type ToolContext, ToolError } from "../types.js";
 
 /** Shown first on the card when a tainted run books a follow-up (G-07). */
 export const FOLLOWUP_TAINT_NOTE =
   "Uppdraget har läst innehåll utifrån (till exempel en webbsida eller ett mejl) innan boten ville boka en uppföljning. " +
   "Text utifrån får aldrig boka in sig själv, så jag frågar först – oavsett regel.";
+
+/** First on the card (describeForApproval) when a follow-up's own run books another one (no follow-up rebooks itself forever). */
+export const FOLLOWUP_CHAIN_NOTE =
+  "Det här uppdraget är självt en uppföljning som boten bokade. En uppföljning får inte boka en ny utan ditt ja, " +
+  "så att den inte flyttar sig själv framåt hur länge som helst.";
+
+/** True when the run was started by a follow-up (a routine with schedule "once"). */
+async function inFollowupRun(ctx: ToolContext): Promise<boolean> {
+  const [row] = await ctx.app.db
+    .select({ schedule: routines.schedule })
+    .from(runs)
+    .innerJoin(routines, eq(routines.id, runs.routineId))
+    .where(eq(runs.id, ctx.runId));
+  return !!row && isOnce(row.schedule);
+}
 
 function line(f: Followup): string {
   return `- ${f.name} – ${formatStockholm(new Date(f.dueAt))} (id ${f.id}): ${f.task.length > 200 ? `${f.task.slice(0, 199)}…` : f.task}`;
@@ -42,11 +60,16 @@ export const scheduleFollowupTool = defineTool({
   categories: [],
   defaultRule: "allow",
   taintNote: FOLLOWUP_TAINT_NOTE,
+  // In a follow-up's own run the owner says yes on a card first, whatever the rule.
+  async approvalPolicy(_a, ctx) {
+    return (await inFollowupRun(ctx)) ? { mode: "ask" } : { mode: "rule" };
+  },
   statusLine: () => "Bokar en uppföljning …",
   summarize: (a) => `Boka en uppföljning (${a.nar}): ${a.namn ? `${a.namn} – ` : ""}${a.vad}`,
   async describeForApproval(a, ctx) {
     const t = followupTime(a.nar, ctx.app.clock.now());
     return [
+      ...((await inFollowupRun(ctx)) ? [FOLLOWUP_CHAIN_NOTE, ""] : []),
       `Boka en uppföljning åt boten själv${a.namn ? `: ${a.namn}` : ""}`,
       `När: ${t.ok ? formatStockholm(t.at) : a.nar}`,
       `Vad boten ska göra då: ${a.vad}`,
