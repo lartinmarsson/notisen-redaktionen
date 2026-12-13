@@ -102,7 +102,7 @@ which is shown once and removed from the URL. `settings/connectors-admin.tsx`, `
 OAuth redirect URL shown is the hub's `oauthRedirectUri`), `connector-usage.tsx` (who is affected,
 from `/admin/connectors/:id/usage`, before a delete or an address/sign-in change) and
 `tool-review.tsx` (class and categories per tool, `changedSinceReview` with the previous
-description, bulk and keyboard review; Skriv preselects "Skickar något utanför Redaktionen") are
+description, bulk and keyboard review; Skriv preselects "Skickar något utanför Stringer") are
 Admin → Kopplingar. The bot's Verktyg tab groups tools per connector with the access level and
 lists what the model is `offered`. A connector tool call that could not run gets an action on its
 row from `ToolCall.errorCode` (sign in again, connect, or turned off by an admin). Edited approval

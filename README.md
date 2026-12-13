@@ -1,6 +1,6 @@
 # Redaktionen
 
-Redaktionen är Notisens interna bot-team. Varje person har egna namngivna bots som arbetar dygnet
+Stringer är Notisens interna bot-team (repot och koden heter Redaktionen). Varje person har egna namngivna bots som arbetar dygnet
 runt: de chattar, minns, använder verktyg och kopplade appar, samarbetar med varandras bots, kör
 rutiner och förslag på egen hand och frågar alltid innan de gör något som inte går att ångra.
 Varje bot kör på valfri modell från en OpenAI-kompatibel leverantör, och minnet ligger i vår egen

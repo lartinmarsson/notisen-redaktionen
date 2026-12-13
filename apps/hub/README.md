@@ -1609,7 +1609,7 @@ The bot always works with **its owner's tools and permissions**.
 | The owner | As in the app's own thread (rules, cards, memory from the owner's words) — apart from privacy below. |
 | Another of the owner's bots | Answers; tainted, no memory changes. |
 | A colleague, or a colleague's bot | Exactly the colleague-bot rules: the bot's ask-access (`askPolicy`, entries for the person or the bot/its owner) decides — `none`/not listed: one line, no answer; `allow`: answers; otherwise the owner is asked first (`slack_request`, below). Every write and every approval category asks the owner (`asked_by_other`, the card says it came from Slack), no memory tools, no browser, no personal notes. |
-| A stranger | Does not act: one fixed line, `SLACK_STRANGER_LINE` ("Jag svarar bara personer i Redaktionen."), no model call. |
+| A stranger | Does not act: one fixed line, `SLACK_STRANGER_LINE` ("Jag svarar bara personer i Stringer."), no model call. |
 
 **Asking the owner first:** the thread gets "Jag frågar <ägaren> först om jag får svara.", the owner gets a
 DM card from the bot with "Låt boten svara" / "Neka", and `{kind: "slack_request"}` in Väntar på dig
@@ -2124,7 +2124,7 @@ for them, and they are not counted as connected to shared connectors (`/admin/co
   `user_self_demote`, `user_last_admin` — same status, same Swedish message.
 - Logging out (`POST /auth/logout`) closes that session's sockets with 4401 "Utloggad". The person's other
   sessions (another browser) stay connected.
-- The refusal page (Google sign-in refused) follows `prefers-color-scheme` and has the "Redaktionen" wordmark
+- The refusal page (Google sign-in refused) follows `prefers-color-scheme` and has the "Stringer" wordmark
   above the card. Still no script, no outside resources; the hub's CSP (`default-src 'none'; style-src
   'unsafe-inline'`) allows its inline style and nothing else.
 - Realtime: `user.changed` `{user: AdminUser}` to admins when a person is created (admin or first Google
