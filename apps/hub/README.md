@@ -1573,7 +1573,9 @@ engine and gateway as in the app.
 - `PATCH /bots/:id/slack {enabled}` turns it off/on (tokens kept); `DELETE /bots/:id/slack` disconnects and
   deletes the tokens (204; the Slack threads stay in the hub).
 - A dropped connection reconnects with backoff (1 s doubling, at most `SLACK_RECONNECT_MAX_MS`, default
-  60 s); Slack's "disconnect/refresh" reconnects at once. A rejected token stops with `status: "error"`
+  60 s); Slack's "disconnect/refresh" reconnects at once. No frame from Slack for `SLACK_IDLE_TIMEOUT_MS`
+  (default 5 min) counts as a silent drop: the socket is replaced at once (Node's WebSocket does not show
+  Slack's protocol pings, so a quiet workspace reconnects that often). A rejected token stops with `status: "error"`
   until new tokens are entered. Web API calls answered with 429 wait for `Retry-After` and retry (at most
   3 times).
 

@@ -169,6 +169,8 @@ const EnvSchema = z.object({
   SLACK_API_BASE: z.url().default("https://slack.com/api"),
   /** Longest wait between Socket Mode reconnects (backoff from 1 s, doubling). */
   SLACK_RECONNECT_MAX_MS: z.coerce.number().int().positive().default(60_000),
+  /** Socket Mode: no frame from Slack for this long → the connection is replaced (a silent drop). */
+  SLACK_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   /** How long a colleague's Slack question waits for the owner's decision. */
   SLACK_REQUEST_TTL_HOURS: z.coerce.number().positive().default(24),
   /** V-06, run_code: wall time, memory, source and output limits. */
@@ -287,6 +289,11 @@ export interface SlackConfig {
   /** Socket Mode reconnect backoff: first wait and longest wait. */
   reconnectBaseMs: number;
   reconnectMaxMs: number;
+  /**
+   * Socket Mode idle watchdog: no frame from Slack for this long and the socket is treated as dead
+   * (a half-open TCP drop never fires "close") and replaced. Default when absent: 5 minutes.
+   */
+  idleTimeoutMs?: number;
   /** How long a colleague's request waits for the owner. */
   requestTtlMs: number;
   /** Web API: retries after a rate-limit answer (429 + Retry-After), and the longest wait honoured. */
@@ -459,6 +466,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
       apiBase: e.SLACK_API_BASE.replace(/\/+$/, ""),
       reconnectBaseMs: 1000,
       reconnectMaxMs: e.SLACK_RECONNECT_MAX_MS,
+      idleTimeoutMs: e.SLACK_IDLE_TIMEOUT_MS,
       requestTtlMs: e.SLACK_REQUEST_TTL_HOURS * 3600 * 1000,
       maxRetries: 3,
       maxRetryAfterMs: 60_000,

@@ -2,6 +2,9 @@ import type { SlackConfig } from "../config.js";
 import { sleep } from "../lib/time.js";
 import { AUTH_ERRORS, SlackApi, SlackApiError } from "./api.js";
 
+/** The idle watchdog's limit when the config gives none (see SlackConfig.idleTimeoutMs). */
+const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
+
 /**
  * M6 step B: how Slack's events reach the hub. Socket Mode now (the hub opens a WebSocket to Slack, so
  * nothing has to reach the hub from outside); the HTTP Events API can be added later as another
@@ -72,8 +75,11 @@ export class SocketModeTransport implements SlackTransport {
     const api = new SlackApi(this.config, this.appToken);
     const signal = this.controller.signal;
     let attempt = 0;
+    // A socket replaced by the idle watchdog after a hello: no "connecting" flicker for the swap.
+    let quiet = false;
     while (!signal.aborted) {
-      this.handlers.onStatus("connecting", attempt > 0 ? "Ansluter igen" : null);
+      if (!quiet) this.handlers.onStatus("connecting", attempt > 0 ? "Ansluter igen" : null);
+      quiet = false;
       let url: string;
       try {
         url = await api.openConnection();
@@ -94,35 +100,62 @@ export class SocketModeTransport implements SlackTransport {
       const out = await this.session(url);
       if (signal.aborted) return;
       if (out.hello) attempt = 0;
-      // Slack asks for a reconnect now and then (refresh_requested): straight away. A drop: backoff.
-      const ms = out.refresh ? 0 : this.backoff(attempt++);
+      // Slack asks for a reconnect now and then (refresh_requested), and a socket that went silent after its
+      // hello is replaced: straight away. A drop (or a socket that never said hello): backoff.
+      quiet = out.idle && out.hello;
+      const ms = out.refresh || quiet ? 0 : this.backoff(attempt++);
       if (ms > 0) this.handlers.onStatus("connecting", `Anslutningen till Slack bröts – försöker igen om ${Math.round(ms / 1000)} s`);
       await this.wait(ms);
     }
   }
 
-  /** One WebSocket session; resolves when it closes. */
-  private session(url: string): Promise<{ hello: boolean; refresh: boolean }> {
+  /**
+   * One WebSocket session; resolves when it closes, or when nothing has come from Slack for
+   * idleTimeoutMs (idle: a half-open drop never fires "close"; the socket is then left behind, closed).
+   */
+  private session(url: string): Promise<{ hello: boolean; refresh: boolean; idle: boolean }> {
     return new Promise((resolve) => {
       let hello = false;
       let refresh = false;
+      let idle = false;
       if (this.controller.signal.aborted) {
-        resolve({ hello, refresh });
+        resolve({ hello, refresh, idle });
         return;
       }
       let ws: WebSocket;
       try {
         ws = new WebSocket(url);
       } catch {
-        resolve({ hello, refresh });
+        resolve({ hello, refresh, idle });
         return;
       }
       this.socket = ws;
+      let ended = false;
+      let watchdog: NodeJS.Timeout | null = null;
+      const idleMs = this.config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+      /** Every frame from Slack (hello, events, disconnect) restarts the watchdog; it also covers a stalled connect. */
+      const alive = () => {
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          idle = true;
+          try {
+            ws.close();
+          } catch {
+            // closing
+          }
+          done();
+        }, idleMs);
+        watchdog.unref();
+      };
       const done = () => {
+        if (ended) return;
+        ended = true;
+        if (watchdog) clearTimeout(watchdog);
         this.controller.signal.removeEventListener("abort", onAbort);
         if (this.socket === ws) this.socket = null;
-        resolve({ hello, refresh });
+        resolve({ hello, refresh, idle });
       };
+      alive();
       const onAbort = () => {
         // Stopped while the socket is still opening: closing it now does not reliably fire "close" (stop() would
         // wait forever), so the session ends here and the socket is closed as soon as it opens.
@@ -139,6 +172,9 @@ export class SocketModeTransport implements SlackTransport {
       };
       this.controller.signal.addEventListener("abort", onAbort);
       ws.addEventListener("message", (ev) => {
+        // A socket given up as silent: what still trickles in is not handled (Slack resends what is not acked).
+        if (ended) return;
+        alive();
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
