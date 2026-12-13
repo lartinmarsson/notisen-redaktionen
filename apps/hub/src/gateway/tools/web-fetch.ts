@@ -97,6 +97,35 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal)
   });
 }
 
+/** Types read as text: text/*, JSON, XML (and their +json/+xml variants), JavaScript. */
+const TEXT_TYPE = /^(text\/[\w.+-]+|application\/(json|xml|javascript|ecmascript|[\w.-]+\+(json|xml)))$/;
+/** Types that are never text, whatever the bytes look like. */
+const BINARY_TYPE = /^(image|audio|video|font|model)\//;
+
+/**
+ * What a response is, from its content type and first bytes: text (also HTML) is read; a PDF, an
+ * image or another binary file is refused with a clear message instead of reaching the model as noise.
+ * No PDF reader is installed in the hub, so a PDF is not read.
+ */
+export function contentKind(contentType: string, body: Buffer): "text" | "pdf" | "image" | "binary" {
+  const mime = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  if (mime === "application/pdf" || body.subarray(0, 5).toString("latin1") === "%PDF-") return "pdf";
+  if (mime.startsWith("image/")) return "image";
+  if (TEXT_TYPE.test(mime)) return "text";
+  if (BINARY_TYPE.test(mime)) return "binary";
+  // Unknown or missing type (often application/octet-stream): text has no NUL bytes.
+  return body.subarray(0, 2048).includes(0) ? "binary" : "text";
+}
+
+function notReadable(kind: "pdf" | "image" | "binary", contentType: string): string {
+  const mime = (contentType.split(";")[0] ?? "").trim().toLowerCase() || "okänd typ";
+  if (kind === "pdf") {
+    return "Adressen leder till en PDF-fil, inte en webbsida, och web_fetch kan inte läsa PDF:er. Prova att öppna den med webbläsaren (browser_open) om den är påslagen, eller leta efter samma innehåll som webbsida.";
+  }
+  if (kind === "image") return `Adressen leder till en bild (${mime}), inte en webbsida. web_fetch läser bara text och webbsidor.`;
+  return `Adressen leder till en fil som inte är text (${mime}). web_fetch läser bara text och webbsidor.`;
+}
+
 /** A fetched page, made readable. */
 export interface FetchedPage {
   /** The address after redirects. */
@@ -129,6 +158,8 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
         continue;
       }
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
+      const kind = contentKind(res.contentType, res.body);
+      if (kind !== "text") throw new ToolError(notReadable(kind, res.contentType));
       const raw = decodeBody(res.body, res.contentType);
       const isHtml = /html/i.test(res.contentType) || /^\s*<(!doctype|html)/i.test(raw);
       if (!isHtml) {
