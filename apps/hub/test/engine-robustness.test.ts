@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ARGS_CUT_NOTE, COMPACT_EVERY, compactTurns, KEEP_RECENT, KEEP_RECENT_FORCED } from "../src/engine/compact.js";
-import { EMPTY_ANSWER_NOTE, LENGTH_NOTE } from "../src/engine/engine.js";
+import { EMPTY_ANSWER_NOTE, finalAnswer, LENGTH_NOTE } from "../src/engine/engine.js";
 import { MAX_RETRY_WAIT_MS, retryWaitMs } from "../src/engine/model-retry.js";
 import { reviewMessages } from "../src/engine/selfcheck.js";
 import { OpenAICompatibleProvider, retryAfterMs } from "../src/providers/openai-compatible.js";
@@ -210,5 +210,19 @@ describe("the loop: retries, too long requests, empty and cut answers", () => {
     ]);
     expect(t.script.remaining).toBe(1);
     expect(await lastBotText(bot.id)).toBe(" och resten.");
+  });
+});
+
+describe("finalAnswer", () => {
+  it("puts the part before a length cut in front of the continuation", () => {
+    const turns: ChatMessage[] = [
+      { role: "user", content: "Skriv" },
+      { role: "assistant", content: "Början" },
+      { role: "user", content: LENGTH_NOTE },
+      { role: "assistant", content: " och resten." },
+    ];
+    expect(finalAnswer(turns)).toBe("Början och resten.");
+    expect(finalAnswer(turns.slice(0, 2))).toBe("Början");
+    expect(finalAnswer([{ role: "user", content: "x" }])).toBeNull();
   });
 });

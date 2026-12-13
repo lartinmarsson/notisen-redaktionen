@@ -121,6 +121,20 @@ export const EMPTY_ANSWER_NOTE = "[Hubbens anteckning] Ditt svar var tomt. Skriv
 /** The answer stopped at the provider's length limit (asked once per run). */
 export const LENGTH_NOTE = "[Hubbens anteckning] Svaret klipptes vid längdgränsen. Fortsätt exakt där det slutade, utan att upprepa.";
 
+/** The run's answer (what an asking bot or an automation gets): the last answer, with the part before a length cut in front. */
+export function finalAnswer(turns: ChatMessage[]): string | null {
+  let i = turns.length - 1;
+  while (i >= 0 && turns[i]!.role !== "assistant") i--;
+  const last = turns[i];
+  if (!last || typeof last.content !== "string") return null;
+  const before = turns[i - 1];
+  const cut = turns[i - 2];
+  if (before?.role === "user" && before.content === LENGTH_NOTE && cut?.role === "assistant" && typeof cut.content === "string") {
+    return cut.content + last.content;
+  }
+  return last.content;
+}
+
 /** A message that starts like this asks the bot to stop, not to do something more. */
 const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
 
@@ -2214,8 +2228,7 @@ export class RunEngine implements AgentEngine {
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
-    const last = [...rc.state.turns].reverse().find((t) => t.role === "assistant");
-    const answer = last && typeof last.content === "string" ? last.content : null;
+    const answer = finalAnswer(rc.state.turns);
     await this.app.exchanges.runEnded(done, { status: "completed", answer });
     await this.automationEnded(done, { status: "completed", answer, tainted: rc.state.tainted });
     // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.
