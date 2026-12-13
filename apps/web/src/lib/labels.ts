@@ -420,6 +420,7 @@ const EVENT_LABELS: Record<ActivityEventType, string> = {
   "memory.replaced": "Minnesanteckning ersattes",
   "memory.updated": "Minnesanteckning ändrades",
   "memory.deleted": "Minnesanteckning raderades",
+  "memory.imported": "Minne importerades från en annan AI-assistent",
   "budget.reached": "Dagsbudgeten nåddes",
   "emergency_stop.activated": "Nödstopp aktiverades",
   "emergency_stop.cleared": "Nödstopp avaktiverades",
