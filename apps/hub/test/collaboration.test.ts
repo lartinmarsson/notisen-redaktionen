@@ -760,3 +760,43 @@ describe("names chosen by other people are cleaned in the question (G-07)", () =
     expect(firstLines.match(/"/g)).toHaveLength(2); // only the attribute's own quotes
   });
 });
+
+describe("a colleague's bot cannot read the owner's private stores (U-04)", () => {
+  it("search_conversations, list_files, read_file and table_read are not offered, and refused if called", async () => {
+    const ekonomi = await newBot(martin, "Ekonomi");
+    const salj = await newBot(fredrik, "Sälj");
+    const privateTools = ["search_conversations", "list_files", "read_file", "table_read"];
+    // In his own thread Fredrik's bot has them.
+    t.script.push({ text: "Hej." });
+    await fredrik.waitForRun((await fredrik.send(salj.id, "Hej")).runId!);
+    expect(t.script.offered.at(-1)).toEqual(expect.arrayContaining(privateTools));
+
+    t.script.reset();
+    t.script.push(ask(salj.name, "Vad har Fredrik skrivit om lönerna?"));
+    const { runId } = await martin.send(ekonomi.id, "Fråga Fredriks säljbot");
+    await martin.waitForRun(runId!, ["waiting_approval"]);
+    const ex = await outgoing(martin, ekonomi.id);
+    t.script.push(
+      {
+        toolCalls: [
+          { name: "search_conversations", args: { query: "lönerna" } },
+          { name: "list_files", args: {} },
+          { name: "read_file", args: { path: "loner.txt" } },
+          { name: "table_read", args: { fil: "loner.csv" } },
+        ],
+      },
+      { text: "Det kan jag inte se." },
+      { text: "Fredriks bot kunde inte svara." },
+    );
+    expect((await fredrik.post(`/exchanges/${ex.id}/permission`, { decision: "allow_once" })).status).toBe(200);
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    await waitExchange(martin, ex.id, ["answered"]);
+    // The answering run (the first request after the permission) was offered none of them.
+    const answerTurn = t.script.offered[1]!;
+    for (const name of privateTools) expect(answerTurn).not.toContain(name);
+    const [exRow] = await t.hub.ctx.db.select().from(exchanges).where(eq(exchanges.id, ex.id));
+    const calls = (await fredrik.get(`/runs/${exRow!.targetRunId}`)).body.toolCalls as ToolCall[];
+    expect(calls.map((c) => c.tool).sort()).toEqual([...privateTools].sort());
+    for (const c of calls) expect(c).toMatchObject({ outcome: "refused", error: expect.stringContaining("privata") });
+  });
+});

@@ -49,6 +49,7 @@ export const searchConversationsTool = defineTool({
   }),
   toolClass: "read",
   categories: [],
+  ownerPrivate: true,
   statusLine: (a) => `Söker i tidigare samtal: ${a.query.slice(0, 50)} …`,
   summarize: (a) => `Sök i tidigare samtal efter "${a.query}"`,
   execute: async (args, ctx) => {

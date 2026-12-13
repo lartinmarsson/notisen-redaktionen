@@ -132,6 +132,12 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   notInScan?: boolean;
   /** Not offered, and refused, when the run answers or works for another owner's bot (propose_skill). */
   notForOtherOwners?: boolean;
+  /**
+   * U-04: reads the owner's private stores (conversations, workspace). Not offered, and refused, while the run
+   * answers someone else's owner (a colleague's bot asks, a colleague in Slack): what it read would go back to them.
+   * A hand-over is worked on for the owner, in the owner's thread, so it keeps these (the hand-over's files are there).
+   */
+  ownerPrivate?: boolean;
   /** create_image: offered only while an admin has chosen an image model (settings.imageModelId). */
   needsImageModel?: boolean;
   /** web_search: offered only while the hub has a search key (SEARCH_API_KEY). */
@@ -181,6 +187,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   yieldsLinks?: boolean;
   notInScan?: boolean;
   notForOtherOwners?: boolean;
+  /** See ToolDefinition.ownerPrivate. */
+  ownerPrivate?: boolean;
   /** See ToolDefinition.needsImageModel. */
   needsImageModel?: boolean;
   /** See ToolDefinition.needsSearch. */
@@ -246,6 +254,7 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     ...(def.yieldsLinks ? { yieldsLinks: true } : {}),
     ...(def.notInScan ? { notInScan: true } : {}),
     ...(def.notForOtherOwners ? { notForOtherOwners: true } : {}),
+    ...(def.ownerPrivate ? { ownerPrivate: true } : {}),
     ...(def.needsImageModel ? { needsImageModel: true } : {}),
     ...(def.needsSearch ? { needsSearch: true } : {}),
     ...(def.needsSlack ? { needsSlack: true } : {}),

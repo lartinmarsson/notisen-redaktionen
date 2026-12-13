@@ -189,6 +189,8 @@ export const REFLECTION_READ_ONLY_RESULT =
 export const REFLECTION_ONLY_RESULT = "Förbättringsförslag kan bara göras under en veckoreflektion.";
 export const PRIMARY_ONLY_RESULT = "Bara huvudboten har det här verktyget.";
 export const OTHER_OWNER_RESULT = "Verktyget används inte när du arbetar åt en annan ägares bot.";
+export const OWNER_PRIVATE_RESULT =
+  "Din ägares samtal och arbetsyta är privata: de läses inte när du svarar en kollega eller en kollegas bot.";
 export const SLACK_OFF_RESULT = "Boten har ingen Slack-koppling som är på.";
 
 /** The leak guard's card (web_fetch / browser_open with an address the run has not seen). */
@@ -635,6 +637,8 @@ export class ToolGateway {
       if (tool.onlyPrimary && !primary) continue;
       // propose_skill: never while working for another owner's bot.
       if (tool.notForOtherOwners && opts.crossOwner) continue;
+      // U-04: the owner's conversations and workspace, never while answering another owner (a hand-over keeps them).
+      if (tool.ownerPrivate && opts.crossOwner && !opts.handoff) continue;
       // W-02: browser tools only when the owner has turned the browser on for the bot.
       if (tool.browser && !browserOn) continue;
       const eff = await this.effectiveRule(botId, tool);
@@ -749,6 +753,10 @@ export class ToolGateway {
     if (tool.notForOtherOwners && (inv.exchange?.crossOwner || inv.slack?.crossOwner)) {
       await this.recordImmediate(inv, tool, args, "refused", OTHER_OWNER_RESULT, "refused");
       return result(tool.name, `Fel: ${OTHER_OWNER_RESULT}`);
+    }
+    if (tool.ownerPrivate && ((inv.exchange?.crossOwner && inv.exchange.kind !== "handoff") || inv.slack?.crossOwner)) {
+      await this.recordImmediate(inv, tool, args, "refused", OWNER_PRIVATE_RESULT, "refused");
+      return result(tool.name, `Fel: ${OWNER_PRIVATE_RESULT}`);
     }
     if (tool.onlyPrimary && !(await this.isPrimary(inv.botId))) {
       await this.recordImmediate(inv, tool, args, "refused", PRIMARY_ONLY_RESULT, "primary_only");

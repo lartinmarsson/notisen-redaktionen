@@ -61,6 +61,7 @@ export const listFilesTool = defineTool({
   schema: z.object({ path: z.string().max(500).optional().describe("Mapp att lista; tomt = roten.") }),
   toolClass: "read",
   categories: [],
+  ownerPrivate: true,
   statusLine: () => "Tittar i arbetsytan …",
   summarize: (a) => `Lista filer i ${a.path ?? "/workspace"}`,
   async execute(args, ctx) {
@@ -89,6 +90,7 @@ export const readFileTool = defineTool({
   schema: z.object({ path: PathSchema }),
   toolClass: "read",
   categories: [],
+  ownerPrivate: true,
   returnsExternalContent: true,
   statusLine: (a) => `Läser ${a.path} …`,
   summarize: (a) => `Läsa filen ${a.path}`,

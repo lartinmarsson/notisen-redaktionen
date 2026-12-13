@@ -256,6 +256,7 @@ export const tableReadTool = defineTool({
   }),
   toolClass: "read",
   categories: [],
+  ownerPrivate: true,
   returnsExternalContent: true,
   statusLine: (a) => `Läser ${a.fil} …`,
   summarize: (a) => `Läsa arbetsfilen ${a.fil}`,

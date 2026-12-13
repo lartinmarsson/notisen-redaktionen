@@ -464,6 +464,8 @@ describe("hand-over to a colleague's bot (S-03, S-05, S-12)", () => {
     expect(sys).toContain("Minne om Fredrik (delas av alla Fredriks bots)");
     expect(sys).toContain("får bara veta om du tar uppgiften");
     expect(offeredTo(salj)[0]).not.toContain("remember");
+    // The hand-over is worked on for Fredrik: his workspace (the hand-over's files are there) stays readable (U-04 is about answering).
+    expect(offeredTo(salj)[0]).toEqual(expect.arrayContaining(["read_file", "list_files", "table_read", "search_conversations"]));
   });
 
   it("allow always saves an entry: the next hand-over goes straight through", async () => {
