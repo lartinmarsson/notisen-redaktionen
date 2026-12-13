@@ -1,7 +1,9 @@
 import { ApprovalSchema } from "@redaktionen/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ChatMessage } from "../src/providers/types.js";
-import { addConnector, enable, review, toolCall } from "./support/connectors.js";
+import { and, eq } from "drizzle-orm";
+import { toolRules } from "../src/db/schema.js";
+import { addConnector, enable, review, toolCall, tools } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 import { ScriptedProvider } from "./support/scripted-provider.js";
@@ -124,6 +126,40 @@ describe("approval cards for connector write tools", () => {
     await martin.waitForRun(runId!);
     expect(fake.calls.length).toBe(before);
     expect(lastToolResult(t.script.requests.at(-1)!)).toContain("får bara läsa");
+  });
+});
+
+describe("an unreviewed connector tool never runs on a stored allow", () => {
+  it("a tool changed since review asks again despite allow, and its card's 'Tillåt alltid' stores nothing", async () => {
+    const { t, martin, connector, bot } = await setup();
+    const send = `${connector.slug}__send_message`;
+    const db = t.hub.ctx.db;
+    const ruleRow = async () =>
+      (await db.select().from(toolRules).where(and(eq(toolRules.botId, bot.id), eq(toolRules.tool, send))))[0]?.rule ?? null;
+    expect((await martin.put(`/bots/${bot.id}/tools/${send}`, { rule: "allow" })).status).toBe(200);
+    t.script.push(toolCall(send, { to: "Anna", text: "1" }), { text: "Ok." });
+    expect((await martin.waitForRun((await martin.send(bot.id, "Anna 1")).runId!)).status).toBe("completed");
+
+    // The tool changes on the server (here: an admin marks it unreviewed again): the stored allow no longer applies.
+    const id = (await tools(martin, connector.id)).find((x) => x.name === "send_message")!.id;
+    expect((await martin.patch(`/admin/connectors/${connector.id}/tools/${id}`, { reviewed: false })).status).toBe(200);
+    const sent = fake.calls.filter((c) => c.tool === "send_message").length;
+    t.script.push(toolCall(send, { to: "Anna", text: "2" }), { text: "Ok." });
+    const r = await martin.send(bot.id, "Anna 2");
+    expect((await martin.waitForRun(r.runId!, ["completed", "waiting_approval"])).status).toBe("waiting_approval");
+    expect(fake.calls.filter((c) => c.tool === "send_message")).toHaveLength(sent);
+    // Neither allow nor ask_once_per_run may be stored for it now.
+    expect((await martin.put(`/bots/${bot.id}/tools/${send}`, { rule: "allow" })).status).toBe(400);
+    expect((await martin.put(`/bots/${bot.id}/tools/${send}`, { rule: "ask_once_per_run" })).status).toBe(400);
+
+    // "Tillåt alltid" on its card counts as once: the call runs, no rule is stored.
+    expect((await martin.put(`/bots/${bot.id}/tools/${send}`, { rule: "ask" })).status).toBe(200);
+    const res = await martin.post(`/approvals/${(await parked(martin, bot.id)).id}/decision`, { decision: "allow_always" });
+    expect(res.status).toBe(200);
+    expect(res.body.approval.resolutionNote).toContain("inte granskat");
+    expect((await martin.waitForRun(r.runId!)).status).toBe("completed");
+    expect(fake.calls.filter((c) => c.tool === "send_message")).toHaveLength(sent + 1);
+    expect(await ruleRow()).toBe("ask");
   });
 });
 

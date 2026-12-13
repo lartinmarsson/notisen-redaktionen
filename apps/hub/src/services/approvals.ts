@@ -1,4 +1,5 @@
 import { describeFieldErrors, validateToolArgs } from "../gateway/args.js";
+import { OUTSIDE_LIMITS_PREFIX } from "../gateway/limits.js";
 import type { ApprovalStatus, DecideApprovalRequest } from "@redaktionen/shared";
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -100,7 +101,14 @@ export async function decideApproval(
     req.decision === "allow_once" ? "allowed_once" : req.decision === "allow_always" ? "allowed_always" : "denied";
   // A memory write after outside content, or an action for a colleague's bot (asked_by_other),
   // is always asked: "allow always" covers this call only.
-  const storesRule = req.decision === "allow_always" && approval.reason === "rule";
+  // Never a rule from a card outside the limits ("Tillåt inom gränser" would become allow without limits),
+  // nor for an app tool no admin has reviewed (it would only count as the default anyway, see ruleAllowed).
+  const outsideLimits = approval.reason === "rule" && approval.summary.startsWith(OUTSIDE_LIMITS_PREFIX);
+  const unreviewed =
+    req.decision === "allow_always" && approval.reason === "rule" && approval.connectorId !== null && !outsideLimits
+      ? await ctx.gateway.lookupTool(approval.tool).then((t) => !t || (!!t.connector && t.reviewed !== true))
+      : false;
+  const storesRule = req.decision === "allow_always" && approval.reason === "rule" && !outsideLimits && !unreviewed;
   // W-07: on a browser card "allow always" means "on this site": a site rule for bot + domain,
   // never a tool rule that would let the bot click anywhere.
   const siteRule = storesRule && approval.browser && approval.browser.action !== "fill_login" ? approval.browser.domain : null;
@@ -120,8 +128,11 @@ export async function decideApproval(
         decidedAt: new Date(),
         ...(req.decision === "allow_always" && !storesRule
           ? {
-              resolutionNote:
-                approval.reason === "asked_by_other"
+              resolutionNote: outsideLimits
+                ? "Gällde bara den här gången: anropet låg utanför gränserna, och gränserna gäller som förut."
+                : unreviewed
+                ? "Gällde bara den här gången: verktyget är inte granskat av en admin, så det frågar varje gång."
+                : approval.reason === "asked_by_other"
                   ? "Gällde bara den här gången: när en kollegas bot frågar frågar jag alltid."
                   : approval.reason === "external_content" && ADDRESS_TOOLS.has(approval.tool)
                     ? "Gällde bara den här gången: en adress som inte finns i något du skrivit eller i något uppdraget läst frågar alltid efter innehåll utifrån."

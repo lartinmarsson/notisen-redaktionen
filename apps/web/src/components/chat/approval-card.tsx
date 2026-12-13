@@ -345,7 +345,11 @@ export function ApprovalCard({
   // G-08: someone logged in through a hand-over (BankID or the like): every browser action asks until the owner
   // logs out of the site, and the hub counts "allow always" as once, so it is not offered.
   const strongLogin = approval.reason === "strong_login";
-  const noAlways = asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal || strongLogin;
+  // An app tool no admin has reviewed (new, or changed since the review) asks every time: the hub counts "allow always" as once.
+  const botTool = findBotTool(tools.data, approval.tool);
+  const unreviewed = approval.connectorId !== null && botTool?.reviewed === false;
+  const noAlways =
+    asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal || strongLogin || outsideLimits || unreviewed;
   const split = noteFirst ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
@@ -654,6 +658,10 @@ export function ApprovalCard({
                 : "Boten frågar alltid först här, så det finns ingen ”Tillåt alltid”."
               : askedByOther
               ? "När boten svarar en kollegas bot frågar den alltid först, så här finns ingen ”Tillåt alltid”."
+              : outsideLimits
+              ? "Anropet ligger utanför gränserna, så det finns ingen ”Tillåt alltid”. Gränserna gäller som förut."
+              : unreviewed
+              ? "Verktyget är inte granskat av en admin ännu, så det frågar varje gång och det finns ingen ”Tillåt alltid”."
               : "”Tillåt alltid” sparar en regel så att den här boten gör detta utan att fråga nästa gång."}
           </p>
         )}

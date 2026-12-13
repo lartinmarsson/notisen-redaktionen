@@ -119,9 +119,12 @@ export function brokenLimits(limits: readonly ToolLimit[], args: Record<string, 
   return limits.map((l) => brokenLimit(l, args)).filter((x): x is string => x !== null);
 }
 
+/** How an outside-limits card's summary starts (the app and decideApproval recognise the card by it). */
+export const OUTSIDE_LIMITS_PREFIX = "Utanför gränsen:";
+
 /** "Utanför gränsen: rabatt 15 är mer än 10" – the first line of the card. */
 export function outsideLimitsNote(broken: readonly string[]): string {
-  return `Utanför gränsen: ${broken.join("; ")}.`;
+  return `${OUTSIDE_LIMITS_PREFIX} ${broken.join("; ")}.`;
 }
 
 /** The limits in plain text for the log: "rabatt ≤ 10, till slutar på @notisen.se". */

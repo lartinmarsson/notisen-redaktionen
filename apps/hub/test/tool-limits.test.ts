@@ -127,11 +127,15 @@ describe("Tillåt inom gränser", () => {
     expect(card!.summary.split("\n")[0]).toBe("Utanför gränsen: rabatt 15 är mer än 10.");
     expect(calls("skicka_offert").length).toBe(sent);
 
-    // "Tillåt alltid" stores allow, as before, and the limits go.
-    expect((await martin.post(`/approvals/${card!.id}/decision`, { decision: "allow_always" })).status).toBe(200);
+    // "Tillåt alltid" on a card outside the limits counts as once: the call runs, the limits stay.
+    const decided = await martin.post(`/approvals/${card!.id}/decision`, { decision: "allow_always" });
+    expect(decided.status).toBe(200);
+    expect(decided.body.approval.resolutionNote).toContain("utanför gränserna");
     const list = BotToolsResponseSchema.parse((await martin.get(`/bots/${bot.id}/tools`)).body);
     const after = list.connectors.flatMap((g) => g.tools).find((x) => x.name === offert)!;
-    expect(after).toMatchObject({ rule: "allow", limits: [] });
+    expect(after).toMatchObject({ rule: "allow_within", limits: [{ arg: "rabatt", op: "max", value: 10 }] });
+    // The next call outside the limits asks again.
+    expect(await runs(bot.id, offert, { kund: "Acme", rabatt: "20" })).toBe(false);
   });
 
   it("a missing argument or a number that cannot be read asks", async () => {

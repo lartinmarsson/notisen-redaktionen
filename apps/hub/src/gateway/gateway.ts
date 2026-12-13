@@ -335,7 +335,7 @@ export class ToolGateway {
       connectorId: tool.connector?.id ?? null,
       connectorName: tool.connector?.name ?? null,
       reviewed: tool.reviewed ?? true,
-      allowedRules: [...(tool.allowedRules ?? ALL_RULES), ...(limitsAllowed(tool) ? (["allow_within"] as const) : [])],
+      allowedRules: [...(tool.allowedRules ?? ALL_RULES).filter((r) => ruleAllowed(tool, r)), ...(limitsAllowed(tool) ? (["allow_within"] as const) : [])],
       limits: eff.limits,
       // handoff_accept / handoff_decline reach the model only in a hand-over's run, create_suggestion only in a scan.
       offered,
@@ -1604,6 +1604,9 @@ const ALL_RULES: readonly ToolRule[] = ["allow", "ask", "ask_once_per_run", "blo
  */
 export function ruleAllowed(tool: RegisteredTool, rule: ToolRule): boolean {
   if (rule === "allow_within") return limitsAllowed(tool);
+  // A connector tool no admin has reviewed (new, or changed since the review) asks or is blocked: an allow stored
+  // before the change counts as the default, so a changed tool never runs unseen on an old "Tillåt alltid".
+  if (tool.connector && tool.reviewed !== true && (rule === "allow" || rule === "ask_once_per_run")) return false;
   return (tool.allowedRules ?? ALL_RULES).includes(rule);
 }
 
