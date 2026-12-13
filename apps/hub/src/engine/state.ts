@@ -90,6 +90,10 @@ export interface RunState {
   /** Long jobs (goal.ts): checks that sent the bot back to work, and the tool calls the run had at the latest check. */
   goalChecks?: number;
   goalCheckedAt?: number;
+  /** The model gave an empty final answer and was asked once to write it. */
+  emptyNudged?: boolean;
+  /** The answer stopped at the length limit and the model was asked once to go on. */
+  lengthContinued?: boolean;
   /** Long runs: the turns' estimated tokens right after old tool results were last cut (compact.ts). */
   compactedAt?: number;
   /** The run waited for the owner (a card their new message closed): that message is not an interjection in ongoing work. */

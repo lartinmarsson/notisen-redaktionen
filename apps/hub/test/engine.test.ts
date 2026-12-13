@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runs } from "../src/db/schema.js";
 import { COMPACT_EVERY, CUT_NOTE, compactTurns, KEEP_RECENT } from "../src/engine/compact.js";
-import { CONTINUE_NOTE, MAX_STEPS, MAX_STEPS_OWNER_TASK } from "../src/engine/engine.js";
+import { CONTINUE_NOTE, FINAL_STEP_NOTE, MAX_STEPS, MAX_STEPS_OWNER_TASK } from "../src/engine/engine.js";
 import { GOAL_EVERY_TOOLS, GOAL_NOTE, parseGoalAnswer } from "../src/engine/goal.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -211,14 +211,22 @@ describe("engine", () => {
     expect(active).toHaveLength(0);
   });
 
-  it(`the owner's own task goes on past ${MAX_STEPS} steps and fails after ${MAX_STEPS_OWNER_TASK}`, { timeout: 120_000 }, async () => {
+  it(`the owner's own task goes on past ${MAX_STEPS} steps; at ${MAX_STEPS_OWNER_TASK} the last step answers without tools`, { timeout: 120_000 }, async () => {
     const bot = await martin.createBot(t);
-    for (let i = 0; i < MAX_STEPS_OWNER_TASK + 2; i++) t.script.push({ toolCalls: [{ name: "get_current_time", args: {} }] });
+    // The model would go on calling tools: the last step offers none and its text is the answer.
+    for (let i = 0; i < MAX_STEPS_OWNER_TASK + 2; i++) {
+      t.script.push((msgs) =>
+        msgs.at(-1)?.content === FINAL_STEP_NOTE ? { text: "Det här hann jag." } : { toolCalls: [{ name: "get_current_time", args: {} }] },
+      );
+    }
     const run = await martin.waitForRun((await martin.send(bot.id, "Loopa")).runId!, undefined, 110_000);
-    expect(run.status).toBe("failed");
+    expect(run.status).toBe("completed");
     expect(run.steps).toBe(MAX_STEPS_OWNER_TASK);
-    expect(run.error).toMatch(/efter 200 steg/);
-    expect((await martin.get(`/bots/${bot.id}`)).body.bot.status).toBe("error");
+    expect(t.script.offered.at(-1)).toEqual([]);
+    expect(t.script.requests.at(-1)!.at(-1)).toEqual({ role: "user", content: FINAL_STEP_NOTE });
+    expect(t.script.offered.at(-2)).toContain("get_current_time");
+    const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.at(-1)).toMatchObject({ senderType: "bot", text: "Det här hann jag." });
   });
 
   it("a paused bot starts no runs and explains why", async () => {

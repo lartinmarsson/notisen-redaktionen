@@ -45,13 +45,14 @@ export function reviewMessages(
   material: SelfCheckMaterial = {},
 ): ChatMessage[] {
   const task = turns.filter((t) => t.role === "user").map((t) => t.content as string);
+  // The newest results first (what the draft most likely rests on), then shown in the run's order.
   const sources: string[] = [];
   let budget = 12_000;
-  for (const t of turns) {
+  for (const t of [...turns].reverse()) {
     if (t.role !== "tool" || budget <= 0) continue;
     const part = clip(t.content, Math.min(3000, budget));
     budget -= part.length;
-    sources.push(part);
+    sources.unshift(part);
   }
   return [
     {

@@ -5,6 +5,7 @@ import {
   type ModelToolCall,
   type ModelTurn,
   type ModelUsage,
+  looksLikeContextLength,
   ProviderError,
 } from "./types.js";
 
@@ -17,7 +18,12 @@ export interface OpenAICompatibleOptions {
    * (Cached tokens, OpenAI's standard prompt_tokens_details.cached_tokens, are read for every provider.)
    */
   openRouter?: boolean;
+  /** Longest wait for the answer to start or for its next chunk (default STREAM_IDLE_TIMEOUT_MS). */
+  idleTimeoutMs?: number;
 }
+
+/** A model call ends when nothing has arrived for this long (before the answer starts, or between chunks). */
+export const STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 /** OpenRouter's API host (openrouter.ai or a subdomain). */
 export function isOpenRouter(baseUrl: string): boolean {
@@ -54,7 +60,7 @@ interface StreamChunk {
     cost?: number;
     prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
   } | null;
-  error?: { message?: string };
+  error?: { message?: string; code?: number | string };
 }
 
 function joinUrl(baseUrl: string, path: string): string {
@@ -111,7 +117,16 @@ function toWire(m: ChatMessage): Record<string, unknown> {
   }
 }
 
-function httpError(status: number, detail: string): ProviderError {
+/** Retry-After as seconds or an HTTP date, in ms; undefined when absent or unreadable. */
+export function retryAfterMs(value: string | null, now = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const v = value.trim();
+  if (/^\d+(\.\d+)?$/.test(v)) return Math.round(Number(v) * 1000);
+  const at = Date.parse(v);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
+}
+
+function httpError(status: number, detail: string, retryAfter?: string | null): ProviderError {
   const suffix = detail ? ` Svar: ${detail}` : "";
   if (status === 401 || status === 403) {
     return new ProviderError("auth", `Modelleverantören nekade åtkomst (HTTP ${status}). Kontrollera API-nyckeln.${suffix}`, "", status);
@@ -120,7 +135,13 @@ function httpError(status: number, detail: string): ProviderError {
     return new ProviderError("http", `Modellen eller adressen hittades inte hos leverantören (HTTP 404).${suffix}`, "", status);
   }
   if (status === 429) {
-    return new ProviderError("http", `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`, "", status);
+    return new ProviderError(
+      "http",
+      `Modelleverantören begränsar anropen just nu (HTTP 429). Försök igen om en stund.${suffix}`,
+      "",
+      status,
+      retryAfterMs(retryAfter ?? null),
+    );
   }
   if (status >= 500) {
     return new ProviderError("http", `Modellen gick inte att nå just nu (HTTP ${status}). Försök igen om en stund.${suffix}`, "", status);
@@ -187,23 +208,55 @@ export class OpenAICompatibleProvider implements ModelProvider {
         : {}),
     };
 
-    let res = await this.post(body, req.signal);
+    // A call that has gone quiet (no answer, or no chunk for idleMs) ends as a transient failure instead of
+    // hanging until Node's own limit. Any bytes, keep-alive comments included, count as life.
+    const idleMs = this.opts.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
+    const idle = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const touch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(), idleMs);
+    };
+    const signal = AbortSignal.any([req.signal, idle.signal]);
+    const quiet = `Modellen svarade inte på ${Math.round(idleMs / 1000)} sekunder.`;
+    touch();
+    try {
+      return await this.stream(req, body, signal, idle.signal, touch, quiet, started);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async stream(
+    req: ModelRequest,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    idle: AbortSignal,
+    touch: () => void,
+    quiet: string,
+    started: number,
+  ): Promise<ModelTurn> {
+    const post = () => this.post(body, signal, req.signal, idle, quiet);
+    let res = await post();
     // A model that does not take reasoning_effort answers 400: once more without it, so a wrong admin
-    // setting never stops the runs. Logged for the admin (the user sees nothing).
+    // setting never stops the runs. Logged for the admin (the user sees nothing). A too long request is not that.
     if (res.status === 400 && "reasoning_effort" in body) {
       const detail = await errorDetail(res);
+      if (looksLikeContextLength(detail)) throw httpError(400, detail);
       console.warn(`reasoning_effort refused by ${new URL(this.opts.baseUrl).host} for model ${req.model}; retried without it: ${detail}`);
       delete body.reasoning_effort;
-      res = await this.post(body, req.signal);
+      res = await post();
     }
-    if (!res.ok) throw httpError(res.status, await errorDetail(res));
+    if (!res.ok) throw httpError(res.status, await errorDetail(res), res.headers.get("retry-after"));
     if (!res.body) throw new ProviderError("bad_response", "Modelleverantören skickade ett tomt svar.");
+    touch();
 
     let text = "";
     const calls = new Map<number, PartialToolCall>();
     let lastIndex = -1;
     let usage: ModelUsage | null = null;
     let finished = false;
+    let finishReason: string | null = null;
     let ttftMs: number | null = null;
 
     const handle = (payload: string) => {
@@ -218,7 +271,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
         throw new ProviderError("bad_response", "Modelleverantören skickade data som inte gick att tolka.", text);
       }
       if (chunk.error) {
-        throw new ProviderError("http", `Modelleverantören rapporterade ett fel: ${chunk.error.message ?? "okänt fel"}`, text);
+        // An error inside a stream that began with HTTP 200 (OpenRouter's "Overloaded" and the like).
+        const code = Number(chunk.error.code);
+        const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : undefined;
+        throw new ProviderError("stream_error", `Modelleverantören rapporterade ett fel: ${chunk.error.message ?? "okänt fel"}`, text, status);
       }
       if (chunk.usage) {
         const u: ModelUsage = {
@@ -255,7 +311,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
           if (tc.function?.arguments) current.arguments += tc.function.arguments;
           calls.set(index, current);
         }
-        if (choice.finish_reason) finished = true;
+        if (choice.finish_reason) {
+          finished = true;
+          finishReason = choice.finish_reason;
+        }
       }
     };
 
@@ -266,6 +325,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        touch();
         buffer += decoder.decode(value, { stream: true });
         let sep: number;
         while ((sep = buffer.search(/\r?\n\r?\n/)) >= 0) {
@@ -288,6 +348,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.", text);
+      if (idle.aborted) throw new ProviderError("stream_cut", quiet, text);
       throw new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.", text);
     }
     if (!finished) {
@@ -298,10 +359,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
       .sort(([a], [b]) => a - b)
       .filter(([, c]) => c.name)
       .map(([i, c]) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || "{}" }));
-    return { text, toolCalls, usage, ttftMs };
+    return { text, toolCalls, usage, ttftMs, finishReason };
   }
 
-  private async post(body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+  private async post(body: Record<string, unknown>, signal: AbortSignal, userSignal: AbortSignal, idle: AbortSignal, quiet: string): Promise<Response> {
     try {
       return await fetch(joinUrl(this.opts.baseUrl, "/chat/completions"), {
         method: "POST",
@@ -310,7 +371,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
         signal,
       });
     } catch {
-      if (signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
+      if (userSignal.aborted) throw new ProviderError("aborted", "Anropet avbröts.");
+      if (idle.aborted) throw new ProviderError("network", quiet);
       throw new ProviderError(
         "network",
         `Kunde inte nå modelleverantören på ${new URL(this.opts.baseUrl).host}. Kontrollera adressen och att tjänsten är igång.`,

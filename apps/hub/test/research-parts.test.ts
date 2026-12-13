@@ -7,7 +7,7 @@ import { PART_REFUSED_RESULT } from "../src/gateway/gateway.js";
 import { RESEARCH_ONLY_RESULT } from "../src/gateway/tools/research.js";
 import { defineTool } from "../src/gateway/types.js";
 import { sleep } from "../src/lib/time.js";
-import type { ChatMessage } from "../src/providers/types.js";
+import { type ChatMessage, ProviderError } from "../src/providers/types.js";
 import { updateSettings } from "../src/services/settings.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 import type { ScriptStep, ScriptTurn } from "./support/scripted-provider.js";
@@ -56,6 +56,8 @@ afterAll(async () => {
  */
 const partPlan = new Map<string, ScriptTurn[]>();
 const botPlan = new Map<string, ScriptTurn[]>();
+/** A part's next call fails once with this (then its plan goes on). */
+const failOnce = new Map<string, ScriptTurn>();
 const text = (m: ChatMessage | undefined) => (typeof m?.content === "string" ? m.content : "");
 const partOf = (msgs: ChatMessage[]) => text(msgs[1]).match(/^Din del: (.+)$/m)?.[1] ?? null;
 const isPart = (msgs: ChatMessage[]) => text(msgs[1]).startsWith("[Deluppgift");
@@ -63,6 +65,11 @@ const botOf = (msgs: ChatMessage[]) => text(msgs[0]).match(/^Du är (.+?)(?:, [^
 const universal: ScriptStep = (msgs) => {
   const part = partOf(msgs);
   if (part !== null) {
+    const fail = failOnce.get(part);
+    if (fail) {
+      failOnce.delete(part);
+      return fail;
+    }
     if (text(msgs.at(-1)).includes("Stegen för deluppgiften är slut")) return { text: `Tak nått för ${part}.` };
     const step = msgs.filter((m) => m.role === "assistant").length;
     return partPlan.get(part)?.[step] ?? { text: `Sammanfattning för ${part}.` };
@@ -75,6 +82,7 @@ beforeEach(async () => {
   t.script.reset();
   partPlan.clear();
   botPlan.clear();
+  failOnce.clear();
   inFlight = 0;
   maxInFlight = 0;
   t.script.push(...Array.from({ length: 300 }, () => universal));
@@ -205,6 +213,19 @@ describe("delegate_research (R5)", () => {
     expect(result).toContain(`### Del 1: Evig (stegen tog slut efter ${STEPS})\nTak nått för Evig.`);
     expect(result).toContain("### Del 2: Kort (klar efter 1 steg)\nKort svar med källa");
     expect((await callsOf(runId!)).filter((c) => c.tool === "slow_lookup")).toHaveLength(STEPS - 1);
+  });
+
+  it("a part's call that fails before anything came back is tried again (the main loop's retries)", async () => {
+    const bot = await newBot();
+    planBot(bot, delegate("Allt om Y", ["Skakig", "Lugn"]), { text: "Klart." });
+    failOnce.set("Skakig", { error: new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.") });
+    partPlan.set("Skakig", [{ text: "Skakigt men klart, källa https://example.test/s" }]);
+    partPlan.set("Lugn", [{ text: "Lugnt svar." }]);
+    const { runId } = await martin.send(bot.id, "Ta reda på allt om Y");
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    expect(partRequests("Skakig")).toHaveLength(2);
+    const result = text(mainRequests(bot)[1]!.r.findLast((m) => m.role === "tool"));
+    expect(result).toContain("### Del 1: Skakig (klar efter 1 steg)\nSkakigt men klart");
   });
 
   it("a part that tries something needing a card is refused inside the part – no card, the run goes on", async () => {

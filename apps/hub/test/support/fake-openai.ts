@@ -118,6 +118,26 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: Fa
           ]);
         case "fake-cut":
           return sse(res, [delta({ content: "Det här svaret " }), delta({ content: "bryts mitt" })], { cut: true });
+        case "fake-error-chunk":
+          // OpenRouter: HTTP 200, then an error inside the stream.
+          return sse(res, [{ error: { code: 502, message: "Overloaded" } }], { done: false });
+        case "fake-length":
+          return sse(res, [delta({ content: "Ett långt svar som" }), delta({}, "length"), usage(10, 4096)]);
+        case "fake-429":
+          res.writeHead(429, { "content-type": "application/json", "retry-after": "2" }).end(JSON.stringify({ error: { message: "rate limited" } }));
+          return;
+        case "fake-context":
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens." } }));
+          return;
+        case "fake-silent":
+          // Never answers (the connection stays open).
+          return;
+        case "fake-stall":
+          // Starts the answer, then goes quiet.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(`data: ${JSON.stringify(delta({ tool_calls: [{ index: 0, id: "c1", function: { name: "get_current_time", arguments: "" } }] }))}\n\n`);
+          return;
         case "fake-500":
           res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "overloaded" } }));
           return;

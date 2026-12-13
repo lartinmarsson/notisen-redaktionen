@@ -12,6 +12,8 @@ export interface ScriptTurn {
   delayMs?: number;
   /** After streaming the chunks, wait until aborted (simulates a slow model). */
   hang?: boolean;
+  /** The finish_reason reported (e.g. "length"). */
+  finishReason?: string;
   /** Fail the call with this error (after streaming the chunks). */
   error?: ProviderError;
 }
@@ -75,7 +77,7 @@ export class ScriptedProvider implements ModelProvider {
     } catch {
       throw new ProviderError("aborted", "Anropet avbröts.", text);
     }
-    if (turn.error) throw new ProviderError(turn.error.kind, turn.error.message, text, turn.error.status);
+    if (turn.error) throw new ProviderError(turn.error.kind, turn.error.message, text, turn.error.status, turn.error.retryAfterMs);
     return {
       text,
       toolCalls: (turn.toolCalls ?? []).map((c) => ({
@@ -84,6 +86,7 @@ export class ScriptedProvider implements ModelProvider {
         arguments: JSON.stringify(c.args),
       })),
       usage: turn.usage === undefined ? { inputTokens: 100, outputTokens: 20 } : turn.usage,
+      ...(turn.finishReason ? { finishReason: turn.finishReason } : {}),
     };
   }
 }
