@@ -449,7 +449,9 @@ export class ConnectorTriggerService {
    */
   async setPaused(row: ConnectorTriggerRow, paused: boolean): Promise<ConnectorTrigger> {
     const now = this.now();
-    const longPause = !!row.pausedAt && now.getTime() - row.pausedAt.getTime() > REBASELINE_AFTER_MS;
+    // Only the owner's own pause starts over; after a pause for failures (or a tool that could not be polled)
+    // the next poll catches up on what came in meanwhile (afterGap).
+    const longPause = row.pausedReason === "owner" && !!row.pausedAt && now.getTime() - row.pausedAt.getTime() > REBASELINE_AFTER_MS;
     const [updated] = await this.app.db
       .update(connectorTriggers)
       .set(
@@ -756,9 +758,17 @@ export class ConnectorTriggerService {
     return { poll: this.toPoll(poll), trigger: await this.view(fresh) };
   }
 
-  /** True when the next poll should only record what is there: first poll, asked for, or no good poll for long. */
-  private needsBaseline(t: ConnectorTriggerRow, now: Date): boolean {
-    if (t.baselineNeeded || !t.lastOkPollAt) return true;
+  /** True when the next poll should only record what is there: first poll, or asked for (owner reactivated, moved, resumed). */
+  private needsBaseline(t: ConnectorTriggerRow): boolean {
+    return t.baselineNeeded || !t.lastOkPollAt;
+  }
+
+  /**
+   * No good poll for long (needs_auth, failures, a paused bot, a pause for failures): the poll after it catches up
+   * on what came in meanwhile instead of starting over, so a tips inbox loses nothing.
+   */
+  private afterGap(t: ConnectorTriggerRow, now: Date): boolean {
+    if (!t.lastOkPollAt) return false;
     const gap = Math.max(REBASELINE_AFTER_MS, 2 * t.intervalMinutes * 60_000);
     return now.getTime() - t.lastOkPollAt.getTime() > gap;
   }
@@ -823,7 +833,8 @@ export class ConnectorTriggerService {
       return poll;
     }
 
-    const baseline = this.needsBaseline(t, now);
+    const baseline = this.needsBaseline(t);
+    const gap = !baseline && this.afterGap(t, now);
     const since = baseline ? new Date(now.getTime() - DAY) : new Date(t.lastOkPollAt!.getTime() - OVERLAP_MS);
     const res = await this.app.gateway.pollTool({
       botId: t.botId,
@@ -880,20 +891,35 @@ export class ConnectorTriggerService {
     counts.new = fresh.length;
 
     let fired: { eventIds: string[]; threadId: string; message: MessageRow[] } | null = null;
-    if (baseline) {
+    const asBaseline = async (list: ConnectorTriggerStoredItem[]) => {
       await this.insertItems(
         db,
         t.id,
-        fresh.map((i) => ({ externalId: i.externalId, status: "baseline" as const, skipReason: null, eventId: null })),
+        list.map((i) => ({ externalId: i.externalId, status: "baseline" as const, skipReason: null, eventId: null })),
         now,
       );
-      if (fresh.length) skip("baseline", fresh.length);
+      if (list.length) skip("baseline", list.length);
+    };
+    // After a gap: what came after the last good poll fires (caps as always); what is older stays as it was;
+    // items without a usable time cannot be placed, so they are not fired and the owner hears how many.
+    let untimed = 0;
+    if (baseline) {
+      await asBaseline(fresh);
+    } else if (gap) {
+      const from = since.getTime();
+      const at = (i: ConnectorTriggerStoredItem) => (i.time ? Date.parse(i.time) : NaN);
+      const newer = fresh.filter((i) => at(i) >= from);
+      const rest = fresh.filter((i) => !(at(i) >= from));
+      untimed = rest.filter((i) => !Number.isFinite(at(i))).length;
+      await asBaseline(rest);
+      fired = await this.handleNew(t, bot, newer, now, skip, counts);
     } else {
       fired = await this.handleNew(t, bot, fresh, now, skip, counts);
     }
 
     const poll = await record(baseline ? "baseline" : "ok", null);
     await this.afterPoll(t, poll, { ok: true, baseline, now });
+    if (untimed) await this.tellUntimedSkipped(t, untimed);
     if (fired) {
       for (const m of fired.message) publishMessageCreated(this.app, bot, m);
       for (const id of fired.eventIds) await this.publishEvent(id);
@@ -1191,6 +1217,30 @@ export class ConnectorTriggerService {
         .returning();
       return { row: p!, paused: true };
     });
+  }
+
+  /** After a gap: items without a time could not be told apart from old ones and were not handled. The owner hears how many. */
+  private async tellUntimedSkipped(row: ConnectorTriggerRow, n: number): Promise<void> {
+    const { db } = this.app;
+    const k = KIND_TEXT[row.kind];
+    const what = `${n} ${n === 1 ? k.one : k.many}`;
+    const text = `${k.label}en "${row.name}" kunde inte kontrollera på ett tag. Nu hittades ${what} utan tidsangivelse som inte går att skilja från äldre, så de hanterades inte. Titta igenom dem själv om något kan ha missats.`;
+    const bot = await findBot(db, row.botId);
+    if (bot) {
+      const threadId = await privateThreadId(db, bot.id);
+      const message = await insertMessageRow(db, { threadId, senderType: "system", text: text.slice(0, 1000) });
+      publishMessageCreated(this.app, bot, message);
+    }
+    await this.app.notifications
+      .notify({
+        userId: row.ownerId,
+        kind: "trigger_paused",
+        botId: row.botId,
+        title: `${k.label}en "${row.name}" hoppade över ${what}`,
+        body: text,
+        link: { type: "connector_trigger", id: row.id },
+      })
+      .catch((err) => console.error("notify untimed skipped failed", err));
   }
 
   /** A pause the owner did not ask for: a line in the bot's thread, the activity log, and a notification (mandatory). */

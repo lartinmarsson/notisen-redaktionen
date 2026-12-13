@@ -717,6 +717,27 @@ describe("failures, pauses and the owner", () => {
     expect((await polls(trigger.id))[0]).toMatchObject({ outcome: "baseline", fired: 0 });
     expect((await triggerOf(trigger.id)).watchingSince).toBe(clock.now().toISOString());
   });
+
+  it("after more than a day without a good poll, what came after the last good poll fires; items without a time are counted to the owner", async () => {
+    const { bot, trigger } = await watching();
+    const firstSince = (await triggerOf(trigger.id)).watchingSince;
+    // No good poll for 26 hours (the connection needed a new sign-in, or the bot was paused).
+    advance(26 * 60);
+    const tip = mail("Tips om kommunen", { minutesAgo: 20 * 60 });
+    mail("Utan tid", { date: "okänd" });
+    t.script.push({ text: "Tipset är sparat." });
+    await tick();
+    const [poll] = await polls(trigger.id);
+    expect(poll).toMatchObject({ outcome: "ok", new: 2, fired: 1, skipped: { baseline: 1 } });
+    expect((await eventsOf(trigger.id)).map((e) => e.items[0]!.externalId)).toEqual([tip.id]);
+    // Not started over: "Bevakar från" stays.
+    expect((await triggerOf(trigger.id)).watchingSince).toBe(firstSince);
+    const notes = await t.hub.ctx.db
+      .select()
+      .from(notifications)
+      .where(and(eq(notifications.botId, bot.id), eq(notifications.kind, "trigger_paused")));
+    expect(notes.map((n) => n.title)).toEqual([`Mejlbevakningen "${trigger.name}" hoppade över 1 mejl`]);
+  });
 });
 
 describe("Väntar på dig and the overview", () => {

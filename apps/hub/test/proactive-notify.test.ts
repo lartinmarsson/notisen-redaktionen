@@ -269,18 +269,23 @@ describe("quiet hours (P-10)", () => {
           (i: { kind: string; suggestion?: Suggestion }) => i.kind === "suggestion" && i.suggestion!.id === s!.id,
         );
       expect(await inInbox()).toBe(false);
-      expect((await notes(martin)).unreadCount).toBe(0);
-      expect(ws.ofType("notification.created").filter((e) => e.notification.botId === bot.id)).toHaveLength(0);
+      // An approval card expires: its notification is never held (it would expire before the morning).
+      const early = (await notes(martin)).notifications.filter((n) => n.botId === bot.id);
+      expect(early.map((n) => n.kind)).toEqual(["approval"]);
+      expect(early[0]!.deliveredAt).toBe("2026-03-23T19:30:00.000Z");
+      expect(ws.ofType("notification.created").filter((e) => e.notification.botId === bot.id).map((e) => e.notification.kind)).toEqual([
+        "approval",
+      ]);
 
-      // Still quiet in the night; at 07.00 the next working day everything arrives.
+      // Still quiet in the night; at 07.00 the next working day the rest arrives.
       clock.set("2026-03-24T05:30:00Z");
       await t.hub.ctx.proactive.tick();
-      expect((await notes(martin)).unreadCount).toBe(0);
+      expect((await notes(martin)).unreadCount).toBe(1);
       clock.set("2026-03-24T06:00:30Z");
       await t.hub.ctx.proactive.tick();
       const list = (await notes(martin)).notifications.filter((n) => n.botId === bot.id);
       expect(list.map((n) => n.kind).sort()).toEqual(["approval", "suggestion"]);
-      expect(list.every((n) => n.deliveredAt === "2026-03-24T06:00:30.000Z")).toBe(true);
+      expect(list.find((n) => n.kind === "suggestion")!.deliveredAt).toBe("2026-03-24T06:00:30.000Z");
       expect(await inInbox()).toBe(true);
       await ws.waitFor((e) => e.type === "notification.created" && e.notification.botId === bot.id && e.notification.kind === "suggestion");
       await martin.post(`/runs/${r.runId}/stop`);

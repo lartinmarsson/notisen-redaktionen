@@ -1,24 +1,28 @@
 import { ACTIVE_RUN_STATUSES, type ModelTier, type RunStatus } from "@redaktionen/shared";
-import { and, asc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
   approvals,
   boardComments,
   boardPosts,
+  boardTriggerEvents,
   bots,
   browserScreenshots,
+  connectorTriggerEvents,
   exchanges,
   groups,
   messages,
   models,
   providers,
+  routineRuns,
   routines,
   runQueue,
   runs,
   skills,
   toolCalls,
   users,
+  webhookEvents,
 } from "../db/schema.js";
 import {
   ProviderError,
@@ -139,6 +143,8 @@ export function finalAnswer(turns: ChatMessage[]): string | null {
 const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
 
 const ACTIVE = [...ACTIVE_RUN_STATUSES];
+/** reconcileAutomation leaves a run that ended less than this ago to its own end hook. */
+const AUTOMATION_SETTLE_GRACE_MS = 5 * 60_000;
 
 interface ActiveLoop {
   botId: string;
@@ -351,11 +357,14 @@ export class RunEngine implements AgentEngine {
     await this.app.exchanges.expire();
     await this.app.browserLogins.expire();
     await this.app.connectors.cleanupOAuthStates();
+    // Nothing of this process is running yet: every ended run's automation row can be settled now.
+    await this.reconcileAutomation(0);
     await this.drainAll();
   }
 
   startExpiryTimer(intervalMs = 60_000): void {
     this.expiryTimer = setInterval(() => {
+      this.reconcileAutomation().catch((err) => console.error("reconcileAutomation failed", err));
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
       this.app.exchanges.expire().catch((err) => console.error("expire exchanges failed", err));
       this.app.browserLogins.expire().catch((err) => console.error("expire browser logins failed", err));
@@ -406,6 +415,75 @@ export class RunEngine implements AgentEngine {
   }
 
   /**
+   * A routine's or trigger's history row is settled after its run ended (automationEnded). If the hub died or that
+   * step threw in between, the row would stay queued or running for ever, and a routine skips every later time as
+   * previous_active. This settles such rows: a row whose run ended (more than `graceMs` ago, so a run ending right
+   * now is left to its own hook) gets runEnded again; a row whose run is gone fails; a queued row with no waiting
+   * queue item is cancelled. On boot (graceMs 0) and with the expiry timer.
+   */
+  async reconcileAutomation(graceMs = AUTOMATION_SETTLE_GRACE_MS): Promise<void> {
+    const { db } = this.app;
+    const cutoff = new Date(Date.now() - graceMs).toISOString();
+    const kinds = [
+      { table: routineRuns, queueCol: sql`routine_run_id`, svc: this.app.routines, publish: (id: string) => this.app.routines.publishRun(id) },
+      { table: webhookEvents, queueCol: sql`webhook_event_id`, svc: this.app.webhooks, publish: (id: string) => this.app.webhooks.publishEvent(id) },
+      {
+        table: boardTriggerEvents,
+        queueCol: sql`board_trigger_event_id`,
+        svc: this.app.boardTriggers,
+        publish: (id: string) => this.app.boardTriggers.publishEvent(id),
+      },
+      {
+        table: connectorTriggerEvents,
+        queueCol: sql`connector_trigger_event_id`,
+        svc: this.app.connectorTriggers,
+        publish: (id: string) => this.app.connectorTriggers.publishEvent(id),
+      },
+    ];
+    for (const k of kinds) {
+      // Running (or waiting on a card), but the run has ended (or is gone).
+      const stuck = await db.execute<{ id: string; run_id: string | null }>(sql`
+        select e.id, e.run_id from ${k.table} e left join ${runs} r on r.id = e.run_id
+        where e.status in ('running', 'waiting') and e.ended_at is null
+          and (r.id is null or (r.status in ('completed', 'failed', 'stopped') and r.ended_at < ${cutoff}::timestamptz))
+        limit 100`);
+      for (const row of stuck.rows) {
+        const [run] = row.run_id ? await db.select().from(runs).where(eq(runs.id, row.run_id)) : [];
+        try {
+          if (!run) throw new Error("run gone");
+          const status = run.status as AutomationRunEnd["status"];
+          const [last] =
+            status === "completed"
+              ? await db
+                  .select({ text: messages.text })
+                  .from(messages)
+                  .where(and(eq(messages.runId, run.id), eq(messages.senderType, "bot")))
+                  .orderBy(desc(messages.createdAt))
+                  .limit(1)
+              : [];
+          await k.svc.runEnded(run, { status, answer: last?.text ?? null, tainted: run.tainted === true, note: run.error });
+        } catch (err) {
+          if (run) console.error("settling an automation row failed", err);
+        }
+        // Whatever happened above, the row never stays running.
+        await db.execute(sql`
+          update ${k.table} set status = 'failed', ended_at = now(),
+            error = coalesce(error, 'Körningen avbröts innan den hann avslutas.')
+          where id = ${row.id} and status in ('running', 'waiting') and ended_at is null`);
+        await k.publish(row.id);
+      }
+      // Queued, but nothing waits in the queue for it any more (the row and its queue item are written, and taken,
+      // in one transaction, so this is never a row on its way in).
+      const orphans = await db.execute<{ id: string }>(sql`
+        select e.id from ${k.table} e
+        where e.status = 'queued'
+          and not exists (select 1 from ${runQueue} q where q.${k.queueCol} = e.id and q.status = 'waiting')
+        limit 100`);
+      for (const row of orphans.rows) await k.svc.queueCancelled(row.id);
+    }
+  }
+
+  /**
    * Shutdown: no new runs start (launch and drain are no-ops from now on), the timer stops, and
    * every loop in this process is aborted. A run that ends in time is closed as interrupted; a
    * loop stuck in something that ignores the abort (a tool call) is left after `graceMs` – its
@@ -434,6 +512,8 @@ export class RunEngine implements AgentEngine {
   async drain(threadId: string): Promise<void> {
     if (this.closing) return;
     const { db } = this.app;
+    // A scheduled routine that waited past the catch-up window (behind a card or a long task) is skipped, not run late.
+    await this.app.routines.skipStale(threadId);
     let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
     let cancelled: {
       exchangeId: string | null;

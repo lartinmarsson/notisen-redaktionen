@@ -1,8 +1,9 @@
 import type { RoutineRun, RoutineSchedule } from "@redaktionen/shared";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { parseRoutineText } from "../src/automation/parse.js";
 import { describeSchedule, nextRuns } from "../src/automation/schedule.js";
-import { routines } from "../src/db/schema.js";
+import { routineRuns, routines } from "../src/db/schema.js";
 import { ProviderError } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -338,6 +339,78 @@ describe("routines (R-01–R-05)", () => {
     const resumed = (await martin.post(`/routines/${routine.id}/resume`)).body.routine;
     expect(resumed).toMatchObject({ status: "active", consecutiveFailures: 0, nextRunAt: "2026-03-23T10:15:00.000Z" });
     expect((await martin.get("/inbox")).body.items.some((i: { kind: string }) => i.kind === "routine_paused")).toBe(false);
+  });
+
+  it("a history row left running after its run ended (the hub died in between) is settled, so later times run", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const routine = await create(bot.id, { name: "Fastnad", task: "Gör läget", schedule: { kind: "interval", minutes: 15 } });
+    clock.set("2026-03-23T08:15:05Z");
+    t.script.push({ text: "Läget är lugnt." });
+    await t.hub.ctx.routines.tick();
+    const [done] = await waitForRuns(routine.id, (r) => r.length === 1 && ended(r[0]!));
+    await t.hub.ctx.engine.idle();
+    // As if the hub died after the run ended but before the routine heard of it.
+    await t.hub.ctx.db
+      .update(routineRuns)
+      .set({ status: "running", endedAt: null, result: null })
+      .where(eq(routineRuns.id, done!.id));
+    clock.set("2026-03-23T08:30:05Z");
+    await t.hub.ctx.routines.tick();
+    expect((await runsOf(routine.id))[0]).toMatchObject({ status: "skipped", skipReason: "previous_active" });
+
+    await t.hub.ctx.engine.reconcileAutomation(0);
+    const settled = (await runsOf(routine.id)).find((r) => r.id === done!.id);
+    expect(settled).toMatchObject({ status: "completed", result: "Läget är lugnt.", deliveredTo: "thread" });
+    clock.set("2026-03-23T08:45:05Z");
+    t.script.push({ text: "Fortfarande lugnt." });
+    await t.hub.ctx.routines.tick();
+    const latest = await waitForRuns(routine.id, (r) => r.length === 3 && ended(r[0]!));
+    expect(latest[0]).toMatchObject({ status: "completed", result: "Fortfarande lugnt." });
+
+    // A queued row whose queue item is gone is given up; a running row whose run is gone fails.
+    const [orphan] = await t.hub.ctx.db
+      .insert(routineRuns)
+      .values({ routineId: routine.id, botId: bot.id, trigger: "schedule", status: "queued", scheduledFor: new Date() })
+      .returning();
+    await t.hub.ctx.engine.reconcileAutomation(0);
+    expect((await runsOf(routine.id)).find((r) => r.id === orphan!.id)).toMatchObject({ status: "skipped", skipReason: "cancelled" });
+    const [lost] = await t.hub.ctx.db
+      .insert(routineRuns)
+      .values({ routineId: routine.id, botId: bot.id, trigger: "schedule", status: "running", scheduledFor: new Date() })
+      .returning();
+    await t.hub.ctx.engine.reconcileAutomation(0);
+    expect((await runsOf(routine.id)).find((r) => r.id === lost!.id)).toMatchObject({ status: "failed" });
+  });
+
+  it("a scheduled run that waited in the queue past the catch-up window (behind an open card) is skipped, not run late", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const routine = await create(bot.id, { name: "Morgon", task: "Sammanfatta natten", schedule: weekly([1], ["10:00"]) });
+    // The owner's task parks on a card in the bot's thread.
+    t.script.push({ toolCalls: [{ name: "send_email", args: { to: "a@example.se", subject: "Hej", body: "Hej" } }] });
+    const parked = await martin.send(bot.id, "Mejla Anna");
+    await martin.waitForRun(parked.runId!, ["waiting_approval"]);
+    clock.set("2026-03-23T09:00:10Z");
+    await t.hub.ctx.routines.tick();
+    expect((await runsOf(routine.id))[0]).toMatchObject({ status: "queued" });
+    // Still within the hour: it waits.
+    clock.set("2026-03-23T09:50:00Z");
+    await t.hub.ctx.engine.drainAll();
+    expect((await runsOf(routine.id))[0]).toMatchObject({ status: "queued" });
+    // Past the hour: skipped while the card still waits.
+    clock.set("2026-03-23T10:00:11Z");
+    await t.hub.ctx.engine.drainAll();
+    expect((await runsOf(routine.id))[0]).toMatchObject({ status: "skipped", skipReason: "stale", runId: null });
+    // The card is answered: nothing of the routine runs late.
+    await martin.post(`/runs/${parked.runId}/stop`);
+    await martin.waitForRun(parked.runId!);
+    await t.hub.ctx.engine.idle();
+    expect(await runsOf(routine.id)).toHaveLength(1);
+    // Next week's time is not blocked.
+    clock.set("2026-03-30T08:00:10Z");
+    t.script.push({ text: "Natten var lugn." });
+    await t.hub.ctx.routines.tick();
+    const runs = await waitForRuns(routine.id, (r) => r.length === 2 && ended(r[0]!));
+    expect(runs[0]).toMatchObject({ status: "completed", trigger: "schedule" });
   });
 
   it("delivers to the board or by mail to the owner", async () => {

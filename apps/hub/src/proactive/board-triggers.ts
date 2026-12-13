@@ -6,12 +6,13 @@ import type {
   CreateBoardTriggerRequest,
   UpdateBoardTriggerRequest,
 } from "@redaktionen/shared";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { groupOf } from "../lib/group.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { boardPosts, boardTriggerEvents, boardTriggers, runQueue, runs } from "../db/schema.js";
-import { type AutomationRunEnd, excerpt, liveStatus, SKIP_FOR_BLOCK } from "../automation/routines.js";
+import { boardPosts, boardTriggerEvents, boardTriggers, exchanges, runQueue, runs } from "../db/schema.js";
+import { tellPausedAfterFailures } from "../automation/failures.js";
+import { type AutomationRunEnd, excerpt, liveStatus, MAX_CONSECUTIVE_FAILURES, SKIP_FOR_BLOCK } from "../automation/routines.js";
 import { safeName } from "../engine/prompt.js";
 import { notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
@@ -26,6 +27,10 @@ export type BoardTriggerEventRow = typeof boardTriggerEvents.$inferSelect;
 type PostRow = typeof boardPosts.$inferSelect;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Most runs one board trigger starts in an hour; more matching posts are skipped (over_limit). */
+export const BOARD_TRIGGER_MAX_PER_HOUR = 20;
+/** How many asked-by links chainForRun follows back (ask_bot / hand_off chains are short). */
+const MAX_CHAIN_HOPS = 8;
 
 export function normalizeFilter(f: Partial<BoardTriggerFilter> | undefined): BoardTriggerFilter {
   return {
@@ -185,7 +190,11 @@ export class BoardTriggerService {
   }
 
   async setPaused(row: BoardTriggerRow, paused: boolean): Promise<BoardTrigger> {
-    const [updated] = await this.app.db.update(boardTriggers).set({ paused, updatedAt: new Date() }).where(eq(boardTriggers.id, row.id)).returning();
+    const [updated] = await this.app.db
+      .update(boardTriggers)
+      .set({ paused, ...(paused ? {} : { consecutiveFailures: 0 }), updatedAt: new Date() })
+      .where(eq(boardTriggers.id, row.id))
+      .returning();
     await this.log(updated!, paused ? "board_trigger.paused" : "board_trigger.resumed");
     this.publish(updated!);
     return this.toTrigger(updated!);
@@ -236,14 +245,28 @@ export class BoardTriggerService {
 
   // ------------------------------------------------------------------ firing
 
-  /** The chain a post written by this run carries: the run's board-trigger event's chain, if any. */
+  /**
+   * The chain a post written by this run carries: the run's board-trigger event's chain, if any. A run that
+   * answers a question or takes a hand-over (ask_bot, hand_off) carries the chain of the run that asked, so a
+   * trigger's run cannot loop back to its own trigger through another bot.
+   */
   async chainForRun(runId: string): Promise<string[]> {
-    const [row] = await this.app.db
-      .select({ chain: boardTriggerEvents.chain })
-      .from(runs)
-      .innerJoin(boardTriggerEvents, eq(boardTriggerEvents.id, runs.boardTriggerEventId))
-      .where(eq(runs.id, runId));
-    return row?.chain ?? [];
+    let id: string | null = runId;
+    for (let i = 0; id && i < MAX_CHAIN_HOPS; i++) {
+      const [row]: { eventId: string | null; exchangeId: string | null }[] = await this.app.db
+        .select({ eventId: runs.boardTriggerEventId, exchangeId: runs.exchangeId })
+        .from(runs)
+        .where(eq(runs.id, id));
+      if (!row) return [];
+      if (row.eventId) {
+        const [e] = await this.app.db.select({ chain: boardTriggerEvents.chain }).from(boardTriggerEvents).where(eq(boardTriggerEvents.id, row.eventId));
+        return e?.chain ?? [];
+      }
+      if (!row.exchangeId) return [];
+      const [ex] = await this.app.db.select({ askerRunId: exchanges.askerRunId }).from(exchanges).where(eq(exchanges.id, row.exchangeId));
+      id = ex?.askerRunId ?? null;
+    }
+    return [];
   }
 
   /** A new post: every active, matching trigger (not the author bot's own) queues a run. */
@@ -280,6 +303,18 @@ export class BoardTriggerService {
         const bot = await findBot(tx, trigger.botId);
         const blocked = bot ? await botBlockReason(tx, bot) : "archived";
         if (blocked || !bot) return skip(SKIP_FOR_BLOCK[blocked ?? "archived"]);
+        // A rate cap like a webhook's (the trigger row is locked by the update above, so the count holds).
+        const [{ n }] = (await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(boardTriggerEvents)
+          .where(
+            and(
+              eq(boardTriggerEvents.triggerId, trigger.id),
+              ne(boardTriggerEvents.status, "skipped"),
+              gt(boardTriggerEvents.createdAt, new Date(Date.now() - 3600_000)),
+            ),
+          )) as [{ n: number }];
+        if (n >= BOARD_TRIGGER_MAX_PER_HOUR) return skip("over_limit");
         const [e] = await tx
           .insert(boardTriggerEvents)
           .values({ ...base, status: "queued" })
@@ -404,5 +439,45 @@ export class BoardTriggerService {
       })
       .where(and(eq(boardTriggerEvents.id, run.boardTriggerEventId), sql`${boardTriggerEvents.endedAt} is null`));
     await this.publishEvent(run.boardTriggerEventId);
+    // R-05: a failed run (or a failed Slack delivery) counts; a completed one resets the count.
+    if (run.boardTriggerId && (end.status === "completed" || end.status === "failed")) {
+      const failed = end.status === "failed" || !!deliveryError;
+      await this.countOutcome(run.boardTriggerId, failed ? (deliveryError ?? run.error ?? null) : null, failed);
+    }
+  }
+
+  /** Three failed runs in a row pause the trigger (as for routines and connector triggers). */
+  private async countOutcome(triggerId: string, error: string | null, failed: boolean): Promise<void> {
+    const { db } = this.app;
+    if (!failed) {
+      await db
+        .update(boardTriggers)
+        .set({ consecutiveFailures: 0 })
+        .where(and(eq(boardTriggers.id, triggerId), gt(boardTriggers.consecutiveFailures, 0)));
+      return;
+    }
+    const [counted] = await db
+      .update(boardTriggers)
+      .set({ consecutiveFailures: sql`${boardTriggers.consecutiveFailures} + 1` })
+      .where(eq(boardTriggers.id, triggerId))
+      .returning();
+    if (!counted || counted.paused || counted.consecutiveFailures < MAX_CONSECUTIVE_FAILURES) return;
+    const [paused] = await db
+      .update(boardTriggers)
+      .set({ paused: true, updatedAt: new Date() })
+      .where(and(eq(boardTriggers.id, triggerId), eq(boardTriggers.paused, false)))
+      .returning();
+    if (!paused) return;
+    await logActivity(db, {
+      actorType: "system",
+      type: "board_trigger.paused",
+      objectType: "board_trigger",
+      objectId: paused.id,
+      botId: paused.botId,
+      ownerId: paused.ownerId,
+      payload: { reason: "failures", failures: paused.consecutiveFailures },
+    });
+    this.publish(paused);
+    await tellPausedAfterFailures(this.app, { botId: paused.botId, ownerId: paused.ownerId, what: `Tavelbevakningen "${paused.name}"`, error });
   }
 }

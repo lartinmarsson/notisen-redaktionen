@@ -14,7 +14,7 @@ import {
   type RunStatus,
   type UpdateRoutineRequest,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -661,6 +661,50 @@ export class RoutineService {
       // M6 step C: "Kör nu" on a routine marks its run as manual, as for a scan or a brief.
       manual: row.rr.trigger === "manual",
     };
+  }
+
+  /**
+   * A scheduled run still waiting in the bot's thread (behind an open card or a long task) past the catch-up window
+   * is skipped (stale) instead of running hours late, as for a time missed while the hub was down. A follow-up is a
+   * single promise and still runs late; "Kör nu" too. Called by the engine's drain, also while the thread is busy.
+   */
+  async skipStale(threadId: string): Promise<void> {
+    const { db } = this.app;
+    const cutoff = new Date(this.now().getTime() - CATCH_UP_WINDOW_MS);
+    const stale = await db
+      .select({ queueId: runQueue.id, rr: routineRuns, routine: routines })
+      .from(runQueue)
+      .innerJoin(routineRuns, eq(routineRuns.id, runQueue.routineRunId))
+      .innerJoin(routines, eq(routines.id, routineRuns.routineId))
+      .where(
+        and(
+          eq(runQueue.threadId, threadId),
+          eq(runQueue.status, "waiting"),
+          eq(routineRuns.status, "queued"),
+          inArray(routineRuns.trigger, ["schedule", "catch_up"]),
+          lt(routineRuns.scheduledFor, cutoff),
+          NOT_FOLLOWUP,
+        ),
+      );
+    for (const s of stale) {
+      const skipped = await db.transaction(async (tx) => {
+        // Only if the drain did not take it meanwhile.
+        const [item] = await tx
+          .update(runQueue)
+          .set({ status: "cancelled" })
+          .where(and(eq(runQueue.id, s.queueId), eq(runQueue.status, "waiting")))
+          .returning({ id: runQueue.id });
+        if (!item) return false;
+        await tx
+          .update(routineRuns)
+          .set({ status: "skipped", skipReason: "stale", endedAt: new Date() })
+          .where(and(eq(routineRuns.id, s.rr.id), eq(routineRuns.status, "queued")));
+        return true;
+      });
+      if (!skipped) continue;
+      await this.log(s.routine, "system", "routine.run_skipped", { routineRunId: s.rr.id, reason: "stale", trigger: s.rr.trigger });
+      await this.publishRun(s.rr.id);
+    }
   }
 
   async markStarted(tx: DbOrTx, routineRunId: string, runId: string): Promise<void> {

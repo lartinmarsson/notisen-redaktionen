@@ -220,6 +220,35 @@ describe("schedule_followup", () => {
     expect(tool.rule).toBe("allow");
   });
 
+  it("a follow-up's own run books another only on the owner's card (no endless rebooking)", async () => {
+    const bot = await martin.createBot(t);
+    const owner = await findBot(t.hub.ctx.db, bot.id);
+    const first = await createFollowup(t.hub.ctx, owner!, { nar: "om 2 timmar", vad: "Kolla om Acme svarat" });
+    expect(first.ok).toBe(true);
+
+    clock.set("2026-12-12T12:00:10Z");
+    t.script.push(
+      { toolCalls: [{ name: "schedule_followup", args: { nar: "om 2 timmar", vad: "Kolla om Acme svarat" } }] },
+      { text: "Bokat igen." },
+    );
+    await t.hub.ctx.routines.tick();
+    const [run] = await routineRunsOf(bot.id);
+    await martin.waitForRun(run!.id, ["waiting_approval"]);
+    const [card] = (await martin.get(`/approvals?botId=${bot.id}&status=pending`)).body.approvals;
+    expect(card).toMatchObject({ tool: "schedule_followup", reason: "confirm" });
+    expect(card.summary).toContain("självt en uppföljning");
+    expect(await followupsOf(martin, bot.id)).toEqual([]);
+    await martin.post(`/approvals/${card.id}/decision`, { decision: "allow_once" });
+    await martin.waitForRun(run!.id);
+    expect((await followupsOf(martin, bot.id)).map((f) => f.task)).toEqual(["Kolla om Acme svarat"]);
+
+    // A run the owner started still books without a card.
+    t.script.push({ toolCalls: [{ name: "schedule_followup", args: { nar: "i morgon 9", vad: "Ring Acme" } }] }, { text: "Ok." });
+    const sent = await martin.send(bot.id, "Påminn dig om Acme i morgon");
+    expect((await martin.waitForRun(sent.runId!)).status).toBe("completed");
+    expect((await martin.get(`/runs/${sent.runId}`)).body.toolCalls[0]).toMatchObject({ outcome: "ok", approvalId: null });
+  });
+
   it("limits: at most 20 pending, at least 5 minutes and at most 180 days ahead", async () => {
     const bot = await martin.createBot(t);
     const row = (await findBot(t.hub.ctx.db, bot.id))!;
