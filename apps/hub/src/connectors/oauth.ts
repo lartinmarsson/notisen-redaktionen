@@ -265,13 +265,15 @@ export async function buildAuthorizationUrl(
 /**
  * Provider quirks on the sign-in URL. Google hands out a refresh token only with
  * access_type=offline, and again on a later sign-in only with prompt=consent: without them a
- * Google connection dies when the first access token expires (one hour).
+ * Google connection dies when the first access token expires (one hour). select_account makes Google ask
+ * which account every time: a person who connects a second account (the newsroom's mailbox beside their own)
+ * is otherwise sent straight into the account the browser happens to be signed in to.
  */
 export function addProviderParams(authorizationUrl: URL, authorizationServerUrl: string): void {
   const host = new URL(authorizationServerUrl).hostname;
   if (host === "accounts.google.com") {
     authorizationUrl.searchParams.set("access_type", "offline");
-    authorizationUrl.searchParams.set("prompt", "consent");
+    authorizationUrl.searchParams.set("prompt", "select_account consent");
   }
 }
 
