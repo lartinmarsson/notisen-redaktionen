@@ -72,7 +72,7 @@ export function BotsAdminSection() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="bots-admin">
-      <p className="max-w-lg text-[13px] text-text-2">
+      <p className="max-w-lg text-[13.5px] text-text-2">
         Alla bots i teamet. Du ser det som behövs för att hålla ordning: ägare, status, modell, senaste aktivitet och kostnad. Botarnas
         samtal, minne och instruktioner är ägarens och syns inte här.
       </p>
@@ -130,7 +130,7 @@ export function BotsAdminSection() {
       ) : list.error ? (
         <ErrorText error={errorMessage(list.error)} />
       ) : bots.length === 0 ? (
-        <p className="text-[13px] text-text-3" data-testid="bots-admin-empty">
+        <p className="text-[13.5px] text-text-3" data-testid="bots-admin-empty">
           {filtered ? "Inga bots matchar filtret." : "Det finns inga bots än."}
         </p>
       ) : (
@@ -140,7 +140,7 @@ export function BotsAdminSection() {
               <AdminBotRow key={b.id} bot={b} showOwner />
             ))}
           </ul>
-          <div className="flex items-center gap-3 text-[12.5px] text-text-3">
+          <div className="flex items-center gap-3 text-[13px] text-text-3">
             <span data-testid="bots-admin-count">{list.hasNextPage ? `Visar de ${bots.length} första` : bots.length === 1 ? "1 bot" : `${bots.length} bots`}</span>
             {list.hasNextPage && (
               <Button size="sm" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} data-testid="bots-admin-more">
@@ -221,12 +221,12 @@ export function AdminBotRow({
         <BotAvatar avatar={bot.avatar} size={32} className={bot.archived ? "opacity-50" : ""} />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-1.5">
-            <span className={`text-[14px] font-medium ${bot.archived ? "text-text-3" : ""}`} data-testid="admin-bot-name">
+            <span className={`text-[14.5px] font-medium ${bot.archived ? "text-text-3" : ""}`} data-testid="admin-bot-name">
               {bot.name}
             </span>
             {/* The main bot's label is often "Huvudbot" itself: the badge says it once. */}
             {bot.label && !(bot.isPrimary && bot.label.trim().toLowerCase() === "huvudbot") && (
-              <span className="text-[12.5px] text-text-3">{bot.label}</span>
+              <span className="text-[13px] text-text-3">{bot.label}</span>
             )}
             {bot.isPrimary && <Badge tone="accent">Huvudbot</Badge>}
             {bot.archived && <Badge>Arkiverad</Badge>}
@@ -286,7 +286,7 @@ export function AdminBotRow({
         </div>
       </div>
       {overCap && (
-        <div className="flex flex-col gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px]" data-testid="admin-bot-over-cap">
+        <div className="flex flex-col gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px]" data-testid="admin-bot-over-cap">
           <p>{overCap}</p>
           <div className="flex gap-2">
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("unarchive", true)} data-testid="admin-bot-override">
@@ -300,7 +300,7 @@ export function AdminBotRow({
       )}
       <ErrorText error={error} />
       <Dialog open={confirmArchive} onOpenChange={setConfirmArchive} title={`Arkivera ${bot.name}?`}>
-        <div className="flex flex-col gap-4 text-[13.5px]" data-testid="admin-archive-dialog">
+        <div className="flex flex-col gap-4 text-[14px]" data-testid="admin-archive-dialog">
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-text-2">
             <li>Uppdrag som boten håller på med stoppas. Det som redan gjorts ångras inte.</li>
             <li>Boten tar inget nytt arbete och syns inte för kollegor förrän den återställs.</li>

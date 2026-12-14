@@ -13,7 +13,7 @@ export function OutboxSection() {
   const botName = (id: string | null) => bots.data?.find((b) => b.id === id)?.name ?? "Okänd bot";
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         I utvecklingsläget skickas ingen e-post på riktigt. Det dina bots har skickat hamnar här.
       </p>
       {outbox.isPending ? (
@@ -21,7 +21,7 @@ export function OutboxSection() {
       ) : outbox.error ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(outbox.error)}</p>
       ) : outbox.data.emails.length === 0 ? (
-        <p className="text-[13px] text-text-3">Utkorgen är tom.</p>
+        <p className="text-[13.5px] text-text-3">Utkorgen är tom.</p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="outbox">
           {outbox.data.emails.map((m) => (
@@ -31,12 +31,12 @@ export function OutboxSection() {
                   Från {botName(m.botId)} · {formatWhen(m.createdAt)}
                 </span>
               </div>
-              <p className="mt-1 text-[13.5px]">
+              <p className="mt-1 text-[14px]">
                 <span className="text-text-3">Till </span>
                 <span className="font-medium" data-testid="outbox-to">{m.to}</span>
               </p>
-              <p className="text-[13.5px] font-semibold">{m.subject}</p>
-              <p className="mt-1 text-[13px] whitespace-pre-wrap text-text-2">{m.body}</p>
+              <p className="text-[14px] font-semibold">{m.subject}</p>
+              <p className="mt-1 text-[13.5px] whitespace-pre-wrap text-text-2">{m.body}</p>
             </li>
           ))}
         </ul>

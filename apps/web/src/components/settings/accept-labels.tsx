@@ -95,14 +95,14 @@ export function AcceptLabels({ connectors }: { connectors: AdminConnector[] }) {
   return (
     <div className="mt-2 flex flex-col gap-2" data-testid="accept-labels">
       {done && (
-        <p className="text-[13px] text-text-2" role="status" data-testid="accept-labels-done">
+        <p className="text-[13.5px] text-text-2" role="status" data-testid="accept-labels-done">
           {done}
         </p>
       )}
       {pending.length > 0 &&
         (open ? (
           <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3">
-            <p className="text-[13px]" data-testid="accept-labels-preview">
+            <p className="text-[13.5px]" data-testid="accept-labels-preview">
               {loading ? "Räknar funktionerna …" : describe(preview)}
             </p>
             <p className="text-xs text-text-3">
@@ -147,7 +147,7 @@ export function AppAcceptLabels({ appId }: { appId: string }) {
   if (unreviewed === 0) return null;
   return (
     <section className="rounded-xl border border-attention-line bg-surface p-3 sm:p-4" data-testid="app-accept-labels">
-      <p className="text-[13.5px] text-text-2">
+      <p className="text-[14px] text-text-2">
         Admin: {plural(unreviewed, "funktion", "funktioner")} i appen är inte godkända än, så botarna frågar innan de används.
       </p>
       <AcceptLabels connectors={slots} />

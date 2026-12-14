@@ -90,7 +90,7 @@ export function PeopleSection() {
       <div className="flex flex-col gap-8" data-testid="people-section">
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <p className="max-w-lg text-[13px] text-text-2" data-testid="people-intro">
+            <p className="max-w-lg text-[13.5px] text-text-2" data-testid="people-intro">
               De som får logga in i Stringer.{" "}
               {authMode.data === "google"
                 ? "Var och en loggar in med Google på sin e-postadress."
@@ -122,7 +122,7 @@ export function PeopleSection() {
             />
           )}
           {added && (
-            <p role="status" className="text-[13px] text-text-2" data-testid="people-added">
+            <p role="status" className="text-[13.5px] text-text-2" data-testid="people-added">
               {added}
             </p>
           )}
@@ -133,7 +133,7 @@ export function PeopleSection() {
           </ul>
           {inactive.length > 0 && (
             <div className="flex flex-col gap-2" data-testid="people-inactive">
-              <h3 className="text-[12.5px] font-medium text-text-3">Avstängda ({inactive.length})</h3>
+              <h3 className="text-[13px] font-medium text-text-3">Avstängda ({inactive.length})</h3>
               <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
                 {inactive.map((u) => (
                   <PersonRow key={u.id} user={u} isMe={false} google={google} />
@@ -212,7 +212,7 @@ function AddPerson({ google, onDone }: { google: boolean; onDone: (user: AdminUs
       }}
       data-testid="people-add-form"
     >
-      <h3 className="text-[13.5px] font-semibold">Ny person</h3>
+      <h3 className="text-[14px] font-semibold">Ny person</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Namn" htmlFor="person-new-name">
           <TextInput id="person-new-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" maxLength={100} autoFocus />
@@ -283,7 +283,7 @@ function PersonRow({ user, isMe, google }: { user: AdminUser; isMe: boolean; goo
         </span>
         <span className={`min-w-0 flex-1 ${user.active ? "" : "text-text-3"}`}>
           <span className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[14px] font-medium">{user.name}</span>
+            <span className="text-[14.5px] font-medium">{user.name}</span>
             {isMe && <Badge>Du</Badge>}
             {user.role === "admin" && <Badge tone="accent">Admin</Badge>}
             {!user.active && (
@@ -424,7 +424,7 @@ function PersonEditor({ user, isMe, google, onClose }: { user: AdminUser; isMe: 
         />
         <ErrorText error={error} />
         {saved && !error && !dirty && (
-          <p role="status" className="text-[13px] text-text-3" data-testid="person-saved">
+          <p role="status" className="text-[13.5px] text-text-3" data-testid="person-saved">
             Sparat
           </p>
         )}
@@ -497,7 +497,7 @@ function ActiveDialog({
       }}
       title={deactivate ? `Stäng av ${user.name}?` : `Återaktivera ${user.name}?`}
     >
-      <div className="flex flex-col gap-4 text-[13.5px]" data-testid={deactivate ? "deactivate-dialog" : "reactivate-dialog"}>
+      <div className="flex flex-col gap-4 text-[14px]" data-testid={deactivate ? "deactivate-dialog" : "reactivate-dialog"}>
         {deactivate ? (
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-text-2">
             <li>Hen loggas ut direkt på alla enheter och kan inte logga in igen.</li>

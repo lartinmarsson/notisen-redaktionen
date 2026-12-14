@@ -63,8 +63,8 @@ function AttentionRow({ a, bot, onOpen }: { a: Automation; bot: Bot | undefined;
         <TypeIcon type={a.kind} />
       </span>
       <button type="button" className="min-w-0 flex-1 text-left" onClick={onOpen} aria-label={`${a.name}: visa detaljer`}>
-        <span className="block truncate text-[13.5px] font-medium">{a.name}</span>
-        <span className="block text-[12.5px] text-attention" data-testid="attention-reason">
+        <span className="block truncate text-[14px] font-medium">{a.name}</span>
+        <span className="block text-[13px] text-attention" data-testid="attention-reason">
           {a.attention}
           {bot ? ` · ${bot.name}` : ""}
         </span>
@@ -147,7 +147,7 @@ export function AutomationList({
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="start" sideOffset={4} className="z-50 min-w-[200px] rounded-lg border border-line bg-surface p-1 text-[13px] shadow-pop">
+              <DropdownMenu.Content align="start" sideOffset={4} className="z-50 min-w-[200px] rounded-lg border border-line bg-surface p-1 text-[13.5px] shadow-pop">
                 <DropdownMenu.Item className="flex h-8 items-center gap-2 rounded-md px-2.5 outline-none data-[highlighted]:bg-surface-2" onSelect={() => setNewEvent("webhook")} data-testid="new-webhook">
                   <TypeIcon type="webhook" className="size-3.5" />
                   Ny webhook
@@ -209,14 +209,14 @@ export function AutomationList({
         </p>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong px-4 py-10 text-center" data-testid="automation-empty">
-          <p className="text-[14px] font-medium">Inget körs av sig självt än.</p>
-          <p className="mt-1 text-[13px] text-text-3">En rutin låter en bot göra något på ett schema, till exempel varje fredag kl. 15:00.</p>
+          <p className="text-[14.5px] font-medium">Inget körs av sig självt än.</p>
+          <p className="mt-1 text-[13.5px] text-text-3">En rutin låter en bot göra något på ett schema, till exempel varje fredag kl. 15:00.</p>
         </div>
       ) : (
         <>
           {attention.length > 0 && (
             <section className="overflow-hidden rounded-xl border border-attention-line/70 bg-attention-soft/40" data-testid="attention-section" aria-labelledby={`att-${place}`}>
-              <h2 id={`att-${place}`} className="flex items-center gap-2 px-3 pt-2.5 text-[12px] font-semibold tracking-wide text-attention uppercase">
+              <h2 id={`att-${place}`} className="flex items-center gap-2 px-3 pt-2.5 text-[12.5px] font-semibold tracking-wide text-attention uppercase">
                 Behöver dig <span className="tabular">{attention.length}</span>
               </h2>
               <ul className="divide-y divide-attention-line/40">
@@ -229,13 +229,13 @@ export function AutomationList({
           {showWeek ? (
             <WeekView items={shown} bots={bots} onOpen={(a) => openItem(a)} />
           ) : shown.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-text-3" data-testid="automation-no-match">
+            <p className="py-6 text-center text-[13.5px] text-text-3" data-testid="automation-no-match">
               Inget matchar. Ändra filtret eller sökningen.
             </p>
           ) : (
             sections.map((s) => (
               <section key={s.id} aria-labelledby={`sec-${place}-${s.id}`} data-testid="automation-section" data-section={s.id}>
-                <h2 id={`sec-${place}-${s.id}`} className="mb-1 flex items-baseline gap-2 px-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">
+                <h2 id={`sec-${place}-${s.id}`} className="mb-1 flex items-baseline gap-2 px-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">
                   {s.title}
                   <span className="tabular font-medium">{s.items.length}</span>
                   {s.hint && <span className="truncate font-normal tracking-normal normal-case">{s.hint}</span>}

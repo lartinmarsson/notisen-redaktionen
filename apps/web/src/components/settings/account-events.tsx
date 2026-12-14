@@ -79,14 +79,14 @@ export function AccountEvents({ people }: { people: AdminUser[] }) {
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="people-events-title" data-testid="people-events">
-      <h3 id="people-events-title" className="text-[14px] font-semibold">
+      <h3 id="people-events-title" className="text-[14.5px] font-semibold">
         Händelser
       </h3>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="text-[12.5px] text-text-3">
+        <p className="text-[13px] text-text-3">
           {withLogins ? "Inloggningar, utloggningar och ändringar av personer, nyast först." : "Nekade inloggningar och ändringar av personer, nyast först."}
         </p>
-        <label className="flex items-center gap-2 text-[12.5px] text-text-2">
+        <label className="flex items-center gap-2 text-[13px] text-text-2">
           <input
             type="checkbox"
             className="size-3.5 accent-[var(--color-accent)]"
@@ -104,9 +104,9 @@ export function AccountEvents({ people }: { people: AdminUser[] }) {
       ) : (
         <>
           {shown.length === 0 ? (
-            <p className="text-[13px] text-text-3">Inga händelser ännu.</p>
+            <p className="text-[13.5px] text-text-3">Inga händelser ännu.</p>
           ) : (
-            <ul className="divide-y divide-line rounded-xl border border-line text-[13px]">
+            <ul className="divide-y divide-line rounded-xl border border-line text-[13.5px]">
               {shown.map((e) => {
                 const line = detail(e, nameOf);
                 return (

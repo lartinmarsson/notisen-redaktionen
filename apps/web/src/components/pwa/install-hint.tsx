@@ -62,7 +62,7 @@ export function InstallHint() {
     <div
       role="status"
       data-testid="install-hint"
-      className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-soft px-3 py-1.5 text-[13px] text-accent-text"
+      className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-soft px-3 py-1.5 text-[13.5px] text-accent-text"
     >
       {mode === "ios" ? (
         <>

@@ -78,8 +78,8 @@ function AppRow({ app }: { app: App }) {
         >
           <ConnectorIcon icon={icon} host={app.first.host} size={36} className={status === "disabled" ? "opacity-60" : undefined} />
           <span className="min-w-0 flex-1">
-            <span className={cn("block truncate text-[14px] font-semibold", status === "disabled" && "text-text-2")}>{name}</span>
-            <span className="block truncate text-[12.5px] text-text-2">
+            <span className={cn("block truncate text-[14.5px] font-semibold", status === "disabled" && "text-text-2")}>{name}</span>
+            <span className="block truncate text-[13px] text-text-2">
               {description || (toolCount === 1 ? "1 verktyg" : `${toolCount} verktyg`)}
             </span>
           </span>
@@ -122,11 +122,11 @@ function PresetRow({ preset, isAdmin, onAdd }: { preset: ConnectorPreset; isAdmi
     >
       <ConnectorIcon icon={{ initial: preset.initial, color: preset.color }} brand={preset.key} size={36} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-semibold">{preset.name}</span>
-        <span className="block truncate text-[12.5px] text-text-2" title={preset.description}>
+        <span className="block truncate text-[14.5px] font-semibold">{preset.name}</span>
+        <span className="block truncate text-[13px] text-text-2" title={preset.description}>
           {preset.description}
         </span>
-        {!isAdmin && <span className="block truncate text-[12px] text-text-3">En admin kan lägga till den</span>}
+        {!isAdmin && <span className="block truncate text-[12.5px] text-text-3">En admin kan lägga till den</span>}
       </span>
       {isAdmin && (
         <Button size="sm" onClick={onAdd} data-testid="add-preset" aria-label={`Lägg till ${preset.name}`}>
@@ -168,7 +168,7 @@ function AppList() {
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4 px-3 py-5 sm:px-6">
-      <p className="text-[13.5px] text-text-2">
+      <p className="text-[14px] text-text-2">
         Anslut dina konton, så kan dina bots använda dem direkt – alltid med ditt eget konto. Det som skickar, betalar
         eller raderar frågar dig först.
       </p>
@@ -177,7 +177,7 @@ function AppList() {
           role={notice.tone === "error" ? "alert" : "status"}
           data-testid="connect-notice"
           data-tone={notice.tone}
-          className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-[13.5px] ${
+          className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-[14px] ${
             notice.tone === "ok" ? "border-line bg-surface-2" : "border-danger/30 bg-danger-soft"
           }`}
         >
@@ -201,7 +201,7 @@ function AppList() {
       ) : apps.length === 0 && addable.length === 0 ? (
         <div className="py-16 text-center">
           <p className="text-[15px] font-medium">Inga appar att ansluta än.</p>
-          <p className="mt-1 text-[13px] text-text-3">När en admin lägger till en app dyker den upp här.</p>
+          <p className="mt-1 text-[13.5px] text-text-3">När en admin lägger till en app dyker den upp här.</p>
         </div>
       ) : (
         <>
@@ -219,7 +219,7 @@ function AppList() {
           </label>
           <div className="flex flex-col gap-5" data-testid="connector-list">
             {apps.length === 0 && !search.trim() && (
-              <p className="text-[13.5px] text-text-3">
+              <p className="text-[14px] text-text-3">
                 Inga appar att ansluta än. När en admin lägger till en app dyker den upp här.
               </p>
             )}
@@ -228,7 +228,7 @@ function AppList() {
               if (list.length === 0) return null;
               return (
                 <section key={g.key} aria-labelledby={`appar-${g.key}`} data-testid="app-group" data-group={g.key}>
-                  <h2 id={`appar-${g.key}`} className="mb-2 text-[12.5px] font-semibold text-text-3">
+                  <h2 id={`appar-${g.key}`} className="mb-2 text-[13px] font-semibold text-text-3">
                     {g.title}
                   </h2>
                   <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -241,7 +241,7 @@ function AppList() {
             })}
             {addableShown.length > 0 && (
               <section aria-labelledby="appar-add" data-testid="app-group" data-group="add">
-                <h2 id="appar-add" className="mb-2 text-[12.5px] font-semibold text-text-3">
+                <h2 id="appar-add" className="mb-2 text-[13px] font-semibold text-text-3">
                   Kan läggas till
                 </h2>
                 <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -252,7 +252,7 @@ function AppList() {
               </section>
             )}
             {search.trim() !== "" && shown.length === 0 && addableShown.length === 0 && (
-              <p className="py-8 text-center text-[13.5px] text-text-3" data-testid="app-search-empty">
+              <p className="py-8 text-center text-[14px] text-text-3" data-testid="app-search-empty">
                 Ingen app matchar sökningen.
               </p>
             )}

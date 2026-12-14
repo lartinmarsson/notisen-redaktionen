@@ -48,7 +48,7 @@ function KindIcon({ kind }: { kind: Kind }) {
 }
 
 function Label({ children }: { children: React.ReactNode }) {
-  return <p className="mb-0.5 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">{children}</p>;
+  return <p className="mb-0.5 text-[12px] font-semibold tracking-wide text-text-3 uppercase">{children}</p>;
 }
 
 // ---- the change, by kind ---------------------------------------------------------------------------
@@ -73,24 +73,24 @@ function RoutineChangeView({ botId, change }: { botId: string; change: Extract<I
     <div className="flex flex-col gap-2" data-testid="improvement-routine">
       <div>
         <Label>Rutin</Label>
-        <p className="text-[13.5px] font-medium" data-testid="improvement-routine-name">
+        <p className="text-[14px] font-medium" data-testid="improvement-routine-name">
           {change.name}
         </p>
       </div>
       <div>
         <Label>När</Label>
-        <p className="text-[13.5px]" data-testid="improvement-routine-when">
+        <p className="text-[14px]" data-testid="improvement-routine-when">
           {preview.description}
         </p>
         {preview.nextRuns.length > 0 && (
-          <p className="tabular text-[12.5px] text-text-3" data-testid="improvement-routine-next">
+          <p className="tabular text-[13px] text-text-3" data-testid="improvement-routine-next">
             Nästa: {preview.nextRuns.slice(0, 3).map(formatAhead).join(" · ")}
           </p>
         )}
       </div>
       <div>
         <Label>Uppgift</Label>
-        <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="improvement-routine-task">
+        <p className="text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="improvement-routine-task">
           {change.task}
         </p>
       </div>
@@ -104,7 +104,7 @@ function ListDiff({ before, after, ordered, testId }: { before: string[] | null;
   const List = ordered ? "ol" : "ul";
   return (
     <div data-testid={testId}>
-      <List className={`${ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5 text-[13.5px] leading-relaxed`}>
+      <List className={`${ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5 text-[14px] leading-relaxed`}>
         {after.map((x, i) => {
           const added = before !== null && !before.includes(x);
           return (
@@ -116,7 +116,7 @@ function ListDiff({ before, after, ordered, testId }: { before: string[] | null;
         })}
       </List>
       {removed.length > 0 && (
-        <ul className="mt-1 space-y-0.5 pl-5 text-[13px] text-text-3" aria-label="Tas bort">
+        <ul className="mt-1 space-y-0.5 pl-5 text-[13.5px] text-text-3" aria-label="Tas bort">
           {removed.map((x, i) => (
             <li key={i} className="whitespace-pre-wrap line-through decoration-danger/50 [overflow-wrap:anywhere]" data-kind="removed">
               <span className="sr-only">Tas bort: </span>
@@ -125,7 +125,7 @@ function ListDiff({ before, after, ordered, testId }: { before: string[] | null;
           ))}
         </ul>
       )}
-      {after.length === 0 && <p className="text-[13px] text-text-3">Inga.</p>}
+      {after.length === 0 && <p className="text-[13.5px] text-text-3">Inga.</p>}
     </div>
   );
 }
@@ -136,13 +136,13 @@ function SkillChangeView({ proposal, change }: { proposal: ImprovementProposal; 
     <div className="flex flex-col gap-2" data-testid="improvement-skill">
       <div>
         <Label>Färdighet</Label>
-        <p className="text-[13.5px] font-medium" data-testid="improvement-skill-name">
+        <p className="text-[14px] font-medium" data-testid="improvement-skill-name">
           {change.name}
-          {before && before.name !== change.name && <span className="ml-1.5 text-[12.5px] font-normal text-text-3 line-through">{before.name}</span>}
+          {before && before.name !== change.name && <span className="ml-1.5 text-[13px] font-normal text-text-3 line-through">{before.name}</span>}
         </p>
-        <p className="text-[13px] text-text-2">{change.description}</p>
+        <p className="text-[13.5px] text-text-2">{change.description}</p>
         {before && before.description !== change.description && (
-          <p className="text-[12.5px] text-text-3 line-through decoration-danger/50">{before.description}</p>
+          <p className="text-[13px] text-text-3 line-through decoration-danger/50">{before.description}</p>
         )}
       </div>
       <div>
@@ -172,15 +172,15 @@ function MissingToolView({ change, admin }: { change: Extract<ImprovementChange,
     <div className="flex flex-col gap-2" data-testid="improvement-tool">
       <div>
         <Label>Verktyg</Label>
-        <p className="text-[13.5px] font-medium" data-testid="improvement-tool-name">
+        <p className="text-[14px] font-medium" data-testid="improvement-tool-name">
           {change.tool}
         </p>
       </div>
       <div>
         <Label>Varför</Label>
-        <p className="text-[13.5px] leading-relaxed [overflow-wrap:anywhere]">{change.why}</p>
+        <p className="text-[14px] leading-relaxed [overflow-wrap:anywhere]">{change.why}</p>
       </div>
-      <p className="text-[12.5px] text-text-3">
+      <p className="text-[13px] text-text-3">
         {admin
           ? "Godtar du sparas önskemålet under Önskade verktyg i Admin. Inget ändras hos boten."
           : "Godtar du går önskemålet till en admin, som kan lägga till verktyget. Inget ändras hos boten."}
@@ -366,14 +366,14 @@ function StatusLine({ proposal }: { proposal: ImprovementProposal }) {
       return null;
     case "snoozed":
       return (
-        <p className="flex items-center gap-1 text-[12.5px] text-text-3" data-testid="improvement-status">
+        <p className="flex items-center gap-1 text-[13px] text-text-3" data-testid="improvement-status">
           <Clock className="size-3.5" aria-hidden />
           {proposal.snoozedUntil ? `Tillbaka ${formatAhead(proposal.snoozedUntil)}` : "Senare"}
         </p>
       );
     case "accepted":
       return (
-        <p className="flex items-center gap-1 text-[12.5px] text-ok" data-testid="improvement-status">
+        <p className="flex items-center gap-1 text-[13px] text-ok" data-testid="improvement-status">
           <Check className="size-3.5" aria-hidden />
           Godtaget{proposal.edited ? " med dina ändringar" : ""}
           {proposal.decidedAt ? ` ${formatWhen(proposal.decidedAt)}` : ""}.
@@ -381,14 +381,14 @@ function StatusLine({ proposal }: { proposal: ImprovementProposal }) {
       );
     case "dismissed":
       return (
-        <p className="flex items-center gap-1 text-[12.5px] text-text-3" data-testid="improvement-status">
+        <p className="flex items-center gap-1 text-[13px] text-text-3" data-testid="improvement-status">
           <X className="size-3.5" aria-hidden />
           Avfärdat{proposal.dismissReason ? `: ${proposal.dismissReason}` : "."}
         </p>
       );
     case "undone":
       return (
-        <p className="flex items-center gap-1 text-[12.5px] text-text-3" data-testid="improvement-status">
+        <p className="flex items-center gap-1 text-[13px] text-text-3" data-testid="improvement-status">
           <Undo2 className="size-3.5" aria-hidden />
           Godtaget och sedan ångrat.
         </p>
@@ -401,7 +401,7 @@ type Panel = "edit" | "dismiss" | "snooze" | null;
 /** Built on a week that may hold content from outside: the hub's note, shown before accepting (quietly). */
 export function OutsideNote({ note }: { note: string | null | undefined }) {
   return (
-    <p role="note" className="flex items-start gap-2 text-[12.5px] leading-relaxed text-text-2" data-testid="improvement-outside">
+    <p role="note" className="flex items-start gap-2 text-[13px] leading-relaxed text-text-2" data-testid="improvement-outside">
       <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
       <span>{note ?? "Förslaget bygger på en vecka där boten läste innehåll utifrån. Läs ändringen noga innan du godtar."}</span>
     </p>
@@ -463,7 +463,7 @@ export function ImprovementCard({ proposal, context, outsideNoteAbove = false }:
       aria-label={`Förbättringsförslag: ${proposal.title}`}
     >
       {context}
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2 px-4 py-2 text-[12.5px] text-text-3">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2 px-4 py-2 text-[13px] text-text-3">
         <KindIcon kind={proposal.kind} />
         <span className="font-medium text-text-2" data-testid="improvement-kind">
           {kindLabel(proposal)}
@@ -476,7 +476,7 @@ export function ImprovementCard({ proposal, context, outsideNoteAbove = false }:
           <h3 className="text-[15px] leading-snug font-semibold" data-testid="improvement-title">
             {proposal.title}
           </h3>
-          <p className="mt-0.5 line-clamp-3 text-[13.5px] leading-relaxed text-text-2 [overflow-wrap:anywhere]" data-testid="improvement-reason">
+          <p className="mt-0.5 line-clamp-3 text-[14px] leading-relaxed text-text-2 [overflow-wrap:anywhere]" data-testid="improvement-reason">
             {proposal.reason}
           </p>
         </div>
@@ -485,7 +485,7 @@ export function ImprovementCard({ proposal, context, outsideNoteAbove = false }:
 
         {panel === "edit" ? (
           <div className="rounded-lg border border-accent/40 p-3" data-testid="improvement-editor">
-            <p className="mb-2 text-[12.5px] text-text-2">Ändra förslaget. Det godtas som du sparar det.</p>
+            <p className="mb-2 text-[13px] text-text-2">Ändra förslaget. Det godtas som du sparar det.</p>
             <EditView proposal={proposal} onAccept={acceptEdited} onCancel={() => setPanel(null)} />
           </div>
         ) : (
@@ -494,7 +494,7 @@ export function ImprovementCard({ proposal, context, outsideNoteAbove = false }:
 
         <StatusLine proposal={proposal} />
         {proposal.status === "accepted" && !proposal.canUndo && proposal.undoProblem && (
-          <p className="text-[12.5px] text-text-3" data-testid="improvement-undo-problem">
+          <p className="text-[13px] text-text-3" data-testid="improvement-undo-problem">
             Går inte att ångra: {proposal.undoProblem}
           </p>
         )}

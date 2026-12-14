@@ -26,7 +26,7 @@ export function PersonBots({ user, onTransfer }: { user: AdminUser; onTransfer: 
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3" data-testid="person-bots">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-[13px] font-semibold">
+        <h4 className="text-[13.5px] font-semibold">
           {genitive(user.name.split(" ")[0] ?? user.name)} bots {bots.data && <span className="font-normal text-text-3">({list.length})</span>}
         </h4>
         {list.length > 0 && (
@@ -41,7 +41,7 @@ export function PersonBots({ user, onTransfer }: { user: AdminUser; onTransfer: 
       ) : bots.error ? (
         <ErrorText error={errorMessage(bots.error)} />
       ) : list.length === 0 ? (
-        <p className="text-[13px] text-text-3" data-testid="person-bots-empty">
+        <p className="text-[13.5px] text-text-3" data-testid="person-bots-empty">
           Inga bots.
         </p>
       ) : (
@@ -151,7 +151,7 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
       ) : (
         <form
           noValidate
-          className="flex flex-col gap-4 text-[13.5px]"
+          className="flex flex-col gap-4 text-[14px]"
           onSubmit={(e) => {
             e.preventDefault();
             void send(false);
@@ -159,11 +159,11 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
           data-testid="transfer-dialog"
         >
           <fieldset className="flex flex-col gap-1.5">
-            <legend className="mb-1.5 flex w-full items-center justify-between text-[13px] font-medium">
+            <legend className="mb-1.5 flex w-full items-center justify-between text-[13.5px] font-medium">
               Bots att flytta
               <button
                 type="button"
-                className="text-[12.5px] font-normal text-accent-text hover:underline"
+                className="text-[13px] font-normal text-accent-text hover:underline"
                 onClick={() => {
                   setPicked(allPicked ? new Set() : new Set(bots.map((b) => b.id)));
                   setConflicts([]);
@@ -220,8 +220,8 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
 
           <div className="grid gap-3 sm:grid-cols-2" data-testid="transfer-explainer">
             <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2.5">
-              <p className="mb-1 text-[12.5px] font-semibold">Följer med boten</p>
-              <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[12.5px] text-text-2">
+              <p className="mb-1 text-[13px] font-semibold">Följer med boten</p>
+              <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[13px] text-text-2">
                 <li>Tråden och hela historiken</li>
                 <li>Botens eget minne om arbetet</li>
                 <li>Färdigheter, rutiner, webhooks och bevakningar</li>
@@ -230,15 +230,15 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
               </ul>
             </div>
             <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2.5">
-              <p className="mb-1 text-[12.5px] font-semibold">Följer inte med</p>
-              <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[12.5px] text-text-2">
+              <p className="mb-1 text-[13px] font-semibold">Följer inte med</p>
+              <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[13px] text-text-2">
                 <li>{genitive(first)} personliga anteckningar. De är om {first} och stannar hos hen.</li>
                 <li>{genitive(first)} sparade inloggningar i valvet</li>
                 <li>{genitive(first)} inloggningar i webbläsaren</li>
               </ul>
             </div>
           </div>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-[12.5px] text-text-2">
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-text-2">
             <li>Öppna godkännandekort, frågor och överlämningar stängs utan beslut. Pågående uppdrag stoppas.</li>
             <li>Boten lämnar {genitive(first)} grupper.</li>
             <li>
@@ -249,7 +249,7 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
 
           {conflicts.some((c) => picked.has(c.botId)) && (
             <div className="flex flex-col gap-2.5 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2.5" data-testid="transfer-conflicts">
-              <p className="text-[13px]">{receiver?.name ?? "Mottagaren"} har redan bots med samma namn. Ge dem nya namn:</p>
+              <p className="text-[13.5px]">{receiver?.name ?? "Mottagaren"} har redan bots med samma namn. Ge dem nya namn:</p>
               {conflicts
                 .filter((c) => picked.has(c.botId))
                 .map((c) => (
@@ -270,7 +270,7 @@ function TransferDialog({ from, bots, onClose }: { from: AdminUser; bots: AdminB
 
           {overCap && (
             <div className="flex flex-col gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2.5" data-testid="transfer-over-cap">
-              <p className="text-[13px]">{overCap}</p>
+              <p className="text-[13.5px]">{overCap}</p>
               <Button size="sm" variant="primary" className="self-start" disabled={busy} onClick={() => void send(true)} data-testid="transfer-override">
                 Tillåt ändå
               </Button>
@@ -297,11 +297,11 @@ function TransferDone({ result, toName, onClose }: { result: TransferBotsRespons
   const copied = result.transferred.reduce((n, t) => n + t.filesCopied, 0);
   const skipped = result.transferred.reduce((n, t) => n + t.filesSkipped, 0);
   return (
-    <div className="flex flex-col gap-3 text-[13.5px]" data-testid="transfer-done">
+    <div className="flex flex-col gap-3 text-[14px]" data-testid="transfer-done">
       <p role="status">
         {result.transferred.length === 1 ? "1 bot" : `${result.transferred.length} bots`} flyttades till {toName}.
       </p>
-      <ul className="flex flex-col gap-1 text-[13px] text-text-2">
+      <ul className="flex flex-col gap-1 text-[13.5px] text-text-2">
         {result.transferred.map((t) => (
           <li key={t.botId} data-testid="transfer-done-bot">
             {t.previousName ? `${t.previousName} heter nu ${t.name}` : t.name}
@@ -309,7 +309,7 @@ function TransferDone({ result, toName, onClose }: { result: TransferBotsRespons
         ))}
       </ul>
       {(copied > 0 || skipped > 0) && (
-        <p className="text-[13px] text-text-2">
+        <p className="text-[13.5px] text-text-2">
           {copied === 1 ? "1 fil" : `${copied} filer`} från trådarna kopierades till {genitive(toName)} arbetsyta, i mappen flyttat.
           {skipped > 0 && ` ${skipped === 1 ? "1 fil" : `${skipped} filer`} gick inte att kopiera (borttagen eller arbetsytan full).`}
         </p>
@@ -340,7 +340,7 @@ export function AfterDeactivate({ user, onMove, onClose }: { user: AdminUser; on
     }
   };
   return (
-    <div className="flex flex-col gap-4 text-[13.5px]" data-testid="after-deactivate">
+    <div className="flex flex-col gap-4 text-[14px]" data-testid="after-deactivate">
       <p role="status" className="font-medium">
         {user.name} är avstängd.
       </p>

@@ -47,16 +47,16 @@ export function SlackRequestCard({ request }: { request: SlackRequest }) {
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-attention-soft px-4 py-2.5">
         <Hash className="size-4 shrink-0 text-attention" aria-hidden />
-        <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold" data-testid="slack-request-title">
+        <h3 id={titleId} className="min-w-0 flex-1 text-[13.5px] font-semibold" data-testid="slack-request-title">
           {asker} vill fråga {request.botName} i Slack
         </h3>
-        <span className="text-[12px] text-text-3">{formatWhen(request.createdAt)}</span>
+        <span className="text-[12.5px] text-text-3">{formatWhen(request.createdAt)}</span>
       </header>
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <ExchangeBlock label="Fråga" testId="slack-request-text" tone="quoted">
           {request.text}
         </ExchangeBlock>
-        <p className="text-[12.5px] text-text-2">
+        <p className="text-[13px] text-text-2">
           {request.botName} svarar i {where} med dina verktyg och behörigheter. Allt som skriver eller skickar något frågar dig först.{" "}
           <Link href={slackConversationHref(request.botId, request.slackThreadId)} className="font-medium text-accent-text hover:underline" data-testid="slack-request-open">
             Visa samtalet
@@ -64,7 +64,7 @@ export function SlackRequestCard({ request }: { request: SlackRequest }) {
         </p>
         <ErrorText error={error} />
         {request.status !== "pending" ? (
-          <p className="text-[13px] text-text-2" data-testid="slack-request-status" data-status={request.status}>
+          <p className="text-[13.5px] text-text-2" data-testid="slack-request-status" data-status={request.status}>
             {slackRequestStatusLabel(request)}
           </p>
         ) : (

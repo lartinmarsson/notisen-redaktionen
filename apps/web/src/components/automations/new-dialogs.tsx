@@ -18,7 +18,7 @@ export function NewRoutineDialog({ open, onOpenChange, bots, initialBotId }: { o
       <div className="flex flex-col gap-4" data-testid="new-routine-dialog">
         {bots.length > 1 && (
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="new-routine-bot" className="text-[13px] font-medium">
+            <label htmlFor="new-routine-bot" className="text-[13.5px] font-medium">
               Bot
             </label>
             <Select id="new-routine-bot" value={bot?.id ?? ""} onChange={(e) => setBotId(e.target.value)} data-testid="new-routine-bot">

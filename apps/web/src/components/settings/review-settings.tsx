@@ -38,10 +38,10 @@ export function ReviewSettingsSection() {
   const chosenMissing = s.reviewModelId && !listed.some((m) => m.id === s.reviewModelId);
   return (
     <section className="flex flex-col gap-1.5" data-testid="review-settings" aria-labelledby="review-settings-title">
-      <h3 id="review-settings-title" className="text-[13.5px] font-semibold">
+      <h3 id="review-settings-title" className="text-[14px] font-semibold">
         Granskning
       </h3>
-      <p className="text-[12.5px] text-text-3">Svar du märker Viktigt läses av en modell från en annan tillverkare innan du får dem.</p>
+      <p className="text-[13px] text-text-3">Svar du märker Viktigt läses av en modell från en annan tillverkare innan du får dem.</p>
       <label htmlFor="review-model" className="sr-only">
         Modell för oberoende granskning
       </label>
@@ -83,7 +83,7 @@ export function DefaultReviewModelField({
 }) {
   return (
     <div className="flex max-w-md flex-col gap-1" data-testid="default-review-model-field">
-      <label htmlFor="default-review-model" className="text-[13px] font-medium">
+      <label htmlFor="default-review-model" className="text-[13.5px] font-medium">
         Standardmodell för oberoende granskning
       </label>
       <Select id="default-review-model" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} data-testid="default-review-model">

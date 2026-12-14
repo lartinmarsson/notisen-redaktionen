@@ -31,7 +31,7 @@ function Block({ title, action, children, testId }: { title: string; action?: Re
   return (
     <section className="flex flex-col gap-1.5" data-testid={testId}>
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">{title}</h3>
+        <h3 className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">{title}</h3>
         {action}
       </div>
       {children}
@@ -53,16 +53,16 @@ function NextRuns({ bot }: { bot: Bot }) {
       testId="overview-next-runs"
       action={
         all > 0 ? (
-          <button type="button" className="text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => setDetailsTab("automation")} data-testid="overview-all-automations">
+          <button type="button" className="text-[13px] font-medium text-accent-text hover:underline" onClick={() => setDetailsTab("automation")} data-testid="overview-all-automations">
             Alla {all}
           </button>
         ) : null
       }
     >
       {loading && items.length === 0 ? (
-        <p className="text-[13px] text-text-3">Laddar …</p>
+        <p className="text-[13.5px] text-text-3">Laddar …</p>
       ) : next.length === 0 ? (
-        <p className="text-[13px] text-text-3">
+        <p className="text-[13.5px] text-text-3">
           Inget schemalagt.{" "}
           <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => setDetailsTab("automation")}>
             Lägg till en rutin
@@ -71,7 +71,7 @@ function NextRuns({ bot }: { bot: Bot }) {
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {next.map((a) => (
-            <li key={a.key} className="flex items-center gap-2.5 px-3 py-2 text-[13px]" data-testid="overview-next-run">
+            <li key={a.key} className="flex items-center gap-2.5 px-3 py-2 text-[13.5px]" data-testid="overview-next-run">
               <TypeIcon type={a.kind} className="size-3.5" />
               <span className="min-w-0 flex-1 truncate">{a.name}</span>
               <span className="tabular shrink-0 text-text-3" title={a.nextRunAt ? formatFull(a.nextRunAt) : undefined}>
@@ -99,7 +99,7 @@ function WaitingSuggestions({ bot }: { bot: Bot }) {
   return (
     <Link
       href={`/vantar?bot=${encodeURIComponent(bot.id)}`}
-      className="flex items-center gap-2 rounded-lg border border-attention-line/60 bg-attention-soft/50 px-3 py-2 text-[13px] hover:bg-attention-soft"
+      className="flex items-center gap-2 rounded-lg border border-attention-line/60 bg-attention-soft/50 px-3 py-2 text-[13.5px] hover:bg-attention-soft"
       data-testid="overview-suggestions"
       data-count={open}
     >
@@ -124,7 +124,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
   if (editing) {
     return (
       <div className="flex flex-col gap-3">
-        <h3 className="text-[14px] font-semibold">Ändra profil</h3>
+        <h3 className="text-[14.5px] font-semibold">Ändra profil</h3>
         <ProfileForm bot={bot} onDone={() => setEditing(false)} />
         <Button variant="ghost" className="self-start" onClick={() => setEditing(false)} data-testid="profile-cancel">
           Stäng utan att spara
@@ -141,12 +141,12 @@ export function OverviewTab({ bot }: { bot: Bot }) {
           <p className="truncate text-[16px] font-semibold" data-testid="overview-name">
             {bot.name}
           </p>
-          {bot.label && <p className="truncate text-[13px] text-text-2">{bot.label}</p>}
+          {bot.label && <p className="truncate text-[13.5px] text-text-2">{bot.label}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <StatusDot tone={status.tone} label={status.label} />
             <button
               type="button"
-              className="text-[12.5px] font-medium text-text-2 hover:text-text hover:underline"
+              className="text-[13px] font-medium text-text-2 hover:text-text hover:underline"
               disabled={action.isPending}
               onClick={() =>
                 action.mutate({ botId: bot.id, action: bot.paused ? "resume" : "pause" }, { onError: (err) => toast.error(err) })
@@ -159,13 +159,13 @@ export function OverviewTab({ bot }: { bot: Bot }) {
         </div>
       </div>
       {bot.status === "error" && bot.errorMessage && (
-        <p role="status" className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention">
+        <p role="status" className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-attention">
           {bot.errorMessage}
         </p>
       )}
 
       <Block title="Område">
-        <p className="text-[13.5px] text-text-2 [overflow-wrap:anywhere]" data-testid="overview-area">
+        <p className="text-[14px] text-text-2 [overflow-wrap:anywhere]" data-testid="overview-area">
           {bot.area || "Inget område angivet."}
         </p>
       </Block>
@@ -176,7 +176,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
           <span className="flex items-center gap-3">
             <button
               type="button"
-              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline"
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-accent-text hover:underline"
               onClick={() => setHistory(true)}
               data-testid="instructions-history"
             >
@@ -185,7 +185,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
             </button>
             <button
               type="button"
-              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline"
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-accent-text hover:underline"
               onClick={() => setEditing(true)}
               data-testid="edit-profile"
             >
@@ -198,7 +198,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="line-clamp-3 rounded-lg border border-line px-3 py-2 text-left text-[13px] whitespace-pre-wrap text-text-2 hover:bg-surface-2 [overflow-wrap:anywhere]"
+          className="line-clamp-3 rounded-lg border border-line px-3 py-2 text-left text-[13.5px] whitespace-pre-wrap text-text-2 hover:bg-surface-2 [overflow-wrap:anywhere]"
           data-testid="overview-instructions"
         >
           {bot.instructions?.trim() || "Inga instruktioner. Skriv vad boten alltid ska tänka på."}
@@ -213,7 +213,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
       <NextRuns bot={bot} />
 
       <Block title="Kostnad idag">
-        <p className="tabular text-[13.5px]" data-testid="overview-cost">
+        <p className="tabular text-[14px]" data-testid="overview-cost">
           <span className="font-semibold" data-testid="spent-today">
             {formatUsd(bot.spentTodayUsd)}
           </span>
@@ -221,7 +221,7 @@ export function OverviewTab({ bot }: { bot: Bot }) {
         </p>
         {bot.dailyBudgetUsd !== null && (
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden>
-            <div className={`h-full rounded-full ${share >= 1 ? "bg-attention" : "bg-accent"}`} style={{ width: `${share * 100}%` }} />
+            <div className={`h-full rounded-full ${share >= 1 ? "bg-attention" : "bg-text-3"}`} style={{ width: `${share * 100}%` }} />
           </div>
         )}
       </Block>

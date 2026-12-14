@@ -99,7 +99,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
         <ConnectorIcon icon={connector.icon} host={hostOf(connector.url)} size={34} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-[14px] font-semibold">{connector.name}</h4>
+            <h4 className="text-[14.5px] font-semibold">{connector.name}</h4>
             <code className="text-xs text-text-3">{connector.slug}</code>
             {!connector.enabled && <Badge>Avstängd</Badge>}
             {connector.unreviewedCount > 0 && (
@@ -122,13 +122,13 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
       <AcceptLabels connectors={[connector]} />
 
       {connector.lastSyncError && !syncResult && (
-        <p className="mt-2 flex items-start gap-1.5 text-[13px] text-danger" role="alert">
+        <p className="mt-2 flex items-start gap-1.5 text-[13.5px] text-danger" role="alert">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           Senaste hämtningen misslyckades: {connector.lastSyncError}
         </p>
       )}
       {(connector.auth.mode === "oauth" || connector.auth.mode === "user_secret") && connector.toolCount === 0 && (
-        <p className="mt-2 text-[12.5px] text-text-3">
+        <p className="mt-2 text-[13px] text-text-3">
           Verktygen hämtas med ett personligt konto: koppla ditt eget under Appar först, sedan Synka verktyg.
         </p>
       )}
@@ -165,11 +165,11 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
           </Button>
           {confirmDelete ? (
             <div className="flex w-full flex-col gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3">
-              <p className="text-[13px]">
+              <p className="text-[13.5px]">
                 Ta bort {connector.name}? Alla personers kopplade konton, alla bots åtkomst och verktygsreglerna för
                 kopplingen tas bort. Loggen finns kvar. Det går inte att ångra.
               </p>
-              <p className="text-[13px]">
+              <p className="text-[13.5px]">
                 <ConnectorUsage
                   connectorId={connector.id}
                   verb="delete"
@@ -194,7 +194,7 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
       )}
       {syncResult && (
         <p
-          className={`mt-2 text-[13px] ${syncResult.tone === "ok" ? "text-text-2" : "text-danger"}`}
+          className={`mt-2 text-[13.5px] ${syncResult.tone === "ok" ? "text-text-2" : "text-danger"}`}
           role={syncResult.tone === "ok" ? "status" : "alert"}
           data-testid="sync-result"
           data-tone={syncResult.tone}
@@ -236,7 +236,7 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
   const { connector, sync } = created;
   if (sync && !sync.ok) {
     return (
-      <p className="flex items-start gap-1.5 text-[13px] text-danger" role="alert" data-testid="connector-created" data-tone="error">
+      <p className="flex items-start gap-1.5 text-[13.5px] text-danger" role="alert" data-testid="connector-created" data-tone="error">
         <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         <span>
           {connector.name} sparades, men verktygen kunde inte hämtas: {sync.error ?? "okänt fel"} Rätta adressen eller
@@ -246,7 +246,7 @@ function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
     );
   }
   return (
-    <p className="text-[13px] text-text-2" role="status" data-testid="connector-created" data-tone="ok">
+    <p className="text-[13.5px] text-text-2" role="status" data-testid="connector-created" data-tone="ok">
       {connector.name} lades till.{" "}
       {sync
         ? `${sync.added.length === 1 ? "1 verktyg hämtades" : `${sync.added.length} verktyg hämtades`} och väntar på godkännande.`
@@ -276,7 +276,7 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line p-3" data-testid="connector-presets">
       <div>
-        <h4 className="text-[13px] font-medium">Vanliga kopplingar</h4>
+        <h4 className="text-[13.5px] font-medium">Vanliga kopplingar</h4>
         <p className="text-xs text-text-3">
           Välj en så fylls formuläret i. Du ser över det och sparar. En tillagd kan läggas till igen under ett annat namn,
           för ett konto till.
@@ -296,7 +296,7 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
                   title={added ? `${p.name} finns redan – lägg till en till för ett konto till` : p.description}
                   data-testid={`preset-${p.key}`}
                   data-added={added > 0 ? "true" : undefined}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px] hover:bg-surface-2"
+                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13.5px] hover:bg-surface-2"
                 >
                   <ConnectorIcon icon={{ initial: p.initial, color: p.color }} brand={p.key} size={22} />
                   {p.name}
@@ -337,7 +337,7 @@ export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | nu
   return (
     <section className="flex flex-col gap-4" aria-labelledby="connectors-admin-title" data-testid="connectors-admin">
       <div className="flex items-center justify-between gap-2">
-        <h3 id="connectors-admin-title" className="text-[14px] font-semibold">
+        <h3 id="connectors-admin-title" className="text-[14.5px] font-semibold">
           Kopplingar (MCP-servrar)
         </h3>
         {!adding && (
@@ -354,12 +354,12 @@ export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | nu
           </Button>
         )}
       </div>
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         Lägg till en koppling en gång; var och en kopplar sedan sitt eget konto under Appar. Verktyg som ingen admin
         har godkänt frågar alltid ägaren innan de körs, vad servern än påstår om dem.
       </p>
       <div className="flex flex-col gap-1.5 rounded-lg border border-line p-3">
-        <span className="text-[13px] font-medium">Omdirigeringsadress för OAuth-appar</span>
+        <span className="text-[13.5px] font-medium">Omdirigeringsadress för OAuth-appar</span>
         <RedirectUri />
       </div>
       {!adding && connectors.data && (
@@ -392,7 +392,7 @@ export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | nu
       ) : connectors.error ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(connectors.error)}</p>
       ) : connectors.data.length === 0 ? (
-        <p className="text-[13px] text-text-3">Inga kopplingar än.</p>
+        <p className="text-[13.5px] text-text-3">Inga kopplingar än.</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {connectors.data.map((c) => (

@@ -95,10 +95,10 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
     <li className="flex flex-col py-2" data-testid="tool-item" data-tool={tool.name}>
       <div className="flex min-h-9 items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
-          <span className={`min-w-0 break-words text-[13.5px] font-medium ${tool.enabled ? "" : "text-text-3"}`}>
+          <span className={`min-w-0 break-words text-[14px] font-medium ${tool.enabled ? "" : "text-text-3"}`}>
             {name}
           </span>
-          <span className="shrink-0 text-[11.5px] text-text-3" data-testid="tool-class">
+          <span className="shrink-0 text-[12px] text-text-3" data-testid="tool-class">
             {tool.toolClass === "read" ? "Läs" : "Skriv"}
           </span>
           {tool.forbidden && <Lock className="size-3 shrink-0 text-text-3" aria-label="Spärrad" role="img" />}
@@ -115,7 +115,7 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
           </button>
         </div>
         {tool.forbidden ? (
-          <span className="shrink-0 text-[12px] text-text-3">Spärrad</span>
+          <span className="shrink-0 text-[12.5px] text-text-3">Spärrad</span>
         ) : (
           <>
             <label htmlFor={selectId} className="sr-only">
@@ -123,7 +123,7 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
             </label>
             <Select
               id={selectId}
-              className="h-8 w-auto shrink-0 pr-7 text-[12.5px] [field-sizing:content]"
+              className="h-8 w-auto shrink-0 pr-7 text-[13px] [field-sizing:content]"
               value={editingLimits ? "allow_within" : tool.rule}
               disabled={!tool.enabled}
               onChange={(e) => chooseRule(e.target.value as ToolRule)}
@@ -176,7 +176,7 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
         </p>
       )}
       <div id={infoId} className={info ? "mt-1 flex flex-col gap-1.5 rounded-lg bg-surface-2 px-3 py-2" : "sr-only"} data-testid="tool-description">
-        <p className="text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]">{description}</p>
+        <p className="text-[13px] leading-snug text-text-2 [overflow-wrap:anywhere]">{description}</p>
         {fromConnector && tool.title && <code className="text-xs text-text-3">{connectorToolName(tool.name)}</code>}
         {tool.categories.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -237,7 +237,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       <div className="flex items-start gap-2.5">
         <ConnectorIcon icon={connector.icon} host={connector.host} size={28} />
         <div className="min-w-0 flex-1">
-          <h3 id={`cg-${connector.id}`} className="text-[14px] font-semibold">
+          <h3 id={`cg-${connector.id}`} className="text-[14.5px] font-semibold">
             {connector.name}
           </h3>
           <div className="mt-1">
@@ -246,7 +246,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
         </div>
       </div>
       {!connected && connector.status !== "disabled" && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-text-2">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
           <CircleAlert className="size-3.5 shrink-0 text-attention" aria-hidden />
           {connector.status === "needs_auth"
             ? (connector.statusMessage ?? "Ditt konto behöver loggas in igen.")
@@ -267,7 +267,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
         </label>
         <Select
           id={accessId}
-          className="h-9 w-auto max-w-full self-start pr-8 text-[13px]"
+          className="h-9 w-auto max-w-full self-start pr-8 text-[13.5px]"
           value={choice}
           disabled={busy}
           onChange={(e) => void setAccess(e.target.value as AppAccessChoice)}
@@ -286,7 +286,7 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       <ErrorText error={error} />
       {access !== "off" &&
         (visible.length === 0 ? (
-          <p className="text-[12.5px] text-text-3">
+          <p className="text-[13px] text-text-3">
             {access === "read" ? "Inga godkända läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
           </p>
         ) : (
@@ -313,7 +313,7 @@ function BrowserToolsNote({ tools, onOpenBrowser }: { tools: BotTool[]; onOpenBr
   const reason = tools.find((t) => isBrowserTool(t.name) && t.unavailableReason)?.unavailableReason;
   if (!reason) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-4 text-[12.5px] text-text-2" data-testid="browser-tools-unavailable">
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-4 text-[13px] text-text-2" data-testid="browser-tools-unavailable">
       <Globe className="size-3.5 shrink-0 text-text-3" aria-hidden />
       <span>
         <span className="font-medium text-text">Webbläsaren:</span> {reason}
@@ -342,10 +342,10 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
       {/* On top: with 30+ tools it was lost below the list. */}
       {tools.data.toolLoading && tools.data.connectors.length > 0 && <ToolLoadingSection bot={bot} loading={tools.data.toolLoading} />}
       <section aria-labelledby="builtin-tools" data-testid="builtin-tools">
-        <h3 id="builtin-tools" className="text-[14px] font-semibold">
+        <h3 id="builtin-tools" className="text-[14.5px] font-semibold">
           Inbyggda
         </h3>
-        <p className="mt-1 text-[12.5px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
+        <p className="mt-1 text-[13px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
         <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
           {tools.data.tools
             .filter((t) => !isBrowserTool(t.name))
@@ -359,7 +359,7 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
         <ConnectorGroup key={g.connector.id} bot={bot} group={g} />
       ))}
       {tools.data.connectors.length === 0 && (
-        <p className="border-t border-line pt-4 text-[12.5px] text-text-3">
+        <p className="border-t border-line pt-4 text-[13px] text-text-3">
           Inga appar finns att koppla än. När en admin lägger till en koppling kan du ge boten åtkomst här.
         </p>
       )}
@@ -412,7 +412,7 @@ function ToolLoadingSection({ bot, loading }: { bot: Bot; loading: BotToolLoadin
   return (
     <section className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5" aria-labelledby={`tl-${bot.id}`} data-testid="tool-loading">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <h3 id={`tl-${bot.id}`} className="text-[13.5px] font-semibold">
+        <h3 id={`tl-${bot.id}`} className="text-[14px] font-semibold">
           Hur verktygen laddas
         </h3>
         <Segmented

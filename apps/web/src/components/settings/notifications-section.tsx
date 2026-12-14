@@ -61,7 +61,7 @@ function WorkHoursEditor({
               onClick={() =>
                 setDraft({ ...draft, days: on ? draft.days.filter((d) => d !== w.day) : [...draft.days, w.day].sort() })
               }
-              className={`h-8 min-w-11 rounded-lg border px-2 text-[12.5px] font-medium ${
+              className={`h-8 min-w-11 rounded-lg border px-2 text-[13px] font-medium ${
                 on ? "border-accent bg-accent-soft text-accent-text" : "border-line-strong text-text-2 hover:bg-surface-2"
               }`}
               data-testid="work-day"
@@ -72,7 +72,7 @@ function WorkHoursEditor({
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
         <label htmlFor="work-from">Från</label>
         <TimeInput id="work-from" value={draft.from} onChange={(t) => setDraft((d) => ({ ...d, from: t }))} data-testid="work-from" />
         <label htmlFor="work-to">till</label>
@@ -112,12 +112,12 @@ function BotOverrides({
               type="button"
               aria-expanded={isOpen}
               onClick={() => setOpen(isOpen ? null : b.botId)}
-              className="flex w-full items-center gap-2 text-left text-[13.5px]"
+              className="flex w-full items-center gap-2 text-left text-[14px]"
               data-testid="bot-notification-toggle"
             >
               <ChevronRight className={`size-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} aria-hidden />
               <span className="font-medium">{b.botName}</span>
-              <span className="text-[12px] text-text-3">
+              <span className="text-[12.5px] text-text-3">
                 {count === 0 ? "Som för alla bots" : `${count} ${count === 1 ? "egen inställning" : "egna inställningar"}`}
               </span>
             </button>
@@ -126,7 +126,7 @@ function BotOverrides({
                 {optional.map((k) => {
                   const v: Override = b.kinds[k] === undefined ? "inherit" : b.kinds[k] ? "on" : "off";
                   return (
-                    <label key={k} className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                    <label key={k} className="flex flex-wrap items-center justify-between gap-2 text-[13.5px]">
                       <span>{NOTIFICATION_KIND_LABELS[k]}</span>
                       <Select
                         className="w-44"
@@ -214,8 +214,8 @@ export function NotificationsSection() {
       <PushSection />
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-[14px] font-semibold">Arbetstid</h3>
-        <p className="text-[13px] text-text-2">
+        <h3 className="text-[14.5px] font-semibold">Arbetstid</h3>
+        <p className="text-[13.5px] text-text-2">
           Utanför arbetstid sparas notiserna tills du börjar, utom brådskande förslag. Svensk tid.
         </p>
         <WorkHoursEditor
@@ -227,18 +227,18 @@ export function NotificationsSection() {
       </section>
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-[14px] font-semibold">Vad du får notiser om</h3>
+        <h3 className="text-[14.5px] font-semibold">Vad du får notiser om</h3>
         <ul className="flex flex-col divide-y divide-line rounded-lg border border-line" data-testid="notification-kinds">
           {KINDS.map((k) => {
             const locked = s.mandatoryKinds.includes(k);
             return (
               <li key={k} className="flex items-start justify-between gap-3 px-3 py-2.5" data-testid="notification-kind" data-kind={k} data-locked={locked || undefined}>
                 <div className="flex flex-col">
-                  <span className="flex items-center gap-1.5 text-[13.5px] font-medium">
+                  <span className="flex items-center gap-1.5 text-[14px] font-medium">
                     {NOTIFICATION_KIND_LABELS[k]}
                     {locked && <Lock className="size-3 text-text-3" aria-hidden />}
                   </span>
-                  <span className="text-[12.5px] text-text-3">
+                  <span className="text-[13px] text-text-3">
                     {KIND_HINTS[k]}
                     {locked && " Går inte att stänga av."}
                   </span>
@@ -258,18 +258,18 @@ export function NotificationsSection() {
 
       {s.bots.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-[14px] font-semibold">Per bot</h3>
-          <p className="text-[13px] text-text-2">Stäng av eller slå på en sorts notis för en enskild bot.</p>
+          <h3 className="text-[14.5px] font-semibold">Per bot</h3>
+          <p className="text-[13.5px] text-text-2">Stäng av eller slå på en sorts notis för en enskild bot.</p>
           <BotOverrides settings={s} busy={busy} onSave={(botId, kinds) => void save(() => api.botNotificationSettings(botId, { kinds }))} />
         </section>
       )}
 
       <section className="flex flex-col gap-2" data-testid="brief-settings">
-        <h3 className="text-[14px] font-semibold">Morgonbrief</h3>
-        <p className="text-[13px] text-text-2">
+        <h3 className="text-[14.5px] font-semibold">Morgonbrief</h3>
+        <p className="text-[13.5px] text-text-2">
           En sammanfattning på arbetsdagar av vad dina bots har gjort och vad som väntar. Huvudboten skriver den i sin tråd.
         </p>
-        <div className="flex flex-wrap items-center gap-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-3 text-[13.5px]">
           <Switch
             id="brief-enabled"
             label="Morgonbrief"
@@ -292,7 +292,7 @@ export function NotificationsSection() {
             Kör brief nu
           </Button>
         </div>
-        <p className="text-[12.5px] text-text-3" data-testid="brief-next">
+        <p className="text-[13px] text-text-3" data-testid="brief-next">
           {s.brief.enabled && s.brief.nextBriefAt ? `Nästa: ${formatAhead(s.brief.nextBriefAt)}` : "Avstängd."}
         </p>
       </section>

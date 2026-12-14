@@ -100,7 +100,7 @@ export function ToolLimitsEditor({
           <li key={i} className="flex flex-wrap items-center gap-1.5" data-testid="tool-limit-row">
             <Select
               aria-label="Argument"
-              className="h-8 w-auto pr-7 text-[12.5px] [field-sizing:content]"
+              className="h-8 w-auto pr-7 text-[13px] [field-sizing:content]"
               value={r.arg}
               onChange={(e) => set(i, { arg: e.target.value })}
               data-testid="tool-limit-arg"
@@ -114,7 +114,7 @@ export function ToolLimitsEditor({
             </Select>
             <Select
               aria-label="Villkor"
-              className="h-8 w-auto pr-7 text-[12.5px] [field-sizing:content]"
+              className="h-8 w-auto pr-7 text-[13px] [field-sizing:content]"
               value={r.op}
               onChange={(e) => set(i, { op: e.target.value as ToolLimitOp })}
               data-testid="tool-limit-op"
@@ -127,7 +127,7 @@ export function ToolLimitsEditor({
             </Select>
             <TextInput
               aria-label="Värde"
-              className="h-8 min-w-0 flex-1 basis-32 text-[12.5px]"
+              className="h-8 min-w-0 flex-1 basis-32 text-[13px]"
               inputMode={isNumberOp(r.op) ? "decimal" : "text"}
               placeholder={isNumberOp(r.op) ? "t.ex. 10" : r.op === "ends_with" ? "t.ex. @notisen.se" : "ett eller flera, med komma emellan"}
               value={r.value}
@@ -143,7 +143,7 @@ export function ToolLimitsEditor({
       {rows.length < MAX_TOOL_LIMITS && (
         <button
           type="button"
-          className="inline-flex items-center gap-1 self-start text-[12.5px] font-medium text-accent-text hover:underline"
+          className="inline-flex items-center gap-1 self-start text-[13px] font-medium text-accent-text hover:underline"
           onClick={() => setRows([...rows, { arg: args[0] ?? "", op: "max", value: "" }])}
           data-testid="tool-limit-add"
         >

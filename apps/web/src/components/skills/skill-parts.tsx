@@ -29,7 +29,7 @@ export function SkillLastMark({ skill }: { skill: Skill }) {
     ) : st === "failed" ? (
       <CircleAlert className="size-3.5 text-attention" aria-label={label} role="img" />
     ) : st === "stopped" ? (
-      <span className="text-[11.5px] text-text-3">Stoppad</span>
+      <span className="text-[12px] text-text-3">Stoppad</span>
     ) : (
       <LoaderCircle className="size-3.5 animate-spin text-text-3" aria-label={label} role="img" />
     );
@@ -51,7 +51,7 @@ export function SkillMark({ botId, skillId }: { botId: string; skillId: string }
   const skill = skills.data?.find((s) => s.id === skillId);
   return (
     <span
-      className="relative z-10 inline-flex min-w-0 shrink items-center gap-1 truncate rounded border border-line px-1.5 text-[11.5px] text-text-3"
+      className="relative z-10 inline-flex min-w-0 shrink items-center gap-1 truncate rounded border border-line px-1.5 text-[12px] text-text-3"
       title={skill ? `Använder färdigheten ”${skill.name}”` : "Använder en färdighet"}
       data-testid="skill-mark"
     >
@@ -70,7 +70,7 @@ export function SkillSelect({ id, botId, value, onChange }: { id: string; botId:
   const list = skills.data ?? [];
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13.5px] font-medium">
         Färdighet
       </label>
       <Select id={id} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} data-testid="skill-select">

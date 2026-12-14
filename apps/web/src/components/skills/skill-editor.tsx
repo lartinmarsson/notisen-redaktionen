@@ -46,12 +46,12 @@ function ListEditor({
   };
   return (
     <fieldset className="flex flex-col gap-1.5" data-testid={testId}>
-      <legend className="mb-1.5 text-[13px] font-medium">{label}</legend>
+      <legend className="mb-1.5 text-[13.5px] font-medium">{label}</legend>
       {items.length > 0 && (
         <ol className="flex flex-col gap-1.5">
           {items.map((v, i) => (
             <li key={i} className="flex items-start gap-1.5" data-testid={`${testId}-item`}>
-              {ordered && <span className="tabular mt-2 w-5 shrink-0 text-right text-[12.5px] text-text-3">{i + 1}.</span>}
+              {ordered && <span className="tabular mt-2 w-5 shrink-0 text-right text-[13px] text-text-3">{i + 1}.</span>}
               <TextArea
                 id={`${id}-${i}`}
                 aria-label={`${ordered ? `Steg ${i + 1}` : `${label} ${i + 1}`}`}
@@ -120,27 +120,27 @@ function AskToolsPicker({ botId, value, onChange }: { botId: string; value: stri
   const toggle = (name: string, on: boolean) => onChange(on ? [...value, name] : value.filter((v) => v !== name));
   return (
     <fieldset className="flex flex-col gap-1.5" data-testid="skill-ask-tools">
-      <legend className="mb-1.5 text-[13px] font-medium">Fråga alltid före</legend>
+      <legend className="mb-1.5 text-[13.5px] font-medium">Fråga alltid före</legend>
       <p className="text-xs text-text-3">
         En färdighet kan bara få boten att fråga oftare, aldrig mer sällan: verktygen du kryssar i ber om ditt godkännande varje gång färdigheten används.
       </p>
       <TextInput aria-label="Sök bland verktygen" placeholder="Sök verktyg" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="scroll-thin max-h-56 overflow-y-auto rounded-lg border border-line">
-        {tools.isPending && <p className="px-3 py-2 text-[13px] text-text-3">Hämtar verktygen …</p>}
+        {tools.isPending && <p className="px-3 py-2 text-[13.5px] text-text-3">Hämtar verktygen …</p>}
         {shown.map((t) => (
-          <label key={t.name} className="flex cursor-pointer items-center gap-2 border-b border-line px-3 py-1.5 text-[13px] last:border-b-0 hover:bg-surface-2">
+          <label key={t.name} className="flex cursor-pointer items-center gap-2 border-b border-line px-3 py-1.5 text-[13.5px] last:border-b-0 hover:bg-surface-2">
             <input type="checkbox" checked={value.includes(t.name)} onChange={(e) => toggle(t.name, e.target.checked)} data-testid="skill-ask-tool" data-tool={t.name} />
             <span className="min-w-0 flex-1 truncate" title={t.name}>
               {label(t)}
             </span>
-            <span className="shrink-0 text-[11.5px] text-text-3">{t.toolClass === "read" ? "Läs" : "Skriv"}</span>
+            <span className="shrink-0 text-[12px] text-text-3">{t.toolClass === "read" ? "Läs" : "Skriv"}</span>
           </label>
         ))}
       </div>
       {unknown.length > 0 && (
         <ul className="flex flex-col gap-1" data-testid="skill-ask-unknown">
           {unknown.map((u) => (
-            <li key={u} className="flex items-center gap-2 text-[12.5px]">
+            <li key={u} className="flex items-center gap-2 text-[13px]">
               <code className="rounded bg-surface-2 px-1">{u}</code>
               <span className="text-attention">Boten har inget verktyg med det namnet, så det har ingen verkan.</span>
               <Button size="sm" variant="ghost" onClick={() => toggle(u, false)}>
@@ -237,7 +237,7 @@ export function SkillEditor({
   return (
     <form onSubmit={(e) => void save(e)} className="flex flex-col gap-4" data-testid="skill-editor">
       {fromRun && (
-        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-text-2" data-testid="skill-draft-note">
+        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2" data-testid="skill-draft-note">
           Ett utkast från körningen. Ändra det som inte stämmer; inget sparas förrän du sparar.
         </p>
       )}

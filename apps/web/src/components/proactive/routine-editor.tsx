@@ -221,9 +221,9 @@ export function RoutineEditor({
         <TextArea id={`${id}-task`} rows={3} maxLength={4000} value={task} onChange={(e) => setTask(e.target.value)} data-testid="routine-task" />
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">Schema</span>
+        <span className="text-[13.5px] font-medium">Schema</span>
         <ScheduleEditor value={schedule} onChange={setSchedule} idPrefix={id} />
-        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="routine-when" data-state={preview.state}>
+        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]" data-testid="routine-when" data-state={preview.state}>
           <p className="font-medium" data-testid="routine-description">
             {preview.description}
           </p>

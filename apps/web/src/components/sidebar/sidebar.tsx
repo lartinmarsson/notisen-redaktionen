@@ -50,7 +50,7 @@ function Section({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase hover:text-text-2"
+        className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase hover:text-text-2"
       >
         <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         {title}
@@ -103,11 +103,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname === "/vantar" ? "page" : undefined}
           data-testid="pending-link"
-          className={`mb-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
-            pathname === "/vantar" ? "bg-surface-3" : "hover:bg-surface-2"
+          className={`group mb-3 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+            pathname === "/vantar" ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <Inbox className="size-4 text-text-2" aria-hidden />
+          <Inbox className="size-4 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           Väntar på dig
           <span
             data-testid="pending-count"
@@ -125,11 +125,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname === "/automationer" ? "page" : undefined}
           data-testid="automations-link"
-          className={`-mt-2 mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
-            pathname === "/automationer" ? "bg-surface-3" : "hover:bg-surface-2"
+          className={`group -mt-2 mb-2 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+            pathname === "/automationer" ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <CalendarClock className="size-4 shrink-0 text-text-2" aria-hidden />
+          <CalendarClock className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           Automationer
         </Link>
         <Link
@@ -137,11 +137,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname.startsWith("/kopplingar") ? "page" : undefined}
           data-testid="connectors-link"
-          className={`-mt-2 mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
-            pathname.startsWith("/kopplingar") ? "bg-surface-3" : "hover:bg-surface-2"
+          className={`group -mt-2 mb-2 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+            pathname.startsWith("/kopplingar") ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <Plug className="size-4 shrink-0 text-text-2" aria-hidden />
+          <Plug className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           <span className="min-w-0 truncate">Appar</span>
           {needsSignIn > 0 && (
             <span
@@ -158,21 +158,21 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname.startsWith("/anslagstavla") ? "page" : undefined}
           data-testid="board-link"
-          className={`-mt-2 mb-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13.5px] font-medium ${
-            pathname.startsWith("/anslagstavla") ? "bg-surface-3" : "hover:bg-surface-2"
+          className={`group -mt-2 mb-3 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+            pathname.startsWith("/anslagstavla") ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <StickyNote className="size-4 shrink-0 text-text-2" aria-hidden />
+          <StickyNote className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           Anslagstavla
         </Link>
 
-        <h2 className="px-2 pb-1 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
+        <h2 className="px-2 pb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
         {bots.isPending ? (
           <div className="px-2 py-3 text-text-3">
             <Spinner label="Laddar bots" />
           </div>
         ) : bots.error ? (
-          <p role="alert" className="px-2 text-[13px] text-danger">
+          <p role="alert" className="px-2 text-[13.5px] text-danger">
             Kunde inte ladda dina bots.
           </p>
         ) : (
@@ -180,18 +180,18 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             {visible.map((b) => (
               <BotRow key={b.id} bot={b} active={b.id === activeId} onNavigate={onNavigate} />
             ))}
-            {visible.length === 0 && <li className="px-2 py-2 text-[13px] text-text-3">Inga synliga bots.</li>}
+            {visible.length === 0 && <li className="px-2 py-2 text-[13.5px] text-text-3">Inga synliga bots.</li>}
           </ul>
         )}
 
         <div className="mt-4 flex items-center justify-between pr-1 pl-2">
-          <h2 className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Grupper</h2>
+          <h2 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Grupper</h2>
           <IconButton size="sm" label="Ny grupp" onClick={shell.openCreateGroup} data-testid="new-group">
             <Plus className="size-3.5" aria-hidden />
           </IconButton>
         </div>
         {groups.isPending ? null : groups.error ? (
-          <p role="alert" className="px-2 text-[13px] text-danger">
+          <p role="alert" className="px-2 text-[13.5px] text-danger">
             Kunde inte ladda dina grupper.
           </p>
         ) : (
@@ -200,7 +200,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <GroupRow key={g.id} group={g} bots={all} active={g.id === groupId} onNavigate={onNavigate} />
             ))}
             {activeGroups.length === 0 && (
-              <li className="px-2 py-1.5 text-[12.5px] text-text-3">
+              <li className="px-2 py-1.5 text-[13px] text-text-3">
                 <button type="button" onClick={shell.openCreateGroup} className="text-left hover:text-text-2">
                   Samla flera bots i en tråd …
                 </button>

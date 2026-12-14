@@ -29,13 +29,13 @@ export function ConnectorItems({ items, kind, max = 5 }: { items: ConnectorTrigg
         return (
           <li
             key={item.externalId}
-            className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[12.5px]"
+            className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[13px]"
             data-testid="connector-item"
           >
             <p className="font-medium text-text [overflow-wrap:anywhere]">
               {item.title || (kind === "mail" ? "(inget ämne)" : "(inget namn)")}
             </p>
-            <p className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-text-3">
+            <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-text-3">
               {item.from && <span className="[overflow-wrap:anywhere]">{kind === "mail" ? `Från ${item.from}` : item.from}</span>}
               {item.time && (
                 <time dateTime={item.time} title={formatFull(item.time)}>
@@ -57,7 +57,7 @@ export function ConnectorItems({ items, kind, max = 5 }: { items: ConnectorTrigg
           </li>
         );
       })}
-      {rest > 0 && <li className="text-[11.5px] text-text-3">och {rest} till</li>}
+      {rest > 0 && <li className="text-[12px] text-text-3">och {rest} till</li>}
     </ul>
   );
 }

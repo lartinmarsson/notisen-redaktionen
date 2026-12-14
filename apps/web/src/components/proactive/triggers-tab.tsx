@@ -31,14 +31,14 @@ import { CopyField, HistoryStatus } from "./parts";
 export function SecretReveal({ secret, webhook, onClose }: { secret: string; webhook: Webhook; onClose: () => void }) {
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-attention-line bg-attention-soft/60 p-3.5" data-testid="webhook-secret-reveal">
-      <p className="text-[13px] font-semibold">Hemligheten visas bara nu</p>
-      <p className="text-[12.5px] text-text-2">
+      <p className="text-[13.5px] font-semibold">Hemligheten visas bara nu</p>
+      <p className="text-[13px] text-text-2">
         Kopiera den och lägg in den hos avsändaren. Stringer sparar den krypterad och kan inte visa den igen – tappar du bort den
         byter du till en ny.
       </p>
       <CopyField label="Adress" value={webhook.url} testId="webhook-url" />
       <CopyField label="Hemlighet" value={secret} testId="webhook-secret" secret />
-      <div className="text-[12px] leading-relaxed text-text-2" data-testid="webhook-signing-note">
+      <div className="text-[12.5px] leading-relaxed text-text-2" data-testid="webhook-signing-note">
         <p className="font-medium text-text">Så signerar avsändaren</p>
         <p>
           Skicka <code>POST</code> till adressen med rubrikerna <code>X-Redaktionen-Timestamp</code> (Unix-tid i sekunder, högst fem
@@ -154,7 +154,7 @@ export function WebhookHistory({ webhook }: { webhook: Webhook }) {
   return (
     <ul className="flex flex-col divide-y divide-line" data-testid="webhook-history">
       {events.data.map((e) => (
-        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[12.5px]" data-testid="webhook-event-row" data-status={e.status} data-test={e.test}>
+        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[13px]" data-testid="webhook-event-row" data-status={e.status} data-test={e.test}>
           <span className="flex flex-wrap items-center gap-x-2">
             <span className="tabular">{formatWhen(e.receivedAt)}</span>
             <HistoryStatus status={e.status} />
@@ -305,7 +305,7 @@ export function BoardTriggerHistory({ trigger }: { trigger: BoardTrigger }) {
   return (
     <ul className="flex flex-col divide-y divide-line" data-testid="board-trigger-history">
       {events.data.map((e) => (
-        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[12.5px]" data-testid="board-trigger-event-row" data-status={e.status} data-skip={e.skipReason ?? undefined}>
+        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[13px]" data-testid="board-trigger-event-row" data-status={e.status} data-skip={e.skipReason ?? undefined}>
           <span className="flex flex-wrap items-center gap-x-2">
             <span className="tabular">{formatWhen(e.createdAt)}</span>
             <HistoryStatus status={e.status} />

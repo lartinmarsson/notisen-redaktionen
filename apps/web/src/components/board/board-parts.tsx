@@ -101,7 +101,7 @@ export function TaskFacts({ post, meId, full = false }: { post: BoardPost; meId:
   const task = post.task!;
   const late = task.stuck === "deadline";
   return (
-    <span className="flex flex-col gap-1 text-[12.5px] text-text-2" data-testid="task-facts">
+    <span className="flex flex-col gap-1 text-[13px] text-text-2" data-testid="task-facts">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
         {post.takenBy && (
           <span className="inline-flex min-w-0 items-center gap-1" data-testid="task-assignee">

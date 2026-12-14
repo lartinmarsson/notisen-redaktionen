@@ -35,7 +35,7 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
   return (
     <BotContextMenu bot={bot}>
       <li
-        className={`group relative flex items-center rounded-lg ${active ? "bg-surface-3" : "hover:bg-surface-2"}`}
+        className={`group relative flex items-center rounded-xl ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
         data-testid="bot-row"
         data-bot-name={bot.name}
       >
@@ -45,7 +45,7 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
           aria-current={active ? "page" : undefined}
           aria-label={stateText ? `${bot.name} (${stateText})` : bot.name}
           data-bot-link
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-1 pl-2"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pr-1 pl-2"
         >
           <span className="relative">
             <BotAvatar avatar={bot.avatar} size={28} />
@@ -53,7 +53,7 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
-              <span className={`truncate text-[13.5px] ${unread > 0 ? "font-semibold text-text" : "font-medium text-text"}`}>
+              <span className={`truncate text-[14px] ${unread > 0 ? "font-semibold" : "font-medium"} ${active ? "text-accent-text" : "text-text"}`}>
                 {bot.name}
               </span>
               {bot.isPrimary && <Star className="size-3 shrink-0 fill-current text-text-3" aria-hidden />}
@@ -112,15 +112,15 @@ export function ColleagueBotRow({
         aria-current={active ? "page" : undefined}
         data-bot-link
         title={bot.area ?? undefined}
-        className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 ${active ? "bg-surface-3" : "hover:bg-surface-2"}`}
+        className={`flex items-center gap-2.5 rounded-xl px-2 py-1.5 ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
       >
         <span className="relative">
           <BotAvatar avatar={bot.avatar} size={24} />
           <StatusDot status={bot.status} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-text">{bot.name}</span>
-          <span className="block truncate text-[11.5px] text-text-3">
+          <span className="block truncate text-[13.5px] text-text">{bot.name}</span>
+          <span className="block truncate text-[12px] text-text-3">
             {bot.ownerName}
             {bot.label ? ` · ${bot.label}` : ""}
           </span>

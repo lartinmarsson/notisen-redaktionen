@@ -264,7 +264,7 @@ function GroupChat({ group }: { group: Group }) {
   }, []);
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col" aria-label={`Gruppen ${group.name}`} data-testid="group-view" data-group-id={group.id}>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`Gruppen ${group.name}`} data-testid="group-view" data-group-id={group.id}>
       <GroupHeader
         group={group}
         bots={own}
@@ -304,7 +304,7 @@ function GroupChat({ group }: { group: Group }) {
         onJump={onJump}
       />
       {group.archived ? (
-        <div className="shrink-0 border-t border-line px-3 py-3 text-center text-[13px] text-text-2 sm:px-6" data-testid="group-archived-note">
+        <div className="shrink-0 border-t border-line px-3 py-3 text-center text-[13.5px] text-text-2 sm:px-6" data-testid="group-archived-note">
           <Archive className="mr-1 inline size-4 align-[-3px]" aria-hidden />
           Gruppen är arkiverad och tar inte emot meddelanden.{" "}
           <Button size="sm" className="ml-1" onClick={() => setSettingsOpen(true)}>

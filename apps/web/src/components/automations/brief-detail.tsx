@@ -26,7 +26,7 @@ export function BriefDetail({ settings }: { settings: NotificationSettings }) {
   const b = settings.brief;
   return (
     <div className="flex flex-col gap-3" data-testid="brief-detail">
-      <div className="flex flex-wrap items-center gap-3 text-[13px]">
+      <div className="flex flex-wrap items-center gap-3 text-[13.5px]">
         <Switch
           id="brief-detail-enabled"
           label="Morgonbrief"
@@ -46,7 +46,7 @@ export function BriefDetail({ settings }: { settings: NotificationSettings }) {
           }}
         />
       </div>
-      <p className="text-[12.5px] text-text-3">
+      <p className="text-[13px] text-text-3">
         {b.enabled && b.nextBriefAt ? `Nästa: ${formatAhead(b.nextBriefAt)}` : "Avstängd."} Huvudboten skriver den i sin tråd.
       </p>
       <Button

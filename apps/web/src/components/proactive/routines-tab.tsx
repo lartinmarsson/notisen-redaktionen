@@ -44,7 +44,7 @@ export function NewRoutine({ bot, onDone }: { bot: Bot; onDone?: () => void }) {
   if (draft) {
     return (
       <section className="rounded-xl border border-accent/40 bg-surface p-3.5" data-testid="routine-proposal" aria-label="Förslag på rutin">
-        <p className="mb-3 text-[13px] text-text-2">
+        <p className="mb-3 text-[13.5px] text-text-2">
           Så här tolkade Stringer det du skrev. Ändra det som inte stämmer och spara.
         </p>
         <RoutineEditor
@@ -64,7 +64,7 @@ export function NewRoutine({ bot, onDone }: { bot: Bot; onDone?: () => void }) {
 
   return (
     <form onSubmit={(e) => void parse(e)} className="flex flex-col gap-2" data-testid="routine-new">
-      <label htmlFor={`routine-text-${bot.id}`} className="text-[13px] font-medium">
+      <label htmlFor={`routine-text-${bot.id}`} className="text-[13.5px] font-medium">
         Ny rutin
       </label>
       <TextArea
@@ -98,7 +98,7 @@ export function RoutineHistory({ routine }: { routine: Routine }) {
   return (
     <ul className="flex flex-col divide-y divide-line" data-testid="routine-history">
       {runs.data.map((r) => (
-        <li key={r.id} className="flex flex-col gap-0.5 py-1.5 text-[12.5px]" data-testid="routine-run-row" data-status={r.status}>
+        <li key={r.id} className="flex flex-col gap-0.5 py-1.5 text-[13px]" data-testid="routine-run-row" data-status={r.status}>
           <span className="flex flex-wrap items-center gap-x-2">
             <span className="tabular">{formatWhen(r.startedAt ?? r.scheduledFor)}</span>
             <HistoryStatus status={r.status} />

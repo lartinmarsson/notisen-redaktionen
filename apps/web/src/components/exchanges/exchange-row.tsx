@@ -41,18 +41,18 @@ export function ExchangeRow({ toolCall }: { toolCall: ToolCall }) {
 
   return (
     <div
-      className="pl-9"
+      className="pl-10"
       data-testid="exchange-row"
       data-exchange-id={toolCall.exchangeId ?? undefined}
       data-status={ex?.status ?? (toolCall.outcome === "refused" || toolCall.outcome === "error" ? "refused" : undefined)}
     >
-      <div className="rounded-lg border border-line bg-surface">
+      <div className="rounded-xl border border-line bg-surface shadow-card">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={contentId}
           onClick={() => setOpen(!open)}
-          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-surface-2"
+          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-surface-2"
         >
           <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
           <MessagesSquare className="size-3.5 shrink-0 text-text-3" aria-hidden />
@@ -60,21 +60,21 @@ export function ExchangeRow({ toolCall }: { toolCall: ToolCall }) {
             {askerName} {openNow ? "frågar" : "frågade"} {targetName}
           </span>
           {ex ? (
-            <ExchangeStatusText status={ex.status} kind={ex.kind} delivery={ex.handoffDelivery} className="text-[12.5px]" />
+            <ExchangeStatusText status={ex.status} kind={ex.kind} delivery={ex.handoffDelivery} className="text-[13px]" />
           ) : (
-            reason && <span className="text-[12.5px] text-danger">Nekades</span>
+            reason && <span className="text-[13px] text-danger">Nekades</span>
           )}
           {toolCall.durationMs !== null && (
-            <span className="tabular ml-auto text-[12px] text-text-3">{formatDuration(toolCall.durationMs)}</span>
+            <span className="tabular ml-auto text-[12.5px] text-text-3">{formatDuration(toolCall.durationMs)}</span>
           )}
         </button>
         {!open && question && (
-          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[12.5px] text-text-3" title={question}>
+          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[13px] text-text-3" title={question}>
             {question}
           </p>
         )}
         {!open && reason && (
-          <p className="px-2.5 pb-2 pl-[2.6rem] text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="exchange-reason">
+          <p className="px-2.5 pb-2 pl-[2.6rem] text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="exchange-reason">
             {reason}
           </p>
         )}
@@ -90,7 +90,7 @@ export function ExchangeRow({ toolCall }: { toolCall: ToolCall }) {
             )}
             {ex?.status === "answered" && ex.answer !== null && <ExchangeAnswer text={ex.answer} />}
             {reason && (
-              <p className="text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="exchange-reason">
+              <p className="text-[13.5px] text-danger [overflow-wrap:anywhere]" data-testid="exchange-reason">
                 {reason}
               </p>
             )}

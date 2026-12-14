@@ -105,7 +105,7 @@ export function ConnectorTriggerForm({
   if (!trigger && sources.error) return <ErrorText error={errorMessage(sources.error)} />;
   if (!trigger && usable.length === 0) {
     return (
-      <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 text-[13px]" data-testid="connector-trigger-no-source">
+      <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 text-[13.5px]" data-testid="connector-trigger-no-source">
         <p className="font-medium">Ingen koppling kan bevaka {kind === "mail" ? "nya mejl" : "nya filer"} än</p>
         <p className="text-text-2">
           En admin behöver först ställa in en källa för {kind === "mail" ? "mejl" : "filer"} i en koppling, och {bot.name} behöver ha
@@ -182,7 +182,7 @@ export function ConnectorTriggerForm({
       data-kind={kind}
     >
       {trigger ? (
-        <p className="text-[12.5px] text-text-3">
+        <p className="text-[13px] text-text-3">
           Bevakar {kind === "mail" ? "mejl" : "filer"} i {trigger.connectorName}. Kopplingen går inte att byta – skapa en ny bevakning för en annan.
         </p>
       ) : (
@@ -211,7 +211,7 @@ export function ConnectorTriggerForm({
         <TextArea id={`${id}-task`} rows={3} maxLength={4000} value={task} onChange={(e) => setTask(e.target.value)} data-testid="connector-trigger-task" />
       </Field>
       <fieldset className="flex flex-col gap-2.5 rounded-lg border border-line px-3 pt-1 pb-3">
-        <legend className="px-1 text-[13px] font-medium">Vilka {k.many}</legend>
+        <legend className="px-1 text-[13.5px] font-medium">Vilka {k.many}</legend>
         <p className="text-xs text-text-3">Allt du fyller i måste stämma. Tomt = alla nya {k.many}.</p>
         {kind === "mail" ? (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -247,7 +247,7 @@ export function ConnectorTriggerForm({
         </Select>
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium" id={`${id}-mode-label`}>
+        <span className="text-[13.5px] font-medium" id={`${id}-mode-label`}>
           När flera kommer samtidigt
         </span>
         <Segmented
@@ -356,7 +356,7 @@ export function ConnectorTriggerHistory({ trigger }: { trigger: ConnectorTrigger
   return (
     <ul className="flex flex-col divide-y divide-line" data-testid="connector-trigger-history">
       {events.data.map((e) => (
-        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[12.5px]" data-testid="connector-trigger-event-row" data-status={e.status} data-skip={e.skipReason ?? undefined}>
+        <li key={e.id} className="flex flex-col gap-0.5 py-1.5 text-[13px]" data-testid="connector-trigger-event-row" data-status={e.status} data-skip={e.skipReason ?? undefined}>
           <span className="flex flex-wrap items-center gap-x-2">
             <span className="tabular">{formatWhen(e.createdAt)}</span>
             <HistoryStatus status={e.status} />
@@ -400,7 +400,7 @@ export function ConnectorPollLog({ trigger }: { trigger: ConnectorTrigger }) {
     <div className="flex flex-col gap-1">
       <button
         type="button"
-        className="inline-flex items-center gap-1 self-start text-[12.5px] text-text-3 hover:text-text"
+        className="inline-flex items-center gap-1 self-start text-[13px] text-text-3 hover:text-text"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         data-testid="connector-polls-toggle"
@@ -416,7 +416,7 @@ export function ConnectorPollLog({ trigger }: { trigger: ConnectorTrigger }) {
         ) : polls.data.length === 0 ? (
           <p className="text-xs text-text-3">Inga kontroller än.</p>
         ) : (
-          <ul className="flex flex-col divide-y divide-line rounded-lg border border-line px-3 text-[12px]" data-testid="connector-polls">
+          <ul className="flex flex-col divide-y divide-line rounded-lg border border-line px-3 text-[12.5px]" data-testid="connector-polls">
             {polls.data.map((p) => (
               <li key={p.id} className="flex flex-col py-1.5" data-testid="connector-poll-row" data-outcome={p.outcome}>
                 <span className="flex flex-wrap items-center gap-x-2">
@@ -472,16 +472,16 @@ export function ConnectorTriggerPausedCard({ trigger, botName, reason }: { trigg
       data-reason={trigger.pausedReason ?? undefined}
       aria-label={`Bevakningen ${trigger.name} pausades`}
     >
-      <p className="flex items-center gap-2 text-[14px] font-semibold">
+      <p className="flex items-center gap-2 text-[14.5px] font-semibold">
         <Icon className="size-4 shrink-0 text-attention" aria-hidden />
         <span className="[overflow-wrap:anywhere]">
           {k.title}: ”{trigger.name}” pausades
         </span>
       </p>
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         {botName} · {trigger.connectorName}
       </p>
-      <p className="text-[13px] text-text-2 [overflow-wrap:anywhere]" data-testid="inbox-trigger-reason">
+      <p className="text-[13.5px] text-text-2 [overflow-wrap:anywhere]" data-testid="inbox-trigger-reason">
         {reason}
       </p>
       <ErrorText error={error} />
@@ -492,7 +492,7 @@ export function ConnectorTriggerPausedCard({ trigger, botName, reason }: { trigg
         </Button>
         <Link
           href={`/bot/${trigger.botId}?flik=automatik`}
-          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13.5px] font-medium text-accent-text hover:bg-surface-2"
           data-testid="inbox-trigger-open"
         >
           Visa bevakningen

@@ -48,14 +48,14 @@ export function SettingsDialog({
   return (
     <RDialog.Root open={section !== null} onOpenChange={(o) => !o && onSectionChange(null)}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-50 bg-black/30 dark:bg-black/60" />
+        <RDialog.Overlay className="fixed inset-0 z-50 bg-[rgb(40_30_20/0.28)] backdrop-blur-[2px] dark:bg-black/60" />
         <RDialog.Content
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-[min(88dvh,720px)] sm:w-[min(calc(100vw-32px),920px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:border-line sm:shadow-pop"
           data-testid="settings-dialog"
         >
           <RDialog.Description className="sr-only">Inställningar för ditt konto och Stringer</RDialog.Description>
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
-            <RDialog.Title className="text-base font-semibold">Inställningar</RDialog.Title>
+          <div className="flex h-16 shrink-0 items-center justify-between border-b border-line px-6">
+            <RDialog.Title className="text-[17px] font-semibold tracking-[-0.01em]">Inställningar</RDialog.Title>
             <RDialog.Close aria-label="Stäng" className="inline-flex size-8 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2">
               <X className="size-4" aria-hidden />
             </RDialog.Close>
@@ -63,7 +63,7 @@ export function SettingsDialog({
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav
               aria-label="Inställningar"
-              className="flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 sm:w-52 sm:flex-col sm:border-r sm:border-b-0"
+              className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-bg/60 p-2 sm:w-56 sm:flex-col sm:border-r sm:border-b-0 sm:p-3"
             >
               {sections.map((s) => (
                 <button
@@ -71,8 +71,8 @@ export function SettingsDialog({
                   type="button"
                   aria-current={s === current ? "page" : undefined}
                   onClick={() => onSectionChange(s)}
-                  className={`shrink-0 rounded-lg px-3 py-1.5 text-left text-[13.5px] whitespace-nowrap ${
-                    s === current ? "bg-surface-3 font-medium" : "text-text-2 hover:bg-surface-2"
+                  className={`shrink-0 rounded-lg px-3 py-2 text-left text-[14px] whitespace-nowrap ${
+                    s === current ? "bg-accent-soft font-medium text-accent-text" : "text-text-2 hover:bg-surface-2"
                   }`}
                   data-testid={`settings-nav-${s}`}
                 >

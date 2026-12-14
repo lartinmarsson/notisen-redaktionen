@@ -41,7 +41,7 @@ export function FollowupList({ bots, showBot }: { bots: Bot[]; showBot: boolean 
 
   return (
     <section aria-labelledby="followups-heading" data-testid="followup-list">
-      <h2 id="followups-heading" className="mb-1 flex items-baseline gap-2 px-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">
+      <h2 id="followups-heading" className="mb-1 flex items-baseline gap-2 px-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">
         Uppföljningar
         <span className="tabular font-medium">{items.length}</span>
         <span className="truncate font-normal tracking-normal normal-case">Som botarna har bokat åt sig själva</span>
@@ -53,16 +53,16 @@ export function FollowupList({ bots, showBot }: { bots: Bot[]; showBot: boolean 
               <AlarmClock className="size-4 text-text-2" aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13.5px] font-medium">{f.name}</p>
-              <p className="truncate text-[12.5px] text-text-3" title={f.task}>
+              <p className="truncate text-[14px] font-medium">{f.name}</p>
+              <p className="truncate text-[13px] text-text-3" title={f.task}>
                 {f.task}
               </p>
             </div>
             <div className="shrink-0 text-right">
-              <p className="tabular text-[12.5px] text-text-2" data-testid="followup-due">
+              <p className="tabular text-[13px] text-text-2" data-testid="followup-due">
                 {formatAhead(f.dueAt)}
               </p>
-              {showBot && <p className="text-[12px] text-text-3">{nameOf(f.botId)}</p>}
+              {showBot && <p className="text-[12.5px] text-text-3">{nameOf(f.botId)}</p>}
             </div>
             <Button size="sm" variant="ghost" disabled={busy === f.id} onClick={() => void remove(f)} aria-label={`Ta bort uppföljningen ${f.name}`} data-testid="followup-remove">
               Ta bort

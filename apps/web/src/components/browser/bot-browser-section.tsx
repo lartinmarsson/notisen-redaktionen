@@ -37,10 +37,10 @@ function SiteRules({ bot }: { bot: Bot }) {
   };
   return (
     <div className="flex flex-col gap-2" data-testid="site-rules">
-      <h4 className="text-[13px] font-semibold">Tillåtna sajter</h4>
-      <p className="text-[12.5px] text-text-2">På en tillåten sajt klickar och skriver {bot.name} utan att fråga dig.</p>
+      <h4 className="text-[13.5px] font-semibold">Tillåtna sajter</h4>
+      <p className="text-[13px] text-text-2">På en tillåten sajt klickar och skriver {bot.name} utan att fråga dig.</p>
       {bot.freeBrowsing && (
-        <p className="text-[12.5px] text-attention" data-testid="site-rules-free-browsing">
+        <p className="text-[13px] text-attention" data-testid="site-rules-free-browsing">
           Fri surfning är på och gäller över listan: {bot.name} frågar inte på någon sajt, utom där du loggat in med BankID eller kod.
         </p>
       )}
@@ -49,7 +49,7 @@ function SiteRules({ bot }: { bot: Bot }) {
       ) : rules.error ? (
         <ErrorText error={errorMessage(rules.error)} />
       ) : rules.data.length === 0 ? (
-        <p className="text-[12.5px] text-text-3" data-testid="site-rules-empty">
+        <p className="text-[13px] text-text-3" data-testid="site-rules-empty">
           Inga än. ”Tillåt alltid på …” på ett kort lägger till sajten här.
         </p>
       ) : (
@@ -58,7 +58,7 @@ function SiteRules({ bot }: { bot: Bot }) {
             <li key={r.id} className="group flex min-h-12 items-center gap-2 px-3 py-1.5" data-testid="site-rule" data-domain={r.domain}>
               <TypeIcon type="browser" className="size-3.5 shrink-0 text-text-3" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium">{r.domain}</span>
+                <span className="block truncate text-[13.5px] font-medium">{r.domain}</span>
                 <span className="block text-xs text-text-3">Tillåten {formatWhen(r.createdAt)}</span>
               </span>
               {busy === r.id ? (
@@ -104,7 +104,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
       {status.data?.available === false ? (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention"
+          className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-attention"
           data-testid="browser-unavailable"
         >
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -112,7 +112,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
         </p>
       ) : (
         <div className="flex items-start gap-3">
-          <p className="min-w-0 flex-1 text-[12.5px] text-text-2">
+          <p className="min-w-0 flex-1 text-[13px] text-text-2">
             {bot.name} kan läsa webbsidor och frågar dig innan den klickar eller skriver.
           </p>
           <Switch
@@ -125,8 +125,8 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
       )}
       <div className="flex items-start gap-3" data-testid="free-browsing">
         <div className="min-w-0 flex-1">
-          <h4 className="text-[13px] font-semibold">Fri surfning</h4>
-          <p className="text-[12.5px] text-text-2">
+          <h4 className="text-[13.5px] font-semibold">Fri surfning</h4>
+          <p className="text-[13px] text-text-2">
             {browserOn
               ? `${bot.name} öppnar adresser och klickar och skriver på alla sajter utan att fråga dig – också adresser den själv byggt efter att ha läst sidor. Sajter där du loggat in med BankID eller kod frågar fortfarande.`
               : `${bot.name} öppnar adresser utan att fråga dig – också adresser den själv byggt efter att ha läst sidor.`}{" "}
@@ -140,7 +140,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
         <>
           <Link
             href="/webblasare"
-            className="inline-flex h-8 items-center gap-1.5 self-start rounded-lg border border-line-strong px-3 text-[13px] font-medium hover:bg-surface-2"
+            className="inline-flex h-8 items-center gap-1.5 self-start rounded-lg border border-line-strong px-3 text-[13.5px] font-medium hover:bg-surface-2"
             data-testid="open-live-view"
           >
             <MonitorPlay className="size-3.5" aria-hidden />
@@ -149,7 +149,7 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
           <SiteRules bot={bot} />
           {tools.length > 0 && (
             <div className="flex flex-col gap-1">
-              <h4 className="text-[13px] font-semibold">Regler per åtgärd</h4>
+              <h4 className="text-[13.5px] font-semibold">Regler per åtgärd</h4>
               <p className="text-xs text-text-3" data-testid="tool-per-site">
                 {bot.freeBrowsing
                   ? "Fri surfning är på och gäller över reglerna nedan, men en spärr stoppar fortfarande verktyget."

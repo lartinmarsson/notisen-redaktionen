@@ -83,7 +83,7 @@ export function NewPostDialog({ onClose, initialKind = "finding" }: { onClose: (
     >
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" data-testid="new-post-form">
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium" id="new-post-kind">
+          <span className="text-[13.5px] font-medium" id="new-post-kind">
             Typ
           </span>
           <Segmented<BoardPostKind>

@@ -55,7 +55,7 @@ function BotNotifications({ bot }: { bot: Bot }) {
   };
   return (
     <div className="flex flex-col gap-3" data-testid="bot-notifications">
-      <div className="flex items-center justify-between gap-3 text-[13px]">
+      <div className="flex items-center justify-between gap-3 text-[13.5px]">
         <label htmlFor={`bot-notifications-${bot.id}`}>Notiser från {bot.name}</label>
         <Switch
           id={`bot-notifications-${bot.id}`}
@@ -70,7 +70,7 @@ function BotNotifications({ bot }: { bot: Bot }) {
           {optional.map((k) => {
             const v: Override = own[k] === undefined ? "inherit" : own[k] ? "on" : "off";
             return (
-              <label key={k} className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+              <label key={k} className="flex flex-wrap items-center justify-between gap-2 text-[13.5px]">
                 <span>{NOTIFICATION_KIND_LABELS[k]}</span>
                 <Select
                   className="w-auto min-w-44"
@@ -106,7 +106,7 @@ function AutoMemorySettings({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
   return (
     <div className="flex flex-col gap-2" data-testid="auto-memory">
-      <div className="flex items-center justify-between gap-3 text-[13px]">
+      <div className="flex items-center justify-between gap-3 text-[13.5px]">
         <label htmlFor={`auto-memory-${bot.id}`}>Spara minnen automatiskt</label>
         <Switch
           id={`auto-memory-${bot.id}`}

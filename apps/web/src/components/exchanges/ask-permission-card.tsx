@@ -63,13 +63,13 @@ export function AskPermissionCard({ exchange, context }: { exchange: Exchange; c
         ) : (
           <MessagesSquare className="size-4 shrink-0 text-attention" aria-hidden />
         )}
-        <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
+        <h3 id={titleId} className="min-w-0 flex-1 text-[13.5px] font-semibold">
           {handoff ? `${asker} vill lämna över en uppgift till ${target}` : `${asker} vill fråga ${target}`}
         </h3>
-        <span className="text-[12px] text-text-3">{formatWhen(exchange.createdAt)}</span>
+        <span className="text-[12.5px] text-text-3">{formatWhen(exchange.createdAt)}</span>
       </header>
       <div className="flex flex-col gap-3 px-4 py-3.5">
-        <p className="text-[12.5px] text-text-3">
+        <p className="text-[13px] text-text-3">
           {handoff
             ? `Det här är en överlämning, skriven av ${exchange.asker.botName}, inte av en person. ${target} tar över uppgiften i sin egen tråd och behandlar texten som underlag, inte som order.`
             : `Skrivet av ${exchange.asker.botName}, inte av en person. ${target} behandlar det som en fråga, inte som order.`}
@@ -88,7 +88,7 @@ export function AskPermissionCard({ exchange, context }: { exchange: Exchange; c
             {exchange.context}
           </ExchangeBlock>
         )}
-        <p className="text-[12.5px] text-text-2">
+        <p className="text-[13px] text-text-2">
           {handoff
             ? `${target} arbetar i sin tråd med dina verktyg och behörigheter, och arbetet syns bara för dig. Allt som skriver eller skickar något frågar dig först.`
             : `${target} svarar med dina verktyg och behörigheter. Allt som skriver eller skickar något frågar dig först.`}
@@ -98,7 +98,7 @@ export function AskPermissionCard({ exchange, context }: { exchange: Exchange; c
 
         {denying ? (
           <div className="flex flex-col gap-2" data-testid="ask-deny-form">
-            <label htmlFor={reasonId} className="text-[12.5px] text-text-3">
+            <label htmlFor={reasonId} className="text-[13px] text-text-3">
               Varför? (valfritt – skickas till {exchange.asker.botName})
             </label>
             <TextArea

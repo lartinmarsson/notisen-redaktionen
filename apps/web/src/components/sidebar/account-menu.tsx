@@ -45,8 +45,8 @@ export function AccountMenu() {
             {me.name.slice(0, 1)}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-medium">{me.name}</span>
-            <span className="block truncate text-[11.5px] text-text-3">
+            <span className="block truncate text-[13.5px] font-medium">{me.name}</span>
+            <span className="block truncate text-[12px] text-text-3">
               {me.role === "admin" ? "Admin" : "Medlem"}
             </span>
           </span>
@@ -57,7 +57,7 @@ export function AccountMenu() {
             side="top"
             align="start"
             sideOffset={6}
-            className="z-50 w-[var(--radix-dropdown-menu-trigger-width)] min-w-[220px] rounded-lg border border-line bg-surface p-1 text-[13px] shadow-pop"
+            className="z-50 w-[var(--radix-dropdown-menu-trigger-width)] min-w-[220px] rounded-lg border border-line bg-surface p-1 text-[13.5px] shadow-pop"
           >
             <div className="px-2.5 py-1.5 text-xs text-text-3">{me.email}</div>
             <DropdownMenu.Item className={ITEM} onSelect={() => router.push("/arbetsyta")} data-testid="menu-workspace">

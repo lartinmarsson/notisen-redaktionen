@@ -25,16 +25,16 @@ export function SideSheet({
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/25 dark:bg-black/55" />
+        <RDialog.Overlay className="fixed inset-0 z-40 bg-[rgb(40_30_20/0.22)] dark:bg-black/55" />
         <RDialog.Content
           className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-line bg-surface shadow-pop focus:outline-none sm:w-[min(100vw,560px)]"
           data-testid={testId}
         >
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
-            {icon && <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line">{icon}</span>}
+          <div className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-5">
+            {icon && <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface-2">{icon}</span>}
             <div className="min-w-0 flex-1">
               <RDialog.Title className="truncate text-[15px] font-semibold">{title}</RDialog.Title>
-              <RDialog.Description className="truncate text-[12px] text-text-3">{subtitle}</RDialog.Description>
+              <RDialog.Description className="truncate text-[12.5px] text-text-3">{subtitle}</RDialog.Description>
             </div>
             <RDialog.Close asChild>
               <IconButton label="Stäng" data-testid={testId ? `${testId}-close` : undefined}>

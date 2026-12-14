@@ -50,7 +50,7 @@ function Screenshot({ b }: { b: BrowserApproval }) {
   if (!b.screenshotId) return null;
   if (failed) {
     return (
-      <p className="flex items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-text-3">
+      <p className="flex items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-3">
         <ImageOff className="size-3.5" aria-hidden />
         Skärmbilden kunde inte visas.
       </p>
@@ -78,7 +78,7 @@ export function BrowserApprovalView({ browser: b, botName }: { browser: BrowserA
   return (
     <div className="flex flex-col gap-3" data-testid="browser-approval" data-action={b.action}>
       <Screenshot b={b} />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13.5px]">
         {b.target && (
           <>
             <dt className="text-text-3">{b.action === "type" ? "Fält" : "Element"}</dt>
@@ -92,7 +92,7 @@ export function BrowserApprovalView({ browser: b, botName }: { browser: BrowserA
             <dt className="text-text-3">Text</dt>
             <dd className="min-w-0">
               <span
-                className="inline-block max-w-full rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[12.5px] whitespace-pre-wrap [overflow-wrap:anywhere]"
+                className="inline-block max-w-full rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]"
                 data-testid="browser-text"
               >
                 {b.text ?? ""}
@@ -104,7 +104,7 @@ export function BrowserApprovalView({ browser: b, botName }: { browser: BrowserA
           <>
             <dt className="text-text-3">{b.action === "type" ? "Sedan" : "Tangent"}</dt>
             <dd data-testid="browser-key">
-              <kbd className="rounded border border-line-strong bg-surface px-1.5 py-0.5 font-mono text-[12px]">{b.key}</kbd>
+              <kbd className="rounded border border-line-strong bg-surface px-1.5 py-0.5 font-mono text-[12.5px]">{b.key}</kbd>
             </dd>
           </>
         )}
@@ -128,7 +128,7 @@ export function BrowserApprovalView({ browser: b, botName }: { browser: BrowserA
         </dd>
       </dl>
       {b.action === "fill_login" && (
-        <p className="flex items-start gap-2 text-[12.5px] text-text-2" data-testid="browser-password-note">
+        <p className="flex items-start gap-2 text-[13px] text-text-2" data-testid="browser-password-note">
           <KeyRound className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
           {botName} ser aldrig lösenordet: hubben fyller i det direkt på sidan.
         </p>

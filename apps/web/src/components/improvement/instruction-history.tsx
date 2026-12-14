@@ -60,7 +60,7 @@ function Versions({ bot }: { bot: Bot }) {
   if (versions.isPending) return <Spinner className="size-4 text-text-3" label="Laddar versionerna" />;
   if (versions.error) return <ErrorText error={errorMessage(versions.error)} />;
   const list = versions.data;
-  if (list.length === 0) return <p className="text-[13px] text-text-3">Instruktionerna har inte ändrats än.</p>;
+  if (list.length === 0) return <p className="text-[13.5px] text-text-3">Instruktionerna har inte ändrats än.</p>;
 
   const restore = async (version: number) => {
     setBusy(version);
@@ -79,7 +79,7 @@ function Versions({ bot }: { bot: Bot }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[12.5px] text-text-3">Öppna en version för att se vad som ändrades mot den före. Återställ gör den till en ny version.</p>
+      <p className="text-[13px] text-text-3">Öppna en version för att se vad som ändrades mot den före. Återställ gör den till en ny version.</p>
       <ErrorText error={error} />
       <ol className="divide-y divide-line rounded-lg border border-line" data-testid="instruction-versions">
         {list.map((v, i) => {
@@ -92,7 +92,7 @@ function Versions({ bot }: { bot: Bot }) {
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setOpenVersion(expanded ? null : v.version)}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] hover:bg-surface-2"
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-[13.5px] hover:bg-surface-2"
                 data-testid="instruction-version-toggle"
               >
                 <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden />
@@ -101,11 +101,11 @@ function Versions({ bot }: { bot: Bot }) {
                   <span className="block truncate" data-testid="instruction-version-who">
                     {whoText(v)}
                   </span>
-                  <span className="block truncate text-[12px] text-text-3" title={formatFull(v.createdAt)}>
+                  <span className="block truncate text-[12.5px] text-text-3" title={formatFull(v.createdAt)}>
                     {formatWhen(v.createdAt)}
                   </span>
                 </span>
-                {current && <span className="shrink-0 text-[12px] text-text-3">Nuvarande</span>}
+                {current && <span className="shrink-0 text-[12.5px] text-text-3">Nuvarande</span>}
               </button>
               {expanded && (
                 <div className="flex flex-col gap-2 px-3 pb-3">

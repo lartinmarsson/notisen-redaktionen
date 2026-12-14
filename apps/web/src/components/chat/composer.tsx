@@ -1,7 +1,7 @@
 "use client";
 
 import type { Message, ModelTier } from "@redaktionen/shared";
-import { ArrowUp, Check, ChevronDown, Flag, Paperclip, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, CircleAlert, Flag, Paperclip, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ClipboardEvent, forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
@@ -228,11 +228,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     <div className="shrink-0 px-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6">
       <div className="mx-auto w-full max-w-3xl">
         {error && (
-          <p role="alert" className="mb-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]">
+          <p role="alert" className="mb-2 flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-[13.5px]">
+            <CircleAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
             {error}
           </p>
         )}
-        <div className="rounded-2xl border border-line-strong bg-surface shadow-pop focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+        <div className="rounded-2xl border border-line bg-surface shadow-card transition-shadow focus-within:border-accent/45 focus-within:shadow-pop focus-within:ring-4 focus-within:ring-accent/10" data-testid="composer-card">
           {replyTo && (
             <div className="flex items-start gap-2 border-b border-line px-3.5 py-2 text-xs text-text-2" data-testid="reply-preview">
               <span className="min-w-0 flex-1 border-l-2 border-line-strong pl-2">
@@ -249,7 +250,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               {files.map((f) => (
                 <li
                   key={f.id}
-                  className={`relative flex h-9 max-w-full items-center gap-2 overflow-hidden rounded-lg border px-2.5 text-[12.5px] ${
+                  className={`relative flex h-9 max-w-full items-center gap-2 overflow-hidden rounded-lg border px-2.5 text-[13px] ${
                     f.error ? "border-danger/40 bg-danger-soft" : "border-line bg-surface-2"
                   }`}
                   data-testid="composer-file"
@@ -278,7 +279,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             </ul>
           )}
           {(files.some((f) => f.error) || fileNote) && (
-            <div className="border-b border-line px-3.5 py-1.5 text-[12.5px] text-danger" data-testid="composer-file-error">
+            <div className="border-b border-line px-3.5 py-1.5 text-[13px] text-danger" data-testid="composer-file-error">
               {files
                 .filter((f) => f.error)
                 .map((f) => (
@@ -289,7 +290,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               {fileNote && <p>{fileNote}</p>}
             </div>
           )}
-          <div className="relative flex items-end gap-2 p-2 pl-3.5">
+          <div className="relative flex items-end gap-2 p-2.5 pl-4">
             {attachments && (
               <>
                 <input
@@ -334,7 +335,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                       pick(o);
                     }}
                     onMouseEnter={() => setActive(i)}
-                    className={`flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-[13.5px] ${i === active ? "bg-surface-3" : ""}`}
+                    className={`flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-[14px] ${i === active ? "bg-surface-3" : ""}`}
                     data-testid="mention-option"
                   >
                     <span className="font-medium">@{o.name}</span>
@@ -387,7 +388,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               }}
               aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
               placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
-              className="max-h-60 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-relaxed placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
+              className="max-h-60 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
               data-testid="composer-input"
             />
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
@@ -437,7 +438,7 @@ function ImportantToggle({ on, onChange }: { on: boolean; onChange: (v: boolean)
       aria-label="Viktigt: granskas av en annan modell innan du får svaret"
       title="Granskas av en annan modell innan du får svaret"
       onClick={() => onChange(!on)}
-      className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[12.5px] font-medium transition-colors sm:px-2.5 ${
+      className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium transition-colors sm:px-2.5 ${
         on ? "bg-attention-soft text-attention ring-1 ring-attention-line/60" : "text-text-3 hover:bg-surface-2 hover:text-text"
       }`}
       data-testid="composer-important"
@@ -450,7 +451,7 @@ function ImportantToggle({ on, onChange }: { on: boolean; onChange: (v: boolean)
 }
 
 const ITEM =
-  "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] outline-none select-none data-[highlighted]:bg-surface-2";
+  "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 text-[13.5px] outline-none select-none data-[highlighted]:bg-surface-2";
 
 /** Auto (the bot decides) or Lätt / Standard / Tung for the next message. */
 function TierChoice({ value, onChange }: { value: ModelTier | null; onChange: (t: ModelTier | null) => void }) {
@@ -461,7 +462,7 @@ function TierChoice({ value, onChange }: { value: ModelTier | null; onChange: (t
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
-        className={`inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-2 text-[12.5px] font-medium hover:bg-surface-2 data-[state=open]:bg-surface-2 ${
+        className={`inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-2 text-[13px] font-medium hover:bg-surface-2 data-[state=open]:bg-surface-2 ${
           value ? "text-accent-text" : "text-text-3"
         }`}
         aria-label={`Nivå för meddelandet: ${value ? TIER_LABELS[value] : "Auto"}`}
@@ -473,12 +474,12 @@ function TierChoice({ value, onChange }: { value: ModelTier | null; onChange: (t
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content side="top" align="end" sideOffset={6} className="z-50 min-w-[200px] rounded-lg border border-line bg-surface p-1 shadow-pop">
-          <DropdownMenu.Label className="px-2.5 py-1 text-[11.5px] text-text-3">Nivå för nästa meddelande</DropdownMenu.Label>
+          <DropdownMenu.Label className="px-2.5 py-1 text-[12px] text-text-3">Nivå för nästa meddelande</DropdownMenu.Label>
           {options.map((o) => (
             <DropdownMenu.Item key={o.label} className={ITEM} onSelect={() => onChange(o.value)} data-testid="tier-option" data-tier={o.value ?? "auto"}>
               <Check className={`size-3.5 ${o.value === value ? "" : "invisible"}`} aria-hidden />
               <span className="font-medium">{o.label}</span>
-              <span className="ml-auto text-[11.5px] text-text-3">{o.hint}</span>
+              <span className="ml-auto text-[12px] text-text-3">{o.hint}</span>
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Content>

@@ -24,12 +24,12 @@ export function TextDiff({ before, after, testId = "text-diff" }: { before: stri
   return (
     <div className="flex flex-col gap-1" data-testid={testId}>
       {!changed ? (
-        <p className="text-[13px] text-text-3">Ingen skillnad i texten.</p>
+        <p className="text-[13.5px] text-text-3">Ingen skillnad i texten.</p>
       ) : (
-        <div className="scroll-thin max-h-96 overflow-auto rounded-lg border border-line bg-surface font-mono text-[12.5px] leading-relaxed">
+        <div className="scroll-thin max-h-96 overflow-auto rounded-lg border border-line bg-surface font-mono text-[13px] leading-relaxed">
           {rows.map((r, i) =>
             r.kind === "gap" ? (
-              <p key={i} className="border-y border-line bg-surface-2 px-2.5 py-0.5 font-sans text-[11.5px] text-text-3">
+              <p key={i} className="border-y border-line bg-surface-2 px-2.5 py-0.5 font-sans text-[12px] text-text-3">
                 {r.count === 1 ? "1 oförändrad rad" : `${r.count} oförändrade rader`}
               </p>
             ) : (
@@ -47,7 +47,7 @@ export function TextDiff({ before, after, testId = "text-diff" }: { before: stri
         </div>
       )}
       {(collapsible || whole) && changed && (
-        <button type="button" className="self-start text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => setWhole(!whole)} data-testid="diff-whole">
+        <button type="button" className="self-start text-[13px] font-medium text-accent-text hover:underline" onClick={() => setWhole(!whole)} data-testid="diff-whole">
           {whole ? "Visa bara ändringarna" : "Visa hela"}
         </button>
       )}

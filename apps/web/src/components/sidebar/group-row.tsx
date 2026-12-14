@@ -16,7 +16,7 @@ export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bo
 
   return (
     <li
-      className={`relative flex items-center rounded-lg ${active ? "bg-surface-3" : "hover:bg-surface-2"}`}
+      className={`relative flex items-center rounded-xl ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
       data-testid="group-row"
       data-group-name={group.name}
       data-group-id={group.id}
@@ -27,7 +27,7 @@ export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bo
         aria-current={active ? "page" : undefined}
         aria-label={stateText ? `${group.name} (${stateText})` : group.name}
         data-bot-link
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2 pl-2"
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pr-2 pl-2"
       >
         {/* Two members' avatars, overlapping corner to corner. */}
         <span className="relative size-7 shrink-0" aria-hidden>
@@ -38,7 +38,7 @@ export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bo
           ))}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-[13.5px] ${unread > 0 ? "font-semibold" : "font-medium"}`}>{group.name}</span>
+          <span className={`block truncate text-[14px] ${unread > 0 ? "font-semibold" : "font-medium"}`}>{group.name}</span>
           {speaking ? (
             <span className="flex items-center gap-1 text-xs text-accent-text" data-testid="group-speaking">
               <span className="pulse-dot size-1.5 rounded-full bg-accent" />

@@ -22,16 +22,16 @@ export function Dialog({
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] dark:bg-black/60" />
+        <RDialog.Overlay className="fixed inset-0 z-50 bg-[rgb(40_30_20/0.28)] backdrop-blur-[2px] dark:bg-black/60" />
         <RDialog.Content
           className={`fixed top-1/2 left-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[calc(100vw-24px)] ${width} -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop focus:outline-none`}
           aria-describedby={description ? undefined : undefined}
         >
-          <div className="flex items-start justify-between gap-4 border-b border-line px-5 pt-4 pb-3">
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-3">
             <div>
-              <RDialog.Title className="text-base font-semibold">{title}</RDialog.Title>
+              <RDialog.Title className="text-[17px] font-semibold tracking-[-0.01em]">{title}</RDialog.Title>
               {description ? (
-                <RDialog.Description className="mt-0.5 text-[13px] text-text-2">{description}</RDialog.Description>
+                <RDialog.Description className="mt-0.5 text-[13.5px] text-text-2">{description}</RDialog.Description>
               ) : (
                 <RDialog.Description className="sr-only">{title}</RDialog.Description>
               )}
@@ -43,7 +43,7 @@ export function Dialog({
               <X className="size-4" aria-hidden />
             </RDialog.Close>
           </div>
-          <div className="scroll-thin overflow-y-auto px-5 py-4">{children}</div>
+          <div className="scroll-thin overflow-y-auto px-6 pt-2 pb-5">{children}</div>
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>
@@ -67,7 +67,7 @@ export function Sheet({
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30 dark:bg-black/60" />
+        <RDialog.Overlay className="fixed inset-0 z-40 bg-[rgb(40_30_20/0.28)] dark:bg-black/60" />
         <RDialog.Content
           className={`fixed inset-y-0 z-40 flex w-[min(100vw,420px)] flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none ${
             side === "left"

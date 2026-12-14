@@ -2,59 +2,67 @@
 @import "@fontsource-variable/inter";
 
 /*
- * One typeface (Inter, bundled — no CDN), warm neutral paper, one accent (ink blue).
- * Amber is reserved for "needs you", red for errors and for nothing else.
+ * One typeface (Inter, bundled — no CDN), warm neutral paper, one accent: Notisen red.
+ * Amber is reserved for "needs you"; errors are a deeper wine (--danger), never the brand red, and always come
+ * with an icon or words that say so. Soft two-layer shadows rather than hard borders; generous radii.
  */
 :root {
   color-scheme: light dark;
-  --bg: #f7f6f3;
+  --bg: #f6f4f1;
   --surface: #ffffff;
-  --surface-2: #f1efea;
-  --surface-3: #e8e5de;
-  --line: #e3e0d8;
-  --line-strong: #cfcbc1;
+  --surface-2: #f1eeea;
+  --surface-3: #e9e5df;
+  --line: #ebe7e1;
+  --line-strong: #d9d4cc;
   --text: #1d1c1a;
   --text-2: #5c5953;
-  --text-3: #85817a;
-  --accent: #2f55d4;
-  --accent-hover: #2647b8;
-  --accent-soft: #e8edfc;
-  --accent-text: #2442a8;
+  --text-3: #6f6b64;
+  --accent: #d42a24;
+  --accent-hover: #b8221d;
+  --accent-soft: #fbeceb;
+  --accent-text: #b3211c;
   --on-accent: #ffffff;
   --attention: #a35c00;
   --attention-soft: #fdf1dc;
   --attention-line: #e9b45e;
-  --danger: #b4232f;
-  --danger-soft: #fbe9ea;
+  --danger: #9b1c31;
+  --danger-soft: #f9e8ec;
+  --on-danger: #ffffff;
   --ok: #2f6f45;
-  --focus: #2f55d4;
-  --shadow: 0 1px 2px rgb(29 28 26 / 0.06), 0 8px 24px -8px rgb(29 28 26 / 0.12);
+  --focus: #d42a24;
+  /* The person's own messages: a warm tint, a step off the page. */
+  --bubble: #eee9e2;
+  --shadow: 0 1px 2px rgb(60 40 20 / 0.05), 0 12px 32px -8px rgb(60 40 20 / 0.16);
+  --shadow-soft: 0 1px 2px rgb(60 40 20 / 0.04), 0 4px 18px -6px rgb(60 40 20 / 0.1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141413;
-    --surface: #1c1c1a;
-    --surface-2: #232321;
-    --surface-3: #2d2d2a;
-    --line: #2f2f2c;
-    --line-strong: #44433f;
+    --bg: #151413;
+    --surface: #1d1c1a;
+    --surface-2: #252422;
+    --surface-3: #2f2d2a;
+    --line: #2c2a27;
+    --line-strong: #423f3a;
     --text: #ecebe7;
     --text-2: #aeaba4;
-    --text-3: #85827b;
-    --accent: #8aa5ff;
-    --accent-hover: #a3b8ff;
-    --accent-soft: #1f2741;
-    --accent-text: #a9bcff;
-    --on-accent: #0f1530;
+    --text-3: #8f8b84;
+    --accent: #f2665f;
+    --accent-hover: #f6827c;
+    --accent-soft: #3a1d1b;
+    --accent-text: #ff8a83;
+    --on-accent: #1a0b0a;
     --attention: #f0b85c;
     --attention-soft: #33270f;
     --attention-line: #7a5a1f;
-    --danger: #f08a8f;
-    --danger-soft: #3a1c1e;
+    --danger: #f28aa0;
+    --danger-soft: #3a1a22;
+    --on-danger: #1c0a0b;
     --ok: #7fc596;
-    --focus: #8aa5ff;
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px -8px rgb(0 0 0 / 0.6);
+    --focus: #f2665f;
+    --bubble: #2a2825;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 12px 32px -8px rgb(0 0 0 / 0.55);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 18px -6px rgb(0 0 0 / 0.45);
   }
 }
 
@@ -79,8 +87,23 @@
   --color-attention-line: var(--attention-line);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-on-danger: var(--on-danger);
+  --color-bubble: var(--bubble);
   --color-ok: var(--ok);
   --shadow-pop: var(--shadow);
+  --shadow-card: var(--shadow-soft);
+  /* Softer shapes: every radius a step rounder (buttons and inputs 12px, cards 16px, bubbles 20px). */
+  --radius-sm: 0.3125rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
+  /* Slightly larger small text (12px → 12.5px, 14px → 14.5px). */
+  --text-xs: 0.78125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.5;
 }
 
 @layer base {
@@ -93,8 +116,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.55;
   font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
 }
@@ -102,7 +125,7 @@ body {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 ::selection {
@@ -126,7 +149,7 @@ body {
 .prose-msg h1,
 .prose-msg h2,
 .prose-msg h3 {
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.3;
 }
 .prose-msg h1 { font-size: 1.15em; }
@@ -141,14 +164,14 @@ body {
   font-size: 0.88em;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 0.3em;
+  border-radius: 6px;
+  padding: 0.05em 0.35em;
 }
 .prose-msg pre {
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.7em 0.9em;
+  border-radius: 12px;
+  padding: 0.8em 1em;
   overflow-x: auto;
 }
 .prose-msg pre code { background: none; border: 0; padding: 0; }

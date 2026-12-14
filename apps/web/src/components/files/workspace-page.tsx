@@ -93,10 +93,10 @@ export function WorkspacePage() {
         }}
       >
         <div className="mx-auto flex max-w-4xl flex-col gap-3 px-3 py-5 sm:px-6">
-          <p className="text-[12.5px] text-text-3">
+          <p className="text-[13px] text-text-3">
             Filerna som dina bots läser och skriver. Alla dina bots delar arbetsytan, och bara du ser den. Uppladdning: {UPLOAD_LIMIT_TEXT}.
           </p>
-          <nav aria-label="Mapp" className="flex flex-wrap items-center gap-1 text-[13px]" data-testid="workspace-breadcrumbs">
+          <nav aria-label="Mapp" className="flex flex-wrap items-center gap-1 text-[13.5px]" data-testid="workspace-breadcrumbs">
             <Link href={folderHref("")} className="font-medium text-accent-text hover:underline">
               Arbetsyta
             </Link>
@@ -118,7 +118,7 @@ export function WorkspacePage() {
           {uploads.length > 0 && (
             <ul className="flex flex-col gap-1" data-testid="workspace-uploads">
               {uploads.map((u) => (
-                <li key={u.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13px]" data-testid="workspace-upload-row">
+                <li key={u.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13.5px]" data-testid="workspace-upload-row">
                   <span className="min-w-0 flex-1 truncate">{u.name}</span>
                   {u.error ? (
                     <span role="alert" className="text-danger" data-testid="workspace-upload-error">
@@ -141,11 +141,11 @@ export function WorkspacePage() {
               <Spinner label="Hämtar filerna" />
             </div>
           ) : listing.error ? (
-            <p role="alert" className="text-[13px] text-danger">
+            <p role="alert" className="text-[13.5px] text-danger">
               {errorMessage(listing.error)}
             </p>
           ) : listing.data.entries.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[13px] text-text-3" data-testid="workspace-empty">
+            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[13.5px] text-text-3" data-testid="workspace-empty">
               {path ? "Mappen är tom." : "Arbetsytan är tom. Ladda upp en fil, eller be en bot skriva en."}
             </p>
           ) : (
@@ -156,22 +156,22 @@ export function WorkspacePage() {
                   <li key={e.path} className="group relative flex min-h-12 items-center gap-3 px-3 py-2 hover:bg-surface-2" data-testid="workspace-entry" data-name={e.name} data-dir={e.isDir || undefined}>
                     {e.isDir ? <Folder className="size-4 shrink-0 text-text-2" aria-hidden /> : <FileIcon className="size-4 shrink-0 text-text-3" aria-hidden />}
                     {e.isDir ? (
-                      <Link href={folderHref(r)} className="min-w-0 flex-1 truncate text-[13.5px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
+                      <Link href={folderHref(r)} className="min-w-0 flex-1 truncate text-[14px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
                         {e.name}
                       </Link>
                     ) : viewKindOf(e.name) ? (
-                      <button type="button" onClick={() => open(e)} className="min-w-0 flex-1 truncate text-left text-[13.5px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
+                      <button type="button" onClick={() => open(e)} className="min-w-0 flex-1 truncate text-left text-[14px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
                         {e.name}
                       </button>
                     ) : (
-                      <a href={workspaceFileUrl(e.path)} download={e.name} className="min-w-0 flex-1 truncate text-[13.5px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
+                      <a href={workspaceFileUrl(e.path)} download={e.name} className="min-w-0 flex-1 truncate text-[14px] font-medium after:absolute after:inset-0" data-testid="workspace-open">
                         {e.name}
                       </a>
                     )}
-                    <span className="tabular hidden w-20 shrink-0 text-right text-[12.5px] text-text-3 sm:inline" data-testid="workspace-size">
+                    <span className="tabular hidden w-20 shrink-0 text-right text-[13px] text-text-3 sm:inline" data-testid="workspace-size">
                       {e.isDir ? "" : formatBytes(e.size)}
                     </span>
-                    <span className="hidden w-32 shrink-0 text-right text-[12.5px] text-text-3 sm:inline" title={formatFull(e.updatedAt)}>
+                    <span className="hidden w-32 shrink-0 text-right text-[13px] text-text-3 sm:inline" title={formatFull(e.updatedAt)}>
                       {formatWhen(e.updatedAt)}
                     </span>
                     <span className="relative w-8 shrink-0">
@@ -197,7 +197,7 @@ export function WorkspacePage() {
       <FileViewer file={viewing} onClose={() => setViewing(null)} />
       <Dialog open={conflict !== null} onOpenChange={(o) => !o && setConflict(null)} title="Ersätta filer?">
         <div className="flex flex-col gap-4" data-testid="workspace-conflict">
-          <p className="text-[13.5px]">
+          <p className="text-[14px]">
             {(conflict ?? [])
               .filter((f) => (listing.data?.entries ?? []).some((e) => !e.isDir && e.name === f.name))
               .map((f) => `”${f.name}”`)

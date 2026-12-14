@@ -14,12 +14,12 @@ export function AboutYouSection() {
   const [importing, setImporting] = useState(false);
   return (
     <div className="flex max-w-xl flex-col gap-3">
-      <p className="text-[13px] leading-relaxed text-text-2">
+      <p className="text-[13.5px] leading-relaxed text-text-2">
         Det här vet dina bots om dig. Allt kommer från något du själv har skrivit; du kan ändra eller radera varje
         anteckning.
       </p>
       <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
-        <span className="text-[13px]">Importera minne från en annan AI-assistent</span>
+        <span className="text-[13.5px]">Importera minne från en annan AI-assistent</span>
         <Button size="sm" onClick={() => setImporting(true)} data-testid="import-memory-open">
           Importera
         </Button>

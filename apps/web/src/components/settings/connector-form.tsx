@@ -35,7 +35,7 @@ const TRANSPORTS: ConnectorTransport[] = ["auto", "streamable_http", "sse"];
 export function RedirectUri() {
   const info = useConnectorHubInfo();
   if (info.isPending) return <Spinner className="size-3.5 text-text-3" label="Laddar" />;
-  if (!info.data?.oauthRedirectUri) return <p className="text-[13px] text-danger">Hubben uppgav ingen omdirigeringsadress.</p>;
+  if (!info.data?.oauthRedirectUri) return <p className="text-[13.5px] text-danger">Hubben uppgav ingen omdirigeringsadress.</p>;
   return <CopyField value={info.data.oauthRedirectUri} label="omdirigeringsadressen" />;
 }
 
@@ -44,7 +44,7 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex items-center gap-2">
       <code
-        className="min-w-0 flex-1 truncate rounded-md border border-line bg-surface-2 px-2.5 py-1.5 text-[12.5px]"
+        className="min-w-0 flex-1 truncate rounded-md border border-line bg-surface-2 px-2.5 py-1.5 text-[13px]"
         data-testid="redirect-url"
         title={value}
       >
@@ -373,7 +373,7 @@ export function ConnectorForm({
       data-preset={p?.key}
     >
       {p && (
-        <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-text-2" data-testid="preset-hint">
+        <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px] text-text-2" data-testid="preset-hint">
           Ifyllt för {p.name}. {p.hint}
         </p>
       )}
@@ -395,7 +395,7 @@ export function ConnectorForm({
         <TextArea id={`c-desc-${idp}`} rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">Ikon</span>
+        <span className="text-[13.5px] font-medium">Ikon</span>
         {logoHost && brandIconFor(logoHost) && (
           <span className="text-xs text-text-3">Appens egen logga visas. Bokstäverna och färgen används inte.</span>
         )}
@@ -429,7 +429,7 @@ export function ConnectorForm({
       {!editing &&
         (commandsEnabled ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-[13px] font-medium">Typ</span>
+            <span className="text-[13.5px] font-medium">Typ</span>
             <Segmented
               label="Typ av koppling"
               value={kind}
@@ -452,7 +452,7 @@ export function ConnectorForm({
       {isCommand ? (
         commandsEnabled ? (
           <div className="flex flex-col gap-3" data-testid="command-fields">
-            <p className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px]">
+            <p className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px]">
               Kommandot körs på hubbens dator med hubbens rättigheter, en process per person. Lägg bara in program du litar på.
             </p>
             <Field label="Kommando" htmlFor={`c-cmd-${idp}`} hint="t.ex. npx eller node">
@@ -462,16 +462,16 @@ export function ConnectorForm({
               <TextArea
                 id={`c-args-${idp}`}
                 rows={3}
-                className="font-mono text-[12.5px]"
+                className="font-mono text-[13px]"
                 value={args}
                 onChange={(e) => setArgs(e.target.value)}
                 spellCheck={false}
               />
             </Field>
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1.5 text-[13px] font-medium">Miljövariabler</legend>
+              <legend className="mb-1.5 text-[13.5px] font-medium">Miljövariabler</legend>
               {editing && (connector.command?.envNames.length ?? 0) > 0 && !replaceEnv ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+                <div className="flex flex-wrap items-center gap-1.5 text-[13.5px]">
                   {connector.command?.envNames.map((n) => <Badge key={n}>{n}: värde inlagt</Badge>)}
                   <Button size="sm" variant="ghost" onClick={() => setReplaceEnv(true)}>
                     Ersätt variabler
@@ -488,7 +488,7 @@ export function ConnectorForm({
             </fieldset>
           </div>
         ) : (
-          <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-text-2">
+          <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px] text-text-2">
             Kommandokoppling: <code>{connector?.command?.command}</code> {connector?.command?.args.join(" ")}. Kommandon är
             avstängda i hubbens inställningar och kan inte ändras här.
           </p>
@@ -512,9 +512,9 @@ export function ConnectorForm({
 
       {!isCommand && (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 text-[13px] font-medium">Fasta headers</legend>
+          <legend className="mb-1.5 text-[13.5px] font-medium">Fasta headers</legend>
           {editing && connector.headerNames.length > 0 && !replaceHeaders ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-1.5 text-[13.5px]">
               {connector.headerNames.map((h) => (
                 <Badge key={h}>
                   {h}: värde inlagt
@@ -536,7 +536,7 @@ export function ConnectorForm({
       )}
 
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1.5 text-[13px] font-medium">Inloggning</legend>
+        <legend className="mb-1.5 text-[13.5px] font-medium">Inloggning</legend>
         <Select
           aria-label="Inloggning"
           value={mode}
@@ -597,7 +597,7 @@ export function ConnectorForm({
         {mode === "oauth" && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-medium">Omdirigeringsadress</span>
+              <span className="text-[13.5px] font-medium">Omdirigeringsadress</span>
               <RedirectUri />
               <p className="text-xs text-text-3">
                 Om tjänsten inte registrerar klienter själv (dynamisk registrering): skapa en OAuth-app hos tjänsten med
@@ -620,7 +620,7 @@ export function ConnectorForm({
               />
             </div>
             {editing && connector.auth.oauth?.hasClientSecret && (
-              <label className="flex items-center gap-2 text-[13px]">
+              <label className="flex items-center gap-2 text-[13.5px]">
                 <input type="checkbox" checked={clearClientSecret} onChange={(e) => setClearClientSecret(e.target.checked)} />
                 Ta bort den inlagda klienthemligheten
               </label>
@@ -629,14 +629,14 @@ export function ConnectorForm({
         )}
       </fieldset>
 
-      <label className="flex items-center gap-3 text-[13.5px]">
+      <label className="flex items-center gap-3 text-[14px]">
         <Switch label="Påslagen" checked={enabled} onCheckedChange={setEnabled} />
         Påslagen – synlig under Appar och användbar för bots
       </label>
 
       {resetsConnections && (
         <div
-          className="flex flex-col gap-1 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-text"
+          className="flex flex-col gap-1 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-text"
           role="status"
           data-testid="reset-warning"
         >

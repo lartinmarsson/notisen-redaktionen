@@ -359,7 +359,7 @@ function Screen({
         data-page-focus={pageFocus.editable ? (pageFocus.password ? "password" : "text") : "none"}
       />
       {keyboardUp && lastTap.current > 0 && pageFocus.editable && (
-        <p className="absolute right-1.5 bottom-1.5 rounded-md bg-surface/90 px-2 py-0.5 text-[11.5px] text-text-2 shadow-sm" data-testid="live-keyboard-note">
+        <p className="absolute right-1.5 bottom-1.5 rounded-md bg-surface/90 px-2 py-0.5 text-[12px] text-text-2 shadow-sm" data-testid="live-keyboard-note">
           {pageFocus.password ? "Lösenordsfält: det du skriver sparas inte" : "Tangentbordet skriver i fältet"}
         </p>
       )}
@@ -522,7 +522,7 @@ export function LiveViewPage() {
             ) : browser?.available === false ? (
               <p
                 role="status"
-                className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention"
+                className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-attention"
                 data-testid="browser-unavailable"
               >
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -530,7 +530,7 @@ export function LiveViewPage() {
               </p>
             ) : (
               <>
-                <p className="text-[12.5px] text-text-2" data-testid="live-explainer">
+                <p className="text-[13px] text-text-2" data-testid="live-explainer">
                   {controlling
                     ? "Du styr. Botarna väntar tills du lämnar tillbaka, och det du skriver sparas inte."
                     : "Du ser vad som händer. Ta över för att klicka och skriva själv."}
@@ -541,12 +541,12 @@ export function LiveViewPage() {
                     <p
                       key={e.id}
                       role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention"
+                      className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-attention"
                       data-testid="live-error"
                     >
                       <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                       <span className="flex-1">{e.message}</span>
-                      <button type="button" className="text-[12px] font-medium underline" onClick={() => dismissError(e.id)}>
+                      <button type="button" className="text-[12.5px] font-medium underline" onClick={() => dismissError(e.id)}>
                         Stäng
                       </button>
                     </p>
@@ -559,7 +559,7 @@ export function LiveViewPage() {
                   </div>
                 )}
                 {conn !== "open" && (
-                  <p className="text-[12.5px] text-text-3" role="status">
+                  <p className="text-[13px] text-text-3" role="status">
                     {conn === "connecting" ? "Ansluter …" : "Anslutningen bröts. Försöker igen …"}
                   </p>
                 )}
@@ -569,15 +569,15 @@ export function LiveViewPage() {
           <aside className="flex w-full shrink-0 flex-col gap-3 lg:w-80">
             {login && <LoginRequestCard login={login} botName={botName(login.botId)} inLiveView />}
             {browser && browser.available && (
-              <section className="rounded-xl border border-line bg-surface px-4 py-3 text-[13px]" data-testid="live-who" aria-label="Vem använder webbläsaren">
-                <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Används av</p>
+              <section className="rounded-xl border border-line bg-surface px-4 py-3 text-[13.5px]" data-testid="live-who" aria-label="Vem använder webbläsaren">
+                <p className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Används av</p>
                 <p className="mt-1" data-testid="live-holder">
                   {browser.holder ? browser.holder.botName : "Ingen bot just nu"}
                   {browser.holder && browser.takeover && <span className="text-text-3"> · pausad medan du styr</span>}
                 </p>
                 {browser.queue.length > 0 && (
                   <>
-                    <p className="mt-3 text-[12px] font-semibold tracking-wide text-text-3 uppercase">I kö</p>
+                    <p className="mt-3 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">I kö</p>
                     <ol className="mt-1 list-decimal pl-5" data-testid="live-queue">
                       {browser.queue.map((q) => (
                         <li key={q.runId}>{q.botName}</li>

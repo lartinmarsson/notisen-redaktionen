@@ -53,7 +53,7 @@ function Value({ name, value, depth }: { name: string; value: unknown; depth: nu
   if (!isStructured(value)) return <Primitive name={name} value={value} />;
   if (depth >= MAX_DEPTH) {
     return (
-      <pre className="max-h-60 overflow-auto rounded-md border border-line bg-surface-2 px-3 py-2 text-[12.5px] [overflow-wrap:anywhere] whitespace-pre-wrap">
+      <pre className="max-h-60 overflow-auto rounded-md border border-line bg-surface-2 px-3 py-2 text-[13px] [overflow-wrap:anywhere] whitespace-pre-wrap">
         {JSON.stringify(value, null, 2)}
       </pre>
     );
@@ -65,7 +65,7 @@ function Value({ name, value, depth }: { name: string; value: unknown; depth: nu
       return (
         <ul className="flex flex-wrap gap-1.5" data-arg-list>
           {value.map((v, i) => (
-            <li key={i} className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[13px] [overflow-wrap:anywhere]">
+            <li key={i} className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[13.5px] [overflow-wrap:anywhere]">
               {v === null ? "(tomt)" : typeof v === "boolean" ? (v ? "Ja" : "Nej") : String(v)}
             </li>
           ))}
@@ -107,9 +107,9 @@ function Value({ name, value, depth }: { name: string; value: unknown; depth: nu
  */
 export function ArgumentsView({ args, previous }: { args: JsonObject; previous?: JsonObject | null }) {
   const entries = orderedEntries(args);
-  if (entries.length === 0) return <p className="text-[13px] text-text-3">Inga argument.</p>;
+  if (entries.length === 0) return <p className="text-[13.5px] text-text-3">Inga argument.</p>;
   return (
-    <dl className="grid grid-cols-[minmax(64px,auto)_1fr] gap-x-4 gap-y-2 text-[13.5px]">
+    <dl className="grid grid-cols-[minmax(64px,auto)_1fr] gap-x-4 gap-y-2 text-[14px]">
       {entries.map(([key, value]) => {
         const changed = previous && JSON.stringify(previous[key]) !== JSON.stringify(value);
         return (

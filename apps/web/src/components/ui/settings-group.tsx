@@ -42,8 +42,8 @@ export function SettingsGroup({
       >
         {icon && <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface">{icon}</span>}
         <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-semibold">{title}</span>
-          <span className="block truncate text-[12.5px] text-text-3" data-testid={testId ? `${testId}-summary` : undefined}>
+          <span className="block text-[14px] font-semibold">{title}</span>
+          <span className="block truncate text-[13px] text-text-3" data-testid={testId ? `${testId}-summary` : undefined}>
             {summary}
           </span>
         </span>

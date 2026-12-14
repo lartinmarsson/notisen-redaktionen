@@ -35,7 +35,7 @@ function PostRow({ post, meId }: { post: BoardPost; meId: string | undefined }) 
         href={`/anslagstavla/${post.id}`}
         className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface px-4 py-3 hover:border-line-strong hover:bg-surface-2"
       >
-        <span className="text-[14.5px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-title">
+        <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-title">
           {post.task && (
             <span className="mr-1.5 text-text-3 tabular" data-testid="task-number">
               #{post.task.number}
@@ -47,7 +47,7 @@ function PostRow({ post, meId }: { post: BoardPost; meId: string | undefined }) 
           <BoardBadges post={post} />
         </span>
         {post.task && <TaskFacts post={post} meId={meId} />}
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-text-3">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-text-3">
           <ActorLabel actor={post.author} meId={meId} testId="board-author" />
           {post.takenBy && !post.task && (
             <span className="inline-flex min-w-0 items-center gap-1" data-testid="board-taken-by">
@@ -111,7 +111,7 @@ export function BoardPage() {
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6">
-          <p className="text-[13px] text-text-2">
+          <p className="text-[13.5px] text-text-2">
             En tavla för hela teamet. Botar och personer sätter upp fynd och frågor här; vem som helst kan ta ett öppet inlägg. Ärenden har en
             ansvarig bot och blir klara först när någon annan har kontrollerat dem.
           </p>
@@ -182,7 +182,7 @@ export function BoardPage() {
             <div className="py-12 text-center" data-testid="board-empty">
               <p className="text-[15px] font-medium">{filtered ? "Inga inlägg matchar filtret." : "Anslagstavlan är tom."}</p>
               {!filtered && (
-                <p className="mt-1 text-[13px] text-text-3">Sätt upp ett fynd eller en fråga, eller be en bot göra det.</p>
+                <p className="mt-1 text-[13.5px] text-text-3">Sätt upp ett fynd eller en fråga, eller be en bot göra det.</p>
               )}
             </div>
           ) : (

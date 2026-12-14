@@ -10,8 +10,8 @@ import { IconButton } from "../ui/button";
 export function SectionHeading({ title, text }: { title: string; text?: string }) {
   return (
     <div>
-      <h3 className="text-[13px] font-semibold">{title}</h3>
-      {text && <p className="mt-0.5 text-[12.5px] text-text-3">{text}</p>}
+      <h3 className="text-[13.5px] font-semibold">{title}</h3>
+      {text && <p className="mt-0.5 text-[13px] text-text-3">{text}</p>}
     </div>
   );
 }
@@ -53,10 +53,10 @@ export function CopyField({ label, value, testId, secret = false }: { label: str
   };
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12px] text-text-3">{label}</span>
+      <span className="text-[12.5px] text-text-3">{label}</span>
       <div className="flex items-center gap-1 rounded-lg border border-line-strong bg-surface px-2 py-1">
         <code
-          className={`min-w-0 flex-1 font-mono text-[12.5px] break-all select-all ${secret ? "text-text" : "text-text-2"}`}
+          className={`min-w-0 flex-1 font-mono text-[13px] break-all select-all ${secret ? "text-text" : "text-text-2"}`}
           data-testid={testId}
         >
           {value}
@@ -66,11 +66,11 @@ export function CopyField({ label, value, testId, secret = false }: { label: str
         </IconButton>
       </div>
       {copied && (
-        <span role="status" className="text-[11.5px] text-ok">
+        <span role="status" className="text-[12px] text-ok">
           Kopierat
         </span>
       )}
-      {failed && <span className="text-[11.5px] text-text-3">Kunde inte kopiera automatiskt – markera texten och kopiera själv.</span>}
+      {failed && <span className="text-[12px] text-text-3">Kunde inte kopiera automatiskt – markera texten och kopiera själv.</span>}
     </div>
   );
 }

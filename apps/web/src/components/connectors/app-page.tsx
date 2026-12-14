@@ -44,7 +44,7 @@ function SecretForm({
         if (secret.trim()) onSubmit(secret.trim());
       }}
     >
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13.5px] font-medium">
         {label}
       </label>
       <TextInput
@@ -109,9 +109,9 @@ function BotAccessList({ connector }: { connector: Connector }) {
   if (bots.isPending) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-line pt-3" data-testid="connector-bots">
-      <h3 className="text-[12.5px] font-semibold text-text-3">Dina bots</h3>
+      <h3 className="text-[13px] font-semibold text-text-3">Dina bots</h3>
       {active.length === 0 ? (
-        <p className="text-[13px] text-text-3">Du har inga bots än.</p>
+        <p className="text-[13.5px] text-text-3">Du har inga bots än.</p>
       ) : (
         <ul className="divide-y divide-line">
           {active.map((b, i) => {
@@ -120,7 +120,7 @@ function BotAccessList({ connector }: { connector: Connector }) {
             return (
               <li key={b.id} className="flex min-h-12 items-center gap-2.5 py-1">
                 <BotAvatar avatar={b.avatar} size={24} />
-                <Link href={`/bot/${b.id}`} className="min-w-0 flex-1 truncate text-[13.5px] hover:underline">
+                <Link href={`/bot/${b.id}`} className="min-w-0 flex-1 truncate text-[14px] hover:underline">
                   {b.name}
                 </Link>
                 <label htmlFor={selectId} className="sr-only">
@@ -128,7 +128,7 @@ function BotAccessList({ connector }: { connector: Connector }) {
                 </label>
                 <Select
                   id={selectId}
-                  className="h-10 w-auto shrink-0 pr-8 text-[13px] sm:h-9"
+                  className="h-10 w-auto shrink-0 pr-8 text-[13.5px] sm:h-9"
                   value={group ? appAccessChoice(group.access, group.writeRule) : "off"}
                   disabled={!group || busy === b.id}
                   onChange={(e) => void setAccess(b, e.target.value as AppAccessChoice)}
@@ -228,14 +228,14 @@ function AccountRow({ slot, showSlotName }: { slot: Connector; showSlotName: boo
             // The name can be changed again once the account is signed in.
             <p className="flex h-10 items-center truncate text-[15px] font-semibold">{slot.accountLabel ?? slot.name}</p>
           )}
-          {facts.length > 0 && <p className="text-[12.5px] text-text-3">{facts.join(" · ")}</p>}
+          {facts.length > 0 && <p className="text-[13px] text-text-3">{facts.join(" · ")}</p>}
         </div>
         <div className="flex h-10 items-center">
           <ConnectionStatusBadge status={status} />
         </div>
       </div>
       {status === "needs_auth" && (
-        <p className="flex items-start gap-1.5 text-[13px] text-attention" data-testid="connection-reason">
+        <p className="flex items-start gap-1.5 text-[13.5px] text-attention" data-testid="connection-reason">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           {slot.statusMessage ?? "Inloggningen behöver förnyas."}
         </p>
@@ -250,7 +250,7 @@ function AccountRow({ slot, showSlotName }: { slot: Connector; showSlotName: boo
         />
       ) : confirmDisconnect ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 p-3">
-          <span className="basis-full text-[13px] sm:basis-auto">
+          <span className="basis-full text-[13.5px] sm:basis-auto">
             Koppla från {slot.accountLabel ?? slot.name}? Dina bots slutar kunna använda kontot tills du ansluter det igen.
           </span>
           <Button
@@ -412,7 +412,7 @@ function NewSlotForm({ app, onCreated }: { app: App; onCreated: (connectorId: st
         if (name.trim().length >= 2) void create();
       }}
     >
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13.5px] font-medium">
         Namn på det nya kontot
       </label>
       <TextInput
@@ -463,7 +463,7 @@ function AddAccount({ app }: { app: App }) {
   if (app.first.kind !== "remote") return null;
   if (me?.role !== "admin") {
     return (
-      <p className="text-[13px] text-text-3" data-testid="add-account-ask-admin">
+      <p className="text-[13.5px] text-text-3" data-testid="add-account-ask-admin">
         Vill du ansluta ett konto till? En admin kan lägga till plats för det.
       </p>
     );
@@ -490,7 +490,7 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
         <ConnectorIcon icon={first.icon} host={first.host} size={56} className={status === "disabled" ? "opacity-60" : undefined} />
         <div className="min-w-0 flex-1">
           <h1 className="text-[20px] leading-tight font-semibold [overflow-wrap:anywhere]">{first.name}</h1>
-          {first.description && <p className="mt-1 text-[14px] text-text-2">{first.description}</p>}
+          {first.description && <p className="mt-1 text-[14.5px] text-text-2">{first.description}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
             {/* The accounts below carry their own status. */}
             {accounts.length === 0 && status !== "not_connected" && <ConnectionStatusBadge status={status} />}
@@ -509,14 +509,14 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
       <AppAcceptLabels appId={app.id} />
 
       {status === "disabled" && (
-        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13.5px] text-text-2" data-testid="app-disabled">
+        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[14px] text-text-2" data-testid="app-disabled">
           En admin har stängt av den här appen. Dina bots kan inte använda den.
         </p>
       )}
 
       {shared.map((s) => (
         <section key={s.id} className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3 sm:p-4">
-          <p className="text-[13.5px] text-text-2" data-testid="connector-shared">
+          <p className="text-[14px] text-text-2" data-testid="connector-shared">
             {app.slots.length > 1 && <span className="font-semibold text-text">{s.name}: </span>}
             Gemensam app – ansluten för alla, inget att logga in på.
           </p>
@@ -526,12 +526,12 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
 
       {personal.length > 0 && (
         <section className="flex flex-col gap-3" aria-labelledby="anslutna-konton">
-          <h2 id="anslutna-konton" className="text-[14px] font-semibold">
+          <h2 id="anslutna-konton" className="text-[14.5px] font-semibold">
             Anslutna konton
           </h2>
           {accounts.length === 0 ? (
             <>
-              <p className="text-[13.5px] text-text-2">
+              <p className="text-[14px] text-text-2">
                 Du har inget konto anslutet än. När du ansluter kan dina bots använda {first.name} direkt, med ditt konto.
               </p>
               {free && (
@@ -572,7 +572,7 @@ function AppLoader() {
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-5 px-3 py-5 sm:px-6">
-      <Link href="/kopplingar" className="-mb-1 inline-flex min-h-10 items-center gap-1 self-start text-[13px] text-text-2 hover:text-text" data-testid="app-back">
+      <Link href="/kopplingar" className="-mb-1 inline-flex min-h-10 items-center gap-1 self-start text-[13.5px] text-text-2 hover:text-text" data-testid="app-back">
         <ArrowLeft className="size-3.5" aria-hidden />
         Alla appar
       </Link>

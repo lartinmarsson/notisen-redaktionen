@@ -1,8 +1,9 @@
+import { CircleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { forwardRef } from "react";
 
 const INPUT =
-  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm text-text placeholder:text-text-3 focus:border-accent focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-60";
+  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm transition-shadow text-text placeholder:text-text-3 focus:border-accent focus:outline-none focus-visible:outline-none focus:ring-4 focus:ring-accent/15 disabled:opacity-60";
 
 
 export function Field({
@@ -20,14 +21,15 @@ export function Field({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-[13px] font-medium text-text">
+      <label htmlFor={htmlFor} className="text-[13.5px] font-medium text-text">
         {label}
       </label>
       {children}
       {hint && !error && <p className="text-xs text-text-3">{hint}</p>}
       {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
+        <p role="alert" className="flex items-start gap-1 text-xs text-danger">
+          <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+          <span>{error}</span>
         </p>
       )}
     </div>
@@ -54,8 +56,9 @@ export function Select({ className = "", ...rest }: React.SelectHTMLAttributes<H
 export function ErrorText({ error }: { error: string | null | undefined }) {
   if (!error) return null;
   return (
-    <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px] text-text">
-      {error}
+    <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-[13.5px] text-text">
+      <CircleAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+      <span>{error}</span>
     </p>
   );
 }

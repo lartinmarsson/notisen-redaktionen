@@ -12,7 +12,7 @@ export function EmergencyBanner() {
     <div
       role="alert"
       data-testid="emergency-banner"
-      className="flex shrink-0 items-center justify-center gap-2 bg-danger px-4 py-2 text-center text-[13px] font-medium text-white dark:text-[#1c0a0b]"
+      className="flex shrink-0 items-center justify-center gap-2 bg-danger px-4 py-2 text-center text-[13.5px] font-medium text-on-danger"
     >
       <OctagonAlert className="size-4 shrink-0" aria-hidden />
       <span>Nödstopp är aktivt. Inga bots kör några uppdrag förrän en admin stänger av nödstoppet.</span>
@@ -27,7 +27,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
     <div
       role="status"
       data-testid="connection-banner"
-      className="flex shrink-0 items-center justify-center gap-2 border-b border-attention-line/60 bg-attention-soft px-4 py-1.5 text-[13px] text-attention"
+      className="flex shrink-0 items-center justify-center gap-2 border-b border-attention-line/60 bg-attention-soft px-4 py-1.5 text-[13.5px] text-attention"
     >
       <WifiOff className="size-3.5" aria-hidden />
       Anslutningen till Hubben bröts. Försöker igen …

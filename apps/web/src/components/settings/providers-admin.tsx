@@ -91,7 +91,7 @@ function ProviderForm({ provider, onDone }: { provider?: Provider; onDone: () =>
         />
       </Field>
       {provider?.hasApiKey && (
-        <label className="flex items-center gap-2 text-[13px]">
+        <label className="flex items-center gap-2 text-[13.5px]">
           <input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} />
           Ta bort den inlagda nyckeln
         </label>
@@ -134,12 +134,12 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
     void save({ cachedInputPricePerMTok: n });
   };
   return (
-    <div className="flex w-full flex-col gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="model-advanced">
+    <div className="flex w-full flex-col gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13.5px]" data-testid="model-advanced">
       <form onSubmit={saveVendor} className="flex flex-col gap-1">
         <label htmlFor={`vendor-${model.id}`} className="flex items-center gap-2 font-medium">
           Tillverkare
           {model.vendorGuessed && model.vendor && (
-            <span className="text-[11.5px] font-normal text-text-3" data-testid="model-vendor-guessed">
+            <span className="text-[12px] font-normal text-text-3" data-testid="model-vendor-guessed">
               gissad
             </span>
           )}
@@ -147,7 +147,7 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
         <div className="flex flex-wrap items-center gap-1.5">
           <TextInput
             id={`vendor-${model.id}`}
-            className="h-8 w-44 text-[13px]"
+            className="h-8 w-44 text-[13.5px]"
             list={listId}
             maxLength={40}
             placeholder="Okänd"
@@ -197,7 +197,7 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
         </label>
         <Select
           id={`effort-${model.id}`}
-          className="h-8 w-56 text-[13px]"
+          className="h-8 w-56 text-[13.5px]"
           value={model.reasoningEffort ?? ""}
           onChange={(e) => {
             const v = e.target.value;
@@ -223,7 +223,7 @@ function ModelAdvanced({ model, save }: { model: Model; save: (body: Parameters<
         <div className="flex items-center gap-1.5 text-xs text-text-3">
           <TextInput
             id={`cached-${model.id}`}
-            className="h-8 w-20 text-right text-[13px]"
+            className="h-8 w-20 text-right text-[13.5px]"
             inputMode="decimal"
             placeholder={String(model.inputPricePerMTok)}
             value={cached}
@@ -274,7 +274,7 @@ function ModelRow({ model }: { model: Model }) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5" data-testid="admin-model" data-model={model.name}>
       <div className="min-w-40 flex-1">
-        <p className="text-[13px] font-medium">{model.displayName}</p>
+        <p className="text-[13.5px] font-medium">{model.displayName}</p>
         <p className="text-xs text-text-3">
           {model.name}
           <span data-testid="model-vendor-summary">
@@ -286,10 +286,10 @@ function ModelRow({ model }: { model: Model }) {
       </div>
       <form onSubmit={savePrices} className="flex items-center gap-1.5 text-xs text-text-3">
         <label className="sr-only" htmlFor={`in-${model.id}`}>Pris in per miljon tokens (USD)</label>
-        <TextInput id={`in-${model.id}`} className="h-8 w-20 text-right text-[13px]" inputMode="decimal" value={input} onChange={(e) => setInput(e.target.value)} />
+        <TextInput id={`in-${model.id}`} className="h-8 w-20 text-right text-[13.5px]" inputMode="decimal" value={input} onChange={(e) => setInput(e.target.value)} />
         <span>in</span>
         <label className="sr-only" htmlFor={`out-${model.id}`}>Pris ut per miljon tokens (USD)</label>
-        <TextInput id={`out-${model.id}`} className="h-8 w-20 text-right text-[13px]" inputMode="decimal" value={output} onChange={(e) => setOutput(e.target.value)} />
+        <TextInput id={`out-${model.id}`} className="h-8 w-20 text-right text-[13.5px]" inputMode="decimal" value={output} onChange={(e) => setOutput(e.target.value)} />
         <span>ut $/Mtok</span>
         {dirty && (
           <Button size="sm" type="submit">
@@ -357,7 +357,7 @@ function ProviderCard({ provider, models }: { provider: Provider; models: Model[
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-[14px] font-semibold">{provider.name}</h4>
+            <h4 className="text-[14.5px] font-semibold">{provider.name}</h4>
             {builtIn ? (
               <Badge>Inbyggd</Badge>
             ) : provider.hasApiKey ? (
@@ -434,7 +434,7 @@ export function ProvidersAdmin() {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="providers-title">
       <div className="flex items-center justify-between gap-2">
-        <h3 id="providers-title" className="text-[14px] font-semibold">
+        <h3 id="providers-title" className="text-[14.5px] font-semibold">
           Modelleverantörer
         </h3>
         {!adding && (
@@ -444,7 +444,7 @@ export function ProvidersAdmin() {
           </Button>
         )}
       </div>
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         Alla leverantörer med ett OpenAI-kompatibelt API fungerar. Priser anges i USD per miljon tokens och används för
         kostnad och dagsbudget.
       </p>

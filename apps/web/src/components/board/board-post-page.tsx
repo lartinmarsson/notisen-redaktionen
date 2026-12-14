@@ -50,7 +50,7 @@ function VerifyForm({ post }: { post: BoardPost }) {
   };
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line-strong bg-surface-2 p-3" data-testid="task-verify">
-      <p className="text-[13px] font-medium">Ärendet väntar på din kontroll. Pröva det mot ”Klart när” innan du godkänner.</p>
+      <p className="text-[13.5px] font-medium">Ärendet väntar på din kontroll. Pröva det mot ”Klart när” innan du godkänner.</p>
       {!rejecting ? (
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" disabled={busy !== null} onClick={() => void decide(true)} data-testid="task-approve">
@@ -71,7 +71,7 @@ function VerifyForm({ post }: { post: BoardPost }) {
           }}
           data-testid="task-reject-form"
         >
-          <label htmlFor={reasonId} className="text-[13px] font-medium">
+          <label htmlFor={reasonId} className="text-[13.5px] font-medium">
             Vad saknas? Skälet går till den ansvariga boten.
           </label>
           <TextArea id={reasonId} rows={2} maxLength={2000} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -178,7 +178,7 @@ function Actions({ post }: { post: BoardPost }) {
           }}
           data-testid="board-done-form"
         >
-          <label htmlFor={resultId} className="text-[13px] font-medium">
+          <label htmlFor={resultId} className="text-[13.5px] font-medium">
             Resultat (valfritt)
           </label>
           <TextArea id={resultId} rows={2} maxLength={2000} autoFocus value={result} onChange={(e) => setResult(e.target.value)} />
@@ -209,7 +209,7 @@ function Actions({ post }: { post: BoardPost }) {
           }}
           data-testid="board-assign-form"
         >
-          <label htmlFor={botSelectId} className="text-[13px] font-medium">
+          <label htmlFor={botSelectId} className="text-[13.5px] font-medium">
             {post.task ? "Vilken av dina bots ska bli ansvarig för ärendet?" : "Vilken av dina bots ska ta hand om det?"}
           </label>
           <Select id={botSelectId} value={botId} onChange={(e) => setBotId(e.target.value)} className="max-w-sm">
@@ -220,7 +220,7 @@ function Actions({ post }: { post: BoardPost }) {
               </option>
             ))}
           </Select>
-          <p className="text-[12.5px] text-text-3">Inlägget hamnar i botens tråd och boten börjar arbeta med det. Det blir taget av boten.</p>
+          <p className="text-[13px] text-text-3">Inlägget hamnar i botens tråd och boten börjar arbeta med det. Det blir taget av boten.</p>
           <div className="flex gap-2">
             <Button type="submit" variant="primary" disabled={busy !== null || !botId}>
               {busy === "assign" && <Spinner className="size-3.5" />}
@@ -232,7 +232,7 @@ function Actions({ post }: { post: BoardPost }) {
       )}
 
       {assigned && (
-        <p className="flex flex-wrap items-center gap-2 text-[13px]" role="status" data-testid="board-assigned">
+        <p className="flex flex-wrap items-center gap-2 text-[13.5px]" role="status" data-testid="board-assigned">
           {own.find((b) => b.id === assigned.botId) && (
             <BotAvatar avatar={own.find((b) => b.id === assigned.botId)!.avatar} size={20} />
           )}
@@ -250,7 +250,7 @@ function Actions({ post }: { post: BoardPost }) {
 
       {confirmDelete && (
         <div className="flex flex-col gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3" data-testid="board-delete-confirm">
-          <p className="text-[13px]">Ta bort inlägget och dess kommentarer för alla? Det går inte att ångra.</p>
+          <p className="text-[13.5px]">Ta bort inlägget och dess kommentarer för alla? Det går inte att ångra.</p>
           <div className="flex gap-2">
             <Button
               variant="danger"
@@ -297,7 +297,7 @@ function CommentForm({ postId }: { postId: string }) {
   };
   return (
     <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2" data-testid="board-comment-form">
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13.5px] font-medium">
         Skriv en kommentar
       </label>
       <TextArea
@@ -336,7 +336,7 @@ export function BoardPostPage() {
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-6">
-          <Link href="/anslagstavla" className="-mb-2 inline-flex items-center gap-1 self-start text-[13px] text-text-2 hover:text-text">
+          <Link href="/anslagstavla" className="-mb-2 inline-flex items-center gap-1 self-start text-[13.5px] text-text-2 hover:text-text">
             <ArrowLeft className="size-3.5" aria-hidden />
             Alla inlägg
           </Link>
@@ -362,7 +362,7 @@ export function BoardPostPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <BoardBadges post={post} />
                 </div>
-                <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-text-3">
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-text-3">
                   <ActorLabel actor={post.author} meId={meId} testId="board-author" />
                   <time dateTime={post.createdAt} title={formatFull(post.createdAt)}>
                     {formatWhen(post.createdAt)}
@@ -375,29 +375,29 @@ export function BoardPostPage() {
                 </p>
                 {post.task && <TaskFacts post={post} meId={meId} full />}
                 {post.task?.affects && (
-                  <p className="text-[12.5px] text-text-2" data-testid="task-affects">
+                  <p className="text-[13px] text-text-2" data-testid="task-affects">
                     <span className="font-medium text-text">Berört:</span> {post.task.affects}
                   </p>
                 )}
                 {post.body ? (
-                  <p className="text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="board-post-body">
+                  <p className="text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="board-post-body">
                     {post.body}
                   </p>
                 ) : (
-                  <p className="text-[13px] text-text-3">Ingen text.</p>
+                  <p className="text-[13.5px] text-text-3">Ingen text.</p>
                 )}
                 {post.task?.evidence && post.status !== "done" && (
                   <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                    <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Senaste bevis</p>
-                    <p className="text-[13.5px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="task-evidence">
+                    <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Senaste bevis</p>
+                    <p className="text-[14px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="task-evidence">
                       {post.task.evidence}
                     </p>
                   </div>
                 )}
                 {post.status === "done" && post.result && (
                   <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                    <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Resultat</p>
-                    <p className="text-[13.5px] whitespace-pre-wrap" data-testid="board-post-result">
+                    <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Resultat</p>
+                    <p className="text-[14px] whitespace-pre-wrap" data-testid="board-post-result">
                       {post.result}
                     </p>
                   </div>
@@ -406,11 +406,11 @@ export function BoardPostPage() {
               </article>
 
               <section aria-label="Kommentarer" className="flex flex-col gap-3">
-                <h2 className="text-[13px] font-semibold">
+                <h2 className="text-[13.5px] font-semibold">
                   {post.task ? "Historik och kommentarer" : "Kommentarer"} <span className="tabular text-text-3">{comments.length}</span>
                 </h2>
                 {comments.length === 0 ? (
-                  <p className="text-[13px] text-text-3">Inga kommentarer än.</p>
+                  <p className="text-[13.5px] text-text-3">Inga kommentarer än.</p>
                 ) : (
                   <ol className="flex flex-col gap-2" data-testid="board-comments">
                     {comments.map((c) => (
@@ -421,7 +421,7 @@ export function BoardPostPage() {
                         data-kind={c.kind}
                         data-tainted={c.tainted}
                       >
-                        <p className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-text-3">
+                        <p className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-text-3">
                           {COMMENT_KIND_LABELS[c.kind] && (
                             <span className={`font-semibold ${c.kind === "rejected" ? "text-danger" : c.kind === "approved" ? "text-ok" : "text-text-2"}`}>
                               {COMMENT_KIND_LABELS[c.kind]}
@@ -433,7 +433,7 @@ export function BoardPostPage() {
                           </time>
                           {c.tainted && <TaintedBadge />}
                         </p>
-                        <p className="text-[13.5px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="board-comment-text">
+                        <p className="text-[14px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="board-comment-text">
                           {c.text}
                         </p>
                       </li>

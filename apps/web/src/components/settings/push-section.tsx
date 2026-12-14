@@ -115,28 +115,28 @@ export function PushSection() {
 
   return (
     <section className="flex flex-col gap-2" data-testid="push-settings">
-      <h3 className="text-[14px] font-semibold">Pushnotiser på den här enheten</h3>
-      <p className="text-[13px] text-text-2">
+      <h3 className="text-[14.5px] font-semibold">Pushnotiser på den här enheten</h3>
+      <p className="text-[13.5px] text-text-2">
         Notiserna kommer till telefonen eller datorn även när appen är stängd. Samma val och arbetstid som nedan gäller.
       </p>
       {state === null ? (
         <Spinner className="size-4 text-text-3" label="Kontrollerar pushnotiser" />
       ) : state === "ios-install-first" ? (
-        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]" data-testid="push-ios-hint">
+        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px]" data-testid="push-ios-hint">
           Lägg till Stringer på hemskärmen först: Dela → Lägg till på hemskärmen, öppna appen därifrån och slå på här. Kräver iOS 16.4
           eller senare.
         </p>
       ) : state === "unsupported" ? (
-        <p className="text-[13px] text-text-3">Den här webbläsaren kan inte ta emot pushnotiser.</p>
+        <p className="text-[13.5px] text-text-3">Den här webbläsaren kan inte ta emot pushnotiser.</p>
       ) : state === "denied" ? (
-        <p className="text-[13px] text-text-3">
+        <p className="text-[13.5px] text-text-3">
           Notiser är blockerade för Stringer i webbläsarens inställningar. Tillåt dem där och ladda om sidan.
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {state === "on" ? (
             <>
-              <span className="flex items-center gap-1.5 text-[13px] text-ok" data-testid="push-on">
+              <span className="flex items-center gap-1.5 text-[13.5px] text-ok" data-testid="push-on">
                 <BellRing className="size-3.5" aria-hidden />
                 På för den här enheten
               </span>
@@ -157,7 +157,7 @@ export function PushSection() {
       {list.length > 0 && (
         <div className="mt-1 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-[13px] font-medium text-text-2">Dina enheter</h4>
+            <h4 className="text-[13.5px] font-medium text-text-2">Dina enheter</h4>
             <Button size="sm" disabled={busy} onClick={() => void test()} data-testid="push-test">
               <Send className="size-3.5" aria-hidden />
               Skicka en testnotis
@@ -167,11 +167,11 @@ export function PushSection() {
             {list.map((d) => (
               <li key={d.id} className="flex items-center gap-3 px-3 py-2" data-testid="push-device">
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13.5px] font-medium">
+                  <span className="text-[14px] font-medium">
                     {d.label}
-                    {d.id === thisDevice && <span className="ml-1.5 text-[12px] font-normal text-text-3">(den här enheten)</span>}
+                    {d.id === thisDevice && <span className="ml-1.5 text-[12.5px] font-normal text-text-3">(den här enheten)</span>}
                   </span>
-                  <span className="text-[12.5px] text-text-3">
+                  <span className="text-[13px] text-text-3">
                     {d.failures === 1
                       ? "Kom inte fram senast"
                       : d.failures > 1

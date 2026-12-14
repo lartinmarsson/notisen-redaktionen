@@ -22,7 +22,7 @@ import { EMPTY_SKILL, openSkillSheet, type SkillSheet, useSkillSheet } from "./s
 function Section({ title, children, testId }: { title: string; children: React.ReactNode; testId?: string }) {
   return (
     <section className="flex flex-col gap-1.5" data-testid={testId}>
-      <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">{title}</h3>
+      <h3 className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">{title}</h3>
       {children}
     </section>
   );
@@ -54,11 +54,11 @@ function Versions({ skill }: { skill: Skill }) {
           Visa versioner ({skill.version})
         </Button>
       ) : versions.isPending ? (
-        <p className="text-[13px] text-text-3">Hämtar versionerna …</p>
+        <p className="text-[13.5px] text-text-3">Hämtar versionerna …</p>
       ) : (
         <ol className="divide-y divide-line rounded-lg border border-line">
           {(versions.data ?? []).map((v) => (
-            <li key={v.version} className="flex items-center gap-3 px-3 py-2 text-[13px]" data-testid="skill-version" data-version={v.version}>
+            <li key={v.version} className="flex items-center gap-3 px-3 py-2 text-[13.5px]" data-testid="skill-version" data-version={v.version}>
               <span className="tabular w-8 shrink-0 font-medium">v{v.version}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
@@ -67,12 +67,12 @@ function Versions({ skill }: { skill: Skill }) {
                   {v.author === "bot" ? " · föreslagen av boten" : ""}
                   {!v.enabled ? " · avstängd" : ""}
                 </span>
-                <span className="block truncate text-[12px] text-text-3" title={formatFull(v.createdAt)}>
+                <span className="block truncate text-[12.5px] text-text-3" title={formatFull(v.createdAt)}>
                   {formatWhen(v.createdAt)} · {v.steps.length} {v.steps.length === 1 ? "steg" : "steg"}
                 </span>
               </span>
               {v.version === skill.version ? (
-                <span className="text-[12px] text-text-3">Nuvarande</span>
+                <span className="text-[12.5px] text-text-3">Nuvarande</span>
               ) : (
                 <Button size="sm" disabled={busy} onClick={() => restore(v.version)} data-testid="skill-restore">
                   Återställ
@@ -105,7 +105,7 @@ function RunBox({ skill, onStarted }: { skill: Skill; onStarted: () => void }) {
   };
   return (
     <div className="flex flex-col gap-2" data-testid="skill-run">
-      <label htmlFor="skill-run-input" className="text-[13px] font-medium">
+      <label htmlFor="skill-run-input" className="text-[13.5px] font-medium">
         Kör färdigheten
       </label>
       <TextArea
@@ -137,10 +137,10 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
   const used = lastUsedText(skill);
   return (
     <div className="flex flex-col gap-5" data-testid="skill-detail" data-skill={skill.name}>
-      <p className="text-[13.5px] leading-relaxed" data-testid="skill-detail-description">
+      <p className="text-[14px] leading-relaxed" data-testid="skill-detail-description">
         {skill.description}
       </p>
-      <div className="flex flex-wrap items-center gap-3 text-[13px]">
+      <div className="flex flex-wrap items-center gap-3 text-[13.5px]">
         <Switch
           id="skill-enabled"
           label="På"
@@ -190,14 +190,14 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
           />
         </span>
       </div>
-      <p className="text-[13px] text-text-2" data-testid="skill-detail-group">
+      <p className="text-[13.5px] text-text-2" data-testid="skill-detail-group">
         Egen grupp: {skill.group ?? "ingen"}
       </p>
 
       <RunBox skill={skill} onStarted={() => openSkillSheet(null)} />
 
       <Section title="Steg" testId="skill-detail-steps">
-        <ol className="list-decimal space-y-1 pl-5 text-[13.5px] leading-relaxed">
+        <ol className="list-decimal space-y-1 pl-5 text-[14px] leading-relaxed">
           {skill.steps.map((s, i) => (
             <li key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
               {s}
@@ -207,9 +207,9 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
       </Section>
       <Section title="Krav" testId="skill-detail-requirements">
         {skill.requirements.length === 0 ? (
-          <p className="text-[13px] text-text-3">Inga krav.</p>
+          <p className="text-[13.5px] text-text-3">Inga krav.</p>
         ) : (
-          <ul className="list-disc space-y-1 pl-5 text-[13.5px] leading-relaxed">
+          <ul className="list-disc space-y-1 pl-5 text-[14px] leading-relaxed">
             {skill.requirements.map((r, i) => (
               <li key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {r}
@@ -220,9 +220,9 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
       </Section>
       <Section title="Fråga alltid före" testId="skill-detail-ask">
         {skill.askTools.length === 0 ? (
-          <p className="text-[13px] text-text-3">Inga extra frågor. Botens vanliga regler gäller.</p>
+          <p className="text-[13.5px] text-text-3">Inga extra frågor. Botens vanliga regler gäller.</p>
         ) : (
-          <ul className="flex flex-col gap-1 text-[13px]">
+          <ul className="flex flex-col gap-1 text-[13.5px]">
             {skill.askTools.map((t) => (
               <li key={t} className="flex flex-wrap items-center gap-2" data-testid="skill-ask-item" data-tool={t} data-unknown={unknown.has(t) ? "true" : undefined}>
                 {unknown.has(t) ? (
@@ -230,7 +230,7 @@ function Detail({ skill, onEdit }: { skill: Skill; onEdit: () => void }) {
                 ) : (
                   <span title={t}>{toolLabel(t).label}</span>
                 )}
-                {unknown.has(t) && <span className="text-[12.5px] text-attention">Okänt verktyg för boten: har ingen verkan.</span>}
+                {unknown.has(t) && <span className="text-[13px] text-attention">Okänt verktyg för boten: har ingen verkan.</span>}
               </li>
             ))}
           </ul>
@@ -261,8 +261,8 @@ function Body({ sheet }: { sheet: SkillSheet }) {
       />
     );
   }
-  if (skills.isPending) return <p className="text-[13px] text-text-3">Hämtar färdigheten …</p>;
-  if (!skill) return <p className="text-[13px] text-text-3">Färdigheten finns inte längre.</p>;
+  if (skills.isPending) return <p className="text-[13.5px] text-text-3">Hämtar färdigheten …</p>;
+  if (!skill) return <p className="text-[13.5px] text-text-3">Färdigheten finns inte längre.</p>;
   return (
     <Detail
       skill={skill}
@@ -309,7 +309,7 @@ export function SkillSheetHost() {
                   <RDialog.Title className="truncate text-[15px] font-semibold" data-testid="skill-sheet-title">
                     {title(sheet, skill)}
                   </RDialog.Title>
-                  <RDialog.Description className="text-[12px] text-text-3">Färdighet</RDialog.Description>
+                  <RDialog.Description className="text-[12.5px] text-text-3">Färdighet</RDialog.Description>
                 </div>
                 <RDialog.Close asChild>
                   <IconButton label="Stäng" data-testid="skill-sheet-close">

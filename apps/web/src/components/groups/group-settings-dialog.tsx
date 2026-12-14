@@ -83,7 +83,7 @@ export function GroupSettingsDialog({ group, onClose }: { group: Group; onClose:
         </form>
 
         <section aria-labelledby="group-members-title">
-          <h3 id="group-members-title" className="mb-1.5 flex items-baseline justify-between text-[13px] font-medium">
+          <h3 id="group-members-title" className="mb-1.5 flex items-baseline justify-between text-[13.5px] font-medium">
             Medlemmar
             <span className="tabular text-xs font-normal text-text-3">
               {group.members.length} av {GROUP_MIN_BOTS}–{GROUP_MAX_BOTS}
@@ -95,7 +95,7 @@ export function GroupSettingsDialog({ group, onClose }: { group: Group; onClose:
               return (
                 <li key={m.botId} className="flex items-center gap-2.5 rounded-md px-2 py-1" data-testid="group-member" data-bot-name={m.name}>
                   {b && <BotAvatar avatar={b.avatar} size={22} />}
-                  <span className="min-w-0 flex-1 truncate text-[13.5px]">{m.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[14px]">{m.name}</span>
                   <IconButton
                     size="sm"
                     label={atMin ? `${m.name} kan inte tas bort – en grupp har minst ${GROUP_MIN_BOTS} bots` : `Ta bort ${m.name} ur gruppen`}
@@ -175,7 +175,7 @@ export function GroupSettingsDialog({ group, onClose }: { group: Group; onClose:
           {!group.archived && <p className="text-xs text-text-3">Arkivering stoppar turen som pågår och tömmer kön.</p>}
           {confirmDelete && (
             <div className="flex flex-col gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3" data-testid="group-delete-confirm">
-              <p className="text-[13px]">
+              <p className="text-[13.5px]">
                 Ta bort {group.name}? Tråden, meddelandena och korten i gruppen tas bort. Botarna och deras egna trådar finns kvar.
                 Det går inte att ångra.
               </p>

@@ -47,7 +47,7 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <ArrowLeft className="size-4" aria-hidden />
           </IconButton>
           <BotAvatar avatar={bot.avatar} size={22} />
-          <h2 className="min-w-0 flex-1 truncate text-[14px] font-semibold">Aktivitet · {bot.name}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-[14.5px] font-semibold">Aktivitet · {bot.name}</h2>
           <IconButton label="Stäng detaljer" onClick={onClose} data-testid="close-details">
             <X className="size-4" aria-hidden />
           </IconButton>
@@ -96,7 +96,7 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     >
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-4">
         <BotAvatar avatar={bot.avatar} size={26} />
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{bot.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[14.5px] font-semibold">{bot.name}</span>
         <IconButton label="Stäng detaljer" onClick={onClose} data-testid="close-details">
           <X className="size-4" aria-hidden />
         </IconButton>
@@ -106,7 +106,7 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <Tabs.Trigger
             key={t.value}
             value={t.value}
-            className="relative h-10 shrink-0 px-2.5 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
+            className="relative h-10 shrink-0 px-2.5 text-[13.5px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
           >
             {t.label}
           </Tabs.Trigger>
