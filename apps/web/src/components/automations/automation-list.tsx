@@ -185,7 +185,7 @@ export function AutomationList({
       <div className="flex flex-wrap items-center gap-2">
         {!showWeek && <Segmented label="Gruppera" value={activeGrouping} options={groupings} onChange={setGrouping} testId="automation-grouping" />}
         <Segmented label="Visa" value={filter} options={FILTERS} onChange={setFilter} testId="automation-filter" />
-        <label className="relative min-w-40 flex-1">
+        <label className={`relative min-w-40 flex-1 ${place === "page" ? "" : "basis-full"}`}>
           <span className="sr-only">Sök bland automationer</span>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-3" aria-hidden />
           <TextInput

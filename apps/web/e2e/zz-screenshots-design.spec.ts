@@ -1,6 +1,6 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
-import { createBot, lastBotMessage, openSettings, PHONE, send, signIn } from "./helpers";
+import { createBot, lastBotMessage, openDetails, openSettings, PHONE, send, signIn } from "./helpers";
 import { APP_URL } from "./env";
 
 /**
@@ -102,6 +102,16 @@ async function shoot(browser: Browser, scheme: "light" | "dark") {
   await page.waitForTimeout(600);
   await page.screenshot({ path: p("04-composer-attachment") });
   await page.getByTestId("composer-input").fill("");
+
+  // The details panel: one fixed width on every tab.
+  for (const [tab, name] of [["Översikt", "13-panel-oversikt"], ["Automatik", "14-panel-automatik"], ["Kunskap", "15-panel-kunskap"]] as const) {
+    const panel = await openDetails(page, tab);
+    await page.waitForTimeout(400);
+    const box = await panel.boundingBox();
+    if (box && prefix !== "before") expect(Math.round(box.width)).toBe(440);
+    await page.screenshot({ path: p(name) });
+  }
+  await page.getByTestId("close-details").click();
 
   await page.goto(`/grupp/${groupId}`);
   await expect(page.getByTestId("group-view").getByTestId("bot-message")).toHaveCount(4);
