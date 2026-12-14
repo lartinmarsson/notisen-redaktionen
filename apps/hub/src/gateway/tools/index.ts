@@ -22,6 +22,7 @@ import { searchToolsTool } from "./tool-search.js";
 import { runCodeTool } from "./code.js";
 import { createImageTool } from "./create-image.js";
 import { editImageTool, fetchImageTool } from "./image-files.js";
+import { addAppTool } from "./manage-apps.js";
 import { createBotTool, updateBotTool } from "./manage-bots.js";
 import { shareFileTool } from "./share-file.js";
 import { tableAppendTool, tableReadTool } from "./table.js";
@@ -71,6 +72,7 @@ export function builtinTools(): RegisteredTool[] {
     teamOverviewTool,
     createBotTool,
     updateBotTool,
+    addAppTool,
     useSkillTool,
     proposeSkillTool,
     searchToolsTool,

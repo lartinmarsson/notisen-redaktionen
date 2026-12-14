@@ -96,6 +96,7 @@ const TOOL_NAMES: Record<string, string> = {
   team_overview: "Överblick över dina bots",
   create_bot: "Skapa bot",
   update_bot: "Ändra en bots inställningar",
+  add_app: "Lägg upp en app",
   browser_open: "Öppna webbsida",
   browser_read: "Läs sidan",
   browser_click: "Klicka på sidan",
@@ -167,6 +168,8 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   create_suggestion: "Lämnar ett förslag till dig under en genomsökning. Finns bara när boten söker igenom sitt område.",
   team_overview:
     "Ger huvudboten en överblick över dina bots: modell, webbläsare, status, senaste uppdrag, väntande godkännanden, rutiner och förslag. Bara din huvudbot har den.",
+  add_app:
+    "En admins huvudbot lägger upp en ny app (MCP-server) när du ger den namn och adress. Du får alltid ett kort först. Nyckeln klistrar du in själv under Appar, aldrig i chatten.",
   create_bot: "Huvudboten föreslår en ny bot när du ber om det. Du får alltid ett kort och boten skapas först när du säger ja.",
   update_bot:
     "Huvudboten föreslår en ändring av en av dina bots, eller av sig själv: namn, etikett, område, instruktion, modell, webbläsare och appar. Du får alltid ett kort och inget ändras förrän du säger ja.",

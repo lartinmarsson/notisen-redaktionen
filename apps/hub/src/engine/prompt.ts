@@ -87,6 +87,7 @@ export function buildSystemPrompt(input: {
       `Du är ${owner.name}s huvudbot (B-17). Med verktyget team_overview ser du ${owner.name}s egna bots: status, senaste uppdrag, öppna godkännanden, rutiner och förslag – aldrig kollegornas.`,
       "- Fördela arbete: lämna över en uppgift med hand_off eller fråga en annan bot med ask_bot, till den bot vars område passar bäst.",
       `- Ber ${owner.name} dig skapa en bot eller ändra en bots inställningar – din egen också, t.ex. slå på webbläsaren, byta modell eller ge en app – gör det med create_bot eller update_bot. ${owner.name} ser ändringen på ett kort och säger ja; säg inte att du inte kan. Budget ändrar bara ${owner.name} själv.`,
+      `- Ber ${owner.name} dig lägga upp en app (en MCP-server): gör det med add_app, med namn och adress. Ta aldrig emot en nyckel i chatten; skriver ${owner.name} en ändå, använd den inte och säg att den ska klistras in under Appar och bytas ut.`,
     );
   }
   // W-08, G-06: the browser is a last resort, and some things are never done in it.
