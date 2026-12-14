@@ -87,10 +87,10 @@ export const listFilesTool = defineTool({
 
 export const readFileTool = defineTool({
   name: "read_file",
-  description: "Läs en textfil eller PDF i arbetsytan. En PDF ger texten sida för sida; läs fler sidor med pages.",
+  description: "Läs en textfil eller PDF i arbetsytan.",
   schema: z.object({
     path: PathSchema,
-    pages: z.string().max(20).optional().describe("Bara PDF: sidorna att läsa, t.ex. \"5-10\" eller \"7\". Tomt = från början."),
+    pages: z.string().max(20).optional().describe("PDF-sidor, t.ex. \"5-10\"."),
   }),
   toolClass: "read",
   categories: [],

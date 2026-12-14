@@ -288,7 +288,9 @@ describe("item 7: prompt size", () => {
     // Tasks (ärenden): task_create and board_read's number/kind, 831 characters measured. task_submit / task_verify
     // are offered only while the bot has a task in that role (needsTaskRole), so not in a plain run.
     const TASKS = 850;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS + TASKS);
+    // PDF reading: read_file's "eller PDF" and its pages argument, about 95 characters.
+    const PDF_PAGES = 100;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS + TASKS + PDF_PAGES);
     expect(t.script.offeredSpecs[0]!.map((s) => s.name)).not.toContain("task_submit");
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);
