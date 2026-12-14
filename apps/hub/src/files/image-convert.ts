@@ -28,9 +28,14 @@ function load(): Promise<Sharp | null> {
   return library;
 }
 
-/** The picture as a JPEG (at most MAX_SIDE on its longest side, turned the way it was taken), or null. */
-export async function toJpeg(data: Buffer): Promise<Buffer | null> {
-  const key = createHash("sha1").update(data).digest("hex");
+/**
+ * The picture as a JPEG (at most MAX_SIDE on its longest side unless `maxSide` says otherwise, turned the way
+ * it was taken), or null.
+ */
+export async function toJpeg(data: Buffer, opts: { maxSide?: number; quality?: number } = {}): Promise<Buffer | null> {
+  const side = opts.maxSide ?? MAX_SIDE;
+  const quality = opts.quality ?? 85;
+  const key = `${createHash("sha1").update(data).digest("hex")}:${side}:${quality}`;
   if (remembered.has(key)) return remembered.get(key)!;
   const sharp = await load();
   let jpeg: Buffer | null = null;
@@ -38,9 +43,9 @@ export async function toJpeg(data: Buffer): Promise<Buffer | null> {
     try {
       jpeg = await sharp(data, { limitInputPixels: MAX_PIXELS, failOn: "error" })
         .rotate()
-        .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
+        .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
         .flatten({ background: "#ffffff" })
-        .jpeg({ quality: 85 })
+        .jpeg({ quality })
         .toBuffer();
     } catch {
       jpeg = null;

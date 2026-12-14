@@ -66,6 +66,7 @@ import {
 import { type CredentialOpts, describeError, isConnectionError, McpPool } from "./pool.js";
 import { formatToolResult } from "./result.js";
 import { compileSchema, type SchemaIssue } from "./validation.js";
+import { expandFileRefs, fileArgHint, hasFileRefs } from "./file-args.js";
 import {
   type ConnectionRow,
   type ConnectorRow,
@@ -1523,8 +1524,9 @@ export class ConnectorService {
       ].join("\n");
     return {
       name: row.modelName,
-      // The gateway puts "[connector name] " in front of this for the model only.
-      description: row.description,
+      // The gateway puts "[connector name] " in front of this for the model only. A tool that writes and takes a
+      // file as base64 also says how a workspace file is given (file-args.ts).
+      description: eff.toolClass === "write" ? `${row.description ?? ""}${fileArgHint(row.inputSchema)}`.trim() || row.description : row.description,
       title: row.title,
       schema: z.record(z.string(), z.unknown()).superRefine((v, ctx) => {
         for (const issue of validate(v)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
@@ -1547,7 +1549,7 @@ export class ConnectorService {
       statusLine: () => `Använder ${connector.name} …`,
       summarize,
       describeForApproval: async (args) => summarize(args),
-      execute: (args, ctx) => this.execute(connector, row, args, ctx),
+      execute: (args, ctx) => this.execute(connector, row, args, ctx, eff.toolClass),
     };
   }
 
@@ -1561,11 +1563,28 @@ export class ConnectorService {
   }
 
   /** Runs a connector tool with the bot owner's credentials (S-05) — never anyone else's. */
-  private async execute(connector: ConnectorRow, row: ConnectorToolRow, args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
+  private async execute(
+    connector: ConnectorRow,
+    row: ConnectorToolRow,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    toolClass: string,
+  ): Promise<string> {
     const cfg = this.app.config.connectors;
+    // A file from the owner's workspace as an argument (file-args.ts): only its reference has been shown and
+    // recorded; the content is put in here, for this call alone.
+    let sent = args;
+    if (hasFileRefs(args)) {
+      if (toolClass !== "write") {
+        throw new ToolError(
+          `En fil ur arbetsytan kan bara skickas med ett verktyg som skriver, och ${row.name} i ${connector.name} är inställt som läsande.`,
+        );
+      }
+      sent = await expandFileRefs(args, this.app.config.dataDir, ctx.ownerId);
+    }
     let result: unknown;
     try {
-      result = await this.pool.callTool(connector.id, ctx.ownerId, row.name, args, ctx.signal);
+      result = await this.pool.callTool(connector.id, ctx.ownerId, row.name, sent, ctx.signal);
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       const needsAuth =
