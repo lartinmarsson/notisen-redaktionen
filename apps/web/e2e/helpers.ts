@@ -51,6 +51,7 @@ export function lastBotMessage(page: Page) {
 }
 
 /** A bot answer that ends a run (its "…" has Visa info). Counting them waits for a run to finish. */
+/** Finished answers with a run: the run id is set only once the answer has stopped streaming. */
 export function runAnswers(page: Page | Locator) {
   return page.locator('[data-testid="bot-message"][data-run-id]');
 }

@@ -364,7 +364,7 @@ export const MessageItem = memo(function MessageItem({
       data-testid="bot-message"
       data-status={message.status}
       data-bot-id={bot.id}
-      data-run-id={run?.id}
+      data-run-id={run && !streaming ? run.id : undefined}
     >
       <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={28} />}</div>
       <div className={`min-w-0 flex-1 ${ring}`}>
