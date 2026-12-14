@@ -10,6 +10,7 @@ import { type AddressPolicy, resolvePublicAddresses, SsrfError } from "../../lib
 import type { ChatMessage } from "../../providers/types.js";
 import { extractLinks } from "../links.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
+import { extractPdf, PDF_MAX_BYTES, PdfError, pagesText } from "../../files/pdf.js";
 import { decodeBody, extractPage, splitParts } from "./page-reader.js";
 
 const MAX_BYTES = 1_000_000;
@@ -64,12 +65,14 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal)
         const chunks: Buffer[] = [];
         let size = 0;
         let truncated = false;
+        // A PDF is read whole (up to its own cap): half a PDF cannot be read at all.
+        const max = /^application\/pdf\b/i.test(String(res.headers["content-type"] ?? "")) ? PDF_MAX_BYTES : MAX_BYTES;
         res.on("data", (chunk: Buffer) => {
           if (truncated) return;
           size += chunk.length;
-          if (size > MAX_BYTES) {
+          if (size > max) {
             truncated = true;
-            chunks.push(chunk.subarray(0, chunk.length - (size - MAX_BYTES)));
+            chunks.push(chunk.subarray(0, chunk.length - (size - max)));
             res.destroy();
             finish();
             return;
@@ -103,9 +106,9 @@ const TEXT_TYPE = /^(text\/[\w.+-]+|application\/(json|xml|javascript|ecmascript
 const BINARY_TYPE = /^(image|audio|video|font|model)\//;
 
 /**
- * What a response is, from its content type and first bytes: text (also HTML) is read; a PDF, an
- * image or another binary file is refused with a clear message instead of reaching the model as noise.
- * No PDF reader is installed in the hub, so a PDF is not read.
+ * What a response is, from its content type and first bytes: text (also HTML) is read, a PDF has its text
+ * taken out (files/pdf.ts); an image or another binary file is refused with a clear message instead of
+ * reaching the model as noise.
  */
 export function contentKind(contentType: string, body: Buffer): "text" | "pdf" | "image" | "binary" {
   const mime = (contentType.split(";")[0] ?? "").trim().toLowerCase();
@@ -117,11 +120,8 @@ export function contentKind(contentType: string, body: Buffer): "text" | "pdf" |
   return body.subarray(0, 2048).includes(0) ? "binary" : "text";
 }
 
-function notReadable(kind: "pdf" | "image" | "binary", contentType: string): string {
+function notReadable(kind: "image" | "binary", contentType: string): string {
   const mime = (contentType.split(";")[0] ?? "").trim().toLowerCase() || "okänd typ";
-  if (kind === "pdf") {
-    return "Adressen leder till en PDF-fil, inte en webbsida, och web_fetch kan inte läsa PDF:er. Prova att öppna den med webbläsaren (browser_open) om den är påslagen, eller leta efter samma innehåll som webbsida.";
-  }
   if (kind === "image") return `Adressen leder till en bild (${mime}), inte en webbsida. web_fetch läser bara text och webbsidor.`;
   return `Adressen leder till en fil som inte är text (${mime}). web_fetch läser bara text och webbsidor.`;
 }
@@ -159,6 +159,7 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
       }
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
       const kind = contentKind(res.contentType, res.body);
+      if (kind === "pdf") return await pdfPage(url, res);
       if (kind !== "text") throw new ToolError(notReadable(kind, res.contentType));
       const raw = decodeBody(res.body, res.contentType);
       const isHtml = /html/i.test(res.contentType) || /^\s*<(!doctype|html)/i.test(raw);
@@ -174,6 +175,22 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
     if (outer.aborted) throw err;
     if (signal.aborted) throw new ToolError(`Sidan svarade inte inom ${TIMEOUT_MS / 1000} sekunder.`);
     throw new ToolError(`Kunde inte hämta sidan: ${(err as Error).message}`);
+  }
+}
+
+/** A PDF at the address: its text page by page, read in parts like a page. */
+async function pdfPage(url: URL, res: RawResponse): Promise<FetchedPage> {
+  if (res.truncated) throw new ToolError(`Adressen leder till en PDF som är större än ${PDF_MAX_BYTES / 1024 / 1024} MB; den läses inte.`);
+  try {
+    const pdf = await extractPdf(res.body);
+    const more = pdf.pages.length < pdf.totalPages ? `
+
+[Bara de första ${pdf.pages.length} av ${pdf.totalPages} sidorna lästes.]` : "";
+    const title = `PDF, ${pdf.totalPages} ${pdf.totalPages === 1 ? "sida" : "sidor"}`;
+    return { url: url.toString(), title, description: null, text: pagesText(pdf) + more, contact: null, menuLinks: null, truncated: false };
+  } catch (err) {
+    if (err instanceof PdfError) throw new ToolError(err.message);
+    throw err;
   }
 }
 

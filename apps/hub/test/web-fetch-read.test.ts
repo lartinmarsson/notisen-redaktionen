@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runs } from "../src/db/schema.js";
+import { NO_TEXT_LAYER } from "../src/files/pdf.js";
 import { decodeBody, extractPage, findContacts, splitParts } from "../src/gateway/tools/page-reader.js";
 import {
   BROWSER_USER_AGENT,
@@ -16,6 +17,7 @@ import {
 import { ToolError } from "../src/gateway/types.js";
 import { type ChatMessage, ProviderError } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
+import { makePdf } from "./support/make-pdf.js";
 
 /** R2: web_fetch reads the main content as markdown, keeps contact details, pages long text and answers a question. */
 
@@ -335,6 +337,8 @@ describe("web_fetch: what is not text", () => {
   const routes: Record<string, [string | null, Buffer | string]> = {
     "/rapport.pdf": ["application/pdf", "%PDF-1.7\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\n"],
     "/ladda-ner": ["application/octet-stream", "%PDF-1.4\n1 0 obj\n"],
+    "/riktig.pdf": ["application/pdf", makePdf(["Årsredovisning 2025\nOmsättning 12 miljoner", "", "Styrelsen: Anna Berg"])],
+    "/skannad.pdf": ["application/pdf", makePdf(["", ""])],
     "/bild.png": ["image/png", png],
     "/arkiv.zip": ["application/zip", zip],
     "/okand": ["application/octet-stream", zip],
@@ -354,12 +358,16 @@ describe("web_fetch: what is not text", () => {
   afterAll(() => site.close());
   const get = (path: string) => fetchPage(`${origin}${path}`, { allowLoopback: true }, new AbortController().signal);
 
-  it("refuses a PDF clearly (by type or by its first bytes) and suggests the browser", async () => {
+  it("reads a PDF's text page by page; a broken one (by type or by its first bytes) and a scanned one are said in words", async () => {
+    const pdf = await get("/riktig.pdf");
+    expect(pdf.title).toBe("PDF, 3 sidor");
+    expect(pdf.text).toContain("--- sida 1 ---\nÅrsredovisning 2025\nOmsättning 12 miljoner");
+    expect(pdf.text).toContain("--- sida 3 ---\nStyrelsen: Anna Berg");
+    expect((await get("/skannad.pdf")).text).toBe(NO_TEXT_LAYER);
     for (const path of ["/rapport.pdf", "/ladda-ner"]) {
       const err = await get(path).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ToolError);
-      expect((err as Error).message).toContain("PDF-fil");
-      expect((err as Error).message).toContain("browser_open");
+      expect((err as Error).message).toContain("PDF:en gick inte att läsa");
     }
   });
 

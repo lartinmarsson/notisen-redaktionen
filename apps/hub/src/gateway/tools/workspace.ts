@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { extractPdf, formatPdfRead, isPdf, parsePages, PDF_MAX_BYTES, PdfError } from "../../files/pdf.js";
 import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
@@ -86,8 +87,11 @@ export const listFilesTool = defineTool({
 
 export const readFileTool = defineTool({
   name: "read_file",
-  description: "Läs en textfil i arbetsytan.",
-  schema: z.object({ path: PathSchema }),
+  description: "Läs en textfil eller PDF i arbetsytan. En PDF ger texten sida för sida; läs fler sidor med pages.",
+  schema: z.object({
+    path: PathSchema,
+    pages: z.string().max(20).optional().describe("Bara PDF: sidorna att läsa, t.ex. \"5-10\" eller \"7\". Tomt = från början."),
+  }),
   toolClass: "read",
   categories: [],
   ownerPrivate: true,
@@ -99,10 +103,35 @@ export const readFileTool = defineTool({
     const file = await resolveInWorkspace(root, args.path);
     const s = await stat(file).catch(() => null);
     if (!s || !s.isFile()) throw new ToolError(`Filen ${display(root, file)} finns inte.`);
+    if (path.extname(file).toLowerCase() === ".pdf" || (s.size > 4 && isPdf(await readHead(file)))) return readPdf(file, s.size, args.pages);
     if (s.size > MAX_READ_BYTES) throw new ToolError(`Filen är för stor att läsa (${s.size} byte, max ${MAX_READ_BYTES}).`);
     return readFile(file, "utf8");
   },
 });
+
+async function readHead(file: string): Promise<Uint8Array> {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(5);
+    await fh.read(buf, 0, 5, 0);
+    return buf;
+  } finally {
+    await fh.close();
+  }
+}
+
+/** A PDF's text, page by page (files/pdf.ts): capped, with how to read on. */
+async function readPdf(file: string, size: number, pages: string | undefined): Promise<string> {
+  if (size > PDF_MAX_BYTES) throw new ToolError(`PDF:en är för stor att läsa (${size} byte, max ${PDF_MAX_BYTES}).`);
+  try {
+    const data = await readFile(file);
+    if (!isPdf(data)) throw new PdfError("Filen heter .pdf men är ingen PDF.");
+    return formatPdfRead(await extractPdf(data, parsePages(pages)));
+  } catch (err) {
+    if (err instanceof PdfError) throw new ToolError(err.message);
+    throw err;
+  }
+}
 
 export const writeFileTool = defineTool({
   name: "write_file",
