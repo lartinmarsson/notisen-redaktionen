@@ -180,7 +180,8 @@ body {
 .prose-msg pre code { background: none; border: 0; padding: 0; }
 .prose-msg blockquote { border-left: 3px solid var(--line-strong); padding-left: 0.8em; color: var(--text-2); }
 .prose-msg table { border-collapse: collapse; font-size: 0.95em; }
-.prose-msg th, .prose-msg td { border: 1px solid var(--line); padding: 0.25em 0.6em; text-align: left; }
+/* Cells wrap between words, not inside them: a table too wide for the bubble scrolls sideways (markdown.tsx). */
+.prose-msg th, .prose-msg td { border: 1px solid var(--line); padding: 0.25em 0.6em; text-align: left; overflow-wrap: normal; }
 .prose-msg hr { border-color: var(--line); }
 
 /* Caret shown at the end of a message that is still streaming */
