@@ -8,9 +8,7 @@ import { BotAvatar } from "../ui/avatar";
 import { BotContextMenu, BotDropdown } from "./bot-menu";
 
 function StatusDot({ status }: { status: Bot["status"] }) {
-  if (status === "working") {
-    return <span className="pulse-dot absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface bg-accent" aria-hidden />;
-  }
+  // Working shows on the figure itself: its body turns (BotAvatar working).
   if (status === "error") {
     return <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface bg-danger" aria-hidden />;
   }
@@ -48,7 +46,7 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pr-1 pl-2"
         >
           <span className="relative">
-            <BotAvatar avatar={bot.avatar} size={28} />
+            <BotAvatar avatar={bot.avatar} size={32} working={bot.status === "working"} />
             <StatusDot status={bot.status} />
           </span>
           <span className="min-w-0 flex-1">
@@ -115,7 +113,7 @@ export function ColleagueBotRow({
         className={`flex items-center gap-2.5 rounded-xl px-2 py-1.5 ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
       >
         <span className="relative">
-          <BotAvatar avatar={bot.avatar} size={24} />
+          <BotAvatar avatar={bot.avatar} size={26} working={bot.status === "working"} />
           <StatusDot status={bot.status} />
         </span>
         <span className="min-w-0 flex-1">
