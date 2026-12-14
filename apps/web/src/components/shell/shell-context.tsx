@@ -2,6 +2,7 @@
 
 import type { Bot, User } from "@redaktionen/shared";
 import { createContext, useContext } from "react";
+import type { SectionDialogTarget } from "../sidebar/section-dialog";
 
 export type SettingsSection =
   | "general"
@@ -27,6 +28,8 @@ export type Shell = {
   openSettings: (section?: SettingsSection, preset?: string) => void;
   openRename: (bot: Bot) => void;
   openDelete: (bot: Bot) => void;
+  /** Sections (the person's own headings for their bots): the dialog that names a new one or renames one. */
+  openSectionDialog: (target: SectionDialogTarget) => void;
   /** Phone/tablet: the sidebar drawer. */
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;

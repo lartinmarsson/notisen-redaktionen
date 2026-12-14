@@ -12,6 +12,7 @@ import { DeleteBotDialog } from "../dialogs/delete-bot-dialog";
 import { CreateGroupDialog } from "../groups/create-group-dialog";
 import { ProviderNotice } from "../dialogs/provider-notice";
 import { RenameBotDialog } from "../dialogs/rename-bot-dialog";
+import { SectionDialog, type SectionDialogTarget } from "../sidebar/section-dialog";
 import { SettingsDialog } from "../settings/settings-dialog";
 import { InstallHint } from "../pwa/install-hint";
 import { SkillSheetHost } from "../skills/skill-sheet";
@@ -48,6 +49,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [settingsPreset, setSettingsPreset] = useState<string | null>(null);
   const [renameBot, setRenameBot] = useState<Bot | null>(null);
   const [deleteBot, setDeleteBot] = useState<Bot | null>(null);
+  const [sectionDialog, setSectionDialog] = useState<SectionDialogTarget | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [detailsOpen, setDetailsOpenState] = useState(false);
   const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("overview");
@@ -132,6 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             },
             openRename: setRenameBot,
             openDelete: setDeleteBot,
+            openSectionDialog: setSectionDialog,
             sidebarOpen,
             setSidebarOpen,
             detailsOpen,
@@ -193,6 +196,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <SkillSheetHost />
       {renameBot && <RenameBotDialog bot={renameBot} onClose={() => setRenameBot(null)} />}
       {deleteBot && <DeleteBotDialog bot={deleteBot} onClose={() => setDeleteBot(null)} />}
+      {sectionDialog && <SectionDialog target={sectionDialog} onClose={() => setSectionDialog(null)} />}
       <ProviderNotice userId={shell.me.id} />
     </ShellContext.Provider>
   );

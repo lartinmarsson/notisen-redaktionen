@@ -5,13 +5,14 @@ import { ChevronRight, Inbox, Plus, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
-import { useBots, useColleagueBots, useGroups, useInbox } from "@/lib/queries";
+import { useBots, useColleagueBots, useGroups, useInbox, useSections } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { AccountMenu } from "./account-menu";
 import { NotificationBell } from "./notification-bell";
 import { BotRow, ColleagueBotRow } from "./bot-row";
+import { BotSections, CreateSectionArea } from "./bot-sections";
 import { GroupRow } from "./group-row";
 
 /** Arrow keys move between bot links (the lists are also plain tab stops). */
@@ -80,6 +81,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const visible = all.filter((b) => !b.hidden && !b.archived);
   const hidden = all.filter((b) => b.hidden && !b.archived);
   const archived = all.filter((b) => b.archived);
+  // Sections: the person's own headings. A bot in none (or in one that is gone) is listed first, without a heading.
+  const sections = useSections().data ?? [];
+  const sectionIds = new Set(sections.map((s) => s.id));
+  const unsorted = visible.filter((b) => !b.sectionId || !sectionIds.has(b.sectionId));
   // Follows inbox.updated: approvals, colleagues' questions and apps needing a new sign-in.
   const pendingCount = inbox.data?.count ?? 0;
 
@@ -95,7 +100,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Button>
       </div>
 
-      <nav className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
+      <nav className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
         <Link
           href="/vantar"
           onClick={onNavigate}
@@ -132,6 +137,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           Anslagstavla
         </Link>
 
+        <CreateSectionArea testId="own-bots-area">
         <h2 className="px-2 pb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
         {bots.isPending ? (
           <div className="px-2 py-3 text-text-3">
@@ -143,12 +149,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </p>
         ) : (
           <ul className="flex flex-col gap-px" data-testid="own-bots">
-            {visible.map((b) => (
+            {unsorted.map((b) => (
               <BotRow key={b.id} bot={b} active={b.id === activeId} onNavigate={onNavigate} />
             ))}
             {visible.length === 0 && <li className="px-2 py-2 text-[13.5px] text-text-3">Inga synliga bots.</li>}
           </ul>
         )}
+        {!bots.isPending && !bots.error && <BotSections sections={sections} bots={visible} activeId={activeId} onNavigate={onNavigate} />}
+        </CreateSectionArea>
 
         <div className="mt-4 flex items-center justify-between pr-1 pl-2">
           <h2 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Grupper</h2>
@@ -218,6 +226,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             </ul>
           </Section>
         )}
+        {/* The empty part of the menu: right-click here too gives Skapa sektion. */}
+        <CreateSectionArea className="min-h-10 flex-1" testId="sidebar-empty-area" />
       </nav>
 
       <AccountMenu onNavigate={onNavigate} />

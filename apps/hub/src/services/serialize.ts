@@ -59,6 +59,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     paused: b.paused,
     archived: b.archived,
     pinned: b.pinned,
+    sectionId: b.sectionId,
     hidden: b.hidden,
     isPrimary: b.isPrimary,
     scanEnabled: b.scanEnabled,

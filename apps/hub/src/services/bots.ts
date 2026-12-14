@@ -3,7 +3,7 @@ import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
+import { bots, botSections, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
 import { recordCreatedInstructions, setInstructions } from "../improvement/instructions.js";
 import { logActivity } from "./activity.js";
@@ -395,6 +395,14 @@ export async function updateBot(
   const { db } = ctx;
   if (input.modelId && input.modelId !== bot.modelId) await assertUsableModel(db, input.modelId);
   await assertTierSettings(db, input);
+  if (input.sectionId) {
+    // Only the owner's own sections.
+    const [section] = await db
+      .select({ id: botSections.id })
+      .from(botSections)
+      .where(and(eq(botSections.id, input.sectionId), eq(botSections.ownerId, bot.ownerId)));
+    if (!section) throw notFound("Sektionen");
+  }
   // One lock at a time: setting one clears the other.
   if (input.lockedTier) input.lockedModelId = null;
   if (input.lockedModelId) input.lockedTier = null;

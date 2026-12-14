@@ -30,6 +30,7 @@ import { registerAdminRoutes } from "./routes/admin.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
 import { registerBoardRoutes } from "./routes/board.js";
 import { registerGroupRoutes } from "./routes/groups.js";
+import { registerSectionRoutes } from "./routes/sections.js";
 import { registerBotRoutes } from "./routes/bots.js";
 import { registerCollaborationRoutes } from "./routes/collaboration.js";
 import { registerConnectorRoutes } from "./routes/connectors.js";
@@ -215,6 +216,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerCollaborationRoutes(app, ctx);
   registerBoardRoutes(app, ctx);
   registerGroupRoutes(app, ctx);
+  registerSectionRoutes(app, ctx);
   registerAutomationRoutes(app, ctx);
   registerProactiveRoutes(app, ctx);
   registerRealtimeRoutes(app, ctx);

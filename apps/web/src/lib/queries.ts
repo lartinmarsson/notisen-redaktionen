@@ -91,6 +91,7 @@ export const qk = {
   /** A group's thread: never under ["messages"], so no group message can land in a DM. */
   groupMessages: (groupId: string) => ["groupMessages", groupId] as const,
   groups: ["groups"] as const,
+  sections: ["sections"] as const,
   /** Under ["board"]: every list (one per filter) and every post. */
   boardList: (filters: BoardFilters) => ["board", "list", filters] as const,
   boardPost: (id: string) => ["board", "post", id] as const,
@@ -788,6 +789,11 @@ export function useBotAction() {
 // ---- group chats -----------------------------------------------------------
 
 /** Your groups (archived too), latest activity first. */
+/** The person's own sections (headings for their bots in the sidebar), in order. */
+export function useSections() {
+  return useQuery({ queryKey: qk.sections, queryFn: api.sections, select: (d) => d.sections });
+}
+
 export function useGroups() {
   return useQuery({ queryKey: qk.groups, queryFn: api.groups, select: (d) => d.groups });
 }

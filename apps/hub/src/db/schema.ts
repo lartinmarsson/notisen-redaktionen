@@ -199,6 +199,25 @@ export const models = pgTable(
   (t) => [uniqueIndex("models_provider_name_uq").on(t.providerId, t.name)],
 );
 
+/**
+ * Sections: a person's own headings in the sidebar for sorting their bots. Sorting only; deleting one
+ * leaves its bots without a section.
+ */
+export const botSections = pgTable(
+  "bot_sections",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** Order in the sidebar, lowest first. */
+    position: integer("position").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("bot_sections_owner_name_uq").on(t.ownerId, sql`lower(${t.name})`)],
+);
+
 export const bots = pgTable(
   "bots",
   {
@@ -217,6 +236,8 @@ export const bots = pgTable(
     paused: boolean("paused").notNull().default(false),
     archived: boolean("archived").notNull().default(false),
     pinned: boolean("pinned").notNull().default(false),
+    /** The owner's section in the sidebar (sorting only); null = none. */
+    sectionId: uuid("section_id").references(() => botSections.id, { onDelete: "set null" }),
     hidden: boolean("hidden").notNull().default(false),
     isPrimary: boolean("is_primary").notNull().default(false),
     notifications: boolean("notifications").notNull().default(true),
@@ -281,6 +302,7 @@ export const bots = pgTable(
     uniqueIndex("bots_one_primary_uq")
       .on(t.ownerId)
       .where(sql`${t.isPrimary}`),
+    index("bots_section_idx").on(t.sectionId),
   ],
 );
 

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { MoreHorizontal } from "lucide-react";
+import { Check, ChevronRight, MoreHorizontal } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useBotActions } from "./bot-actions";
 
@@ -27,9 +27,31 @@ export function BotDropdown({ bot, triggerClassName = "", testId }: { bot: Bot; 
           {actions.map((a) => (
             <div key={a.key}>
               {a.separatorBefore && <DropdownMenu.Separator className={SEP} />}
-              <DropdownMenu.Item className={`${ITEM} ${a.danger ? "text-danger" : ""}`} onSelect={a.onSelect}>
-                {a.label}
-              </DropdownMenu.Item>
+              {a.children ? (
+                <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger className={`${ITEM} data-[state=open]:bg-surface-2`} data-testid={`bot-menu-${a.key}`}>
+                    {a.label}
+                    <ChevronRight className="ml-auto size-3.5 text-text-3" aria-hidden />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.SubContent className={CONTENT} sideOffset={4}>
+                      {a.children.map((c) => (
+                        <div key={c.key}>
+                          {c.separatorBefore && <DropdownMenu.Separator className={SEP} />}
+                          <DropdownMenu.Item className={ITEM} onSelect={c.onSelect}>
+                            <span className="truncate">{c.label}</span>
+                            {c.checked && <Check className="ml-auto size-3.5 shrink-0" aria-label="vald" />}
+                          </DropdownMenu.Item>
+                        </div>
+                      ))}
+                    </DropdownMenu.SubContent>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Sub>
+              ) : (
+                <DropdownMenu.Item className={`${ITEM} ${a.danger ? "text-danger" : ""}`} onSelect={a.onSelect}>
+                  {a.label}
+                </DropdownMenu.Item>
+              )}
             </div>
           ))}
         </DropdownMenu.Content>
@@ -48,9 +70,31 @@ export function BotContextMenu({ bot, children }: { bot: Bot; children: React.Re
           {actions.map((a) => (
             <div key={a.key}>
               {a.separatorBefore && <ContextMenu.Separator className={SEP} />}
-              <ContextMenu.Item className={`${ITEM} ${a.danger ? "text-danger" : ""}`} onSelect={a.onSelect}>
-                {a.label}
-              </ContextMenu.Item>
+              {a.children ? (
+                <ContextMenu.Sub>
+                  <ContextMenu.SubTrigger className={`${ITEM} data-[state=open]:bg-surface-2`} data-testid={`bot-menu-${a.key}`}>
+                    {a.label}
+                    <ChevronRight className="ml-auto size-3.5 text-text-3" aria-hidden />
+                  </ContextMenu.SubTrigger>
+                  <ContextMenu.Portal>
+                    <ContextMenu.SubContent className={CONTENT} sideOffset={4}>
+                      {a.children.map((c) => (
+                        <div key={c.key}>
+                          {c.separatorBefore && <ContextMenu.Separator className={SEP} />}
+                          <ContextMenu.Item className={ITEM} onSelect={c.onSelect}>
+                            <span className="truncate">{c.label}</span>
+                            {c.checked && <Check className="ml-auto size-3.5 shrink-0" aria-label="vald" />}
+                          </ContextMenu.Item>
+                        </div>
+                      ))}
+                    </ContextMenu.SubContent>
+                  </ContextMenu.Portal>
+                </ContextMenu.Sub>
+              ) : (
+                <ContextMenu.Item className={`${ITEM} ${a.danger ? "text-danger" : ""}`} onSelect={a.onSelect}>
+                  {a.label}
+                </ContextMenu.Item>
+              )}
             </div>
           ))}
         </ContextMenu.Content>

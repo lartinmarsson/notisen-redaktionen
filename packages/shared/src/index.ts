@@ -14,6 +14,7 @@ export * from "./connectors.js";
 export * from "./collaboration.js";
 export * from "./board.js";
 export * from "./groups.js";
+export * from "./sections.js";
 export * from "./automation.js";
 export * from "./connector-triggers.js";
 export * from "./proactive.js";

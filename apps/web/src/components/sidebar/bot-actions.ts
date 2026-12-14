@@ -4,11 +4,21 @@ import type { Bot } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { qk, upsertBot } from "@/lib/queries";
+import { qk, upsertBot, useSections } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 
-export type BotAction = { key: string; label: string; onSelect: () => void; danger?: boolean; separatorBefore?: boolean };
+export type BotAction = {
+  key: string;
+  label: string;
+  onSelect: () => void;
+  danger?: boolean;
+  separatorBefore?: boolean;
+  /** The choice that is the current one (a tick in the menu). */
+  checked?: boolean;
+  /** A submenu: the row opens these instead of doing something itself. */
+  children?: BotAction[];
+};
 
 /** The bot menu (right-click and "…"), shared by the sidebar rows and the chat header. */
 export function useBotActions(bot: Bot): BotAction[] {
@@ -17,6 +27,7 @@ export function useBotActions(bot: Bot): BotAction[] {
   const toast = useToast();
   const router = useRouter();
   const pathname = usePathname();
+  const sections = useSections().data ?? [];
 
   const run = (fn: () => Promise<unknown>, done?: string) => {
     fn()
@@ -39,6 +50,29 @@ export function useBotActions(bot: Bot): BotAction[] {
     { key: "pin", label: bot.pinned ? "Lossa" : "Fäst", onSelect: () => patch({ pinned: !bot.pinned }) },
     { key: "hide", label: bot.hidden ? "Visa" : "Dölj", onSelect: () => patch({ hidden: !bot.hidden }) },
   ];
+  // Sections: the person's own headings in the sidebar. Sorting only.
+  actions.push({
+    key: "section",
+    label: "Flytta till sektion",
+    onSelect: () => undefined,
+    children: [
+      ...sections.map((s) => ({
+        key: s.id,
+        label: s.name,
+        checked: bot.sectionId === s.id,
+        onSelect: () => patch({ sectionId: s.id }),
+      })),
+      ...(bot.sectionId && sections.some((s) => s.id === bot.sectionId)
+        ? [{ key: "none", label: "Ingen sektion", separatorBefore: true, onSelect: () => patch({ sectionId: null }) }]
+        : []),
+      {
+        key: "new",
+        label: "Ny sektion …",
+        separatorBefore: sections.length > 0,
+        onSelect: () => shell.openSectionDialog({ create: true, botId: bot.id }),
+      },
+    ],
+  });
   if (!bot.isPrimary) {
     actions.push({ key: "primary", label: "Gör till huvudbot", onSelect: () => patch({ isPrimary: true }) });
   }

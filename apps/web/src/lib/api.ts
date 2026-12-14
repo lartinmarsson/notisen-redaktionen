@@ -145,6 +145,11 @@ import type {
   CreateGroupRequest,
   GroupResponse,
   GroupsResponse,
+  BotSectionResponse,
+  BotSectionsResponse,
+  CreateBotSectionRequest,
+  OrderBotSectionsRequest,
+  UpdateBotSectionRequest,
   SendGroupMessageResponse,
   UpdateBoardPostRequest,
   UpdateGroupRequest,
@@ -388,6 +393,13 @@ export const api = {
   assignBoardPost: (id: string, botId: string) => post<AssignBoardPostResponse>(`/board/${id}/assign`, { botId }),
   createBoardTask: (body: CreateBoardTaskRequest) => post<BoardPostResponse>("/board/tasks", body),
   verifyBoardTask: (id: string, body: VerifyBoardTaskRequest) => post<BoardPostResponse>(`/board/${id}/verify`, body),
+
+  // sections: the person's own headings for sorting their bots in the sidebar
+  sections: () => get<BotSectionsResponse>("/bot-sections"),
+  createSection: (body: CreateBotSectionRequest) => post<BotSectionResponse>("/bot-sections", body),
+  renameSection: (id: string, body: UpdateBotSectionRequest) => patch<BotSectionResponse>(`/bot-sections/${id}`, body),
+  orderSections: (body: OrderBotSectionsRequest) => put<BotSectionsResponse>("/bot-sections/order", body),
+  deleteSection: (id: string) => del<OkResponse>(`/bot-sections/${id}`),
 
   // group chats: one person and 2–6 of their own bots
   groups: () => get<GroupsResponse>("/groups"),

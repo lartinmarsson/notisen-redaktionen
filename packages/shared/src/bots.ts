@@ -109,6 +109,8 @@ export const BotSchema = z.object({
   paused: z.boolean(),
   archived: z.boolean(),
   pinned: z.boolean(),
+  /** The owner's own section in the sidebar (sorting only, see sections.ts); null = none. */
+  sectionId: IdSchema.nullable().optional(),
   hidden: z.boolean(),
   isPrimary: z.boolean(),
   /** The scan (P-01) is on; see GET /bots/:id/scan. */
@@ -194,6 +196,8 @@ export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   /** A changed avatar is given whole, colour included. */
   avatar: AvatarSchema.optional(),
+  /** One of the owner's own sections, or null for none. Only this route: a bot cannot move bots. */
+  sectionId: IdSchema.nullable().optional(),
   modelId: IdSchema.optional(),
   /** Only the owner (this route); see BotSchema.browserEnabled. */
   browserEnabled: z.boolean().optional(),
