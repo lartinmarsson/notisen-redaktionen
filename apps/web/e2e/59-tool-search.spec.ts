@@ -3,7 +3,7 @@ import { addConnector, addToolModel, connectNoAuth, createBotOnModel, connectorN
 import { apiBot } from "./collab-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBotSettings, send, signIn, unique } from "./helpers";
+import { closeRunInfo, lastBotMessage, openBotSettings, openRunInfo, send, signIn, unique } from "./helpers";
 
 /**
  * Milestone 7 step B: connector tools loaded on demand. A fake MCP server with many tools puts the bot
@@ -55,10 +55,13 @@ test("tool search: Automatiskt searches with many tools; the search, the found t
     await expect(hit).toHaveAttribute("data-reviewed", "true");
     await expect(hit).not.toContainText("ej granskat");
     await expect(page.locator(`[data-testid="tool-row"][data-tool="${slug}__verktyg_07"][data-outcome="ok"]`).last()).toBeVisible();
-    const info = page.getByTestId("run-info").last();
+    await expect(lastBotMessage(page)).toHaveAttribute("data-run-id", /.+/);
+    const info = await openRunInfo(page, lastBotMessage(page));
     await expect(info.getByTestId("run-info-tool-search")).toHaveText(" · verktyg via sökning");
-    await info.getByTestId("run-info-toggle").click();
     await expect(info.getByTestId("run-tool-loading")).toContainText("Laddades vid behov (sökning)");
+    // The log: the search and the call it found, in order.
+    await expect(info.locator('[data-testid="run-log-row"][data-kind="tool"]').first()).toContainText("Klar");
+    await closeRunInfo(page);
 
     // A tool not searched for in this task is refused, in plain Swedish.
     await send(page, `anropa ${slug}__verktyg_08 {}`);
@@ -74,7 +77,9 @@ test("tool search: Automatiskt searches with many tools; the search, the found t
     await expect(summary(panel)).not.toContainText("sökning");
     await send(page, `anropa ${slug}__verktyg_08 {}`);
     await expect(lastBotMessage(page)).toContainText("Rapport 8", { timeout: 20_000 });
-    await expect(page.getByTestId("run-info").last().getByTestId("run-info-tool-search")).toHaveCount(0);
+    await expect(lastBotMessage(page)).toHaveAttribute("data-run-id", /.+/);
+    await expect((await openRunInfo(page, lastBotMessage(page))).getByTestId("run-info-tool-search")).toHaveCount(0);
+    await closeRunInfo(page);
 
     // Vid behov (sökning) is kept, and survives a reload.
     await loading.getByRole("radio", { name: "Vid behov (sökning)" }).click();

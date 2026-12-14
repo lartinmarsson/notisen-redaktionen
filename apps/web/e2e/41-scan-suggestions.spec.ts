@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { apiBot, idle } from "./collab-helpers";
 import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { newSignedInPage, openBot, openDetails, PHONE, signIn } from "./helpers";
+import { closeRunInfo, newSignedInPage, openBot, openDetails, openRunInfo, PHONE, signIn } from "./helpers";
 import { openBotOnPhone, workAllHours } from "./proactive-helpers";
 
 /** The scan (P-01–P-03) and suggestions (P-04–P-07). */
@@ -160,10 +160,10 @@ test("scan: settings, Kör nu gives a suggestion, history; all four answers; the
   await openBot(page, bot.name);
   await expect(page.getByTestId("bot-message").last()).toContainText(`Jag genomför förslaget "Ta hand om "${titles[3]}""`, { timeout: 20_000 });
   await idle(page);
-  const info = page.getByTestId("bot-message").last().getByTestId("run-info");
+  const info = await openRunInfo(page, page.getByTestId("bot-message").last());
   await expect(info).toHaveAttribute("data-tier", "heavy");
-  await info.getByTestId("run-info-toggle").click();
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "owner_choice");
+  await closeRunInfo(page);
 
   // The routine from the suggestion is in Automatik.
   const auto = await openDetails(page, "Automatik");

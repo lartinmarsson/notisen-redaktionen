@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { apiBot, idle } from "./collab-helpers";
 import { createBotOnModel } from "./connector-helpers";
 import { BROKEN_MODEL, FAKE_KEY, startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBot, openBotSettings, openDetails, send, signIn, unique } from "./helpers";
+import { closeRunInfo, lastBotMessage, openBot, openBotSettings, openDetails, openRunInfo, send, signIn, unique } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
 
 /** Model tiers (B-06–B-08) and the self-check (L-01), with the demo model and the fake provider. */
@@ -13,12 +13,9 @@ async function pickTier(page: Page, tier: "auto" | "light" | "standard" | "heavy
   await expect(page.getByTestId("tier-choice")).toHaveAttribute("data-tier", tier);
 }
 
-/** The run line under the last answer, opened. */
+/** The last answer's "…" → Visa info (closed again with closeRunInfo before the next message). */
 async function lastRunFacts(page: Page) {
-  const info = lastBotMessage(page).getByTestId("run-info");
-  await expect(info).toBeVisible();
-  await info.getByTestId("run-info-toggle").click();
-  return info;
+  return openRunInfo(page, lastBotMessage(page));
 }
 
 test("tier per message: Tung for one message, then Auto again; a bot lock on Lätt; the message choice beats the lock", async ({ page }) => {
@@ -37,12 +34,14 @@ test("tier per message: Tung for one message, then Auto again; a bot lock on Lä
   await expect(info.getByTestId("run-tier")).toHaveText("Tung");
   await expect(info.getByTestId("run-model")).toHaveText("Demo (utan nyckel)");
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "message_lock");
+  await closeRunInfo(page);
 
   // Auto: one model for all tiers, so nothing to classify: Standard.
   await sendAndWait(page, "Hej utan val");
   info = await lastRunFacts(page);
   await expect(info).toHaveAttribute("data-tier", "standard");
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "single_model");
+  await closeRunInfo(page);
 
   // Lock the bot on Lätt in its settings; each setting explains itself.
   const panel = await openBotSettings(page, "Modell och nivåer");
@@ -59,6 +58,7 @@ test("tier per message: Tung for one message, then Auto again; a bot lock on Lä
   info = await lastRunFacts(page);
   await expect(info).toHaveAttribute("data-tier", "light");
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "bot_lock");
+  await closeRunInfo(page);
 
   // A choice for the message beats the bot's lock.
   await pickTier(page, "heavy");
@@ -66,6 +66,7 @@ test("tier per message: Tung for one message, then Auto again; a bot lock on Lä
   info = await lastRunFacts(page);
   await expect(info).toHaveAttribute("data-tier", "heavy");
   await expect(info.getByTestId("run-tier-reason")).toHaveAttribute("data-reason", "message_lock");
+  await closeRunInfo(page);
 
   // The log shows the same.
   const log = await openDetails(page, "Aktivitet");
@@ -106,9 +107,11 @@ test("fallback model: the Standard model does not answer, the fallback takes ove
     const row = page.getByTestId("system-message").filter({ hasText: "reservmodellen" });
     await expect(row).toContainText(`${BROKEN_MODEL} svarade inte`);
     const info = await lastRunFacts(page);
-    await expect(info.getByTestId("run-info-toggle")).toContainText("reserv");
+    await expect(info.getByTestId("run-info-marks")).toContainText("reserv");
     await expect(info.getByTestId("run-model")).toHaveText("fejk-snabb");
     await expect(info.getByTestId("run-fallback")).toContainText(`${BROKEN_MODEL} svarade inte, så reservmodellen fejk-snabb tog över.`);
+    // The log has the switch too, in order after the start.
+    await expect(info.locator('[data-testid="run-log-row"][data-kind="fallback"]')).toContainText(`${BROKEN_MODEL} svarade inte`);
     expect(fake.calls.filter((c) => c.model === BROKEN_MODEL).length).toBeGreaterThanOrEqual(2);
   } finally {
     await fake.close();
@@ -133,6 +136,8 @@ test("self-check Alltid: a failed review collapses the draft as Utkast som rätt
   await sendAndWait(page, "Hej, granska det här");
   let info = await lastRunFacts(page);
   await expect(info.getByTestId("run-self-check")).toHaveAttribute("data-status", "passed");
+  await expect(info.getByTestId("run-info-marks")).toContainText("självgranskad");
+  await closeRunInfo(page);
 
   // "underkänn" fails the review: the draft is struck through and collapsed, the correction follows.
   await send(page, "Skriv något och underkänn det");
@@ -144,7 +149,7 @@ test("self-check Alltid: a failed review collapses the draft as Utkast som rätt
   await draft.getByRole("button", { name: /Utkast som rättades/ }).click();
   await expect(draft.getByTestId("superseded-text")).toBeVisible();
   info = await lastRunFacts(page);
-  await expect(info.getByTestId("run-info-toggle")).toContainText("rättad");
+  await expect(info.getByTestId("run-info-marks")).toContainText("rättad");
   await expect(info.getByTestId("run-self-check")).toHaveAttribute("data-status", "corrected");
   await expect(info.getByTestId("run-self-check")).toContainText("underkänna utkastet");
   // The line names the tier that produced the delivered answer (Run.answerTier), not the start tier.

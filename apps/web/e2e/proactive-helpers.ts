@@ -1,5 +1,5 @@
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
-import { send } from "./helpers";
+import { runAnswers, send } from "./helpers";
 
 /**
  * Setup for the proactivity tests (milestone 4). Notifications are held outside the person's
@@ -27,7 +27,7 @@ export async function openBotOnPhone(page: Page, name: string): Promise<void> {
  * when the run has ended (the stop button alone can still be hidden before the run starts).
  */
 export async function sendAndWait(page: Page, text: string): Promise<void> {
-  const before = await page.getByTestId("run-info").count();
+  const before = await runAnswers(page).count();
   await send(page, text);
-  await expect(page.getByTestId("run-info")).toHaveCount(before + 1, { timeout: 20_000 });
+  await expect(runAnswers(page)).toHaveCount(before + 1, { timeout: 20_000 });
 }

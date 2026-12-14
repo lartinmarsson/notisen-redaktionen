@@ -1,12 +1,10 @@
 "use client";
 
 import type { Run } from "@redaktionen/shared";
-import { ChevronRight, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react";
-import { useState } from "react";
 import { formatUsd } from "@/lib/format";
 import { openSkill } from "../skills/skill-parts";
 import { SlackRunPlace } from "../slack/slack-parts";
-import { ReviewFacts, ReviewLine } from "../review/review-parts";
+import { ReviewFacts } from "../review/review-parts";
 import { SELF_CHECK_STATUS_LABELS, TIER_LABELS, TIER_REASON_LABELS } from "@/lib/labels";
 
 /**
@@ -39,7 +37,7 @@ export function RunFacts({ run, withoutReview = false }: { run: Run; withoutRevi
   const why = tierWhy(run);
   const check = run.selfCheck;
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]" data-testid="run-facts">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]" data-testid="run-facts">
       {run.tier && (
         <>
           <dt className="text-text-3">Nivå</dt>
@@ -118,55 +116,5 @@ export function RunFacts({ run, withoutReview = false }: { run: Run; withoutRevi
         </>
       )}
     </dl>
-  );
-}
-
-/**
- * Under a bot's answer, discreetly: the tier and model it ran on, with a mark when the
- * fallback took over or the self-check ran. Expands to why and what happened.
- */
-export function RunInfo({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
-  const text = tierModelText(run);
-  const skill = skillText(run);
-  if (!text && !skill) return null;
-  const check = run.selfCheck;
-  return (
-    <div className="mt-0.5" data-testid="run-info" data-run-id={run.id} data-tier={run.answerTier ?? run.tier ?? undefined}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-[11.5px] text-text-3 hover:bg-surface-2 hover:text-text-2"
-        data-testid="run-info-toggle"
-      >
-        <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        <span className="truncate" data-testid="run-info-text">
-          {[text, skill].filter(Boolean).join(" · ")}
-          {run.toolLoading === "search" && <span data-testid="run-info-tool-search"> · {TOOL_SEARCH_TEXT}</span>}
-        </span>
-        {run.fallbackFromModelName && (
-          <span className="inline-flex items-center gap-0.5 text-attention" title="Reservmodellen tog över">
-            <RefreshCw className="size-3" aria-hidden />
-            reserv
-          </span>
-        )}
-        {check && (
-          <span
-            className={`inline-flex items-center gap-0.5 ${check.status === "passed" ? "text-ok" : "text-attention"}`}
-            title={SELF_CHECK_STATUS_LABELS[check.status]}
-          >
-            {check.status === "passed" ? <ShieldCheck className="size-3" aria-hidden /> : <ShieldAlert className="size-3" aria-hidden />}
-            {check.status === "passed" ? "självgranskad" : check.status === "corrected" ? "rättad" : "ej självgranskad"}
-          </span>
-        )}
-      </button>
-      {open && (
-        <div className="mt-1 rounded-lg border border-line bg-surface px-3 py-2">
-          <RunFacts run={run} withoutReview />
-        </div>
-      )}
-      <ReviewLine run={run} />
-    </div>
   );
 }

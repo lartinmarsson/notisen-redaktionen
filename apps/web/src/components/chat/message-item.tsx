@@ -15,8 +15,8 @@ import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
 import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
-import { RunInfo } from "../proactive/run-info";
-import { ImportantMark } from "../review/review-parts";
+import { ImportantMark, ReviewLine } from "../review/review-parts";
+import { RunInfoSheet } from "./run-info-sheet";
 import { FileChips } from "../files/file-chips";
 import { RowMenu } from "../ui/row-menu";
 import { useSaveAsSkill } from "../skills/skill-parts";
@@ -135,15 +135,20 @@ function StatusMarker({ status }: { status: Message["status"] }) {
 /** Who speaks in a bot message: the DM's bot, or the member that wrote it in a group. */
 export type Speaker = Pick<Bot, "id" | "name" | "avatar">;
 
-/** The answer's "…": Spara som färdighet (a draft from the finished run, opened in the editor). */
-function AnswerMenu({ botId, runId }: { botId: string; runId: string }) {
+/**
+ * The answer's "…": Visa info (the run's facts and log, in a sheet) and, in the bot's own thread, Spara som
+ * färdighet (a draft from the finished run, opened in the editor).
+ */
+function AnswerMenu({ bot, run, canSaveSkill }: { bot: Speaker; run: Run; canSaveSkill: boolean }) {
   const save = useSaveAsSkill();
+  const [info, setInfo] = useState(false);
+  const items = [{ key: "info", label: "Visa info", onSelect: () => setInfo(true) }];
+  if (canSaveSkill) items.push({ key: "skill", label: save.busy ? "Hämtar utkast …" : "Spara som färdighet", onSelect: () => save.start(bot.id, run.id) });
   return (
-    <RowMenu
-      label="Fler val för svaret"
-      alwaysVisible
-      items={[{ key: "skill", label: save.busy ? "Hämtar utkast …" : "Spara som färdighet", onSelect: () => save.start(botId, runId) }]}
-    />
+    <>
+      <RowMenu label="Fler val för svaret" alwaysVisible items={items} />
+      {info && <RunInfoSheet run={run} botName={bot.name} open onOpenChange={setInfo} />}
+    </>
   );
 }
 
@@ -155,8 +160,10 @@ type Props = {
   important?: boolean;
   replyTarget: Message | undefined;
   highlighted: boolean;
-  /** Bot messages directly after another bot message hide the name row. */
+  /** Bot messages directly after another one from the same bot: no avatar, closer to the one before. */
   continued: boolean;
+  /** Where several speak (a group, a Slack conversation): the bot's name over each run of its messages. */
+  showName?: boolean;
   onReply: (m: Message) => void;
   onJump: (id: string) => void;
   /** Outside the DM (an exchange view): no feedback or reply controls. */
@@ -165,7 +172,7 @@ type Props = {
   groupNames?: Map<string, string>;
   /** The thread's cache entry (default: the bot's DM). */
   threadKey?: ThreadKey;
-  /** The run this message is the final answer of: its tier, model and self-check are shown under it. */
+  /** The run this message is the final answer of: its tier, model, self-check and log are in "…" → Visa info. */
   run?: Run;
 };
 
@@ -176,20 +183,20 @@ type Props = {
 function SupersededDraft({ message, anchor, ring }: { message: Message; anchor: { id: string; "data-message-id": string }; ring: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div {...anchor} className={`flex gap-2.5 ${ring}`} data-testid="superseded-draft">
+    <div {...anchor} className={`flex gap-3 ${ring}`} data-testid="superseded-draft">
       <div className="w-7 shrink-0" />
       <div className="min-w-0 flex-1">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12.5px] text-text-3 hover:bg-surface-2 hover:text-text-2"
+          className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[13px] text-text-3 hover:bg-surface-2 hover:text-text-2"
         >
           <ChevronRight className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
           Utkast som rättades
         </button>
         {open && (
-          <div className="mt-1 border-l-2 border-line-strong pl-3 text-[14px] leading-relaxed text-text-3 line-through decoration-text-3/40" data-testid="superseded-text">
+          <div className="mt-1 border-l-2 border-line-strong pl-3 text-[14.5px] leading-relaxed text-text-3 line-through decoration-text-3/40" data-testid="superseded-text">
             <Markdown text={message.text} />
           </div>
         )}
@@ -239,7 +246,7 @@ function SlackOtherMessage({
   const name = message.slack?.name || "Okänd";
   const isBot = from === "bot" || from === "own_bot" || from === "external_bot";
   return (
-    <div {...anchor} className="mt-1 flex gap-2.5" data-testid="slack-other-message" data-from={from}>
+    <div {...anchor} className="mt-1 flex gap-3" data-testid="slack-other-message" data-from={from}>
       <div className="w-7 shrink-0 pt-0.5">
         <BotAvatar
           avatar={{ kind: "initial", initial: name.slice(0, 1).toUpperCase(), color: isBot ? "#475569" : "#64748B" }}
@@ -248,18 +255,18 @@ function SlackOtherMessage({
       </div>
       <div className={`min-w-0 flex-1 ${ring}`}>
         <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
-          <span className="text-[13px] font-semibold" data-testid="message-sender">
+          <span className="text-[13.5px] font-semibold" data-testid="message-sender">
             {name}
           </span>
-          <span className="text-[11.5px] text-text-3" data-testid="slack-from">
+          <span className="text-[12px] text-text-3" data-testid="slack-from">
             {SLACK_FROM_LABELS[from]}
           </span>
-          <time className="text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+          <time className="text-[12px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
         </div>
         {/* What others wrote is shown as text, never as markup. */}
-        <div className="text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</div>
+        <div className="text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</div>
       </div>
     </div>
   );
@@ -273,6 +280,7 @@ export const MessageItem = memo(function MessageItem({
   replyTarget,
   highlighted,
   continued,
+  showName = false,
   onReply,
   onJump,
   readOnly = false,
@@ -292,7 +300,7 @@ export const MessageItem = memo(function MessageItem({
   if (message.senderType === "system") {
     return (
       <div {...anchor} className={`flex justify-center px-2 ${ring}`} data-testid="system-message">
-        <p className="flex max-w-xl items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2">
+        <p className="flex max-w-xl items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-text-2">
           <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span className="whitespace-pre-wrap">{message.text}</span>
         </p>
@@ -306,16 +314,27 @@ export const MessageItem = memo(function MessageItem({
   }
 
   if (message.senderType === "user") {
+    const addressed = !!groupNames && (message.addressing?.botIds.length ?? 0) > 0;
+    const meta = addressed || slackFrom === "owner" || important || steered;
+    const time = (className: string) => (
+      <time className={`tabular text-[12px] text-text-3 ${className}`} dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+        {formatTime(message.createdAt)}
+      </time>
+    );
     return (
       <div {...anchor} className="group flex flex-col items-end" data-testid="user-message">
-        <div className={`max-w-[85%] sm:max-w-[75%] ${ring}`}>
-          {message.replyToId && <Quote target={replyTarget} onJump={onJump} />}
-          <div className="rounded-2xl rounded-br-md bg-surface-3 px-3.5 py-2 text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {message.text}
+        <div className={`flex max-w-[85%] items-end justify-end gap-2 sm:max-w-[75%] ${ring}`}>
+          {/* With a mouse the time shows beside the bubble on hover; on a touch screen it is under it. */}
+          {time("hidden shrink-0 pb-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 md:block")}
+          <div className="flex min-w-0 flex-col items-end">
+            {message.replyToId && <Quote target={replyTarget} onJump={onJump} />}
+            <div className="rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {message.text}
+            </div>
+            <FileChips files={message.files} className="mt-1 justify-end" />
           </div>
-          <FileChips files={message.files} className="mt-1 justify-end" />
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[11.5px] text-text-3">
+        <div className={`mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[12px] text-text-3 ${meta ? "" : "md:hidden"}`}>
           {groupNames && <Addressing message={message} names={groupNames} />}
           {slackFrom === "owner" && <span data-testid="slack-from">Du i Slack</span>}
           {important && <ImportantMark />}
@@ -325,56 +344,72 @@ export const MessageItem = memo(function MessageItem({
               Styrde det pågående uppdraget
             </span>
           )}
-          <time dateTime={message.createdAt} title={formatFull(message.createdAt)}>
-            {formatTime(message.createdAt)}
-          </time>
+          {time("md:hidden")}
         </div>
       </div>
     );
   }
 
   const streaming = message.status === "streaming";
+  const header = showName && !continued;
+  const time = (
+    <time className="tabular text-[12.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)} data-testid="message-time">
+      {formatTime(message.createdAt)}
+    </time>
+  );
   return (
     <div
       {...anchor}
-      className={`group flex gap-2.5 ${continued ? "" : "mt-1"}`}
+      className={`group flex gap-3 ${continued ? "-mt-1.5" : "mt-1"}`}
       data-testid="bot-message"
       data-status={message.status}
       data-bot-id={bot.id}
+      data-run-id={run?.id}
     >
-      <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={26} />}</div>
+      <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={28} />}</div>
       <div className={`min-w-0 flex-1 ${ring}`}>
-        {!continued && (
+        {header && (
           <div className="mb-0.5 flex items-baseline gap-2">
-            <span className="text-[13px] font-semibold" data-testid="message-sender">
+            <span className="text-[14px] font-semibold" data-testid="message-sender">
               {bot.name}
             </span>
-            <time className="text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
-              {formatTime(message.createdAt)}
-            </time>
+            {time}
           </div>
         )}
         {message.replyToId && <Quote target={replyTarget} onJump={onJump} />}
-        <div className="text-[14.5px] leading-relaxed" aria-busy={streaming}>
+        <div className={`text-[15px] leading-[1.6] ${header || continued ? "" : "pt-0.5"}`} aria-busy={streaming}>
           {message.text ? <Markdown text={message.text} /> : streaming ? null : <span className="text-text-3">(tomt svar)</span>}
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
         {!streaming && <FileChips files={message.files} className="mt-1.5" />}
         <StatusMarker status={message.status} />
-        {run && !streaming && <RunInfo run={run} />}
+        {run && !streaming && run.review && (
+          <div className="mt-1">
+            <ReviewLine run={run} />
+          </div>
+        )}
         {groupNames && message.addressing && message.addressing.botIds.length > 0 && (
-          <p className="mt-1 flex items-center gap-1 text-[11.5px] text-text-3" data-testid="handover" data-reason={message.addressing.reason}>
+          <p className="mt-1 flex items-center gap-1 text-[12.5px] text-text-3" data-testid="handover" data-reason={message.addressing.reason}>
             <CornerDownRight className="size-3" aria-hidden />
             Gav ordet till {joinNames(message.addressing.botIds.map((id) => groupNames.get(id) ?? "en bot"))}
           </p>
         )}
-        {!streaming && !readOnly && (
-          <div className="mt-0.5 -ml-1.5 flex flex-wrap items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100">
-            <FeedbackControls message={message} threadKey={threadKey ?? qk.messages(bot.id)} />
-            <IconButton size="sm" label="Svara på meddelandet" onClick={() => onReply(message)}>
-              <CornerUpLeft className="size-3.5" aria-hidden />
-            </IconButton>
-            {run && !groupNames && run.status === "completed" && run.botId === bot.id && <AnswerMenu botId={bot.id} runId={run.id} />}
+        {!streaming && (!readOnly || run || !header) && (
+          // The answer's actions and its time: on hover or focus with a mouse, always on a touch screen.
+          <div
+            className="mt-0.5 -ml-1.5 flex min-h-7 flex-wrap items-center gap-0.5 opacity-100 md:-mb-2 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100 [&:has([data-state=open])]:opacity-100"
+            data-testid="message-actions"
+          >
+            {!readOnly && (
+              <>
+                <FeedbackControls message={message} threadKey={threadKey ?? qk.messages(bot.id)} />
+                <IconButton size="sm" label="Svara på meddelandet" onClick={() => onReply(message)}>
+                  <CornerUpLeft className="size-3.5" aria-hidden />
+                </IconButton>
+              </>
+            )}
+            {run && <AnswerMenu bot={bot} run={run} canSaveSkill={!readOnly && !groupNames && run.status === "completed" && run.botId === bot.id} />}
+            {!header && <span className="ml-1.5">{time}</span>}
           </div>
         )}
       </div>

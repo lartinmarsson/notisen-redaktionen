@@ -43,7 +43,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
   const place = detail ? (detail.isDm ? "direktmeddelande" : slackPlace(detail)) : "Slack";
 
   return (
-    <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Slack-samtal med ${bot.name}`} data-testid="slack-conversation" data-slack-thread-id={slackThreadId}>
+    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`Slack-samtal med ${bot.name}`} data-testid="slack-conversation" data-slack-thread-id={slackThreadId}>
       <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
         <MenuButton />
         <Link
@@ -56,7 +56,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         </Link>
         <BotAvatar avatar={bot.avatar} size={28} className="hidden sm:inline-flex" />
         <div className="min-w-0 flex-1 px-1.5">
-          <p className="truncate text-[14.5px] font-semibold" data-testid="slack-conversation-title">
+          <p className="truncate text-[15px] font-semibold" data-testid="slack-conversation-title">
             {detail?.title || `${bot.name} i Slack`}
           </p>
           <p className="flex items-center gap-1 text-xs text-text-3" data-testid="slack-conversation-place">
@@ -75,7 +75,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         <button
           type="button"
           onClick={() => openDetails("slack")}
-          className="shrink-0 rounded-md px-2 py-1 text-[12.5px] font-medium text-accent-text hover:bg-surface-2"
+          className="shrink-0 rounded-md px-2 py-1 text-[13px] font-medium text-accent-text hover:bg-surface-2"
           data-testid="slack-all-conversations"
         >
           Alla samtal
@@ -94,7 +94,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         ref={transcript}
         label={`Slack-samtal med ${bot.name}`}
         speakerFor={() => bot}
-        empty={<p className="py-10 text-center text-[13px] text-text-3">Inga meddelanden i samtalet.</p>}
+        empty={<p className="py-10 text-center text-[13.5px] text-text-3">Inga meddelanden i samtalet.</p>}
         items={items}
         messages={messages}
         loading={query.isPending}
@@ -111,6 +111,7 @@ export function SlackConversation({ bot, slackThreadId }: { bot: Bot; slackThrea
         onJump={jump}
         threadKey={qk.slackThread(slackThreadId)}
         readOnly
+        showNames
       />
     </section>
   );

@@ -48,6 +48,8 @@ type Props = {
   onJump: (id: string) => void;
   /** A copy (a Slack conversation): no feedback or reply controls. */
   readOnly?: boolean;
+  /** Several speak here (a group, a Slack conversation): bot names over their messages. Default: in groups. */
+  showNames?: boolean;
 };
 
 const NEAR_BOTTOM_PX = 120;
@@ -80,6 +82,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     onReply,
     onJump,
     readOnly = false,
+    showNames = groupNames !== undefined,
   },
   ref,
 ) {
@@ -193,7 +196,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       aria-label={label}
       aria-busy={loading}
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-6 sm:px-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-6 pb-8 sm:px-6">
         <div ref={topSentinel} />
         {hasOlder && (
           <div className="flex justify-center">
@@ -249,7 +252,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
           return (
             <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
               {newDay && (
-                <div className="flex items-center gap-3 py-1 text-[11.5px] font-medium text-text-3" role="separator">
+                <div className="flex items-center gap-3 py-1 text-[12px] font-medium text-text-3" role="separator">
                   <span className="h-px flex-1 bg-line" />
                   {formatDay(item.at)}
                   <span className="h-px flex-1 bg-line" />
@@ -267,6 +270,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
                   continued={continued}
+                  showName={showNames}
                   onReply={onReply}
                   onJump={onJump}
                   readOnly={readOnly}
@@ -278,11 +282,11 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
               ) : item.kind === "handoff" ? (
                 <HandoffRow toolCall={item.toolCall} />
               ) : item.kind === "login" ? (
-                <div className="sm:pl-9">
+                <div className="sm:pl-10">
                   <ThreadLoginCard login={item.login} />
                 </div>
               ) : (
-                <div className="sm:pl-9">
+                <div className="sm:pl-10">
                   <ApprovalCard approval={item.approval} toolCall={item.toolCall} />
                 </div>
               )}
