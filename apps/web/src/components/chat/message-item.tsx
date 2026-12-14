@@ -367,9 +367,9 @@ export const MessageItem = memo(function MessageItem({
       data-run-id={run && !streaming ? run.id : undefined}
     >
       <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={28} />}</div>
-      <div className={`min-w-0 flex-1 ${ring}`}>
+      <div className={`flex min-w-0 flex-1 flex-col items-start ${ring}`}>
         {header && (
-          <div className="mb-0.5 flex items-baseline gap-2">
+          <div className="mb-1 flex items-baseline gap-2">
             <span className="text-[14px] font-semibold" data-testid="message-sender">
               {bot.name}
             </span>
@@ -377,7 +377,13 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
         {message.replyToId && <Quote target={replyTarget} onJump={onJump} />}
-        <div className={`text-[15px] leading-[1.6] ${header || continued ? "" : "pt-0.5"}`} aria-busy={streaming}>
+        {/* The answer's text in a bubble, like the person's own messages; cards and tool rows stay outside it.
+            Wide tables and code scroll sideways inside it (markdown.tsx, .prose-msg pre). */}
+        <div
+          className="max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]"
+          data-testid="bot-bubble"
+          aria-busy={streaming}
+        >
           {message.text ? <Markdown text={message.text} /> : streaming ? null : <span className="text-text-3">(tomt svar)</span>}
           {streaming && <span className="stream-caret" aria-label="Skriver …" />}
         </div>
@@ -397,7 +403,7 @@ export const MessageItem = memo(function MessageItem({
         {!streaming && (!readOnly || run || !header) && (
           // The answer's actions and its time: on hover or focus with a mouse, always on a touch screen.
           <div
-            className="mt-0.5 -ml-1.5 flex min-h-7 flex-wrap items-center gap-0.5 opacity-100 md:-mb-2 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100 [&:has([data-state=open])]:opacity-100"
+            className="mt-1 -ml-1.5 flex min-h-7 flex-wrap self-stretch items-center gap-0.5 opacity-100 md:-mb-2 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 [&:has([aria-pressed=true])]:opacity-100 [&:has([data-state=open])]:opacity-100"
             data-testid="message-actions"
           >
             {!readOnly && (
