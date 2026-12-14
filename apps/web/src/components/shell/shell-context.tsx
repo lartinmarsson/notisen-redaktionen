@@ -5,6 +5,7 @@ import { createContext, useContext } from "react";
 
 export type SettingsSection =
   | "general"
+  | "design"
   | "about"
   | "notifications"
   | "substitutes"
