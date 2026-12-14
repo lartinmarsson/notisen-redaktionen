@@ -27,3 +27,17 @@ test("a non-admin has no Kopplingar admin, not in the menu, by URL or through th
   await openFromSettings(page, "connectors-link");
   await expect(page).toHaveURL(/\/kopplingar$/);
 });
+
+test("the Appar button at the bottom of the sidebar opens Appar, on a phone too", async ({ page }) => {
+  await signIn(page, "Fredrik");
+  await page.getByTestId("sidebar-apps").click();
+  await expect(page).toHaveURL(/\/kopplingar$/);
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/");
+  await page.getByTestId("open-sidebar").click();
+  const drawer = page.getByRole("dialog", { name: "Sidopanel" });
+  await drawer.getByTestId("sidebar-apps").click();
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(/\/kopplingar$/);
+});

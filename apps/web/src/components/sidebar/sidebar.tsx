@@ -220,7 +220,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </nav>
 
-      <AccountMenu />
+      <AccountMenu onNavigate={onNavigate} />
     </div>
   );
 }

@@ -1,11 +1,13 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, FolderOpen, LogOut, Settings } from "lucide-react";
+import { ChevronsUpDown, FolderOpen, LogOut, Plug, Settings } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { api } from "@/lib/api";
 import { disablePush } from "@/lib/push";
+import { useConnectors } from "@/lib/queries";
 import { markSigningOut } from "@/lib/return-to";
 import { useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
@@ -13,11 +15,13 @@ import { useToast } from "../ui/toast";
 const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
 
-export function AccountMenu() {
+export function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { me, openSettings } = useShell();
   const qc = useQueryClient();
   const router = useRouter();
   const toast = useToast();
+  const connectors = useConnectors();
+  const needsSignIn = (connectors.data ?? []).filter((c) => c.status === "needs_auth").length;
 
   const logout = async () => {
     markSigningOut(true);
@@ -34,10 +38,10 @@ export function AccountMenu() {
   };
 
   return (
-    <div className="border-t border-line p-2 lg:px-3">
+    <div className="flex items-center gap-1 border-t border-line p-2 lg:px-3">
       <DropdownMenu.Root>
         <DropdownMenu.Trigger
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-2 data-[state=open]:bg-surface-2"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-2 data-[state=open]:bg-surface-2"
           aria-label={`Konto: ${me.name}`}
           data-testid="account-menu"
         >
@@ -75,6 +79,20 @@ export function AccountMenu() {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {/* Appar (kopplingar) one click away; the dot says an account needs a new sign-in. */}
+      <Link
+        href="/kopplingar"
+        onClick={onNavigate}
+        className="relative inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text"
+        aria-label={needsSignIn > 0 ? "Appar – ett konto behöver loggas in igen" : "Appar"}
+        title="Appar"
+        data-testid="sidebar-apps"
+      >
+        <Plug className="size-[18px]" aria-hidden />
+        {needsSignIn > 0 && (
+          <span className="absolute top-2 right-2 size-2 rounded-full bg-attention ring-2 ring-surface" data-testid="sidebar-apps-dot" aria-hidden />
+        )}
+      </Link>
     </div>
   );
 }
