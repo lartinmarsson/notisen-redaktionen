@@ -205,6 +205,12 @@ body {
 }
 .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
 
+/* A working bot: its figure's body turns, the face or initial stays still (BotAvatar). */
+@keyframes figure-turn {
+  to { transform: rotate(360deg); }
+}
+.figure-turn { animation: figure-turn 2.6s linear infinite; }
+
 /*
  * /logga-in: the layer with the moving dots. It is a layer of its own, so the lines and nodes under and over
  * it are never repainted. A forgotten tab does not draw for hours: after three minutes the dots are hidden.
@@ -216,6 +222,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-caret::after { animation: none; }
+  .figure-turn { animation: pulse-dot 1.8s ease-in-out infinite; }
   .flow-motion { display: none; }
 }
 

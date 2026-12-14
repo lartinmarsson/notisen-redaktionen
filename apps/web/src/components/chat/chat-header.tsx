@@ -137,7 +137,7 @@ export function ChatHeader({
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-surface-2"
         data-testid="chat-header"
       >
-        <BotAvatar avatar={bot.avatar} size={32} />
+        <BotAvatar avatar={bot.avatar} size={32} working={bot.status === "working"} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className="truncate text-[15px] font-semibold" data-testid="chat-title">
