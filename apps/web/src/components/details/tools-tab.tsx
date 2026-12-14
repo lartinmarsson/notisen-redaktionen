@@ -11,7 +11,7 @@ import type {
   UpdateToolRuleRequest,
 } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Globe, Info, Lock, Plug } from "lucide-react";
+import { ChevronRight, CircleAlert, Globe, Info, Lock, Plug, Search, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -35,7 +35,7 @@ import { BotBrowserSection } from "../browser/bot-browser-section";
 import { ConnectionStatusBadge } from "../connectors/connection-status";
 import { ConnectorIcon } from "../connectors/connector-icon";
 import { Badge } from "../ui/badge";
-import { ErrorText, Select } from "../ui/field";
+import { ErrorText, Select, TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
@@ -194,7 +194,111 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
   );
 }
 
-function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
+/** Asks the owner before it runs: its rule asks, or an admin has not reviewed it. */
+function asksFirst(t: BotTool): boolean {
+  return t.enabled && !t.forbidden && (t.rule === "ask" || t.rule === "ask_once_per_run" || !t.reviewed);
+}
+
+/** "12 verktyg · 3 frågar först". */
+function toolCountLine(tools: BotTool[]): string {
+  const ask = tools.filter(asksFirst).length;
+  return `${tools.length} verktyg${ask > 0 ? ` · ${ask} frågar först` : ""}`;
+}
+
+/** A tool matches the search on its Swedish name, its technical name or what it does. */
+function matchesTool(t: BotTool, q: string): boolean {
+  if (!q) return true;
+  const fromConnector = t.connectorId !== null;
+  const name = fromConnector ? (t.title ?? connectorToolName(t.name)) : toolName(t.name);
+  const description = fromConnector ? t.description : toolDescription(t.name, t.description);
+  return [name, t.name, description].some((s) => s?.toLowerCase().includes(q));
+}
+
+/**
+ * One app (or the built-in tools) as a section that folds: the header says what is set and what needs
+ * attention; the tools are in the body. The body stays in the page when folded (hidden), so a rule
+ * being edited keeps its state. `action` sits beside the toggle (a link cannot be inside a button).
+ */
+function ToolSection({
+  sectionId,
+  open,
+  onToggle,
+  icon,
+  title,
+  badge,
+  summary,
+  action,
+  children,
+  ...rest
+}: {
+  sectionId: string;
+  open: boolean;
+  onToggle: () => void;
+  icon: React.ReactNode;
+  title: string;
+  badge?: React.ReactNode;
+  summary: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+} & { [data: `data-${string}`]: string | undefined }) {
+  const bodyId = `${sectionId}-body`;
+  const titleId = `${sectionId}-title`;
+  return (
+    <section className="rounded-xl border border-line bg-surface" aria-labelledby={titleId} data-open={open} {...rest}>
+      <div className="flex items-center gap-1 pr-2">
+        <h3 className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={onToggle}
+            className="flex w-full min-w-0 items-center gap-2.5 rounded-xl py-2.5 pl-3 pr-1 text-left hover:bg-surface-2/60"
+            data-testid="tool-section-toggle"
+          >
+            <ChevronRight className={`size-4 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+            {icon}
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span id={titleId} className="min-w-0 break-words text-[14px] font-semibold">
+                  {title}
+                </span>
+                {badge}
+              </span>
+              <span className="text-[12.5px] font-normal leading-snug text-text-3" data-testid="tool-section-summary">
+                {summary}
+              </span>
+            </span>
+          </button>
+        </h3>
+        {action}
+      </div>
+      <div id={bodyId} hidden={!open} className={open ? "flex flex-col gap-2.5 border-t border-line px-3 pt-2.5 pb-1" : "hidden"}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/** Under Läs only what the model is actually offered (reviewed read tools) is listed, plus read tools the owner switched off or blocked here, so they can be switched back on. */
+function listedTools(group: BotConnector): BotTool[] {
+  return group.access === "read" && group.connector.status === "connected"
+    ? group.tools.filter((t) => t.offered || ((!t.enabled || t.rule === "block") && t.reviewed && t.toolClass === "read"))
+    : group.tools;
+}
+
+function ConnectorGroup({
+  bot,
+  group,
+  query,
+  open,
+  onToggle,
+}: {
+  bot: Bot;
+  group: BotConnector;
+  query: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -202,13 +306,11 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   const choice = appAccessChoice(access, group.writeRule);
   const accessId = `access-${bot.id}-${connector.id}`;
   const connected = connector.status === "connected";
-  // Under Läs only what the model is actually offered (reviewed read tools) is listed, plus
-  // read tools the owner switched off or blocked here, so they can be switched back on.
-  const visible =
-    access === "read" && connected
-      ? tools.filter((t) => t.offered || ((!t.enabled || t.rule === "block") && t.reviewed && t.toolClass === "read"))
-      : tools;
-  const hidden = tools.length - visible.length;
+  const listed = listedTools(group);
+  const visible = listed.filter((t) => matchesTool(t, query));
+  const hidden = tools.length - listed.length;
+  const needsConnect = !connected && connector.status !== "disabled";
+  const summary = access === "off" ? APP_ACCESS_LABELS.off : `${APP_ACCESS_LABELS[choice]} · ${toolCountLine(listed)}`;
 
   const setAccess = async (next: AppAccessChoice) => {
     setBusy(true);
@@ -228,37 +330,36 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
   };
 
   return (
-    <section
-      className="flex flex-col gap-2.5 border-t border-line pt-4"
+    <ToolSection
+      sectionId={`cg-${bot.id}-${connector.id}`}
+      open={open}
+      onToggle={onToggle}
+      icon={<ConnectorIcon icon={connector.icon} host={connector.host} size={24} />}
+      title={connector.name}
+      badge={<ConnectionStatusBadge status={connector.status} />}
+      summary={summary}
+      action={
+        // What needs attention stays in the header when the section is folded.
+        needsConnect && (
+          <Link
+            href={`/kopplingar/${connector.id}`}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+            data-testid="connect-shortcut"
+          >
+            <Plug className="size-3.5" aria-hidden />
+            {connector.status === "needs_auth" ? "Koppla om" : "Koppla"}
+          </Link>
+        )
+      }
       data-testid="connector-group"
       data-connector-name={connector.name}
-      aria-labelledby={`cg-${connector.id}`}
     >
-      <div className="flex items-start gap-2.5">
-        <ConnectorIcon icon={connector.icon} host={connector.host} size={28} />
-        <div className="min-w-0 flex-1">
-          <h3 id={`cg-${connector.id}`} className="text-[14.5px] font-semibold">
-            {connector.name}
-          </h3>
-          <div className="mt-1">
-            <ConnectionStatusBadge status={connector.status} />
-          </div>
-        </div>
-      </div>
-      {!connected && connector.status !== "disabled" && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
-          <CircleAlert className="size-3.5 shrink-0 text-attention" aria-hidden />
+      {needsConnect && (
+        <p className="flex items-start gap-2 text-[13px] text-text-2">
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
           {connector.status === "needs_auth"
             ? (connector.statusMessage ?? "Ditt konto behöver loggas in igen.")
             : "Du har inte kopplat ditt konto än, så boten kan inte använda den."}
-          <Link
-            href={`/kopplingar/${connector.id}`}
-            className="inline-flex items-center gap-1 font-medium text-accent-text hover:underline"
-            data-testid="connect-shortcut"
-          >
-            <Plug className="size-3" aria-hidden />
-            {connector.status === "needs_auth" ? "Koppla om" : "Koppla"}
-          </Link>
         </p>
       )}
       <div className="flex flex-col gap-1">
@@ -286,8 +387,8 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
       <ErrorText error={error} />
       {access !== "off" &&
         (visible.length === 0 ? (
-          <p className="text-[13px] text-text-3">
-            {access === "read" ? "Inga godkända läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
+          <p className="pb-1.5 text-[13px] text-text-3">
+            {query ? "Inga verktyg här matchar sökningen." : access === "read" ? "Inga godkända läsverktyg ännu." : "Kopplingen har inga verktyg ännu."}
           </p>
         ) : (
           <ul className="divide-y divide-line" aria-label={`Verktyg från ${connector.name}`}>
@@ -297,11 +398,11 @@ function ConnectorGroup({ bot, group }: { bot: Bot; group: BotConnector }) {
           </ul>
         ))}
       {hidden > 0 && (
-        <p className="text-xs text-text-3" data-testid="hidden-tools">
+        <p className="pb-1.5 text-xs text-text-3" data-testid="hidden-tools">
           {hidden === 1 ? "1 verktyg" : `${hidden} verktyg`} som skriver eller inte är godkända används inte med Bara läsa.
         </p>
       )}
-    </section>
+    </ToolSection>
   );
 }
 
@@ -313,7 +414,7 @@ function BrowserToolsNote({ tools, onOpenBrowser }: { tools: BotTool[]; onOpenBr
   const reason = tools.find((t) => isBrowserTool(t.name) && t.unavailableReason)?.unavailableReason;
   if (!reason) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-4 text-[13px] text-text-2" data-testid="browser-tools-unavailable">
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5 text-[13px] text-text-2" data-testid="browser-tools-unavailable">
       <Globe className="size-3.5 shrink-0 text-text-3" aria-hidden />
       <span>
         <span className="font-medium text-text">Webbläsaren:</span> {reason}
@@ -327,8 +428,37 @@ function BrowserToolsNote({ tools, onOpenBrowser }: { tools: BotTool[]; onOpenBr
   );
 }
 
+const BUILTIN = "builtin";
+
+/** Which sections are open, per bot, for the browser tab's session (all folded at first). */
+function useOpenSections(botId: string) {
+  const key = `redaktionen:tools-open:${botId}`;
+  const [open, setOpen] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      return JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const save = (next: Record<string, boolean>) => {
+    setOpen(next);
+    try {
+      sessionStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Private mode or full storage: open state just isn't remembered.
+    }
+  };
+  return [open, save] as const;
+}
+
+/** Remount per bot (key={bot.id}): the open sections are remembered per bot. */
 export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () => void }) {
   const tools = useTools(bot.id);
+  const [open, setOpen] = useOpenSections(bot.id);
+  const [search, setSearch] = useState("");
+  // While searching, sections with hits are open; one can still be folded until the search changes.
+  const [foldedInSearch, setFoldedInSearch] = useState<Record<string, boolean>>({});
   if (tools.isPending) {
     return (
       <div className="flex justify-center py-6 text-text-3">
@@ -337,29 +467,93 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
     );
   }
   if (tools.error) return <p role="alert" className="text-sm text-danger">{errorMessage(tools.error)}</p>;
+
+  const q = search.trim().toLowerCase();
+  const builtin = tools.data.tools.filter((t) => !isBrowserTool(t.name));
+  const builtinHits = builtin.filter((t) => matchesTool(t, q));
+  const groups = tools.data.connectors.filter(
+    (g) => !q || (g.access !== "off" && listedTools(g).some((t) => matchesTool(t, q))),
+  );
+  const keys = [...(!q || builtinHits.length > 0 ? [BUILTIN] : []), ...groups.map((g) => g.connector.id)];
+  const isOpen = (k: string) => (q ? !foldedInSearch[k] : !!open[k]);
+  const toggle = (k: string) => (q ? setFoldedInSearch({ ...foldedInSearch, [k]: isOpen(k) }) : setOpen({ ...open, [k]: !open[k] }));
+  const allOpen = keys.length > 0 && keys.every(isOpen);
+  const setAll = (v: boolean) =>
+    q
+      ? setFoldedInSearch(Object.fromEntries(keys.map((k) => [k, !v])))
+      : setOpen({ ...open, ...Object.fromEntries(keys.map((k) => [k, v])) });
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2.5">
       {/* On top: with 30+ tools it was lost below the list. */}
       {tools.data.toolLoading && tools.data.connectors.length > 0 && <ToolLoadingSection bot={bot} loading={tools.data.toolLoading} />}
-      <section aria-labelledby="builtin-tools" data-testid="builtin-tools">
-        <h3 id="builtin-tools" className="text-[14.5px] font-semibold">
-          Inbyggda
-        </h3>
-        <p className="mt-1 text-[13px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
-        <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
-          {tools.data.tools
-            .filter((t) => !isBrowserTool(t.name))
-            .map((t) => (
+      <div className="flex items-center gap-3">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-3" aria-hidden />
+          <TextInput
+            type="search"
+            aria-label="Sök verktyg"
+            placeholder="Sök verktyg"
+            className="pl-8 text-[13.5px]"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setFoldedInSearch({});
+            }}
+            data-testid="tool-search"
+          />
+        </div>
+        {keys.length > 1 && (
+          <button
+            type="button"
+            className="shrink-0 text-[13px] font-medium text-accent-text hover:underline"
+            onClick={() => setAll(!allOpen)}
+            data-testid="tool-sections-all"
+          >
+            {allOpen ? "Fäll ihop alla" : "Fäll ut alla"}
+          </button>
+        )}
+      </div>
+      {(!q || builtinHits.length > 0) && (
+        <ToolSection
+          sectionId={`builtin-${bot.id}`}
+          open={isOpen(BUILTIN)}
+          onToggle={() => toggle(BUILTIN)}
+          icon={
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-2">
+              <Wrench className="size-3.5 text-text-2" aria-hidden />
+            </span>
+          }
+          title="Inbyggda"
+          summary={toolCountLine(builtin)}
+          data-testid="builtin-tools"
+        >
+          <p className="text-[13px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
+          <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
+            {builtinHits.map((t) => (
               <ToolItem key={t.name} bot={bot} tool={t} />
             ))}
-        </ul>
-      </section>
-      <BrowserToolsNote tools={tools.data.tools} onOpenBrowser={onOpenBrowser} />
-      {tools.data.connectors.map((g) => (
-        <ConnectorGroup key={g.connector.id} bot={bot} group={g} />
+          </ul>
+        </ToolSection>
+      )}
+      {!q && <BrowserToolsNote tools={tools.data.tools} onOpenBrowser={onOpenBrowser} />}
+      {groups.map((g) => (
+        <ConnectorGroup
+          key={g.connector.id}
+          bot={bot}
+          group={g}
+          query={q}
+          open={isOpen(g.connector.id)}
+          onToggle={() => toggle(g.connector.id)}
+        />
       ))}
+      {q && keys.length === 0 && (
+        <p className="py-2 text-[13px] text-text-3" data-testid="tool-search-empty">
+          Inga verktyg matchar ”{search.trim()}”.
+        </p>
+      )}
       {tools.data.connectors.length === 0 && (
-        <p className="border-t border-line pt-4 text-[13px] text-text-3">
+        <p className="pt-1.5 text-[13px] text-text-3">
           Inga appar finns att koppla än. När en admin lägger till en koppling kan du ge boten åtkomst här.
         </p>
       )}

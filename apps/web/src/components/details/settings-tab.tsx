@@ -164,7 +164,7 @@ export function SettingsTab({ bot }: { bot: Bot }) {
         }
         testId="group-tools"
       >
-        <ToolsTab bot={bot} onOpenBrowser={openBrowser} />
+        <ToolsTab key={bot.id} bot={bot} onOpenBrowser={openBrowser} />
       </SettingsGroup>
       <SettingsGroup
         title="Webbläsare"
