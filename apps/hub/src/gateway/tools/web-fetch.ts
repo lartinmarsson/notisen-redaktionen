@@ -41,7 +41,7 @@ function checkScheme(url: URL): void {
 }
 
 /** One request, connecting only to the pre-validated public addresses (no DNS rebinding). */
-async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal): Promise<RawResponse> {
+async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal, opts: { maxBytes?: number; accept?: string } = {}): Promise<RawResponse> {
   const addrs = await resolvePublicAddresses(url.hostname, policy);
   const pinned: LookupFunction = (_host, options, cb) => {
     if (options.all) cb(null, addrs);
@@ -57,7 +57,7 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal)
         signal,
         headers: {
           "user-agent": BROWSER_USER_AGENT,
-          accept: "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.9,*/*;q=0.5",
+          accept: opts.accept ?? "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.9,*/*;q=0.5",
           "accept-language": "sv-SE,sv;q=0.9,en;q=0.8",
         },
       },
@@ -66,7 +66,7 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal)
         let size = 0;
         let truncated = false;
         // A PDF is read whole (up to its own cap): half a PDF cannot be read at all.
-        const max = /^application\/pdf\b/i.test(String(res.headers["content-type"] ?? "")) ? PDF_MAX_BYTES : MAX_BYTES;
+        const max = opts.maxBytes ?? (/^application\/pdf\b/i.test(String(res.headers["content-type"] ?? "")) ? PDF_MAX_BYTES : MAX_BYTES);
         res.on("data", (chunk: Buffer) => {
           if (truncated) return;
           size += chunk.length;
@@ -175,6 +175,46 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
     if (outer.aborted) throw err;
     if (signal.aborted) throw new ToolError(`Sidan svarade inte inom ${TIMEOUT_MS / 1000} sekunder.`);
     throw new ToolError(`Kunde inte hämta sidan: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * The file at an address as it is (a picture to save), with the same address rules and redirects as a page.
+ * A file larger than maxBytes is refused, not cut.
+ */
+export async function fetchBytes(
+  rawUrl: string,
+  policy: AddressPolicy,
+  outer: AbortSignal,
+  opts: { maxBytes: number; accept: string; timeoutMs?: number },
+): Promise<{ url: string; contentType: string; body: Buffer }> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new ToolError(`"${rawUrl}" är ingen giltig adress.`);
+  }
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]);
+  try {
+    for (let hop = 0; ; hop++) {
+      checkScheme(url);
+      const res = await requestOnce(url, policy, signal, { maxBytes: opts.maxBytes, accept: opts.accept });
+      if (res.status >= 300 && res.status < 400 && res.location) {
+        if (hop >= MAX_REDIRECTS) throw new ToolError("För många omdirigeringar.");
+        url = new URL(res.location, url);
+        continue;
+      }
+      if (res.status >= 400) throw new ToolError(`Adressen svarade med HTTP ${res.status}.`);
+      if (res.truncated) throw new ToolError(`Filen är större än ${Math.round(opts.maxBytes / 1024 / 1024)} MB; den hämtas inte.`);
+      return { url: url.toString(), contentType: res.contentType, body: res.body };
+    }
+  } catch (err) {
+    if (err instanceof ToolError || err instanceof ToolRefusal) throw err;
+    if (err instanceof SsrfError) throw new ToolRefusal(err.message);
+    if (outer.aborted) throw err;
+    if (signal.aborted) throw new ToolError(`Adressen svarade inte inom ${timeoutMs / 1000} sekunder.`);
+    throw new ToolError(`Kunde inte hämta filen: ${(err as Error).message}`);
   }
 }
 

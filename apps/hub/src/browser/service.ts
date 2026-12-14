@@ -991,7 +991,7 @@ export class BrowserSession {
    * A JPEG of the page. For the model every text field is masked (passwords, codes, anything
    * typed); for an approval card (the owner's) only password fields, and the target is outlined.
    */
-  async screenshot(kind: "model" | "card", signal: AbortSignal, highlightRef?: string): Promise<Buffer> {
+  async screenshot(kind: "model" | "card", signal: AbortSignal, highlightRef?: string, quality = 60): Promise<Buffer> {
     const page = await this.page(signal);
     const selector = kind === "model" ? MODEL_MASK_SELECTOR : CARD_MASK_SELECTOR;
     const mask = page.frames().map((f: Frame) => f.locator(selector));
@@ -1011,7 +1011,7 @@ export class BrowserSession {
           .catch(() => null)
       : null;
     try {
-      return await page.screenshot({ type: "jpeg", quality: 60, mask, maskColor: "#334155", timeout: 15_000 });
+      return await page.screenshot({ type: "jpeg", quality, mask, maskColor: "#334155", timeout: 15_000 });
     } finally {
       if (target && restore) {
         await target

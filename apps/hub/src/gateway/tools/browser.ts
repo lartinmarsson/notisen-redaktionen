@@ -1,10 +1,13 @@
 import type { BrowserApproval, ToolRule } from "@redaktionen/shared";
+import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { ALLOWED_KEYS, BANKID, domainOf, siteMatches } from "../../browser/page.js";
 import type { BrowserSession, ElementFacts } from "../../browser/service.js";
 import { bots, browserScreenshots, browserSiteRules, runs } from "../../db/schema.js";
 import { toRun } from "../../services/serialize.js";
+import { imageSlug } from "./create-image.js";
+import { saveToPictures } from "./image-files.js";
 import { type ApprovalPolicy, defineTool, type RegisteredTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
 /**
@@ -377,22 +380,38 @@ export const browserBackTool = defineTool({
 
 export const browserScreenshotTool = defineTool({
   name: "browser_screenshot",
-  description: "Ta en skärmbild av sidan i webbläsaren (inmatningsfält är maskerade). Använd browser_read för text.",
-  schema: z.object({}),
+  description:
+    "Ta en skärmbild av sidan i webbläsaren (inmatningsfält är maskerade). Använd browser_read för text. " +
+    "Med save sparas den också som fil i arbetsytan (bilder/), så att den kan redigeras med edit_image, delas eller skickas till en app.",
+  schema: z.object({
+    save: z.boolean().optional().describe("true: spara också skärmbilden som fil i arbetsytan."),
+  }),
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
   yieldsLinks: true,
   browser: true,
   statusLine: () => "Tar en skärmbild …",
-  summarize: () => "Ta en skärmbild av sidan",
-  async execute(_args, ctx) {
+  summarize: (a) => (a.save ? "Ta en skärmbild av sidan och spara den i arbetsytan" : "Ta en skärmbild av sidan"),
+  async execute(args, ctx) {
     const s = await session(ctx);
     if (s.url() === "about:blank") return "Ingen sida är öppen. Öppna en med browser_open.";
-    const shot = await s.screenshot("model", ctx.signal);
+    // A saved picture is for use (an article, an upload), so it is taken sharper than one only the model looks at.
+    const shot = await s.screenshot("model", ctx.signal, undefined, args.save ? 90 : 60);
     const id = await storeScreenshot(ctx, "model", shot);
+    let saved = "";
+    if (args.save) {
+      let host = "sida";
+      try {
+        host = new URL(s.url()).hostname;
+      } catch {
+        // keep the plain name
+      }
+      const name = `${new Date().toISOString().slice(0, 10)}-skarmbild-${imageSlug(host)}-${randomBytes(2).toString("hex")}.jpg`;
+      saved = ` Sparad som ${await saveToPictures(ctx, name, shot)}.`;
+    }
     return {
-      text: `Skärmbild av ${s.url()} (inmatningsfält maskerade). Bilden följer som bild om modellen kan se bilder; annars läs sidan med browser_read.`,
+      text: `Skärmbild av ${s.url()} (inmatningsfält maskerade).${saved} Bilden följer som bild om modellen kan se bilder; annars läs sidan med browser_read.`,
       imageIds: [id],
     };
   },

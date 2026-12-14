@@ -74,6 +74,25 @@ describe("browser: tools, approvals and site rules", () => {
     expect(res.status).toBe(200);
   });
 
+  it("a screenshot is saved as a file in the workspace only when asked", async () => {
+    const bot = await browserBot(t, martin);
+    t.script.push(
+      { toolCalls: [{ name: "browser_open", args: { url: `${site.origin}/` } }] },
+      { toolCalls: [{ name: "browser_screenshot", args: {} }] },
+      { toolCalls: [{ name: "browser_screenshot", args: { save: true } }] },
+      { text: "Klart." },
+    );
+    const run = await martin.waitForRun((await martin.send(bot.id, "Ta en skärmbild av testsajten")).runId!, undefined, 20000);
+    expect(run.status).toBe("completed");
+    const plain = lastTool(t.script.requests.at(-2)!);
+    expect(plain).toContain("Skärmbild av");
+    expect(plain).not.toContain("Sparad som");
+    const saved = lastTool(t.script.requests.at(-1)!).match(/Sparad som \/workspace\/(bilder\/\d{4}-\d\d-\d\d-skarmbild-[a-z0-9-]+-[0-9a-f]{4}\.jpg)\./);
+    expect(saved, lastTool(t.script.requests.at(-1)!)).not.toBeNull();
+    const file = path.join(t.hub.ctx.config.dataDir, "workspaces", martin.user.id, saved![1]!);
+    expect(existsSync(file), file).toBe(true);
+  });
+
   it("click asks with a card (URL, element, screenshot); allowed once it clicks", async () => {
     const bot = await browserBot(t, martin);
     t.script.push(

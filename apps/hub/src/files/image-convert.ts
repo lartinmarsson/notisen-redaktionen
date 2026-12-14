@@ -20,7 +20,8 @@ const remembered = new Map<string, Buffer | null>();
 type Sharp = typeof import("sharp").default;
 let library: Promise<Sharp | null> | null = null;
 
-function load(): Promise<Sharp | null> {
+/** The image library, or null when it is not installed. */
+export function loadSharp(): Promise<Sharp | null> {
   library ??= import("sharp").then(
     (m) => m.default,
     () => null,
@@ -37,7 +38,7 @@ export async function toJpeg(data: Buffer, opts: { maxSide?: number; quality?: n
   const quality = opts.quality ?? 85;
   const key = `${createHash("sha1").update(data).digest("hex")}:${side}:${quality}`;
   if (remembered.has(key)) return remembered.get(key)!;
-  const sharp = await load();
+  const sharp = await loadSharp();
   let jpeg: Buffer | null = null;
   if (sharp) {
     try {
