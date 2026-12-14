@@ -32,6 +32,10 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** Slack's duplicate deliveries come within minutes: a week of dedup keys (slack_events) is plenty. */
 export const SLACK_EVENTS_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
+/** Screenshot retention deletes this many rows per statement, and at most SCREENSHOT_BATCHES statements per pass. */
+export const SCREENSHOT_BATCH = 500;
+const SCREENSHOT_BATCHES = 20;
+
 /**
  * G-09 (milestone 9 step C): once a Stockholm day, rows older than ACTIVITY_RETENTION_MONTHS months are deleted
  * from the log tables, and one summary row ("rensade N poster äldre än …") is appended to the activity log.
@@ -65,6 +69,37 @@ export class RetentionService {
   async pruneSlackEvents(): Promise<number> {
     const cutoff = new Date(this.app.clock.now().getTime() - SLACK_EVENTS_RETENTION_MS);
     return (await this.app.db.delete(slackEvents).where(lt(slackEvents.createdAt, cutoff)).returning({ key: slackEvents.key })).length;
+  }
+
+  /**
+   * Browser screenshots (bytea) older than BROWSER_SCREENSHOT_RETENTION_DAYS go on every scheduler pass, in batches
+   * of SCREENSHOT_BATCH (at most SCREENSHOT_BATCHES per pass, the rest next pass). Kept regardless of age: those of a
+   * run that is still queued, running or parked (it may show them to the model when it resumes) and the one an open
+   * card shows. Not a log (no summary row). Returns how many were deleted.
+   */
+  async pruneScreenshots(): Promise<number> {
+    const days = this.app.config.browserScreenshotRetentionDays;
+    if (days <= 0) return 0;
+    const cutoff = new Date(this.app.clock.now().getTime() - days * 24 * 3600 * 1000);
+    let total = 0;
+    for (let i = 0; i < SCREENSHOT_BATCHES; i++) {
+      const res = await this.app.db.execute(sql`
+        delete from browser_screenshots where id in (
+          select s.id from browser_screenshots s
+          where s.created_at < ${cutoff.toISOString()}::timestamptz
+            and not exists (
+              select 1 from runs r where r.id = s.run_id and r.status in ('queued', 'running', 'waiting_approval')
+            )
+            and not exists (
+              select 1 from approvals a where a.status = 'pending' and a.browser->>'screenshotId' = s.id::text
+            )
+          limit ${SCREENSHOT_BATCH}
+        )`);
+      const n = res.rowCount ?? 0;
+      total += n;
+      if (n < SCREENSHOT_BATCH) break;
+    }
+    return total;
   }
 
   async prune(opts: { oncePerDay?: boolean } = {}): Promise<RetentionResult | null> {

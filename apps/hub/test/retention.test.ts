@@ -1,7 +1,18 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bots, connectors, connectorTriggers, events, slackEvents, triggerPolls, vaultUsage } from "../src/db/schema.js";
+import {
+  approvals,
+  bots,
+  browserScreenshots,
+  connectors,
+  connectorTriggers,
+  events,
+  runs,
+  slackEvents,
+  triggerPolls,
+  vaultUsage,
+} from "../src/db/schema.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 let t: TestHub;
@@ -190,5 +201,79 @@ describe("G-09: retention of the log tables (M9 step C)", () => {
     await t.hub.ctx.retention.pruneSlackEvents();
     const keys = (await db.select().from(slackEvents).where(eq(slackEvents.botId, bot.id))).map((r) => r.key);
     expect(keys).toEqual([`${TAG}:ny`]);
+  });
+
+  it("browser screenshots are kept BROWSER_SCREENSHOT_RETENTION_DAYS, except a parked run's and an open card's", async () => {
+    const { db, config } = t.hub.ctx;
+    expect(config.browserScreenshotRetentionDays).toBe(14);
+    const bot = await martin.createBot(t);
+    t.script.push({ text: "Klart." });
+    const done = await martin.waitForRun((await martin.send(bot.id, "Hej")).runId!);
+    // A parked run in the same thread (the thread's earlier run has ended).
+    const [parked] = await db
+      .insert(runs)
+      .values({ botId: bot.id, threadId: done.threadId, trigger: "message", status: "waiting_approval" })
+      .returning();
+    const old = new Date(Date.now() - 20 * DAY);
+    const shot = (runId: string, createdAt: Date) => ({
+      ownerId: martin.user.id,
+      botId: bot.id,
+      runId,
+      purpose: "approval" as const,
+      data: Buffer.from(TAG),
+      createdAt,
+    });
+    const [oldDone, recent, oldParked, oldOpenCard, oldDecidedCard] = await db
+      .insert(browserScreenshots)
+      .values([
+        shot(done.id, old),
+        shot(done.id, new Date(Date.now() - DAY)),
+        shot(parked!.id, old),
+        shot(done.id, old),
+        shot(done.id, old),
+      ])
+      .returning({ id: browserScreenshots.id });
+    const card = (screenshotId: string, status: "pending" | "allowed_once") => ({
+      runId: done.id,
+      botId: bot.id,
+      ownerId: martin.user.id,
+      threadId: done.threadId,
+      toolCallId: randomUUID(),
+      tool: "browser_click",
+      categories: [],
+      summary: TAG,
+      arguments: {},
+      browser: { screenshotId } as never,
+      status,
+      expiresAt: new Date(Date.now() + 3_600_000),
+    });
+    const cards = await db
+      .insert(approvals)
+      .values([card(oldOpenCard!.id, "pending"), card(oldDecidedCard!.id, "allowed_once")])
+      .returning({ id: approvals.id });
+    try {
+      expect(await t.hub.ctx.retention.pruneScreenshots()).toBeGreaterThanOrEqual(2);
+      const ours = [oldDone, recent, oldParked, oldOpenCard, oldDecidedCard].map((s) => s!.id);
+      const left = (await db.select({ id: browserScreenshots.id }).from(browserScreenshots).where(inArray(browserScreenshots.id, ours))).map(
+        (r) => r.id,
+      );
+      expect(left.sort()).toEqual([recent!.id, oldParked!.id, oldOpenCard!.id].sort());
+
+      // 0 keeps them forever.
+      config.browserScreenshotRetentionDays = 0;
+      await db.update(runs).set({ status: "stopped" }).where(eq(runs.id, parked!.id));
+      expect(await t.hub.ctx.retention.pruneScreenshots()).toBe(0);
+      config.browserScreenshotRetentionDays = 14;
+      // Once the run has ended, its screenshots go too.
+      await t.hub.ctx.retention.pruneScreenshots();
+      expect((await db.select().from(browserScreenshots).where(eq(browserScreenshots.id, oldParked!.id))).length).toBe(0);
+    } finally {
+      config.browserScreenshotRetentionDays = 14;
+      await db.update(runs).set({ status: "stopped" }).where(eq(runs.id, parked!.id));
+      await db
+        .update(approvals)
+        .set({ status: "cancelled" })
+        .where(inArray(approvals.id, cards.map((c) => c.id)));
+    }
   });
 });
