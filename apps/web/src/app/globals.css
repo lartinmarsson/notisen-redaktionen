@@ -7,7 +7,7 @@
  * with an icon or words that say so. Soft two-layer shadows rather than hard borders; generous radii.
  */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f6f4f1;
   --surface: #ffffff;
   --surface-2: #f1eeea;
@@ -36,34 +36,37 @@
   --shadow-soft: 0 1px 2px rgb(60 40 20 / 0.04), 0 4px 18px -6px rgb(60 40 20 / 0.1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #151413;
-    --surface: #1d1c1a;
-    --surface-2: #252422;
-    --surface-3: #2f2d2a;
-    --line: #2c2a27;
-    --line-strong: #423f3a;
-    --text: #ecebe7;
-    --text-2: #aeaba4;
-    --text-3: #8f8b84;
-    --accent: #f2665f;
-    --accent-hover: #f6827c;
-    --accent-soft: #3a1d1b;
-    --accent-text: #ff8a83;
-    --on-accent: #1a0b0a;
-    --attention: #f0b85c;
-    --attention-soft: #33270f;
-    --attention-line: #7a5a1f;
-    --danger: #f28aa0;
-    --danger-soft: #3a1a22;
-    --on-danger: #1c0a0b;
-    --ok: #7fc596;
-    --focus: #f2665f;
-    --bubble: #2a2825;
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 12px 32px -8px rgb(0 0 0 / 0.55);
-    --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 18px -6px rgb(0 0 0 / 0.45);
-  }
+/* Dark: chosen in Inställningar → Design, or following the device (the boot script in lib/theme.ts sets
+   <html data-theme> before the first paint). Tailwind's dark: variant follows the same attribute. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151413;
+  --surface: #1d1c1a;
+  --surface-2: #252422;
+  --surface-3: #2f2d2a;
+  --line: #2c2a27;
+  --line-strong: #423f3a;
+  --text: #ecebe7;
+  --text-2: #aeaba4;
+  --text-3: #8f8b84;
+  --accent: #f2665f;
+  --accent-hover: #f6827c;
+  --accent-soft: #3a1d1b;
+  --accent-text: #ff8a83;
+  --on-accent: #1a0b0a;
+  --attention: #f0b85c;
+  --attention-soft: #33270f;
+  --attention-line: #7a5a1f;
+  --danger: #f28aa0;
+  --danger-soft: #3a1a22;
+  --on-danger: #1c0a0b;
+  --ok: #7fc596;
+  --focus: #f2665f;
+  --bubble: #2a2825;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 12px 32px -8px rgb(0 0 0 / 0.55);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 18px -6px rgb(0 0 0 / 0.45);
 }
 
 @theme inline {

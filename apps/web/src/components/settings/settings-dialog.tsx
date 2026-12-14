@@ -9,6 +9,7 @@ import { AdminSection } from "./admin-section";
 import { BotsAdminSection } from "./bots-admin";
 import { SubstitutesSection } from "./substitutes-section";
 import { ConnectorsAdmin } from "./connectors-admin";
+import { DesignSection } from "./design-section";
 import { GeneralSection } from "./general-section";
 import { NotificationsSection } from "./notifications-section";
 import { OutboxSection } from "./outbox-section";
@@ -17,6 +18,7 @@ import { VaultSection } from "./vault-section";
 
 const TITLES: Record<SettingsSection, string> = {
   general: "Allmänt",
+  design: "Design",
   about: "Om dig",
   notifications: "Notiser och brief",
   substitutes: "Ersättare",
@@ -40,7 +42,7 @@ export function SettingsDialog({
 }) {
   const { me } = useShell();
   const devMode = useDevMode();
-  const sections: SettingsSection[] = ["general", "about", "notifications", "substitutes", "vault"];
+  const sections: SettingsSection[] = ["general", "design", "about", "notifications", "substitutes", "vault"];
   if (me.role === "admin") sections.push("people", "bots", "admin", "connectors");
   if (devMode) sections.push("outbox");
   const current = section && sections.includes(section) ? section : "general";
@@ -83,6 +85,7 @@ export function SettingsDialog({
             <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
               <h2 className="mb-4 text-[17px] font-semibold">{TITLES[current]}</h2>
               {current === "general" && <GeneralSection />}
+              {current === "design" && <DesignSection />}
               {current === "about" && <AboutYouSection />}
               {current === "notifications" && <NotificationsSection />}
               {current === "vault" && <VaultSection />}
