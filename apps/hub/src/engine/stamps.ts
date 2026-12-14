@@ -15,7 +15,7 @@ const STAMP_LINE = /^\[(?:Skickat|Uppdraget startade) [^\]\n]*\]\n/;
 
 /** The user turns without their stamps (the demo model reads the person's words as commands). */
 export function unstampMessages(messages: ChatMessage[]): ChatMessage[] {
-  return messages.map((m) => (m.role === "user" && STAMP_LINE.test(m.content) ? { role: "user", content: m.content.replace(STAMP_LINE, "") } : m));
+  return messages.map((m) => (m.role === "user" && STAMP_LINE.test(m.content) ? { ...m, content: m.content.replace(STAMP_LINE, "") } : m));
 }
 
 /** The start of a run the hub started (a routine, a webhook, a question from a bot …). */
@@ -37,7 +37,7 @@ export function stampRunStart(state: RunState, startedAt: Date): void {
   const at = (list: ChatMessage[], i: number) => {
     const m = list[i];
     if (m?.role !== "user") return false;
-    list[i] = { role: "user", content: `${stamp}\n${m.content}` };
+    list[i] = { ...m, content: `${stamp}\n${m.content}` };
     return true;
   };
   const first = state.turns.findIndex((t) => t.role === "user");

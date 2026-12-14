@@ -24,6 +24,11 @@ export function completeTurns(turns: readonly ChatMessage[]): ChatMessage[] {
     if (t.role === "tool" || t.role === "system") continue;
     if (t.role !== "assistant" || !t.toolCalls?.length) {
       if (t.role === "assistant" && t.content === null) continue;
+      if (t.role === "user" && t.images) {
+        const { images: _images, ...kept } = t;
+        out.push(kept);
+        continue;
+      }
       out.push(t);
       continue;
     }

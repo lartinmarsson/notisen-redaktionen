@@ -8,7 +8,14 @@ export interface ModelToolCall {
 
 export type ChatMessage =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  | {
+      role: "user";
+      content: string;
+      /** Pictures a person attached to the message: workspace paths of `userId` (V-07); see `images`. */
+      attachedImages?: { userId: string; paths: string[] };
+      /** Filled in by the engine just before the call, only for models that take images (never stored). */
+      images?: { mediaType: string; data: string; label: string }[];
+    }
   | { role: "assistant"; content: string | null; toolCalls?: ModelToolCall[] }
   | {
       role: "tool";

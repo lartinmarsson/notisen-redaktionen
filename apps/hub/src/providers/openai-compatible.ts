@@ -112,6 +112,21 @@ function toWire(m: ChatMessage): Record<string, unknown> {
       };
     case "tool":
       return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+    case "user":
+      // A person's attached pictures (V-07): the words, then each picture after its label (G-07).
+      if (m.images?.length) {
+        return {
+          role: "user",
+          content: [
+            { type: "text", text: m.content },
+            ...m.images.flatMap((img) => [
+              { type: "text", text: img.label },
+              { type: "image_url", image_url: { url: `data:${img.mediaType};base64,${img.data}` } },
+            ]),
+          ],
+        };
+      }
+      return { role: "user", content: m.content };
     default:
       return { role: m.role, content: m.content };
   }
