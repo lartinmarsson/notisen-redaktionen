@@ -120,6 +120,8 @@ const EnvSchema = z.object({
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().min(0).default(15_000),
   /** G-09 (milestone 9 step C): months the activity log and other pure log tables are kept; 0 keeps them forever. */
   ACTIVITY_RETENTION_MONTHS: z.coerce.number().int().min(0).max(1200).default(12),
+  /** Days browser screenshots are kept; 0 keeps them forever. Those a parked run or an open card uses stay. */
+  BROWSER_SCREENSHOT_RETENTION_DAYS: z.coerce.number().int().min(0).max(36500).default(14),
   /** The hub's address as webhook senders reach it (webhook URLs). Default http://HOST:PORT. */
   HUB_PUBLIC_URL: z.url().optional(),
   /**
@@ -261,6 +263,8 @@ export interface Config {
   schedulerIntervalMs: number;
   /** G-09: months log rows are kept before the daily retention job deletes them; 0 = forever. */
   activityRetentionMonths: number;
+  /** Days browser screenshots are kept before the scheduler deletes them; 0 = forever. */
+  browserScreenshotRetentionDays: number;
   /** Base of webhook URLs, without a trailing slash. */
   publicUrl: string;
   browser: BrowserConfig;
@@ -483,6 +487,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,
     schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
     activityRetentionMonths: e.ACTIVITY_RETENTION_MONTHS,
+    browserScreenshotRetentionDays: e.BROWSER_SCREENSHOT_RETENTION_DAYS,
     publicUrl: (e.HUB_PUBLIC_URL ?? `http://${e.HOST.includes(":") ? `[${e.HOST}]` : e.HOST}:${e.PORT}`).replace(/\/$/, ""),
     browser: {
       executablePath: e.BROWSER_EXECUTABLE_PATH ?? null,

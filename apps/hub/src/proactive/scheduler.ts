@@ -46,6 +46,8 @@ export class ProactiveScheduler {
       ["transcripts", () => this.app.retention.pruneTranscripts()],
       // Slack's dedup keys are kept a week.
       ["slack_events", () => this.app.retention.pruneSlackEvents()],
+      // Browser screenshots are kept BROWSER_SCREENSHOT_RETENTION_DAYS (not those a parked run or open card uses).
+      ["screenshots", () => this.app.retention.pruneScreenshots()],
       // M1: due memory extractions; started, not awaited (a model call must not hold up the other steps).
       [
         "auto_memory",
