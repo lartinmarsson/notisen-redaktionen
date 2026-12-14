@@ -89,6 +89,13 @@ const EnvSchema = z.object({
   /** Web search (the tool web_search): a Serper key. Without it the tool is not offered. Never logged. */
   SEARCH_API_KEY: z.string().min(1).optional(),
   SEARCH_API_URL: z.url().default("https://google.serper.dev"),
+  /**
+   * A trial, off unless set: the tool gmail_get_attachments fetches a mail's attachments through Gmail's ordinary
+   * API with the Gmail app's own sign-in (Google's MCP server gives only their names). Google stops ordinary API
+   * calls from AI agents on 2027-02-01; see gateway/tools/gmail-attachments.ts.
+   */
+  GMAIL_REST_ATTACHMENTS: boolFromEnv,
+  GMAIL_API_URL: z.url().default("https://gmail.googleapis.com"),
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
   /** Where OAuth providers send people back after sign-in (must be registered with the provider). */
@@ -254,6 +261,9 @@ export interface Config {
   /** See SEARCH_API_KEY. */
   searchApiKey: string | null;
   searchApiUrl: string;
+  /** See GMAIL_REST_ATTACHMENTS. */
+  gmailRestAttachments: boolean;
+  gmailApiUrl: string;
   devAuthAllowRemote: boolean;
   logLevel: string;
   connectors: ConnectorConfig;
@@ -482,6 +492,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     searchApiKey: e.SEARCH_API_KEY ?? null,
     searchApiUrl: e.SEARCH_API_URL,
+    gmailRestAttachments: e.GMAIL_REST_ATTACHMENTS,
+    gmailApiUrl: e.GMAIL_API_URL,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,
     logLevel: e.LOG_LEVEL,
     providerRetryDelayMs: e.PROVIDER_RETRY_DELAY_MS,

@@ -65,6 +65,7 @@ const TOOL_NAMES: Record<string, string> = {
   delegate_research: "Sök i delar",
   list_files: "Lista filer",
   read_file: "Läs fil",
+  gmail_get_attachments: "Hämta bilagor",
   write_file: "Skriv fil",
   delete_file: "Radera fil",
   table_append: "Spara rader i arbetsfil",

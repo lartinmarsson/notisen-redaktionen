@@ -20,6 +20,7 @@ import { RunEngine } from "./engine/engine.js";
 import { ToolGateway } from "./gateway/gateway.js";
 import { ToolRegistry } from "./gateway/registry.js";
 import { builtinTools } from "./gateway/tools/index.js";
+import { gmailAttachmentsTool } from "./gateway/tools/gmail-attachments.js";
 import type { RegisteredTool } from "./gateway/types.js";
 import { AppError } from "./lib/errors.js";
 import { type ProviderOverride, ProviderRegistry } from "./providers/registry.js";
@@ -97,7 +98,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     db: database.db,
     realtime: new RealtimeHub(),
     providers: new ProviderRegistry(config.secretsKey, opts.providerOverride),
-    tools: new ToolRegistry([...builtinTools(), ...(opts.extraTools ?? [])]),
+    tools: new ToolRegistry([...builtinTools(), ...(config.gmailRestAttachments ? [gmailAttachmentsTool] : []), ...(opts.extraTools ?? [])]),
     email: createEmailTransport(config.emailTransport, database.db),
     clock: opts.clock ?? systemClock,
   } as AppContext;
