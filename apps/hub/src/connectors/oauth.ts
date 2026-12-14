@@ -225,14 +225,18 @@ export async function resolveOAuth(
         clientSecretEnc: full.client_secret ? encryptSecret(full.client_secret, opts.key) : null,
         redirectUri: opts.redirectUri,
         registeredAt: new Date().toISOString(),
+        authMethod: full.token_endpoint_auth_method ?? (full.client_secret ? "client_secret_post" : "none"),
       };
       state.registered = reg;
       changed = true;
     }
+    // The secret is sent the way the client was registered: a strict server (Supabase) refuses any other way,
+    // and left to itself the library picks HTTP Basic whenever the server lists it.
     clientInformation = {
       client_id: reg.clientId,
       ...(reg.clientSecretEnc ? { client_secret: decryptSecret(reg.clientSecretEnc, opts.key) } : {}),
-    };
+      ...(reg.authMethod ? { token_endpoint_auth_method: reg.authMethod } : {}),
+    } as OAuthClientInformationMixed;
   }
   return { authorizationServerUrl: state.authorizationServerUrl!, metadata, resource, clientInformation, state, changed, fetchFn };
 }

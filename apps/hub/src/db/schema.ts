@@ -756,7 +756,14 @@ export interface ConnectorOAuthState {
   authorizationServerUrl?: string;
   metadata?: Record<string, unknown>;
   resource?: string | null;
-  registered?: { clientId: string; clientSecretEnc: string | null; redirectUri: string; registeredAt: string };
+  registered?: {
+    clientId: string;
+    clientSecretEnc: string | null;
+    redirectUri: string;
+    registeredAt: string;
+    /** How the server registered the client to send its secret (token_endpoint_auth_method). Absent on older registrations. */
+    authMethod?: string;
+  };
 }
 
 export const connectors = pgTable(

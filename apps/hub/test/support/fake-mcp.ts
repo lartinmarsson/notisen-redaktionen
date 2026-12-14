@@ -112,6 +112,7 @@ interface OAuthClient {
   clientId: string;
   clientSecret: string | null;
   redirectUris: string[];
+  authMethod?: string;
 }
 interface CodeGrant {
   clientId: string;
@@ -674,7 +675,12 @@ export class FakeMcpServer {
     const body = (await readJson(req)) as { redirect_uris?: string[]; token_endpoint_auth_method?: string };
     const clientId = `client-${randomBytes(6).toString("hex")}`;
     const clientSecret = body.token_endpoint_auth_method === "none" ? null : `secret-${randomBytes(12).toString("hex")}`;
-    this.clients.set(clientId, { clientId, clientSecret, redirectUris: body.redirect_uris ?? [] });
+    this.clients.set(clientId, {
+      clientId,
+      clientSecret,
+      redirectUris: body.redirect_uris ?? [],
+      ...(body.token_endpoint_auth_method ? { authMethod: body.token_endpoint_auth_method } : {}),
+    });
     json(res, 201, {
       ...body,
       client_id: clientId,
@@ -732,6 +738,15 @@ export class FakeMcpServer {
     const form = new URLSearchParams(await readText(req));
     const client = this.clientFrom(req, form);
     this.tokenRequests.push({ grant: form.get("grant_type") ?? "", clientId: client?.clientId ?? null });
+    // underPath: strict like Supabase, which takes the secret only the way the client was registered, and
+    // answers with an error body of its own shape.
+    if (this.opts.underPath && client?.authMethod === "client_secret_post" && /^Basic /i.test(req.headers.authorization ?? "")) {
+      return json(res, 400, {
+        code: 400,
+        error_code: "invalid_credentials",
+        msg: "invalid authentication method: client is registered for 'client_secret_post' but 'client_secret_basic' was used",
+      });
+    }
     if (this.tokenOutage) {
       res.writeHead(this.tokenOutage.status, { "content-type": this.tokenOutage.contentType });
       res.end(this.tokenOutage.body);
