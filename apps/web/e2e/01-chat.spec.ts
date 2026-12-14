@@ -1,22 +1,21 @@
 import { expect, test } from "@playwright/test";
 import { lastBotMessage, send, sidebarBot, signIn } from "./helpers";
 
-test("Martin signs in, has his default bot and sees a reply stream in", async ({ page }) => {
+test("Martin signs in, has his default bot and sees the bot type, then the whole reply", async ({ page }) => {
   await signIn(page, "Martin", { expectNotice: true });
 
   await expect(sidebarBot(page, "Redaktören")).toBeVisible();
   await expect(page.getByTestId("chat-title")).toHaveText("Redaktören");
 
-  // A long message makes the demo model's echo stream for a few seconds.
+  // A long message makes the demo model's echo take a few seconds: the bot "types" meanwhile.
   const text = `Hej! ${"Det här är ett test av strömningen. ".repeat(40)}`;
   await send(page, text);
 
   const reply = lastBotMessage(page);
   await expect(reply).toHaveAttribute("data-status", "streaming");
-  const early = (await reply.innerText()).length;
-  await expect
-    .poll(async () => (await reply.innerText()).length, { timeout: 5_000 })
-    .toBeGreaterThan(early + 20);
+  await expect(reply.getByTestId("typing-bubble")).toBeVisible();
+  // None of the text is shown until the answer is done.
+  await expect(reply).not.toContainText("Du skrev");
   await expect(page.getByTestId("stop-button")).toBeVisible();
 
   await expect(reply).toHaveAttribute("data-status", "complete", { timeout: 20_000 });

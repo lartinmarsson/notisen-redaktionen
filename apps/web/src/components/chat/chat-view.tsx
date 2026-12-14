@@ -2,7 +2,7 @@
 
 import type { Bot, Message, ModelTier } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
 import { loadAroundMessage, qk, refresh, markBotRead, resetToLatest, upsertRun, useActiveRun } from "@/lib/queries";
@@ -123,6 +123,13 @@ function DmView({ bot }: { bot: Bot }) {
   const toast = useToast();
   const { items, messages, messagesQuery } = useTimeline(bot.id);
   const activeRun = useActiveRun(bot.id);
+  // While the bot works, the chat shows a typing bubble instead of its steps. Not while it waits for a
+  // decision from you: then the card is what the chat shows.
+  const activeRunId = activeRun?.id;
+  const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
+  const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
+  const typingLabel = activeRun?.statusLine ?? null;
+  const typing = useMemo(() => (atWork ? { bot, label: typingLabel } : null), [atWork, bot, typingLabel]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -298,6 +305,9 @@ function DmView({ bot }: { bot: Bot }) {
           highlightId={highlightId}
           onReply={onReply}
           onJump={onJump}
+          foldSteps
+          activeRunIds={activeRunIds}
+          typing={typing}
         />
         <Composer
           ref={composer}

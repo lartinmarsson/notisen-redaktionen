@@ -17,6 +17,7 @@ import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { ImportantMark, ReviewLine } from "../review/review-parts";
 import { RunInfoSheet } from "./run-info-sheet";
+import { type StepItem, TypingBubble } from "./run-steps";
 import { FileChips } from "../files/file-chips";
 import { RowMenu } from "../ui/row-menu";
 import { useSaveAsSkill } from "../skills/skill-parts";
@@ -139,7 +140,7 @@ export type Speaker = Pick<Bot, "id" | "name" | "avatar">;
  * The answer's "…": Visa info (the run's facts and log, in a sheet) and, in the bot's own thread, Spara som
  * färdighet (a draft from the finished run, opened in the editor).
  */
-function AnswerMenu({ bot, run, canSaveSkill }: { bot: Speaker; run: Run; canSaveSkill: boolean }) {
+function AnswerMenu({ bot, run, canSaveSkill, steps }: { bot: Speaker; run: Run; canSaveSkill: boolean; steps?: StepItem[] }) {
   const save = useSaveAsSkill();
   const [info, setInfo] = useState(false);
   const items = [{ key: "info", label: "Visa info", onSelect: () => setInfo(true) }];
@@ -147,7 +148,7 @@ function AnswerMenu({ bot, run, canSaveSkill }: { bot: Speaker; run: Run; canSav
   return (
     <>
       <RowMenu label="Fler val för svaret" alwaysVisible items={items} />
-      {info && <RunInfoSheet run={run} botName={bot.name} open onOpenChange={setInfo} />}
+      {info && <RunInfoSheet run={run} botName={bot.name} steps={steps} open onOpenChange={setInfo} />}
     </>
   );
 }
@@ -174,6 +175,10 @@ type Props = {
   threadKey?: ThreadKey;
   /** The run this message is the final answer of: its tier, model, self-check and log are in "…" → Visa info. */
   run?: Run;
+  /** What the run did on the way here (tool rows, questions, decided cards): shown in Visa info, not in the chat. */
+  steps?: StepItem[];
+  /** While the answer is being written: what the bot does right now, beside the typing dots. */
+  typingLabel?: string | null;
 };
 
 /**
@@ -287,6 +292,8 @@ export const MessageItem = memo(function MessageItem({
   groupNames,
   threadKey,
   run,
+  steps,
+  typingLabel,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
@@ -366,7 +373,7 @@ export const MessageItem = memo(function MessageItem({
       data-bot-id={bot.id}
       data-run-id={run && !streaming ? run.id : undefined}
     >
-      <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={28} />}</div>
+      <div className="w-7 shrink-0 pt-0.5">{!continued && <BotAvatar avatar={bot.avatar} size={28} working={streaming} />}</div>
       <div className={`flex min-w-0 flex-1 flex-col items-start ${ring}`}>
         {header && (
           <div className="mb-1 flex items-baseline gap-2">
@@ -379,14 +386,17 @@ export const MessageItem = memo(function MessageItem({
         {message.replyToId && <Quote target={replyTarget} onJump={onJump} />}
         {/* The answer's text in a bubble, like the person's own messages; cards and tool rows stay outside it.
             Wide tables and code scroll sideways inside it (markdown.tsx, .prose-msg pre). */}
-        <div
-          className="max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]"
-          data-testid="bot-bubble"
-          aria-busy={streaming}
-        >
-          {message.text ? <Markdown text={message.text} /> : streaming ? null : <span className="text-text-3">(tomt svar)</span>}
-          {streaming && <span className="stream-caret" aria-label="Skriver …" />}
-        </div>
+        {streaming ? (
+          // The answer is being written: dots, like someone typing. The text comes in one piece when it is done.
+          <TypingBubble label={typingLabel} />
+        ) : (
+          <div
+            className="max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]"
+            data-testid="bot-bubble"
+          >
+            {message.text ? <Markdown text={message.text} /> : <span className="text-text-3">(tomt svar)</span>}
+          </div>
+        )}
         {!streaming && <FileChips files={message.files} className="mt-1.5" />}
         <StatusMarker status={message.status} />
         {run && !streaming && run.review && (
@@ -414,7 +424,7 @@ export const MessageItem = memo(function MessageItem({
                 </IconButton>
               </>
             )}
-            {run && <AnswerMenu bot={bot} run={run} canSaveSkill={!readOnly && !groupNames && run.status === "completed" && run.botId === bot.id} />}
+            {run && <AnswerMenu bot={bot} run={run} steps={steps} canSaveSkill={!readOnly && !groupNames && run.status === "completed" && run.botId === bot.id} />}
             {!header && <span className="ml-1.5">{time}</span>}
           </div>
         )}

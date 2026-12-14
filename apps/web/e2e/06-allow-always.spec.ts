@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createBot, lastBotMessage, openBotSettings, openToolSection, send, signIn, unique } from "./helpers";
+import { closeRunInfo, createBot, lastBotMessage, openBotSettings, openSteps, openToolSection, send, signIn, unique } from "./helpers";
 
 test("Tillåt alltid stores the rule; switching back to Fråga varje gång brings the card back", async ({ page }) => {
   await signIn(page, "Martin");
@@ -7,14 +7,21 @@ test("Tillåt alltid stores the rule; switching back to Fråga varje gång bring
 
   await send(page, "mejla a@example.com första");
   await page.getByTestId("approval-card").last().getByRole("button", { name: "Tillåt alltid" }).click();
-  await expect(page.getByTestId("approval-card").last()).toHaveAttribute("data-status", "allowed_always");
   await expect(lastBotMessage(page)).toContainText("a@example.com");
+  // Decided and answered: the card leaves the chat and is kept with the answer (Visa info).
+  const chat = page.getByTestId("transcript");
+  await expect(chat.getByTestId("approval-card")).toHaveCount(0);
+  await expect((await openSteps(page, lastBotMessage(page))).getByTestId("approval-card")).toHaveAttribute("data-status", "allowed_always");
+  await closeRunInfo(page);
 
   // The next mail goes without asking.
   await send(page, "mejla b@example.com andra");
   await expect(lastBotMessage(page)).toContainText("Mejlet till b@example.com");
-  await expect(page.getByTestId("approval-card")).toHaveCount(1);
-  await expect(page.getByTestId("tool-row").filter({ hasText: "Skicka e-post" }).last()).toHaveAttribute("data-outcome", "ok");
+  await expect(chat.getByTestId("approval-card")).toHaveCount(0);
+  const sent = await openSteps(page, lastBotMessage(page));
+  await expect(sent.getByTestId("approval-card")).toHaveCount(0);
+  await expect(sent.getByTestId("tool-row").filter({ hasText: "Skicka e-post" })).toHaveAttribute("data-outcome", "ok");
+  await closeRunInfo(page);
 
   const panel = await openBotSettings(page, "Verktyg och appar");
   await openToolSection(panel.getByTestId("builtin-tools"));
@@ -26,9 +33,9 @@ test("Tillåt alltid stores the rule; switching back to Fråga varje gång bring
   await panel.getByTestId("close-details").click();
 
   await send(page, "mejla c@example.com tredje");
-  await expect(page.getByTestId("approval-card")).toHaveCount(2);
-  const card = page.getByTestId("approval-card").last();
+  const card = chat.getByTestId("approval-card");
   await expect(card).toHaveAttribute("data-status", "pending");
   await card.getByRole("button", { name: "Neka" }).click();
-  await expect(card).toHaveAttribute("data-status", "denied");
+  await expect(lastBotMessage(page)).toContainText("låter jag bli");
+  await expect((await openSteps(page, lastBotMessage(page))).getByTestId("approval-card")).toHaveAttribute("data-status", "denied");
 });

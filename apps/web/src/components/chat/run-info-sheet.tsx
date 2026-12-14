@@ -10,6 +10,7 @@ import { useRunDetail } from "@/lib/queries";
 import { RunFacts, skillText, tierModelText, TOOL_SEARCH_TEXT } from "../proactive/run-info";
 import { SideSheet } from "../ui/side-sheet";
 import { Spinner } from "../ui/spinner";
+import { RunSteps, type StepItem } from "./run-steps";
 import { toolPreview } from "./tool-row";
 
 const TIMING_LABELS: Record<RunTiming["kind"], string> = {
@@ -244,7 +245,20 @@ function RunLog({ run }: { run: Run }) {
  * what it cost, and a log of everything the bot did on the way. The facts come with the thread; the log is the
  * run's own (GET /runs/:id, owner-only).
  */
-export function RunInfoSheet({ run, botName, open, onOpenChange }: { run: Run; botName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RunInfoSheet({
+  run,
+  botName,
+  steps,
+  open,
+  onOpenChange,
+}: {
+  run: Run;
+  botName: string;
+  /** The run's tool rows, questions to other bots and decided cards, as the chat used to show them. */
+  steps?: StepItem[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const text = [tierModelText(run), skillText(run)].filter(Boolean).join(" · ");
   const took = runDuration(run);
   return (
@@ -280,6 +294,12 @@ export function RunInfoSheet({ run, botName, open, onOpenChange }: { run: Run; b
             <RunFacts run={run} />
           </div>
         </section>
+        {steps && steps.length > 0 && (
+          <section className="flex flex-col gap-3" data-testid="run-info-steps">
+            <h3 className="text-[13.5px] font-semibold">Steg på vägen</h3>
+            <RunSteps items={steps} />
+          </section>
+        )}
         <section className="flex flex-col gap-3">
           <h3 className="text-[13.5px] font-semibold">Vad boten gjorde</h3>
           <RunLog run={run} />

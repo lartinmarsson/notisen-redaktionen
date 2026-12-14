@@ -2,7 +2,7 @@
 
 import type { Message } from "@redaktionen/shared";
 import type { ThreadKey } from "@/lib/queries";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatDay, sameDay } from "@/lib/format";
 import { Spinner } from "../ui/spinner";
 import { ApprovalCard } from "./approval-card";
@@ -12,6 +12,7 @@ import { TOOL_GROUP_MIN, ToolGroup } from "./tool-group";
 import { ThreadLoginCard } from "../browser/thread-login-card";
 import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
+import { isStep, type StepItem, stepRunId, STEPS_IN_CHAT_KEY, TypingRow } from "./run-steps";
 import type { TimelineItem } from "./use-timeline";
 
 /** The wrapper of one transcript item (message, tool row, card) by its item id. */
@@ -50,6 +51,12 @@ type Props = {
   readOnly?: boolean;
   /** Several speak here (a group, a Slack conversation): bot names over their messages. Default: in groups. */
   showNames?: boolean;
+  /** Fold what a bot did on the way to an answer under the answer's Visa info (a DM, a group). */
+  foldSteps?: boolean;
+  /** Runs still at work: their steps are folded too (the typing bubble says what the bot does). Keep it stable. */
+  activeRunIds?: ReadonlySet<string>;
+  /** A bot is working on an answer right now: its typing bubble, with what it does. */
+  typing?: { bot: Speaker; label: string | null } | null;
 };
 
 const NEAR_BOTTOM_PX = 120;
@@ -67,7 +74,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     empty,
     groupNames,
     threadKey,
-    items,
+    items: allItems,
     messages,
     loading,
     error,
@@ -83,6 +90,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     onJump,
     readOnly = false,
     showNames = groupNames !== undefined,
+    foldSteps = false,
+    activeRunIds,
+    typing = null,
   },
   ref,
 ) {
@@ -97,6 +107,50 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const prevFirstTop = useRef<number | null>(null);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+  // This browser is set to keep the steps in the chat, as they were before (STEPS_IN_CHAT_KEY).
+  const [stepsInChat, setStepsInChat] = useState(false);
+  useEffect(() => {
+    try {
+      setStepsInChat(window.localStorage.getItem(STEPS_IN_CHAT_KEY) === "1");
+    } catch {
+      // No storage (private mode): the default.
+    }
+  }, []);
+
+  // What a bot did on the way to an answer is not shown in the chat: it is kept per run, for the answer's
+  // Visa info. Steps of a run that neither answered nor is at work (it failed before saying anything) stay,
+  // and a card you decided stays until the answer is there, so the decision is seen to have taken.
+  const { items, stepsByRun } = useMemo(() => {
+    const stepsByRun = new Map<string, StepItem[]>();
+    if (!foldSteps || stepsInChat) return { items: allItems, stepsByRun };
+    const answered = new Set<string>();
+    for (const it of allItems) if (it.kind === "message" && it.run) answered.add(it.run.id);
+    const shown: TimelineItem[] = [];
+    for (const it of allItems) {
+      if (isStep(it)) {
+        const runId = stepRunId(it);
+        if (answered.has(runId) || (it.kind !== "approval" && activeRunIds?.has(runId))) {
+          const list = stepsByRun.get(runId);
+          if (list) list.push(it);
+          else stepsByRun.set(runId, [it]);
+          continue;
+        }
+      }
+      shown.push(it);
+    }
+    return { items: shown, stepsByRun };
+  }, [allItems, foldSteps, stepsInChat, activeRunIds]);
+  // The bot's own streaming message carries the typing bubble; before it has one, a row of its own does.
+  // Not while a card of the run waits for a decision: then the bot is not writing, it waits for you.
+  const typingRow =
+    typing &&
+    !hasNewer &&
+    !items.some(
+      (it) =>
+        (it.kind === "message" && it.message.status === "streaming" && it.message.senderBotId === typing.bot.id) ||
+        (it.kind === "approval" && it.approval.status === "pending" && activeRunIds?.has(it.approval.runId)),
+    );
 
   const scrollToBottom = useCallback(() => {
     const el = scroller.current;
@@ -267,6 +321,8 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   steered={item.steered}
                   important={item.important}
                   run={item.run}
+                  steps={item.run ? stepsByRun.get(item.run.id) : undefined}
+                  typingLabel={item.message.status === "streaming" ? (typing?.label ?? null) : undefined}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
                   continued={continued}
@@ -293,6 +349,11 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             </div>
           );
         })}
+        {typing && typingRow && (
+          <div data-item-id="typing">
+            <TypingRow bot={typing.bot} label={typing.label} />
+          </div>
+        )}
         {hasNewer && (
           <div className="flex items-center justify-center gap-3 text-xs text-text-3">
             {loadingNewer && <Spinner className="size-3" label="Hämtar nyare meddelanden" />}
