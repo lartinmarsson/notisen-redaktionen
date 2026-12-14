@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { openFromSettings, signIn } from "./helpers";
 
 /** Scenario 7: a non-admin sees no admin section and cannot reach it by URL. */
 test("a non-admin has no Kopplingar admin, not in the menu, by URL or through the API", async ({ page }) => {
@@ -24,6 +24,6 @@ test("a non-admin has no Kopplingar admin, not in the menu, by URL or through th
   // Koppla appar itself is for everyone.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await page.getByTestId("connectors-link").click();
+  await openFromSettings(page, "connectors-link");
   await expect(page).toHaveURL(/\/kopplingar$/);
 });

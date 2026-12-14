@@ -1,11 +1,11 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { CalendarClock, ChevronRight, Inbox, Plug, Plus, StickyNote } from "lucide-react";
+import { ChevronRight, Inbox, Plus, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
-import { useBots, useColleagueBots, useConnectors, useGroups, useInbox } from "@/lib/queries";
+import { useBots, useColleagueBots, useGroups, useInbox } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -68,8 +68,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const bots = useBots();
   const colleagues = useColleagueBots();
   const inbox = useInbox();
-  const connectors = useConnectors();
-  const needsSignIn = (connectors.data ?? []).filter((c) => c.status === "needs_auth").length;
   // /bot/[id] and /grupp/[id] share the param name.
   const inGroup = pathname.startsWith("/grupp/");
   const activeId = inGroup ? null : (params.id ?? null);
@@ -120,39 +118,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </span>
         </Link>
 
-        <Link
-          href="/automationer"
-          onClick={onNavigate}
-          aria-current={pathname === "/automationer" ? "page" : undefined}
-          data-testid="automations-link"
-          className={`group -mt-2 mb-2 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
-            pathname === "/automationer" ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
-          }`}
-        >
-          <CalendarClock className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
-          Automationer
-        </Link>
-        <Link
-          href="/kopplingar"
-          onClick={onNavigate}
-          aria-current={pathname.startsWith("/kopplingar") ? "page" : undefined}
-          data-testid="connectors-link"
-          className={`group -mt-2 mb-2 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
-            pathname.startsWith("/kopplingar") ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
-          }`}
-        >
-          <Plug className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
-          <span className="min-w-0 truncate">Appar</span>
-          {needsSignIn > 0 && (
-            <span
-              className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap text-attention"
-              data-testid="connectors-needs-auth"
-            >
-              <span className="size-1.5 rounded-full bg-attention" aria-hidden />
-              {needsSignIn === 1 ? "Behöver inloggning" : `${needsSignIn} behöver logga in`}
-            </span>
-          )}
-        </Link>
+        {/* Automationer and Appar are reached from Inställningar (settings-dialog.tsx). */}
         <Link
           href="/anslagstavla"
           onClick={onNavigate}

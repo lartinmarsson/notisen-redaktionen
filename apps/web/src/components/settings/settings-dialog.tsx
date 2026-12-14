@@ -1,8 +1,9 @@
 "use client";
 
 import { Dialog as RDialog } from "radix-ui";
-import { X } from "lucide-react";
-import { useDevMode } from "@/lib/queries";
+import { CalendarClock, Plug, X } from "lucide-react";
+import Link from "next/link";
+import { useConnectors, useDevMode } from "@/lib/queries";
 import { type SettingsSection, useShell } from "../shell/shell-context";
 import { AboutYouSection } from "./about-you-section";
 import { AdminSection } from "./admin-section";
@@ -29,6 +30,37 @@ const TITLES: Record<SettingsSection, string> = {
   connectors: "Kopplingar",
   outbox: "Utkorg (utvecklingsläge)",
 };
+
+const PAGE_LINK =
+  "flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] whitespace-nowrap text-text-2 hover:bg-surface-2";
+
+/**
+ * Automationer and Appar are pages of their own (/automationer, /kopplingar): the settings list links to them
+ * and closes the dialog. Appar says when an account needs a new sign-in.
+ */
+function PageLinks({ onLeave }: { onLeave: () => void }) {
+  const connectors = useConnectors();
+  const needsSignIn = (connectors.data ?? []).filter((c) => c.status === "needs_auth").length;
+  return (
+    <>
+      <span className="mx-1 w-px shrink-0 self-stretch bg-line sm:mx-1 sm:my-2 sm:h-px sm:w-auto" aria-hidden />
+      <Link href="/automationer" onClick={onLeave} className={PAGE_LINK} data-testid="automations-link">
+        <CalendarClock className="size-4 shrink-0 text-text-3" aria-hidden />
+        Automationer
+      </Link>
+      <Link href="/kopplingar" onClick={onLeave} className={PAGE_LINK} data-testid="connectors-link">
+        <Plug className="size-4 shrink-0 text-text-3" aria-hidden />
+        Appar
+        {needsSignIn > 0 && (
+          <span className="ml-auto flex shrink-0 items-center gap-1 pl-1 text-[11px] font-semibold text-attention" data-testid="connectors-needs-auth">
+            <span className="size-1.5 rounded-full bg-attention" aria-hidden />
+            {needsSignIn === 1 ? "Behöver inloggning" : `${needsSignIn} behöver logga in`}
+          </span>
+        )}
+      </Link>
+    </>
+  );
+}
 
 export function SettingsDialog({
   section,
@@ -81,6 +113,7 @@ export function SettingsDialog({
                   {TITLES[s]}
                 </button>
               ))}
+              <PageLinks onLeave={() => onSectionChange(null)} />
             </nav>
             <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
               <h2 className="mb-4 text-[17px] font-semibold">{TITLES[current]}</h2>
