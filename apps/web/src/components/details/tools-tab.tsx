@@ -35,6 +35,7 @@ import { qk, refresh, useTools, useUpdateBot } from "@/lib/queries";
 import { BotBrowserSection } from "../browser/bot-browser-section";
 import { ConnectionStatusBadge } from "../connectors/connection-status";
 import { ConnectorIcon } from "../connectors/connector-icon";
+import { AppAcceptLabels } from "../settings/accept-labels";
 import { Badge } from "../ui/badge";
 import { ErrorText, Select, TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
@@ -392,6 +393,7 @@ function ConnectorGroup({
         </p>
       </div>
       <ErrorText error={error} />
+      {access !== "off" && tools.some((t) => !t.reviewed && !t.forbidden) && <AppAcceptLabels appId={connector.appId} />}
       {access !== "off" &&
         (visible.length === 0 ? (
           <p className="pb-1.5 text-[13px] text-text-3">
