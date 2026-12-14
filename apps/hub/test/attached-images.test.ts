@@ -82,6 +82,14 @@ describe("a person's attached pictures (V-07)", () => {
     expect(last.content).toContain("/workspace/bifogat/b/bild.png");
     expect(last.content).toContain(NO_IMAGES_NOTE);
     expect(JSON.stringify(toWireMessages([last]))).not.toContain("image_url");
+
+    // read_file does not hand it the picture's bytes as text.
+    t.script.reset();
+    t.script.push({ toolCalls: [{ name: "read_file", args: { path: "bifogat/b/bild.png" } }] }, { text: "Ok." });
+    await martin.waitForRun((await martin.send(bot.id, "Läs bilden")).runId!);
+    const result = t.script.requests[1]!.find((m) => m.role === "tool")!.content;
+    expect(result).toContain("Filen är en bild och read_file läser bara text och PDF.");
+    expect(result).not.toContain("PNG");
   });
 
   it("a picture over 5 MB and a file that is not a picture stay a path in the note", async () => {

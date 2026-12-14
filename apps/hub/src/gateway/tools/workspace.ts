@@ -104,6 +104,10 @@ export const readFileTool = defineTool({
     const s = await stat(file).catch(() => null);
     if (!s || !s.isFile()) throw new ToolError(`Filen ${display(root, file)} finns inte.`);
     if (path.extname(file).toLowerCase() === ".pdf" || (s.size > 4 && isPdf(await readHead(file)))) return readPdf(file, s.size, args.pages);
+    // A picture read as text is only noise (and many tokens): a person's pictures reach a model that sees images.
+    if (/^\.(png|jpe?g|gif|webp)$/i.test(path.extname(file))) {
+      throw new ToolError("Filen är en bild och read_file läser bara text och PDF. Bilder som personen bifogar ser du direkt om modellen kan se bilder; annars be personen beskriva bilden.");
+    }
     if (s.size > MAX_READ_BYTES) throw new ToolError(`Filen är för stor att läsa (${s.size} byte, max ${MAX_READ_BYTES}).`);
     return readFile(file, "utf8");
   },
