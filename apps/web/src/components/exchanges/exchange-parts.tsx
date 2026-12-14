@@ -86,10 +86,10 @@ export function ExchangeBlock({
 }) {
   return (
     <div>
-      <p className="mb-0.5 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">{label}</p>
+      <p className="mb-0.5 text-[12px] font-semibold tracking-wide text-text-3 uppercase">{label}</p>
       <div
         data-testid={testId}
-        className={`text-[13.5px] leading-relaxed [overflow-wrap:anywhere] ${
+        className={`text-[14px] leading-relaxed [overflow-wrap:anywhere] ${
           tone === "quoted" ? "border-l-2 border-line-strong pl-2.5 whitespace-pre-wrap text-text-2" : ""
         }`}
       >
@@ -112,12 +112,12 @@ export function ExchangeAnswer({ text }: { text: string }) {
 export function HandoffFiles({ files }: { files: string[] }) {
   return (
     <div>
-      <p className="mb-1 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Filer</p>
-      <ul className="flex flex-col gap-0.5 text-[13px]" data-testid="handoff-files">
+      <p className="mb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Filer</p>
+      <ul className="flex flex-col gap-0.5 text-[13.5px]" data-testid="handoff-files">
         {files.map((f) => (
           <li key={f} className="flex min-w-0 items-center gap-1.5">
             <FileText className="size-3.5 shrink-0 text-text-3" aria-hidden />
-            <code className="truncate font-mono text-[12.5px]" title={f}>
+            <code className="truncate font-mono text-[13px]" title={f}>
               {f}
             </code>
           </li>

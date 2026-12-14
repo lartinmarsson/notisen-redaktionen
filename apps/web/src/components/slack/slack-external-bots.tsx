@@ -47,8 +47,8 @@ export function SlackExternalBots({ bot }: { bot: Bot }) {
 
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3" data-testid="slack-external">
-      <p className="text-[13px] font-medium">Externa botar</p>
-      <p className="text-[12.5px] text-text-2">
+      <p className="text-[13.5px] font-medium">Externa botar</p>
+      <p className="text-[13px] text-text-2">
         Botar från andra system i Slack. En tillåten bot får svar av {bot.name} med dina verktyg och regler, och allt som ändrar något
         frågar dig först.
       </p>
@@ -59,11 +59,11 @@ export function SlackExternalBots({ bot }: { bot: Bot }) {
       ) : (
         <>
           {allowed.length === 0 ? (
-            <p className="text-[12.5px] text-text-3">Ingen tillåten än.</p>
+            <p className="text-[13px] text-text-3">Ingen tillåten än.</p>
           ) : (
             <ul className="flex flex-col gap-1" data-testid="slack-external-allowed">
               {allowed.map((e) => (
-                <li key={e.id} className="flex items-center gap-2 text-[12.5px]">
+                <li key={e.id} className="flex items-center gap-2 text-[13px]">
                   <span className="min-w-0 flex-1 truncate">
                     <b>{e.name}</b>
                     {e.addedAt && (
@@ -83,10 +83,10 @@ export function SlackExternalBots({ bot }: { bot: Bot }) {
           )}
           {seen.length > 0 && (
             <div className="flex flex-col gap-1" data-testid="slack-external-seen">
-              <p className="text-[12.5px] text-text-3">Försökte nyligen prata med {bot.name}:</p>
+              <p className="text-[13px] text-text-3">Försökte nyligen prata med {bot.name}:</p>
               <ul className="flex flex-col gap-1">
                 {seen.map((e) => (
-                  <li key={e.id} className="flex items-center gap-2 text-[12.5px]">
+                  <li key={e.id} className="flex items-center gap-2 text-[13px]">
                     <span className="min-w-0 flex-1 truncate">
                       <b>{e.name}</b>
                       {e.lastSeenAt && (
@@ -114,11 +114,11 @@ export function SlackExternalBots({ bot }: { bot: Bot }) {
           ) : workspace.error ? (
             <ErrorText error={errorMessage(workspace.error)} />
           ) : candidates.length === 0 ? (
-            <p className="text-[12.5px] text-text-3">Inga fler botar i arbetsytan.</p>
+            <p className="text-[13px] text-text-3">Inga fler botar i arbetsytan.</p>
           ) : (
             <ul className="flex flex-col gap-1">
               {candidates.map((b) => (
-                <li key={b.slackUserId} className="flex items-center gap-2 text-[12.5px]">
+                <li key={b.slackUserId} className="flex items-center gap-2 text-[13px]">
                   <span className="min-w-0 flex-1 truncate">{b.name}</span>
                   <Button size="sm" variant="primary" disabled={busy !== null} onClick={() => allow(b.slackUserId)}>
                     {busy === b.slackUserId && <Spinner className="size-3" />}

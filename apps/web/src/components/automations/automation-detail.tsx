@@ -109,7 +109,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
   return (
     <div className="flex flex-col gap-5">
       {a.attention && (
-        <p className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention" data-testid="automation-attention-reason">
+        <p className="rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13.5px] text-attention" data-testid="automation-attention-reason">
           {a.attention}
         </p>
       )}
@@ -137,7 +137,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
         </div>
       )}
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13.5px]">
         <Fact label="När">{a.when}</Fact>
         {s.kind === "routine" && s.routine.nextRuns.length > 0 && (
           <Fact label="Nästa">
@@ -176,7 +176,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           <Fact label="Egen grupp">
             <span className="inline-flex flex-wrap items-center gap-2">
               <span data-testid="detail-group">{a.group ?? "Ingen"}</span>
-              <button type="button" className="text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => actions.setGroupOpen(true)} data-testid="detail-group-change">
+              <button type="button" className="text-[13px] font-medium text-accent-text hover:underline" onClick={() => actions.setGroupOpen(true)} data-testid="detail-group-change">
                 {a.group ? "Ändra" : "Välj grupp"}
               </button>
             </span>
@@ -221,8 +221,8 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
 
       {a.task && s.kind !== "scan" && s.kind !== "brief" && (
         <div>
-          <h3 className="mb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Uppgift</h3>
-          <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-task">
+          <h3 className="mb-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Uppgift</h3>
+          <p className="text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-task">
             {a.task}
           </p>
         </div>
@@ -244,7 +244,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
 
       {(s.kind === "routine" || s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Historik</h3>
+          <h3 className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Historik</h3>
           <div className="rounded-lg border border-line px-3 py-1">
             {s.kind === "routine" && <RoutineHistory routine={s.routine} />}
             {s.kind === "webhook" && <WebhookHistory webhook={s.webhook} />}
@@ -261,7 +261,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
         </p>
       )}
       {s.kind === "brief" && (
-        <Link href="/?installningar=notiser" className="text-[13px] font-medium text-accent-text hover:underline">
+        <Link href="/?installningar=notiser" className="text-[13.5px] font-medium text-accent-text hover:underline">
           Arbetstid och notiser
         </Link>
       )}
@@ -302,7 +302,7 @@ export function AutomationDetail({
                   <RDialog.Title className="truncate text-[15px] font-semibold" data-testid="detail-title">
                     {a.name}
                   </RDialog.Title>
-                  <RDialog.Description className="flex items-center gap-2 text-[12px] text-text-3">
+                  <RDialog.Description className="flex items-center gap-2 text-[12.5px] text-text-3">
                     {TYPE_LABELS[a.kind]}
                     <StatusDot tone={statusOf(a).tone} label={statusOf(a).label} />
                   </RDialog.Description>

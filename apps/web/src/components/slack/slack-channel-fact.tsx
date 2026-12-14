@@ -44,12 +44,12 @@ export function SlackChannelSetting({
   };
   if (!editing) {
     return (
-      <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]" data-testid="detail-slack">
+      <div className="flex flex-wrap items-baseline gap-x-2 text-[13.5px]" data-testid="detail-slack">
         <span className="text-text-3">Även i Slack:</span>
         <span data-testid="detail-slack-channel">{value ?? "Nej, bara i botens tråd"}</span>
         <button
           type="button"
-          className="text-[12.5px] font-medium text-accent-text hover:underline"
+          className="text-[13px] font-medium text-accent-text hover:underline"
           onClick={() => {
             setDraft(value ?? "");
             setEditing(true);

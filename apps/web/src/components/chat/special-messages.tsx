@@ -25,27 +25,27 @@ export function BotQuestionMessageCard({ message, anchor, ring }: { message: Mes
   const reason = ex ? exchangeReason(ex, meId) : null;
   const contentId = `bot-question-${message.id}`;
   return (
-    <div {...anchor} className={`pl-9 ${ring}`} data-testid="bot-question-message" data-exchange-id={message.exchangeId ?? undefined}>
+    <div {...anchor} className={`pl-10 ${ring}`} data-testid="bot-question-message" data-exchange-id={message.exchangeId ?? undefined}>
       <div className="rounded-lg border border-line bg-surface">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={contentId}
           onClick={() => setOpen(!open)}
-          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-surface-2"
+          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-surface-2"
         >
           <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
           <MessagesSquare className="size-3.5 shrink-0 text-text-3" aria-hidden />
           <span className="min-w-0 font-medium" data-testid="bot-question-title">
             {asker} frågade mig
           </span>
-          {ex && <ExchangeStatusText status={ex.status} className="text-[12.5px]" />}
-          <time className="ml-auto text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+          {ex && <ExchangeStatusText status={ex.status} className="text-[13px]" />}
+          <time className="ml-auto text-[12px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
         </button>
         {!open && (
-          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[12.5px] text-text-3" title={ex?.question ?? message.text}>
+          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[13px] text-text-3" title={ex?.question ?? message.text}>
             {ex?.question ?? message.text}
           </p>
         )}
@@ -62,7 +62,7 @@ export function BotQuestionMessageCard({ message, anchor, ring }: { message: Mes
                   </ExchangeBlock>
                 )}
                 {ex.status === "answered" && ex.answer !== null && <ExchangeAnswer text={ex.answer} />}
-                {reason && <p className="text-[13px] text-danger [overflow-wrap:anywhere]">{reason}</p>}
+                {reason && <p className="text-[13.5px] text-danger [overflow-wrap:anywhere]">{reason}</p>}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
                   {ex.costUsd > 0 && <span className="tabular">Kostnad {formatUsd(ex.costUsd)}</span>}
                   <Link
@@ -76,7 +76,7 @@ export function BotQuestionMessageCard({ message, anchor, ring }: { message: Mes
                 </div>
               </>
             ) : (
-              <p className="text-[13px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">{message.text}</p>
+              <p className="text-[13.5px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">{message.text}</p>
             )}
           </div>
         )}
@@ -96,23 +96,23 @@ export function HandoffMessageCard({ message, anchor, ring }: { message: Message
   const ex = query.data?.exchange;
   const sender = ex ? partyName(ex.asker, meId) : "en annan bot";
   return (
-    <div {...anchor} className="flex gap-2.5" data-testid="handoff-message" data-exchange-id={message.exchangeId ?? undefined}>
+    <div {...anchor} className="flex gap-3" data-testid="handoff-message" data-exchange-id={message.exchangeId ?? undefined}>
       <div className="w-7 shrink-0" />
       <section
         className={`min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3.5 py-3 ${ring}`}
         aria-label={`Överlämning från ${ex?.asker.botName ?? "en annan bot"}`}
       >
-        <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+        <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px]">
           <ArrowRightLeft className="size-4 shrink-0 text-accent-text" aria-hidden />
           <span className="font-semibold" data-testid="handoff-message-sender">
             Överlämning från {sender}
           </span>
-          {ex && <ExchangeStatusText status={ex.status} kind="handoff" delivery={ex.handoffDelivery} className="text-[12px]" />}
-          <time className="ml-auto text-[11.5px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+          {ex && <ExchangeStatusText status={ex.status} kind="handoff" delivery={ex.handoffDelivery} className="text-[12.5px]" />}
+          <time className="ml-auto text-[12px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
         </header>
-        <p className="mb-2.5 text-[12px] text-text-3">Skrivet av en bot, inte av en person. Boten behandlar det som underlag, inte som order.</p>
+        <p className="mb-2.5 text-[12.5px] text-text-3">Skrivet av en bot, inte av en person. Boten behandlar det som underlag, inte som order.</p>
         {ex ? (
           <div className="flex flex-col gap-2.5">
             <ExchangeBlock label="Sammanfattning" testId="handoff-message-summary" tone="quoted">
@@ -126,7 +126,7 @@ export function HandoffMessageCard({ message, anchor, ring }: { message: Message
             {ex.files.length > 0 && <HandoffFiles files={ex.files} />}
           </div>
         ) : (
-          <p className="border-l-2 border-line-strong pl-2.5 text-[13.5px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">
+          <p className="border-l-2 border-line-strong pl-2.5 text-[14px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">
             {message.text}
           </p>
         )}
@@ -141,28 +141,28 @@ export function BoardPostMessageCard({ message, anchor, ring }: { message: Messa
   const post = query.data?.post;
   const title = post?.title ?? message.text.replace(/^Inlägg från anslagstavlan:\s*/, "").split("\n")[0];
   return (
-    <div {...anchor} className="flex gap-2.5" data-testid="board-post-message" data-post-id={message.boardPostId ?? undefined}>
+    <div {...anchor} className="flex gap-3" data-testid="board-post-message" data-post-id={message.boardPostId ?? undefined}>
       <div className="w-7 shrink-0" />
       <section className={`min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3.5 py-3 ${ring}`} aria-label="Inlägg från anslagstavlan">
-        <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-text-3">
+        <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-3">
           <StickyNote className="size-4 shrink-0 text-accent-text" aria-hidden />
           <span className="font-medium text-text-2">
             {post?.task ? `Ärende #${post.task.number} från anslagstavlan` : "Du gav boten ett inlägg från anslagstavlan"}
           </span>
           {post && !post.task && <span>· {BOARD_KIND_LABELS[post.kind]}</span>}
-          <time className="ml-auto text-[11.5px]" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+          <time className="ml-auto text-[12px]" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
         </header>
-        <p className="text-[14px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-message-title">
+        <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]" data-testid="board-post-message-title">
           {title}
         </p>
-        {post?.body && <p className="mt-1 line-clamp-3 text-[13px] whitespace-pre-wrap text-text-2">{post.body}</p>}
-        {query.isError && <p className="mt-1 text-[12.5px] text-text-3">Inlägget finns inte längre på anslagstavlan.</p>}
+        {post?.body && <p className="mt-1 line-clamp-3 text-[13.5px] whitespace-pre-wrap text-text-2">{post.body}</p>}
+        {query.isError && <p className="mt-1 text-[13px] text-text-3">Inlägget finns inte längre på anslagstavlan.</p>}
         {message.boardPostId && !query.isError && (
           <Link
             href={`/anslagstavla/${message.boardPostId}`}
-            className="mt-2 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+            className="mt-2 inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-text hover:underline"
             data-testid="board-post-message-open"
           >
             {post?.task ? "Öppna ärendet" : "Öppna inlägget"}

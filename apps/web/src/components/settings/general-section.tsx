@@ -10,7 +10,7 @@ export function GeneralSection() {
   const { me } = useShell();
   return (
     <div className="flex max-w-xl flex-col gap-6">
-      <dl className="grid grid-cols-[110px_1fr] gap-y-2.5 text-[13.5px]">
+      <dl className="grid grid-cols-[110px_1fr] gap-y-2.5 text-[14px]">
         <dt className="text-text-3">Namn</dt>
         <dd className="font-medium">{me.name}</dd>
         <dt className="text-text-3">E-post</dt>
@@ -22,7 +22,7 @@ export function GeneralSection() {
       <MySlackIdSection />
       <div className="flex items-start gap-3 rounded-lg border border-line bg-surface-2 p-4">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />
-        <div className="text-[13px] leading-relaxed text-text-2">
+        <div className="text-[13.5px] leading-relaxed text-text-2">
           <p className="font-medium text-text">Vart det du skriver tar vägen</p>
           <p className="mt-1">{PROVIDER_NOTICE}</p>
           <p className="mt-2">

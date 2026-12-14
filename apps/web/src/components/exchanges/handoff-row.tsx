@@ -47,18 +47,18 @@ export function HandoffRow({ toolCall }: { toolCall: ToolCall }) {
 
   return (
     <div
-      className="pl-9"
+      className="pl-10"
       data-testid="handoff-row"
       data-exchange-id={toolCall.exchangeId ?? undefined}
       data-status={ex?.status ?? (toolCall.outcome === "refused" || toolCall.outcome === "error" ? "refused" : undefined)}
     >
-      <div className="rounded-lg border border-line bg-surface">
+      <div className="rounded-xl border border-line bg-surface shadow-card">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={contentId}
           onClick={() => setOpen(!open)}
-          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-surface-2"
+          className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-surface-2"
         >
           <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
           <ArrowRightLeft className="size-3.5 shrink-0 text-text-3" aria-hidden />
@@ -66,18 +66,18 @@ export function HandoffRow({ toolCall }: { toolCall: ToolCall }) {
             {senderName} {pending ? "vill lämna över till" : "lämnade över till"} {targetName}
           </span>
           {ex ? (
-            <ExchangeStatusText status={ex.status} kind="handoff" delivery={ex.handoffDelivery} className="text-[12.5px]" />
+            <ExchangeStatusText status={ex.status} kind="handoff" delivery={ex.handoffDelivery} className="text-[13px]" />
           ) : (
-            reason && <span className="text-[12.5px] text-danger">Nekades</span>
+            reason && <span className="text-[13px] text-danger">Nekades</span>
           )}
         </button>
         {!open && summary && (
-          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[12.5px] text-text-3" title={summary}>
+          <p className="truncate px-2.5 pb-1.5 pl-[2.6rem] text-[13px] text-text-3" title={summary}>
             {summary}
           </p>
         )}
         {!open && reason && (
-          <p className="px-2.5 pb-2 pl-[2.6rem] text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="handoff-reason">
+          <p className="px-2.5 pb-2 pl-[2.6rem] text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="handoff-reason">
             {reason}
           </p>
         )}
@@ -93,7 +93,7 @@ export function HandoffRow({ toolCall }: { toolCall: ToolCall }) {
             )}
             {files.length > 0 && <HandoffFiles files={files} />}
             {reason && (
-              <p className="text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="handoff-reason">
+              <p className="text-[13.5px] text-danger [overflow-wrap:anywhere]" data-testid="handoff-reason">
                 {reason}
               </p>
             )}

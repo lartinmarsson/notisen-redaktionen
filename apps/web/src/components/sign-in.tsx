@@ -34,7 +34,7 @@ export function SignIn() {
         {sessionEnded && (
           <p
             role="status"
-            className="mb-4 flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-text-2"
             data-testid="session-ended"
           >
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -75,13 +75,13 @@ function GoogleSignIn({ loginUrl, returnTo }: { loginUrl: string; returnTo: stri
   return (
     <div className="rounded-2xl border border-line bg-surface px-6 py-8 text-center shadow-sm sm:px-8" data-testid="google-sign-in">
       <Wordmark />
-      <p className="mt-2 text-[14px] text-text-2">Logga in med ditt jobbkonto för att komma till dina bots.</p>
+      <p className="mt-2 text-[14.5px] text-text-2">Logga in med ditt jobbkonto för att komma till dina bots.</p>
       {/* A plain link: the whole page goes to the hub, which sends it on to Google. */}
       <a
         href={href}
         onClick={() => setLeaving(true)}
         aria-disabled={leaving || undefined}
-        className="mt-7 inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-line-strong bg-surface text-[14.5px] font-medium text-text transition-colors hover:bg-surface-2 aria-disabled:pointer-events-none aria-disabled:opacity-70"
+        className="mt-7 inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-line-strong bg-surface text-[15px] font-medium text-text transition-colors hover:bg-surface-2 aria-disabled:pointer-events-none aria-disabled:opacity-70"
         data-testid="google-sign-in-button"
       >
         {leaving ? <Spinner /> : <GoogleMark />}
@@ -154,7 +154,7 @@ function DevSignIn({ returnTo }: { returnTo: string }) {
                     {u.name.slice(0, 1)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-medium">{u.name}</span>
+                    <span className="block text-[14.5px] font-medium">{u.name}</span>
                     <span className="block truncate text-xs text-text-3">
                       {u.email}
                       {u.role === "admin" ? " · admin" : ""}

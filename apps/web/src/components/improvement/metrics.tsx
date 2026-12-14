@@ -51,11 +51,11 @@ function FigureGrid({ m, testId }: { m: MetricFigures; testId: string }) {
     <dl className="grid grid-cols-3 divide-x divide-line rounded-lg border border-line" data-testid={testId}>
       {figures(m).map((f) => (
         <div key={f.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2" title={f.title} data-testid="metric" data-metric={f.key}>
-          <dt className="truncate text-[11.5px] text-text-3">{f.label}</dt>
+          <dt className="truncate text-[12px] text-text-3">{f.label}</dt>
           <dd className="tabular text-[17px] leading-tight font-semibold" data-testid="metric-value">
             {f.value}
           </dd>
-          <dd className="tabular truncate text-[11.5px] text-text-3" data-testid="metric-detail">
+          <dd className="tabular truncate text-[12px] text-text-3" data-testid="metric-detail">
             {f.detail}
           </dd>
         </div>
@@ -71,15 +71,15 @@ export function MetricsStrip({ bot }: { bot: Bot }) {
   return (
     <section className="flex flex-col gap-1.5" data-testid="overview-metrics">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Senaste 7 dagarna</h3>
-        <button type="button" className="text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => setOpen(true)} data-testid="metrics-more">
+        <h3 className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Senaste 7 dagarna</h3>
+        <button type="button" className="text-[13px] font-medium text-accent-text hover:underline" onClick={() => setOpen(true)} data-testid="metrics-more">
           Visa mer
         </button>
       </div>
       {metrics.isPending ? (
-        <p className="text-[13px] text-text-3">Laddar …</p>
+        <p className="text-[13.5px] text-text-3">Laddar …</p>
       ) : metrics.error ? (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-[13.5px] text-danger">
           {errorMessage(metrics.error)}
         </p>
       ) : (
@@ -114,7 +114,7 @@ function MetricsDetail({ bot }: { bot: Bot }) {
       {metrics.isPending ? (
         <Spinner className="size-4 text-text-3" label="Laddar" />
       ) : metrics.error ? (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-[13.5px] text-danger">
           {errorMessage(metrics.error)}
         </p>
       ) : (
@@ -137,8 +137,8 @@ function MetricsBody({ m }: { m: BotMetrics }) {
     <div className="flex flex-col gap-5" data-testid="metrics-body" data-days={m.days}>
       <FigureGrid m={m} testId="metrics-figures" />
       <section className="flex flex-col gap-1.5">
-        <h4 className="text-[13px] font-semibold">Det som räknades som rättning</h4>
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]" data-testid="metrics-parts">
+        <h4 className="text-[13.5px] font-semibold">Det som räknades som rättning</h4>
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13.5px]" data-testid="metrics-parts">
           {parts.map((p) => (
             <li key={p.label} className="flex justify-between gap-2">
               <span className="text-text-2">{p.label}</span>
@@ -149,10 +149,10 @@ function MetricsBody({ m }: { m: BotMetrics }) {
       </section>
       {m.weeks.length > 0 && (
         <section className="flex flex-col gap-1.5">
-          <h4 className="text-[13px] font-semibold">Per vecka</h4>
-          <table className="w-full text-[12.5px]" data-testid="metrics-weeks">
+          <h4 className="text-[13.5px] font-semibold">Per vecka</h4>
+          <table className="w-full text-[13px]" data-testid="metrics-weeks">
             <thead>
-              <tr className="text-left text-[11.5px] text-text-3">
+              <tr className="text-left text-[12px] text-text-3">
                 <th className="py-1 font-medium">Vecka från</th>
                 <th className="py-1 font-medium">Utan rättning</th>
                 <th className="py-1 font-medium">Kostnad</th>

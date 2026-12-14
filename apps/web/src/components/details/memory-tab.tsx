@@ -22,16 +22,16 @@ export function MemoryTab({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-6">
       <SkillsSection bot={bot} />
-      <p className="text-[12.5px] leading-relaxed text-text-2">
+      <p className="text-[13px] leading-relaxed text-text-2">
         Boten skriver bara ner sådant du själv har skrivit, och varje anteckning visar varifrån den kommer.
       </p>
       <section>
-        <h3 className="text-[13px] font-semibold">Om dig</h3>
+        <h3 className="text-[13.5px] font-semibold">Om dig</h3>
         <p className="text-xs text-text-3">Delas av alla dina bots.</p>
         <MemoryList notes={about} empty="Inget sparat om dig ännu." testId="memory-user" />
       </section>
       <section>
-        <h3 className="text-[13px] font-semibold">Botens eget minne</h3>
+        <h3 className="text-[13.5px] font-semibold">Botens eget minne</h3>
         <p className="text-xs text-text-3">Bara {bot.name} ser det här.</p>
         <MemoryList notes={own} empty={`${bot.name} har inte sparat något eget ännu.`} testId="memory-bot" />
       </section>

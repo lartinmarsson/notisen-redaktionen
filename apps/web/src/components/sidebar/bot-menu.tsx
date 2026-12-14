@@ -6,7 +6,7 @@ import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useBotActions } from "./bot-actions";
 
 const CONTENT =
-  "z-50 min-w-[190px] rounded-lg border border-line bg-surface p-1 text-[13px] shadow-pop focus:outline-none";
+  "z-50 min-w-[190px] rounded-lg border border-line bg-surface p-1 text-[13.5px] shadow-pop focus:outline-none";
 const ITEM =
   "flex h-8 cursor-default items-center rounded-md px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
 const SEP = "my-1 h-px bg-line";

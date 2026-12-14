@@ -99,7 +99,7 @@ export function CreateBotDialog({ open, onOpenChange }: { open: boolean; onOpenC
           />
         </Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium">Utseende</span>
+          <span className="text-[13.5px] font-medium">Utseende</span>
           <AvatarPicker value={avatar} onChange={setAvatar} name={name} />
         </div>
         <ErrorText error={error} />

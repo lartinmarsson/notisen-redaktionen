@@ -34,7 +34,7 @@ export function SubstitutesSection() {
   return (
     <div className="flex flex-col gap-8" data-testid="substitutes-section">
       <section className="flex flex-col gap-3">
-        <div className="flex max-w-xl flex-col gap-2 text-[13px] text-text-2" data-testid="substitutes-intro">
+        <div className="flex max-w-xl flex-col gap-2 text-[13.5px] text-text-2" data-testid="substitutes-intro">
           <p>
             En ersättare kan besluta om dina botars godkännandekort när du inte är på plats, till exempel under en semester. Korten kommer
             till er båda, och den som svarar först bestämmer.
@@ -54,7 +54,7 @@ export function SubstitutesSection() {
           </ul>
         )}
         {mine.length === 0 && editing === null && (
-          <p className="text-[13px] text-text-3" data-testid="substitutes-none">
+          <p className="text-[13.5px] text-text-3" data-testid="substitutes-none">
             Du har ingen ersättare. Korten väntar på dig tills du svarar.
           </p>
         )}
@@ -70,12 +70,12 @@ export function SubstitutesSection() {
 
       {forMe.length > 0 && (
         <section className="flex flex-col gap-3" data-testid="substitutes-for-me">
-          <h3 className="text-[13.5px] font-semibold">Du är ersättare för</h3>
+          <h3 className="text-[14px] font-semibold">Du är ersättare för</h3>
           <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {forMe.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3" data-testid="substitute-for-me-row" data-owner-name={s.ownerName}>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-medium">{s.ownerName}</span>
+                  <span className="block text-[14.5px] font-medium">{s.ownerName}</span>
                   <span className="block text-xs text-text-3">
                     {s.botName ? `Boten ${s.botName}` : "Alla hens bots"} · {substitutePeriod(s)}
                   </span>
@@ -90,14 +90,14 @@ export function SubstitutesSection() {
 
       {forMe.length > 0 && (decided.data?.length ?? 0) > 0 && (
         <section className="flex flex-col gap-3" data-testid="substitutes-decided">
-          <h3 className="text-[13.5px] font-semibold">Kort du har beslutat om som ersättare</h3>
+          <h3 className="text-[14px] font-semibold">Kort du har beslutat om som ersättare</h3>
           {decided.data!.map((item) => (
             <ApprovalCard
               key={item.approval.id}
               approval={item.approval}
               substituteFor={item.substituteFor}
               context={
-                <p className="border-b border-line px-4 py-2 text-[13px] text-text-2" data-testid="substitute-context">
+                <p className="border-b border-line px-4 py-2 text-[13.5px] text-text-2" data-testid="substitute-context">
                   <span className="font-medium text-text">{item.substituteFor.botName}</span> · som ersättare för {item.substituteFor.ownerName}
                   <span className="text-text-3"> · {formatWhen(item.approval.createdAt)}</span>
                 </p>
@@ -145,7 +145,7 @@ function SubstituteRow({ substitute: s, onEdit }: { substitute: Substitute; onEd
     <li className="flex flex-col gap-2 px-4 py-3" data-testid="substitute-row" data-substitute-name={s.substituteName} data-bot-id={s.botId ?? ""}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium">{s.substituteName}</span>
+          <span className="block text-[14.5px] font-medium">{s.substituteName}</span>
           <span className="block text-xs text-text-3" data-testid="substitute-scope">
             {s.botName ? `För ${s.botName}` : "För alla dina bots"} · {substitutePeriod(s)}
           </span>
@@ -218,7 +218,7 @@ function SubstituteForm({ current, onDone }: { current: Substitute | null; onDon
       }}
       data-testid="substitute-form"
     >
-      <h3 className="text-[13.5px] font-semibold">{current ? "Ändra ersättare" : "Ny ersättare"}</h3>
+      <h3 className="text-[14px] font-semibold">{current ? "Ändra ersättare" : "Ny ersättare"}</h3>
       <div className="max-w-xs">
         <Field label="Ersättare" htmlFor="substitute-person">
           <Select id="substitute-person" value={personId} onChange={(e) => setPersonId(e.target.value)} data-testid="substitute-person">
@@ -232,9 +232,9 @@ function SubstituteForm({ current, onDone }: { current: Substitute | null; onDon
         </Field>
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">Gäller för</span>
+        <span className="text-[13.5px] font-medium">Gäller för</span>
         {current ? (
-          <p className="text-[13px] text-text-2">{current.botName ? `Boten ${current.botName}` : "Alla dina bots"}</p>
+          <p className="text-[13.5px] text-text-2">{current.botName ? `Boten ${current.botName}` : "Alla dina bots"}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <Segmented<Scope>
@@ -262,7 +262,7 @@ function SubstituteForm({ current, onDone }: { current: Substitute | null; onDon
         {!current && scope === "bot" && <p className="text-xs text-text-3">En bots egen ersättare gäller före den för alla dina bots.</p>}
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">När</span>
+        <span className="text-[13.5px] font-medium">När</span>
         <Segmented<When>
           label="När"
           value={when}

@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
-import { PHONE, send, signIn } from "./helpers";
+import { PHONE, runAnswers, send, signIn } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
 
 /**
@@ -78,12 +78,12 @@ test("drag and drop onto the thread attaches; a file the bot shares downloads; g
   await zone.dispatchEvent("drop", { dataTransfer: dt });
   await expect(page.getByTestId("drop-overlay")).toBeHidden();
   await expect(page.locator('[data-testid="composer-file"][data-state="done"]')).toHaveCount(1);
-  const runs = await page.getByTestId("run-info").count();
+  const runs = await runAnswers(page).count();
   await page.getByTestId("send-button").click();
   const sent = page.getByTestId("user-message").filter({ hasText: "Här är en fil." }).last();
   await expect(sent.getByTestId("file-chip-name")).toHaveText("slappt.txt");
   // Let that answer finish, so the next message starts its own run instead of steering this one.
-  await expect(page.getByTestId("run-info")).toHaveCount(runs + 1, { timeout: 20_000 });
+  await expect(runAnswers(page)).toHaveCount(runs + 1, { timeout: 20_000 });
 
   // The bot shares a file that cannot be shown: its chip downloads.
   await putFile(page.request, "rapport.bin", Buffer.from([0, 1, 2, 3, 4]));

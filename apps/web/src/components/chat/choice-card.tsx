@@ -85,7 +85,7 @@ export function ChoiceCard({
       {context}
       <header className={`flex items-center gap-2 px-4 py-2.5 ${pending ? "bg-attention-soft" : "bg-surface-2"}`}>
         <MessagesSquare className={`size-4 shrink-0 ${pending ? "text-attention" : "text-text-3"}`} aria-hidden />
-        <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
+        <h3 id={titleId} className="min-w-0 flex-1 text-[13.5px] font-semibold">
           {substituteFor ? `${botName} frågar ${substituteFor.ownerName}` : `${botName} frågar dig`}
         </h3>
       </header>
@@ -94,7 +94,7 @@ export function ChoiceCard({
           {choice.question}
         </p>
         {choice.background && (
-          <p className="text-[13px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]" data-testid="choice-background">
+          <p className="text-[13.5px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]" data-testid="choice-background">
             {choice.background}
           </p>
         )}
@@ -107,13 +107,13 @@ export function ChoiceCard({
             ))}
           </div>
         ) : (
-          <p className="text-[12.5px] text-text-2" data-testid="choice-answer">
+          <p className="text-[13px] text-text-2" data-testid="choice-answer">
             {answerText(approval, choice)}
             {approval.decidedAt ? ` · ${formatWhen(approval.decidedAt)}` : ""}
           </p>
         )}
         {pending && hasActions && (
-          <ul className="flex flex-col gap-1.5 text-[12px] text-text-3" data-testid="choice-effects">
+          <ul className="flex flex-col gap-1.5 text-[12.5px] text-text-3" data-testid="choice-effects">
             {choice.alternatives.map((a, i) =>
               a.action ? (
                 <li key={i} className="[overflow-wrap:anywhere]">

@@ -74,7 +74,7 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
     >
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" data-testid="create-group-form">
         <fieldset>
-          <legend className="mb-1.5 flex w-full items-baseline justify-between text-[13px] font-medium">
+          <legend className="mb-1.5 flex w-full items-baseline justify-between text-[13.5px] font-medium">
             Bots
             <span className="tabular text-xs font-normal text-text-3" data-testid="group-pick-count" aria-live="polite">
               {picked.length} av högst {GROUP_MAX_BOTS} valda
@@ -83,7 +83,7 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
           {bots.isPending ? (
             <Spinner label="Laddar bots" />
           ) : own.length < GROUP_MIN_BOTS ? (
-            <p className="text-[13px] text-text-2">Du behöver minst {GROUP_MIN_BOTS} bots för en grupp. Skapa en bot till först.</p>
+            <p className="text-[13.5px] text-text-2">Du behöver minst {GROUP_MIN_BOTS} bots för en grupp. Skapa en bot till först.</p>
           ) : (
             <ul className="flex max-h-72 flex-col gap-px overflow-y-auto rounded-lg border border-line p-1" data-testid="group-pick-list">
               {own.map((b) => {
@@ -92,7 +92,7 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
                 return (
                   <li key={b.id}>
                     <label
-                      className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13.5px] ${disabled ? "opacity-50" : "cursor-pointer hover:bg-surface-2"}`}
+                      className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[14px] ${disabled ? "opacity-50" : "cursor-pointer hover:bg-surface-2"}`}
                     >
                       <input
                         type="checkbox"

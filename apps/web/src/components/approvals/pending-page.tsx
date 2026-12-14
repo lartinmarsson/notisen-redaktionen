@@ -74,7 +74,7 @@ function ApprovalContext({ item, bot }: { item: Extract<InboxItem, { kind: "appr
               ? `/grupp/${approval.groupId}`
               : `/bot/${approval.botId}`
       }
-      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
       data-testid="inbox-item-link"
     >
       {bot && <BotAvatar avatar={bot.avatar} size={20} />}
@@ -112,19 +112,19 @@ function ConnectorAuthCard({ item, bots }: { item: Extract<InboxItem, { kind: "c
       data-connector-id={item.connectorId}
       aria-label={`${item.connectorName} behöver ny inloggning`}
     >
-      <p className="flex items-center gap-2 text-[14px] font-semibold">
+      <p className="flex items-center gap-2 text-[14.5px] font-semibold">
         <RefreshCw className="size-4 text-attention" aria-hidden />
         {item.connectorName} behöver loggas in igen
       </p>
-      {item.statusMessage && <p className="text-[13px] text-text-2">{item.statusMessage}</p>}
+      {item.statusMessage && <p className="text-[13.5px] text-text-2">{item.statusMessage}</p>}
       {names.length > 0 && (
-        <p className="text-[12.5px] text-text-3">
+        <p className="text-[13px] text-text-3">
           Används av {names.join(", ")}. Tills du loggar in kan {names.length > 1 ? "de" : "den"} inte använda appen.
         </p>
       )}
       <Link
         href={`/kopplingar/${item.connectorId}`}
-        className="inline-flex h-9 items-center gap-1.5 self-start rounded-lg border border-attention-line bg-attention-soft px-3 text-[13px] font-medium text-attention hover:opacity-90"
+        className="inline-flex h-9 items-center gap-1.5 self-start rounded-lg border border-attention-line bg-attention-soft px-3 text-[13.5px] font-medium text-attention hover:opacity-90"
       >
         Koppla om under Appar
         <ArrowUpRight className="size-3.5" aria-hidden />
@@ -158,14 +158,14 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
       data-routine-id={routine.id}
       aria-label={`Rutinen ${routine.name} pausades`}
     >
-      <p className="flex items-center gap-2 text-[14px] font-semibold">
+      <p className="flex items-center gap-2 text-[14.5px] font-semibold">
         <CalendarX className="size-4 text-attention" aria-hidden />
         Rutinen ”{routine.name}” pausades efter tre misslyckade körningar
       </p>
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         {item.botName} · {routine.description}
       </p>
-      {item.lastError && <p className="text-[13px] text-text-2">Senaste felet: {item.lastError}</p>}
+      {item.lastError && <p className="text-[13.5px] text-text-2">Senaste felet: {item.lastError}</p>}
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void resume()} data-testid="inbox-routine-resume">
@@ -174,7 +174,7 @@ function RoutinePausedCard({ item }: { item: Extract<InboxItem, { kind: "routine
         </Button>
         <Link
           href={`/bot/${routine.botId}?flik=automatik`}
-          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13.5px] font-medium text-accent-text hover:bg-surface-2"
         >
           Visa rutinen
           <ArrowUpRight className="size-3.5" aria-hidden />
@@ -195,27 +195,27 @@ function TaskReviewCard({ item }: { item: Extract<InboxItem, { kind: "task_revie
       data-post-id={post.id}
       aria-label={`Ärende ${task ? `#${task.number} ` : ""}väntar på din kontroll`}
     >
-      <p className="flex items-center gap-2 text-[14px] font-semibold [overflow-wrap:anywhere]">
+      <p className="flex items-center gap-2 text-[14.5px] font-semibold [overflow-wrap:anywhere]">
         <ClipboardCheck className="size-4 text-accent-text" aria-hidden />
         {task ? `#${task.number} ` : ""}
         {post.title}
       </p>
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         {post.takenBy?.botName ?? "Boten"} har lämnat in ärendet och väntar på din kontroll.
       </p>
       {task && (
-        <p className="line-clamp-2 text-[13px] text-text-2">
+        <p className="line-clamp-2 text-[13.5px] text-text-2">
           <span className="font-medium text-text">Klart när:</span> {task.expected}
         </p>
       )}
       {task?.evidence && (
-        <p className="line-clamp-3 text-[13px] text-text-2">
+        <p className="line-clamp-3 text-[13.5px] text-text-2">
           <span className="font-medium text-text">Bevis:</span> {task.evidence}
         </p>
       )}
       <Link
         href={`/anslagstavla/${post.id}`}
-        className="inline-flex h-7 items-center gap-1 self-start rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+        className="inline-flex h-7 items-center gap-1 self-start rounded-lg px-2.5 text-[13.5px] font-medium text-accent-text hover:bg-surface-2"
         data-testid="inbox-task-open"
       >
         Kontrollera ärendet
@@ -250,12 +250,12 @@ function ToolWishCard({ item }: { item: Extract<InboxItem, { kind: "tool_wish" }
       data-wish-id={wish.id}
       aria-label={`Önskat verktyg: ${wish.tool}`}
     >
-      <p className="flex items-center gap-2 text-[14px] font-semibold">
+      <p className="flex items-center gap-2 text-[14.5px] font-semibold">
         <Wrench className="size-4 text-accent-text" aria-hidden />
         Önskat verktyg: {wish.tool}
       </p>
-      <p className="text-[13px] text-text-2 [overflow-wrap:anywhere]">{wish.why}</p>
-      <p className="text-[12.5px] text-text-3">
+      <p className="text-[13.5px] text-text-2 [overflow-wrap:anywhere]">{wish.why}</p>
+      <p className="text-[13px] text-text-3">
         {wish.botName} ({wish.ownerName}s bot) · {formatWhen(wish.createdAt)}
       </p>
       <ErrorText error={error} />
@@ -266,7 +266,7 @@ function ToolWishCard({ item }: { item: Extract<InboxItem, { kind: "tool_wish" }
         </Button>
         <Link
           href="/?installningar=admin"
-          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-2"
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[13.5px] font-medium text-accent-text hover:bg-surface-2"
         >
           Alla önskade verktyg
           <ArrowUpRight className="size-3.5" aria-hidden />
@@ -405,7 +405,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         approval={item.approval}
         substituteFor={sf}
         context={
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13px]" data-testid="inbox-substitute-for">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-4 py-2 text-[13.5px]" data-testid="inbox-substitute-for">
             <UserRoundCheck className="size-3.5 text-text-3" aria-hidden />
             <span className="font-medium">{sf.botName}</span>
             <span className="text-text-2">som ersättare för {sf.ownerName}</span>
@@ -426,7 +426,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         context={
           <Link
             href={item.exchange.kind === "handoff" ? `/bot/${item.exchange.target.botId}` : `/fraga/${item.exchange.id}`}
-            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
             data-testid="inbox-item-link"
           >
             {bot && <BotAvatar avatar={bot.avatar} size={20} />}
@@ -449,7 +449,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         context={
           <Link
             href={`/bot/${item.login.botId}?inloggning=${item.login.id}`}
-            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
             data-testid="inbox-item-link"
           >
             {bot && <BotAvatar avatar={bot.avatar} size={20} />}
@@ -469,7 +469,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         context={
           <Link
             href={`/bot/${item.suggestion.botId}`}
-            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
             data-testid="inbox-item-link"
           >
             {bot && <BotAvatar avatar={bot.avatar} size={20} />}
@@ -491,7 +491,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         context={
           <Link
             href={`/bot/${item.proposal.botId}`}
-            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] hover:bg-surface-2"
+            className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
             data-testid="inbox-item-link"
           >
             {bot && <BotAvatar avatar={bot.avatar} size={20} />}
@@ -532,10 +532,10 @@ function Group({ entry, own, shared }: { entry: Extract<Entry, { type: "group" }
       >
         {bot && <BotAvatar avatar={bot.avatar} size={24} />}
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold">
+          <span className="block text-[14.5px] font-semibold">
             {bot?.name ?? "Din bot"}: {entry.items.length} {KIND_PLURAL[entry.kind]}
           </span>
-          <span className="block text-[12.5px] text-text-3">{open ? "Dölj" : "Visa alla"}</span>
+          <span className="block text-[13px] text-text-3">{open ? "Dölj" : "Visa alla"}</span>
         </span>
         <ChevronRight className={`size-4 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
       </button>
@@ -598,11 +598,11 @@ export function PendingPage() {
         <MenuButton />
         <Inbox className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="text-[15px] font-semibold">Väntar på dig</h1>
-        <span className="tabular text-[13px] text-text-3" data-testid="pending-header-count">
+        <span className="tabular text-[13.5px] text-text-3" data-testid="pending-header-count">
           {waitingCount}
         </span>
         {botFilter && (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-2.5 text-[12.5px]" data-testid="pending-filter">
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-2.5 text-[13px]" data-testid="pending-filter">
             {filterBot?.name ?? "En bot"}
             <button
               type="button"
@@ -633,7 +633,7 @@ export function PendingPage() {
               {inbox.error && (
                 <div
                   role="alert"
-                  className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-danger"
+                  className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-danger"
                   data-testid="pending-refetch-error"
                 >
                   <span className="min-w-0 flex-1">Listan kunde inte uppdateras: {errorMessage(inbox.error)}</span>
@@ -645,7 +645,7 @@ export function PendingPage() {
               {waitingCount === 0 && items.length === 0 && (
                 <div className="py-12 text-center" data-testid="pending-empty">
                   <p className="text-[15px] font-medium">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>
-                  <p className="mt-1 text-[13px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
+                  <p className="mt-1 text-[13.5px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
                 </div>
               )}
               {SECTIONS.map((sec) => {
@@ -655,7 +655,7 @@ export function PendingPage() {
                 if (list.length === 0 && !showMore) return null;
                 return (
                   <section key={sec.id} className="flex flex-col gap-3" data-testid="pending-section" data-section={sec.id} aria-labelledby={`pending-${sec.id}`}>
-                    <h2 id={`pending-${sec.id}`} className="flex items-baseline gap-2 px-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">
+                    <h2 id={`pending-${sec.id}`} className="flex items-baseline gap-2 px-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">
                       {sec.title}
                       <span className="tabular font-medium" data-testid="pending-section-count">
                         {list.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length}

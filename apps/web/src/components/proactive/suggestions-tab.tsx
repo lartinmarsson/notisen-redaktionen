@@ -33,7 +33,7 @@ function ScanHistory({ bot }: { bot: Bot }) {
   return (
     <ul className="flex flex-col divide-y divide-line" data-testid="scan-history">
       {scans.data.map((s) => (
-        <li key={s.runId} className="flex flex-wrap items-center gap-x-2 py-1.5 text-[12.5px]" data-testid="scan-row" data-status={s.status}>
+        <li key={s.runId} className="flex flex-wrap items-center gap-x-2 py-1.5 text-[13px]" data-testid="scan-row" data-status={s.status}>
           <span className="tabular">{formatWhen(s.createdAt)}</span>
           <Badge tone={s.status === "failed" ? "danger" : s.status === "completed" ? "ok" : "accent"}>{RUN_STATUS_LABELS[s.status]}</Badge>
           {s.manual && <span className="text-text-3">Kör nu</span>}
@@ -101,16 +101,16 @@ export function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }
           disabled={busy}
           id={`scan-enabled-${bot.id}`}
         />
-        <label htmlFor={`scan-enabled-${bot.id}`} className="text-[13px]">
+        <label htmlFor={`scan-enabled-${bot.id}`} className="text-[13.5px]">
           <span className="font-medium">Sök igenom området</span>
-          <span className="block text-[12.5px] text-text-3">
+          <span className="block text-[13px] text-text-3">
             {bot.name} letar på schema efter sådant i sitt område som behöver göras, och lämnar förslag. Den får bara läsa, aldrig ändra
             något.
           </span>
         </label>
       </div>
 
-      <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="scan-when">
+      <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]" data-testid="scan-when">
         <p className="font-medium">{scan.description}</p>
         <p className="text-text-3">
           {scan.enabled && scan.nextScanAt ? `Nästa: ${formatAhead(scan.nextScanAt)}` : scan.enabled ? "Ingen planerad" : "Avstängd"}
@@ -186,13 +186,13 @@ export function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }
             </Button>
           </div>
         </Field>
-        <p className="tabular text-[12.5px] text-text-2" data-testid="scan-spent">
+        <p className="tabular text-[13px] text-text-2" data-testid="scan-spent">
           I dag: {formatUsd(scan.spentTodayUsd)}
           {scan.dailyBudgetUsd !== null && ` av ${formatUsd(scan.dailyBudgetUsd)}`}
         </p>
         {scan.dailyBudgetUsd !== null && (
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden>
-            <div className={`h-full rounded-full ${share >= 1 ? "bg-danger" : "bg-accent"}`} style={{ width: `${share * 100}%` }} />
+            <div className={`h-full rounded-full ${share >= 1 ? "bg-danger" : "bg-text-3"}`} style={{ width: `${share * 100}%` }} />
           </div>
         )}
       </form>
@@ -235,7 +235,7 @@ export function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }
           type="button"
           aria-expanded={historyOpen}
           onClick={() => setHistoryOpen(!historyOpen)}
-          className="inline-flex items-center gap-1 rounded text-[12.5px] font-medium text-text-2 hover:text-text"
+          className="inline-flex items-center gap-1 rounded text-[13px] font-medium text-text-2 hover:text-text"
           data-testid="scan-history-toggle"
         >
           <ChevronRight className={`size-3 transition-transform ${historyOpen ? "rotate-90" : ""}`} aria-hidden />
@@ -297,7 +297,7 @@ function RuleRow({ rule }: { rule: SuggestionRule }) {
     );
   }
   return (
-    <li className="flex items-start gap-2 py-2 text-[13px]" data-testid="suggestion-rule" data-rule-id={rule.id}>
+    <li className="flex items-start gap-2 py-2 text-[13.5px]" data-testid="suggestion-rule" data-rule-id={rule.id}>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="suggestion-rule-text">
         {rule.text}
       </span>
@@ -364,7 +364,7 @@ export function Rules({ bot }: { bot: Bot }) {
           {errorMessage(rules.error)}
         </p>
       ) : rules.data.length === 0 ? (
-        <p className="text-[13px] text-text-3">Listan är tom.</p>
+        <p className="text-[13.5px] text-text-3">Listan är tom.</p>
       ) : (
         <ul className="divide-y divide-line" data-testid="suggestion-rule-list">
           {rules.data.map((r) => (

@@ -71,7 +71,7 @@ export function ImportMemoryDialog({ open, onOpenChange }: { open: boolean; onOp
     <Dialog open={open} onOpenChange={close} title="Importera minne från en annan AI-assistent" width="max-w-xl">
       <div className="flex flex-col gap-5" data-testid="import-memory">
         <section className="flex flex-col gap-2">
-          <h3 className="text-[13.5px] font-semibold">1. Kopiera den här texten till en chatt med din andra AI-assistent</h3>
+          <h3 className="text-[14px] font-semibold">1. Kopiera den här texten till en chatt med din andra AI-assistent</h3>
           <TextArea
             readOnly
             rows={8}
@@ -99,9 +99,9 @@ export function ImportMemoryDialog({ open, onOpenChange }: { open: boolean; onOp
         </section>
 
         <section className="flex flex-col gap-2">
-          <h3 className="text-[13.5px] font-semibold">2. Klistra in svaret här</h3>
+          <h3 className="text-[14px] font-semibold">2. Klistra in svaret här</h3>
           {result ? (
-            <p role="status" className="text-[13px] text-text-2" data-testid="import-memory-result">
+            <p role="status" className="text-[13.5px] text-text-2" data-testid="import-memory-result">
               {resultText(result)}
             </p>
           ) : (

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
 import { apiRoutine, apiWebhook, automationRow, daily } from "./automation-helpers";
-import { openBotSettings, openDetails, openSettings, signIn, unique } from "./helpers";
+import { closeRunInfo, openBotSettings, openDetails, openRunInfo, openSettings, runAnswers, signIn, unique } from "./helpers";
 import { raiseBotCap } from "./m6-helpers";
 import {
   buttonValue,
@@ -173,9 +173,11 @@ test("a mention in a channel: answered in Slack, then in Aktivitet → Slack-sam
   await expect(view.getByTestId("bot-message")).toHaveCount(2);
   await expect(page.getByTestId("composer-input")).toHaveCount(0);
   await expect(view.getByRole("button", { name: "Svara på meddelandet" })).toHaveCount(0);
-  // The answer's run info, as in the DM: from Slack, with the channel.
-  await view.getByTestId("run-info").first().getByRole("button").first().click();
-  await expect(view.getByTestId("run-trigger").first()).toHaveText(`Slack · #${name}`);
+  // The answer's run info, as in the DM ("…" → Visa info): from Slack, with the channel; names over the bot's messages.
+  await expect(view.getByTestId("bot-message").first().getByTestId("message-sender")).toBeVisible();
+  const info = await openRunInfo(page, runAnswers(view).first());
+  await expect(info.getByTestId("run-trigger")).toHaveText(`Slack · #${name}`);
+  await closeRunInfo(page);
 
   // Live: a new message in the Slack thread shows at once.
   const later = unique("Ett tillägg");

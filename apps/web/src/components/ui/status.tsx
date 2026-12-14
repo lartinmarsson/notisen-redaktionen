@@ -20,7 +20,7 @@ const WORD: Record<StatusTone, string> = {
 
 export function StatusDot({ tone, label, className = "" }: { tone: StatusTone; label: string; className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap ${WORD[tone]} ${className}`} data-testid="status" data-tone={tone}>
+    <span className={`inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap ${WORD[tone]} ${className}`} data-testid="status" data-tone={tone}>
       <span className={`size-1.5 shrink-0 rounded-full ${DOT[tone]}`} aria-hidden />
       {label}
     </span>
@@ -74,7 +74,7 @@ export function InfoMark({ label, children }: { label: string; children: React.R
         <Popover.Content
           sideOffset={6}
           collisionPadding={12}
-          className="z-50 max-w-[300px] rounded-lg border border-line bg-surface px-3 py-2.5 text-[12.5px] leading-relaxed text-text-2 shadow-pop focus:outline-none"
+          className="z-50 max-w-[300px] rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-text-2 shadow-pop focus:outline-none"
         >
           {children}
         </Popover.Content>

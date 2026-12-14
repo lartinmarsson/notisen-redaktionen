@@ -90,10 +90,10 @@ export function ThreadSearch({
                       className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-surface-2"
                       data-testid="search-result"
                     >
-                      <span className="text-[11.5px] text-text-3">
+                      <span className="text-[12px] text-text-3">
                         {who(m, nameOf ?? (() => botName))} · {formatWhen(m.createdAt)}
                       </span>
-                      <span className="text-[13px]">{excerpt(m.text, 180)}</span>
+                      <span className="text-[13.5px]">{excerpt(m.text, 180)}</span>
                     </button>
                   </li>
                 ))}

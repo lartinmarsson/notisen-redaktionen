@@ -49,10 +49,10 @@ export function MySlackIdSection() {
   const dirty = value.trim() !== (current ?? "");
   return (
     <section className="flex flex-col gap-1.5" data-testid="my-slack-id" aria-labelledby="my-slack-id-title">
-      <h3 id="my-slack-id-title" className="text-[13.5px] font-semibold">
+      <h3 id="my-slack-id-title" className="text-[14px] font-semibold">
         Ditt Slack-id
       </h3>
-      <p className="text-[12.5px] text-text-3">
+      <p className="text-[13px] text-text-3">
         Behövs bara om en bots Slack-app inte får läsa e-postadresser; annars känns du igen på e-post. {HOW_TO}
       </p>
       <form
@@ -137,7 +137,7 @@ export function PersonSlackId({
   };
   return (
     <div className="flex flex-col gap-1.5" data-testid="person-slack">
-      <label htmlFor={inputId} className="text-[13px] font-medium">
+      <label htmlFor={inputId} className="text-[13.5px] font-medium">
         Slack-id
       </label>
       <div className="flex items-center gap-2">

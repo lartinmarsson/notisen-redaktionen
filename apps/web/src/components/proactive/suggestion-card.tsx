@@ -31,8 +31,8 @@ function safeUrl(url: string | null): string | null {
 export function Block({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
     <div>
-      <p className="mb-0.5 text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">{label}</p>
-      <div className="text-[13.5px] leading-relaxed [overflow-wrap:anywhere]" data-testid={testId}>
+      <p className="mb-0.5 text-[12px] font-semibold tracking-wide text-text-3 uppercase">{label}</p>
+      <div className="text-[14px] leading-relaxed [overflow-wrap:anywhere]" data-testid={testId}>
         {children}
       </div>
     </div>
@@ -47,7 +47,7 @@ export function SnoozePanel({ onSnooze, busy, testId = "suggestion-snooze" }: { 
   const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid={testId}>
-      <p className="text-[12.5px] font-medium">Påminn mig</p>
+      <p className="text-[13px] font-medium">Påminn mig</p>
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" disabled={busy} onClick={() => onSnooze(inHours(1))} data-testid="snooze-hour">
           Om en timme
@@ -99,13 +99,13 @@ function DismissPanel({ suggestion, onDismiss, busy }: { suggestion: Suggestion;
   const [rule, setRule] = useState("");
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid="suggestion-dismiss">
-      <label className="flex items-center gap-2 text-[13px]">
+      <label className="flex items-center gap-2 text-[13.5px]">
         <input type="checkbox" checked={neverAgain} onChange={(e) => setNeverAgain(e.target.checked)} data-testid="dismiss-never-again" />
         Föreslå inte sånt här igen
       </label>
       {neverAgain && (
         <div className="flex flex-col gap-1">
-          <label htmlFor={`rule-${suggestion.id}`} className="text-[12px] text-text-3">
+          <label htmlFor={`rule-${suggestion.id}`} className="text-[12.5px] text-text-3">
             Med egna ord (valfritt) – annars används förslagets rubrik
           </label>
           <TextArea
@@ -202,7 +202,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
       aria-label={`Förslag: ${suggestion.title}`}
     >
       {context}
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2 px-4 py-2 text-[12.5px] text-text-3">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2 px-4 py-2 text-[13px] text-text-3">
         <Lightbulb className="size-4 shrink-0 text-accent-text" aria-hidden />
         <span className="font-medium text-text-2">Förslag från {suggestion.botName}</span>
         {suggestion.urgent && (
@@ -227,7 +227,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
         <Block label="Varför" testId="suggestion-why">
           {suggestion.why}
           {suggestion.urgent && suggestion.urgentReason && (
-            <span className="mt-0.5 block text-[12.5px] text-danger">Brådskande enligt din regel: {suggestion.urgentReason}</span>
+            <span className="mt-0.5 block text-[13px] text-danger">Brådskande enligt din regel: {suggestion.urgentReason}</span>
           )}
         </Block>
         {sources.length > 0 && (
@@ -236,7 +236,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
               {sources.map((s, i) => {
                 const href = safeUrl(s.url);
                 return (
-                  <li key={i} className="flex min-w-0 items-center gap-1 text-[13px]">
+                  <li key={i} className="flex min-w-0 items-center gap-1 text-[13.5px]">
                     {href ? (
                       <a
                         href={href}
@@ -256,7 +256,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
                 );
               })}
             </ul>
-            <p className="mt-0.5 text-[11.5px] text-text-3">Länkarna öppnas hos källan. Stringer hämtar eller bäddar aldrig in dem.</p>
+            <p className="mt-0.5 text-[12px] text-text-3">Länkarna öppnas hos källan. Stringer hämtar eller bäddar aldrig in dem.</p>
           </Block>
         )}
         <Block label="Föreslagen åtgärd" testId="suggestion-action">
@@ -265,7 +265,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
         {suggestion.boardPostId && (
           <Link
             href={`/anslagstavla/${suggestion.boardPostId}`}
-            className="inline-flex items-center gap-0.5 self-start text-[12.5px] font-medium text-accent-text hover:underline"
+            className="inline-flex items-center gap-0.5 self-start text-[13px] font-medium text-accent-text hover:underline"
           >
             Inlägget på anslagstavlan
             <ArrowUpRight className="size-3" aria-hidden />
@@ -273,13 +273,13 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
         )}
 
         {suggestion.status === "snoozed" && suggestion.snoozedUntil && (
-          <p className="flex items-center gap-1 text-[12.5px] text-text-3" data-testid="suggestion-snoozed">
+          <p className="flex items-center gap-1 text-[13px] text-text-3" data-testid="suggestion-snoozed">
             <Clock className="size-3.5" aria-hidden />
             Tillbaka {formatAhead(suggestion.snoozedUntil)}
           </p>
         )}
         {suggestion.status === "accepted" && (
-          <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-ok" data-testid="suggestion-accepted">
+          <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-ok" data-testid="suggestion-accepted">
             <Check className="size-3.5" aria-hidden />
             Godtaget – {suggestion.botName} arbetar med det i sin tråd.
             <Link href={`/bot/${suggestion.botId}`} className="font-medium text-accent-text hover:underline">
@@ -288,13 +288,13 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
           </p>
         )}
         {suggestion.status === "routine" && (
-          <p className="flex items-center gap-1 text-[12.5px] text-ok">
+          <p className="flex items-center gap-1 text-[13px] text-ok">
             <CalendarClock className="size-3.5" aria-hidden />
             Blev en rutin.
           </p>
         )}
         {done && (
-          <p role="status" className="text-[12.5px] text-text-2" data-testid="suggestion-done">
+          <p role="status" className="text-[13px] text-text-2" data-testid="suggestion-done">
             {done}
           </p>
         )}
@@ -304,11 +304,11 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
         {panel === "routine" && routineDraft ? (
           <div className="rounded-lg border border-accent/40 p-3" data-testid="suggestion-routine">
             {routineNote ? (
-              <p className="mb-2 text-[12.5px] text-text-2" data-testid="suggestion-routine-note">
+              <p className="mb-2 text-[13px] text-text-2" data-testid="suggestion-routine-note">
                 {routineNote}
               </p>
             ) : (
-              <p className="mb-2 text-[12.5px] text-text-2">Ett förslag på rutin utifrån åtgärden. Ändra och spara.</p>
+              <p className="mb-2 text-[13px] text-text-2">Ett förslag på rutin utifrån åtgärden. Ändra och spara.</p>
             )}
             <RoutineEditor
               botId={suggestion.botId}
@@ -337,7 +337,7 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
                   </Button>
                   <Select
                     aria-label="Nivå när boten gör det"
-                    className="h-7 w-auto py-0 text-[12.5px]"
+                    className="h-7 w-auto py-0 text-[13px]"
                     value={tier}
                     onChange={(e) => setTier(e.target.value === "heavy" ? "heavy" : "standard")}
                     data-testid="suggestion-tier"

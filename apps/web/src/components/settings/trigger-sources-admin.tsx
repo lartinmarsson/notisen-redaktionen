@@ -150,7 +150,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
       data-kind={kind}
     >
       {source && (
-        <p className="text-[12.5px] text-text-3" data-testid="trigger-source-saved">
+        <p className="text-[13px] text-text-3" data-testid="trigger-source-saved">
           Sparad {formatWhen(source.updatedAt)}. Ägare kan nu skapa ”{KIND_LABEL[kind]}” för bots med åtkomst till {connector.name}.
         </p>
       )}
@@ -174,7 +174,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
         )}
       </Field>
       {chosen && !pollable(chosen) && (
-        <p className="text-[12.5px] text-attention" data-testid="trigger-source-tool-warning">
+        <p className="text-[13px] text-attention" data-testid="trigger-source-tool-warning">
           {chosen.name} är inte godkänt som läsverktyg utan kategorier. Godkänn det under Godkänn verktyg först.
         </p>
       )}
@@ -182,7 +182,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
         <TextArea
           id={`${id}-args`}
           rows={Math.min(8, Math.max(3, draft.args.split("\n").length))}
-          className="font-mono text-[12.5px]"
+          className="font-mono text-[13px]"
           spellCheck={false}
           value={draft.args}
           onChange={(e) => set({ args: e.target.value })}
@@ -190,7 +190,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
           data-testid="trigger-source-args"
         />
       </Field>
-      <div className="rounded-lg bg-surface-2 px-3 py-2 text-[12px] leading-relaxed text-text-2" data-testid="trigger-source-help">
+      <div className="rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-text-2" data-testid="trigger-source-help">
         <p className="font-medium text-text">Platshållare i argumenten</p>
         <ul className="mt-0.5 grid gap-x-4 sm:grid-cols-2">
           <li>
@@ -215,9 +215,9 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
         </p>
       </div>
       <fieldset className="grid gap-x-3 gap-y-2 sm:grid-cols-2">
-        <legend className="mb-1 text-[13px] font-medium">Sökvägar i svaret</legend>
+        <legend className="mb-1 text-[13.5px] font-medium">Sökvägar i svaret</legend>
         {PATHS.map((p) => (
-          <label key={p.key} className="flex flex-col gap-1 text-[12.5px]">
+          <label key={p.key} className="flex flex-col gap-1 text-[13px]">
             <span className="text-text-2">
               {p.label}
               {p.required ? " *" : ""}
@@ -226,7 +226,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
               value={draft.paths[p.key]}
               onChange={(e) => setPath(p.key, e.target.value)}
               placeholder={kind === "mail" ? p.mail : p.file}
-              className="h-8 font-mono text-[12.5px]"
+              className="h-8 font-mono text-[13px]"
               spellCheck={false}
               data-testid={`trigger-source-path-${p.key}`}
             />
@@ -235,7 +235,7 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
       </fieldset>
       <ErrorText error={error} />
       {saved && (
-        <p role="status" className="text-[12.5px] text-text-2" data-testid="trigger-source-ok">
+        <p role="status" className="text-[13px] text-text-2" data-testid="trigger-source-ok">
           Källan sparades.
         </p>
       )}
@@ -262,14 +262,14 @@ function SourceForm({ connector, kind, source }: { connector: AdminConnector; ki
 function TestResult({ result, kind }: { result: TestTriggerSourceResponse; kind: ConnectorTriggerKind }) {
   if (result.error) {
     return (
-      <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]" data-testid="trigger-source-test-error" data-code={result.errorCode ?? undefined}>
+      <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13.5px]" data-testid="trigger-source-test-error" data-code={result.errorCode ?? undefined}>
         {result.error}
       </p>
     );
   }
   return (
     <div className="flex flex-col gap-1.5" data-testid="trigger-source-test-result">
-      <p className="text-[12.5px] text-text-2" data-testid="trigger-source-test-summary">
+      <p className="text-[13px] text-text-2" data-testid="trigger-source-test-summary">
         {result.total === 0
           ? "Verktyget svarade men listan var tom just nu."
           : `${result.total} ${result.total === 1 ? "post" : "poster"} hittades${result.items.length < result.total ? `, de första ${result.items.length} visas` : ""}.`}
@@ -282,7 +282,7 @@ function TestResult({ result, kind }: { result: TestTriggerSourceResponse; kind:
       </p>
       {result.items.length > 0 && (
         <div className="scroll-thin overflow-x-auto rounded-lg border border-line">
-          <table className="w-full min-w-[480px] text-left text-[12px]">
+          <table className="w-full min-w-[480px] text-left text-[12.5px]">
             <thead className="bg-surface-2 text-text-3">
               <tr>
                 <th className="px-2 py-1 font-medium">{kind === "mail" ? "Ämne" : "Namn"}</th>
@@ -334,13 +334,13 @@ export function TriggerSourcesAdmin({ connector }: { connector: AdminConnector }
   const sources = useTriggerSources(connector.id);
   const [kind, setKind] = useState<ConnectorTriggerKind>("mail");
   if (sources.isPending) return <Spinner className="size-4 text-text-3" label="Laddar källor" />;
-  if (sources.error) return <p className="text-[13px] text-danger">{errorMessage(sources.error)}</p>;
+  if (sources.error) return <p className="text-[13.5px] text-danger">{errorMessage(sources.error)}</p>;
   const source = sources.data.find((s) => s.kind === kind);
   return (
     <section className="flex flex-col gap-3" data-testid="trigger-sources-admin" aria-label={`Källa för triggers i ${connector.name}`}>
       <div>
-        <h5 className="text-[13.5px] font-semibold">Källa för triggers</h5>
-        <p className="text-[12.5px] text-text-3">
+        <h5 className="text-[14px] font-semibold">Källa för triggers</h5>
+        <p className="text-[13px] text-text-3">
           Hubben kontrollerar ett läsverktyg med jämna mellanrum, med ägarens egen inloggning, och startar botens uppgift när
           något nytt dyker upp. Ställ in det här en gång, så kan ägarna skapa ”Nytt mejl” eller ”Ny fil” för sina bots.
         </p>

@@ -47,7 +47,7 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <ArrowLeft className="size-4" aria-hidden />
           </IconButton>
           <BotAvatar avatar={bot.avatar} size={22} />
-          <h2 className="min-w-0 flex-1 truncate text-[14px] font-semibold">Aktivitet · {bot.name}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-[14.5px] font-semibold">Aktivitet · {bot.name}</h2>
           <IconButton label="Stäng detaljer" onClick={onClose} data-testid="close-details">
             <X className="size-4" aria-hidden />
           </IconButton>
@@ -96,7 +96,7 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     >
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-4">
         <BotAvatar avatar={bot.avatar} size={26} />
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{bot.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[14.5px] font-semibold">{bot.name}</span>
         <IconButton label="Stäng detaljer" onClick={onClose} data-testid="close-details">
           <X className="size-4" aria-hidden />
         </IconButton>
@@ -106,13 +106,13 @@ function PanelBody({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <Tabs.Trigger
             key={t.value}
             value={t.value}
-            className="relative h-10 shrink-0 px-2.5 text-[13px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
+            className="relative h-10 shrink-0 px-2.5 text-[13.5px] font-medium text-text-2 hover:text-text data-[state=active]:text-text data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-accent"
           >
             {t.label}
           </Tabs.Trigger>
         ))}
       </Tabs.List>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         <Tabs.Content value="overview" className={CONTENT}>
           <OverviewTab bot={bot} />
         </Tabs.Content>
@@ -138,11 +138,9 @@ export function DetailsPanel({ bot }: { bot: Bot }) {
   if (wide) {
     if (!detailsOpen) return null;
     return (
-      // Lists and settings get more room on big screens; the chat keeps at least ~640 px.
+      // One fixed width for every tab, so the panel never jumps when you switch tabs or the content changes.
       <aside
-        className={`flex shrink-0 flex-col border-l border-line bg-surface transition-[width] duration-150 ${
-          detailsTab === "overview" || detailsTab === "knowledge" ? "w-[420px]" : "w-[420px] min-[1560px]:w-[600px]"
-        }`}
+        className="flex w-[440px] shrink-0 flex-col overflow-hidden border-l border-line bg-surface"
         aria-label="Detaljer"
         data-testid="details-panel"
         data-tab={detailsTab}

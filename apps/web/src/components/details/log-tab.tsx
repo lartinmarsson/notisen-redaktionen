@@ -102,7 +102,7 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
         <ChevronRight className={`mt-1 size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px]">{formatWhen(run.createdAt)}</span>
+            <span className="text-[13.5px]">{formatWhen(run.createdAt)}</span>
             <Badge tone={statusTone(run)}>
               {run.waitingForExchangeId ? (run.statusLine ?? "Väntar på en annan bot") : RUN_STATUS_LABELS[run.status]}
             </Badge>
@@ -114,7 +114,7 @@ function RunRow({ run, focused = false }: { run: Run; focused?: boolean }) {
               run.trigger !== "message" && <Badge>{RUN_TRIGGER_LABELS[run.trigger]}</Badge>
             )}
             {run.manual && run.trigger !== "message" && (
-              <span className="text-[12px] text-text-3" data-testid="run-row-manual">
+              <span className="text-[12.5px] text-text-3" data-testid="run-row-manual">
                 Kört för hand
               </span>
             )}
@@ -160,11 +160,11 @@ function EventLog({ bot }: { bot: Bot }) {
   return (
     <>
       {all.length === 0 ? (
-        <p className="text-[13px] text-text-3">Inga händelser ännu.</p>
+        <p className="text-[13.5px] text-text-3">Inga händelser ännu.</p>
       ) : (
         <ol className="flex flex-col">
           {all.map((e) => (
-            <li key={e.id} data-testid="event-row" className="flex items-baseline gap-3 border-b border-line py-1.5 text-[12.5px] last:border-0">
+            <li key={e.id} data-testid="event-row" className="flex items-baseline gap-3 border-b border-line py-1.5 text-[13px] last:border-0">
               <span className="tabular w-24 shrink-0 text-text-3">{formatWhen(e.createdAt)}</span>
               <span className="min-w-0 flex-1" data-testid="event-label" data-type={e.type}>
                 {activityLabel(e)}
@@ -208,7 +208,7 @@ function Exchanges({ bot }: { bot: Bot }) {
       : `Ingen bot har frågat ${bot.name} än.`;
   return (
     <section>
-      <h3 className="mb-2 text-[13px] font-semibold">Mellan bots</h3>
+      <h3 className="mb-2 text-[13.5px] font-semibold">Mellan bots</h3>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <Segmented
           label="Typ"
@@ -236,13 +236,13 @@ function Exchanges({ bot }: { bot: Bot }) {
       ) : query.error ? (
         <p role="alert" className="text-sm text-danger">{errorMessage(query.error)}</p>
       ) : list.length === 0 ? (
-        <p className="text-[13px] text-text-3">{empty}</p>
+        <p className="text-[13.5px] text-text-3">{empty}</p>
       ) : (
         <ul className="divide-y divide-line" data-testid="exchange-log">
           {list.map((x) => (
             <li key={x.id} data-testid="exchange-log-row" data-direction={direction} data-kind={x.kind} data-status={x.status}>
               <Link href={`/fraga/${x.id}`} className="flex flex-col gap-0.5 rounded-md py-2 hover:bg-surface-2">
-                <span className="flex flex-wrap items-center gap-x-2 text-[13px]">
+                <span className="flex flex-wrap items-center gap-x-2 text-[13.5px]">
                   <span className="font-medium">{title(x)}</span>
                   <ExchangeStatusText status={x.status} kind={x.kind} delivery={x.handoffDelivery} className="text-xs" />
                   <span className="ml-auto text-xs text-text-3">{formatWhen(x.createdAt)}</span>
@@ -282,13 +282,13 @@ export function LogTab({ bot }: { bot: Bot }) {
     <div className="flex flex-col gap-6">
       {focusRunId && runs.isSuccess && !listed && <FocusedRun runId={focusRunId} />}
       <section>
-        <h3 className="mb-1 text-[13px] font-semibold">Uppdrag</h3>
+        <h3 className="mb-1 text-[13.5px] font-semibold">Uppdrag</h3>
         {runs.isPending ? (
           <Spinner className="size-4 text-text-3" label="Laddar uppdrag" />
         ) : runs.error ? (
           <p role="alert" className="text-sm text-danger">{errorMessage(runs.error)}</p>
         ) : runs.data.length === 0 ? (
-          <p className="text-[13px] text-text-3">Inga uppdrag ännu.</p>
+          <p className="text-[13.5px] text-text-3">Inga uppdrag ännu.</p>
         ) : (
           <ul className="divide-y divide-line" data-testid="runs">
             {runs.data.map((r) => (
@@ -299,7 +299,7 @@ export function LogTab({ bot }: { bot: Bot }) {
       </section>
       <Exchanges bot={bot} />
       <section>
-        <h3 className="mb-1 text-[13px] font-semibold">Händelselogg</h3>
+        <h3 className="mb-1 text-[13.5px] font-semibold">Händelselogg</h3>
         <EventLog bot={bot} />
       </section>
     </div>

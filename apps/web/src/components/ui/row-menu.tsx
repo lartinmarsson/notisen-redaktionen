@@ -15,8 +15,8 @@ export type RowMenuItem = {
   separatorBefore?: boolean;
 };
 
-const CONTENT = "z-50 min-w-[180px] rounded-lg border border-line bg-surface p-1 text-[13px] shadow-pop focus:outline-none";
-const ITEM = "flex h-8 cursor-default items-center rounded-md px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
+const CONTENT = "z-50 min-w-[190px] rounded-[14px] border border-line bg-surface p-1.5 text-[13.5px] shadow-pop focus:outline-none";
+const ITEM = "flex h-9 cursor-default items-center rounded-lg px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
 
 /**
  * The "…" of a list row: everything but the quick actions. Visible on hover and focus with a
@@ -31,7 +31,7 @@ export function RowMenu({ label, items, alwaysVisible = false }: { label: string
       <DropdownMenu.Root>
         <DropdownMenu.Trigger
           aria-label={label}
-          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-surface-3 hover:text-text data-[state=open]:bg-surface-3 data-[state=open]:opacity-100 ${
+          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text data-[state=open]:bg-surface-2 data-[state=open]:opacity-100 ${
             alwaysVisible ? "" : "pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 pointer-fine:focus-visible:opacity-100"
           }`}
           data-testid="row-menu"
@@ -59,7 +59,7 @@ export function RowMenu({ label, items, alwaysVisible = false }: { label: string
       {confirm?.confirm && (
         <Dialog open onOpenChange={(o) => !o && setConfirm(null)} title={confirm.confirm.title}>
           <div className="flex flex-col gap-4" data-testid="confirm-dialog">
-            <p className="text-[13.5px] text-text-2">{confirm.confirm.text}</p>
+            <p className="text-[14px] text-text-2">{confirm.confirm.text}</p>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setConfirm(null)}>Avbryt</Button>
               <Button

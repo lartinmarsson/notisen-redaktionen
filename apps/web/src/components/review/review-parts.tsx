@@ -35,7 +35,7 @@ export function ImportantCheckbox({
         data-testid="important-checkbox"
       />
       <label htmlFor={id} className="flex flex-col gap-0.5">
-        <span className="text-[13px] font-medium">Granska svaren oberoende</span>
+        <span className="text-[13.5px] font-medium">Granska svaren oberoende</span>
         <span className="text-xs text-text-3">En modell från en annan tillverkare läser {what} svar innan du får dem. Kostar ett extra anrop.</span>
       </label>
     </div>
@@ -101,7 +101,7 @@ function independenceText(review: RunReview): string | null {
 export function ReviewFacts({ review }: { review: RunReview }) {
   const independence = independenceText(review);
   return (
-    <div className="flex flex-col gap-1.5 text-[12.5px]" data-testid="review-facts" data-status={review.status}>
+    <div className="flex flex-col gap-1.5 text-[13px]" data-testid="review-facts" data-status={review.status}>
       {review.remarks.length > 0 && (
         <div>
           <p className="font-medium">{review.corrected ? "Anmärkningarna som svaret rättades efter" : "Anmärkningar"}</p>
@@ -151,7 +151,7 @@ export function ReviewLine({ run }: { run: Pick<Run, "id" | "review"> }) {
         aria-expanded={expandable ? open : undefined}
         disabled={!expandable}
         onClick={() => setOpen(!open)}
-        className={`-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-[11.5px] hover:bg-surface-2 disabled:hover:bg-transparent ${tone(review)}`}
+        className={`-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-[12px] hover:bg-surface-2 disabled:hover:bg-transparent ${tone(review)}`}
         data-testid="review-line-toggle"
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""} ${expandable ? "" : "invisible"}`} aria-hidden />

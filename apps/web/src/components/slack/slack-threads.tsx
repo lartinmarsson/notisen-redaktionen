@@ -30,7 +30,7 @@ function ThreadRow({ thread, onOpen }: { thread: SlackThread; onOpen: () => void
       >
         <Icon className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-[13px] ${unread > 0 ? "font-semibold" : "font-medium"}`} data-testid="slack-thread-title">
+          <span className={`block truncate text-[13.5px] ${unread > 0 ? "font-semibold" : "font-medium"}`} data-testid="slack-thread-title">
             {thread.title || "(utan text)"}
           </span>
           {people.length > 0 && (
@@ -78,7 +78,7 @@ export function SlackThreadList({ bot }: { bot: Bot }) {
         Samtal där {bot.name} deltog i Slack. Här läser du en kopia; svaren skrivs i Slack.
       </p>
       {all.length === 0 ? (
-        <p className="text-[13px] text-text-3" data-testid="slack-threads-empty">
+        <p className="text-[13.5px] text-text-3" data-testid="slack-threads-empty">
           Inga samtal ännu. Nämn @{bot.name} i en kanal där boten är inbjuden, eller skriv direkt till den.
         </p>
       ) : (

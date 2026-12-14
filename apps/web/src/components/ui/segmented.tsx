@@ -53,7 +53,7 @@ export function Segmented<T extends string>({
             onClick={() => !checked && onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              "h-7 rounded-md px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors disabled:opacity-50",
+              "h-7 rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors disabled:opacity-50",
               checked ? "bg-surface text-text shadow-sm" : "text-text-2 hover:text-text",
             )}
           >

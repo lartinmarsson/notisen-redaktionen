@@ -38,10 +38,10 @@ function TextBody({ path }: { path: string }) {
       gone = true;
     };
   }, [path]);
-  if (error) return <p className="p-4 text-[13px] text-danger">{error}</p>;
-  if (text === null) return <p className="p-4 text-[13px] text-text-3">Hämtar filen …</p>;
+  if (error) return <p className="p-4 text-[13.5px] text-danger">{error}</p>;
+  if (text === null) return <p className="p-4 text-[13.5px] text-text-3">Hämtar filen …</p>;
   return (
-    <pre className="scroll-thin h-full overflow-auto p-4 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="file-viewer-text">
+    <pre className="scroll-thin h-full overflow-auto p-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="file-viewer-text">
       {text}
     </pre>
   );
@@ -62,14 +62,14 @@ export function FileViewer({ file, onClose }: { file: MessageFile | null; onClos
           {file && (
             <>
               <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-                <RDialog.Title className="min-w-0 flex-1 truncate text-[14px] font-semibold" data-testid="file-viewer-name">
+                <RDialog.Title className="min-w-0 flex-1 truncate text-[14.5px] font-semibold" data-testid="file-viewer-name">
                   {file.name}
                 </RDialog.Title>
-                <RDialog.Description className="hidden text-[12px] text-text-3 sm:block">{formatBytes(file.size)}</RDialog.Description>
+                <RDialog.Description className="hidden text-[12.5px] text-text-3 sm:block">{formatBytes(file.size)}</RDialog.Description>
                 <a
                   href={workspaceFileUrl(file.path)}
                   download={file.name}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[13px] font-medium hover:bg-surface-2"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[13.5px] font-medium hover:bg-surface-2"
                   data-testid="file-viewer-download"
                 >
                   <Download className="size-3.5" aria-hidden />
@@ -117,7 +117,7 @@ export function FileChip({ file, onView }: { file: MessageFile; onView: (f: Mess
     </>
   );
   const cls =
-    "inline-flex h-9 max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-[12.5px] hover:border-line-strong hover:bg-surface-2";
+    "inline-flex h-9 max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-[13px] hover:border-line-strong hover:bg-surface-2";
   return kind ? (
     <button type="button" className={cls} onClick={() => onView(file)} title={`Öppna ${file.name}`} data-testid="file-chip" data-path={file.path}>
       {inner}

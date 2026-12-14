@@ -59,10 +59,10 @@ export function BlockedDomainsAdmin() {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="blocked-domains-title" data-testid="blocked-domains">
       <div>
-        <h3 id="blocked-domains-title" className="text-[14px] font-semibold">
+        <h3 id="blocked-domains-title" className="text-[14.5px] font-semibold">
           Spärrade domäner för webbläsaren
         </h3>
-        <p className="mt-0.5 text-[13px] text-text-2">
+        <p className="mt-0.5 text-[13.5px] text-text-2">
           Ingen bot kan öppna en spärrad domän eller dess underdomäner, och ingen sida kan hämta något därifrån. Gäller alla bots, även
           på tillåtna sajter.
         </p>
@@ -90,13 +90,13 @@ export function BlockedDomainsAdmin() {
       ) : list.error ? (
         <ErrorText error={errorMessage(list.error)} />
       ) : list.data.length === 0 ? (
-        <p className="text-[12.5px] text-text-3">Inga domäner är spärrade.</p>
+        <p className="text-[13px] text-text-3">Inga domäner är spärrade.</p>
       ) : (
         <ul className="flex max-w-md flex-col divide-y divide-line rounded-lg border border-line" aria-label="Spärrade domäner">
           {list.data.map((d) => (
             <li key={d.id} className="flex items-center gap-2 px-3 py-2" data-testid="blocked-domain" data-domain={d.domain}>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium">{d.domain}</span>
+                <span className="block truncate text-[13.5px] font-medium">{d.domain}</span>
                 <span className="block text-xs text-text-3">Spärrad {formatWhen(d.createdAt)}</span>
               </span>
               <IconButton size="sm" label={`Ta bort spärren för ${d.domain}`} disabled={busy} onClick={() => void remove(d.id)}>

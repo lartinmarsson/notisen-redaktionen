@@ -59,7 +59,7 @@ function NoteItem({ note }: { note: MemoryNote }) {
           </div>
         </form>
       ) : (
-        <p className="text-[13.5px] leading-snug" data-testid="memory-text">
+        <p className="text-[14px] leading-snug" data-testid="memory-text">
           {note.text}
         </p>
       )}
@@ -113,7 +113,7 @@ function NoteItem({ note }: { note: MemoryNote }) {
 }
 
 export function MemoryList({ notes, empty, testId }: { notes: MemoryNote[]; empty: string; testId: string }) {
-  if (notes.length === 0) return <p className="py-2 text-[13px] text-text-3" data-testid={testId}>{empty}</p>;
+  if (notes.length === 0) return <p className="py-2 text-[13.5px] text-text-3" data-testid={testId}>{empty}</p>;
   return (
     <ul className="divide-y divide-line" data-testid={testId}>
       {notes.map((n) => (

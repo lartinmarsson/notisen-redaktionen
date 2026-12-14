@@ -62,10 +62,10 @@ export function SlackWorkspaceAdmin() {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="slack-workspace-title" data-testid="slack-workspace-admin">
       <div>
-        <h3 id="slack-workspace-title" className="text-[14px] font-semibold">
+        <h3 id="slack-workspace-title" className="text-[14.5px] font-semibold">
           Slack-arbetsyta
         </h3>
-        <p className="mt-0.5 text-[13px] text-text-2">
+        <p className="mt-0.5 text-[13.5px] text-text-2">
           Med en kopplad arbetsyta räcker det att ägaren trycker Anslut under botens Slack, så skapas en egen Slack-app för boten.
         </p>
       </div>
@@ -75,7 +75,7 @@ export function SlackWorkspaceAdmin() {
         <ErrorText error={errorMessage(q.error)} />
       ) : ws && !editing ? (
         <div className="flex flex-col gap-2">
-          <p className={`text-[13px] font-medium ${ws.error ? "text-danger" : "text-ok"}`} role="status" data-testid="slack-workspace-status">
+          <p className={`text-[13.5px] font-medium ${ws.error ? "text-danger" : "text-ok"}`} role="status" data-testid="slack-workspace-status">
             {ws.error ? `Fel: ${ws.error}` : `Ansluten till ${ws.teamName ?? ws.teamId ?? "Slack"} · förnyas automatiskt`}
           </p>
           {ws.expiresAt && !ws.error && (
@@ -95,7 +95,7 @@ export function SlackWorkspaceAdmin() {
         </div>
       ) : (
         <form className="flex max-w-md flex-col gap-3" onSubmit={(e) => void save(e)} autoComplete="off" data-testid="slack-workspace-form">
-          <ol className="flex list-decimal flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-text-2">
+          <ol className="flex list-decimal flex-col gap-1 pl-5 text-[13px] leading-relaxed text-text-2">
             <li>
               Öppna{" "}
               <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer" className="font-medium text-accent-text hover:underline">

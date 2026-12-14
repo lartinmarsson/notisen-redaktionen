@@ -25,7 +25,8 @@ function OutcomeIcon({ outcome }: { outcome: ToolCall["outcome"] }) {
   }
 }
 
-function preview(t: ToolCall): string {
+/** The call's main argument in one line (the address, path, recipient or text), for its row. */
+export function toolPreview(t: ToolCall): string {
   if (t.tool === "run_code") return "";
   const a = t.arguments;
   const v = a.url ?? a.path ?? a.to ?? a.text ?? Object.values(a).find((x) => typeof x === "string") ?? null;
@@ -40,7 +41,7 @@ function ConnectorAction({ code, connectorId, connectorName }: { code: ToolCallE
       href={href}
       data-testid="tool-row-action"
       data-code={code ?? undefined}
-      className="mt-1 ml-6 inline-flex h-8 items-center gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 text-[13px] font-medium text-attention hover:opacity-90"
+      className="mt-1 ml-6 inline-flex h-8 items-center gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 text-[13.5px] font-medium text-attention hover:opacity-90"
     >
       {icon}
       {label}
@@ -84,12 +85,12 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
   const running = toolCall.outcome === "running";
   const hits = searchHits(toolCall);
   return (
-    <div className="pl-9" data-testid="tool-row" data-tool={toolCall.tool} data-outcome={toolCall.outcome} data-error-code={toolCall.errorCode ?? undefined}>
+    <div className="pl-10" data-testid="tool-row" data-tool={toolCall.tool} data-outcome={toolCall.outcome} data-error-code={toolCall.errorCode ?? undefined}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 pl-1 text-left text-[12.5px] text-text-3 hover:bg-surface-2"
+        className="group flex max-w-full items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-2 text-left text-[13px] text-text-3 transition-colors hover:bg-surface-2"
         data-testid="tool-search-row"
       >
         <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
@@ -109,7 +110,7 @@ function SearchToolsRow({ toolCall }: { toolCall: ToolCall }) {
         {running ? <Spinner className="size-3.5 shrink-0 text-accent" /> : failed && <CircleAlert className="size-3.5 shrink-0 text-danger" aria-hidden />}
       </button>
       {failed && toolCall.error && (
-        <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
+        <p className="ml-6 text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
           {(toolCall.errorCode && TOOL_ERROR_LABELS[toolCall.errorCode]) ?? toolCall.error}
         </p>
       )}
@@ -144,12 +145,12 @@ function CallRow({ toolCall }: { toolCall: ToolCall }) {
   const tools = useTools(toolCall.botId);
   const connectorName = toolCall.connectorId ? (toolCall.connectorName ?? "App") : null;
   const name = displayToolName(toolCall.tool, connectorName, findBotTool(tools.data, toolCall.tool)?.title);
-  const p = preview(toolCall);
+  const p = toolPreview(toolCall);
   const failed = toolCall.outcome === "error" || toolCall.outcome === "refused";
   const isCode = toolCall.tool === "run_code";
   return (
     <div
-      className="pl-9"
+      className="pl-10"
       data-testid="tool-row"
       data-tool={toolCall.tool}
       data-outcome={toolCall.outcome}
@@ -159,7 +160,7 @@ function CallRow({ toolCall }: { toolCall: ToolCall }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 pl-1 text-[12.5px] text-text-2 hover:bg-surface-2"
+        className="group flex max-w-full items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-2 text-[13px] text-text-2 transition-colors hover:bg-surface-2"
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         <Wrench className="size-3 shrink-0 text-text-3" aria-hidden />
@@ -179,7 +180,7 @@ function CallRow({ toolCall }: { toolCall: ToolCall }) {
         </div>
       )}
       {failed && toolCall.error && !open && !isCode && (
-        <p className="ml-6 text-[12.5px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
+        <p className="ml-6 text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="tool-row-error">
           {(toolCall.errorCode && TOOL_ERROR_LABELS[toolCall.errorCode]) ?? toolCall.error}
         </p>
       )}
@@ -195,7 +196,7 @@ function CallRow({ toolCall }: { toolCall: ToolCall }) {
         <div className="mt-1 mb-2 ml-6 flex flex-col gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">
           {!isCode && <ArgumentsView args={toolCall.arguments} />}
           {toolCall.error && !isCode && (
-            <p className="text-[13px] text-danger [overflow-wrap:anywhere]">
+            <p className="text-[13.5px] text-danger [overflow-wrap:anywhere]">
               <span className="font-medium">Fel: </span>
               {toolCall.error}
             </p>

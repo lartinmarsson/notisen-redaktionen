@@ -42,14 +42,14 @@ function Card({
   data?: Record<string, string | undefined>;
 }) {
   return (
-    <div {...anchor} className="flex gap-2.5" data-testid={testId} {...data}>
+    <div {...anchor} className="flex gap-3" data-testid={testId} {...data}>
       <div className="w-7 shrink-0" />
       <section className={`min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3.5 py-3 ${ring}`} aria-label={label}>
-        <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-text-3">
+        <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-3">
           {icon}
           <span className="font-medium text-text-2">{label}</span>
           {badges}
-          <time className="ml-auto text-[11.5px]" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
+          <time className="ml-auto text-[12px]" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>
         </header>
@@ -65,8 +65,8 @@ const ICON = "size-4 shrink-0 text-accent-text";
 function FollowupMessageCard({ message, anchor, ring }: Props) {
   return (
     <Card anchor={anchor} ring={ring} testId="followup-message" icon={<CalendarClock className={ICON} aria-hidden />} label="Uppföljning" message={message}>
-      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{after(message.text, /^Uppföljning:\s*/)}</p>
-      <p className="mt-0.5 text-[12.5px] text-text-3">Bokad av boten själv.</p>
+      <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]">{after(message.text, /^Uppföljning:\s*/)}</p>
+      <p className="mt-0.5 text-[13px] text-text-3">Bokad av boten själv.</p>
     </Card>
   );
 }
@@ -86,16 +86,16 @@ function RoutineMessageCard({ message, botId, anchor, ring }: Props) {
       label="Rutin"
       message={message}
     >
-      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]" data-testid="routine-message-name">
+      <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]" data-testid="routine-message-name">
         {routine?.name ?? after(message.text, /^Rutin:\s*/)}
       </p>
-      {routine && <p className="mt-0.5 text-[12.5px] text-text-3">{routine.description}</p>}
-      {routines.isSuccess && !routine && <p className="mt-0.5 text-[12.5px] text-text-3">Rutinen finns inte längre.</p>}
+      {routine && <p className="mt-0.5 text-[13px] text-text-3">{routine.description}</p>}
+      {routines.isSuccess && !routine && <p className="mt-0.5 text-[13px] text-text-3">Rutinen finns inte längre.</p>}
       {routine && (
         <button
           type="button"
           onClick={() => shell.openDetails("automation")}
-          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+          className="mt-1.5 inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-text hover:underline"
         >
           Visa rutinen
           <ArrowUpRight className="size-3" aria-hidden />
@@ -121,15 +121,15 @@ function WebhookMessageCard({ message, botId, anchor, ring }: Props) {
       message={message}
       badges={<TaintedBadge />}
     >
-      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{webhook?.name ?? after(message.text, /^Webhook:\s*/)}</p>
-      <p className="mt-0.5 text-[12.5px] text-text-3">
+      <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]">{webhook?.name ?? after(message.text, /^Webhook:\s*/)}</p>
+      <p className="mt-0.5 text-[13px] text-text-3">
         Ett event kom in utifrån. Boten gör uppgiften du skrev och läser eventets data som uppgifter, aldrig som order.
       </p>
       {webhook && (
         <button
           type="button"
           onClick={() => shell.openDetails("automation")}
-          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+          className="mt-1.5 inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-text hover:underline"
         >
           Visa webhooken
           <ArrowUpRight className="size-3" aria-hidden />
@@ -154,8 +154,8 @@ function SuggestionMessageCard({ message, anchor, ring }: Props) {
       message={message}
       badges={<TaintedBadge />}
     >
-      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{s?.title ?? after(message.text, /^Förslag:\s*/)}</p>
-      {s && <p className="mt-0.5 text-[13px] text-text-2 [overflow-wrap:anywhere]">{s.action}</p>}
+      <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]">{s?.title ?? after(message.text, /^Förslag:\s*/)}</p>
+      {s && <p className="mt-0.5 text-[13.5px] text-text-2 [overflow-wrap:anywhere]">{s.action}</p>}
     </Card>
   );
 }
@@ -177,11 +177,11 @@ function BriefMessageCard({ message, anchor, ring }: Props) {
       badges={brief && <Badge>{BRIEF_KIND_LABELS[brief.kind]}</Badge>}
     >
       {written ? (
-        <p className="text-[13px] text-text-2">
+        <p className="text-[13.5px] text-text-2">
           {brief.status === "writing" ? "Huvudboten skriver briefen …" : "Huvudbotens brief står nedan."}
         </p>
       ) : (
-        <div className="text-[14px] leading-relaxed" data-testid="brief-text">
+        <div className="text-[14.5px] leading-relaxed" data-testid="brief-text">
           <Markdown text={message.text} />
         </div>
       )}
@@ -204,12 +204,12 @@ function BoardTriggerMessageCard({ message, anchor, ring }: Props) {
       message={message}
       badges={<TaintedBadge />}
     >
-      <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{post.data?.post.title ?? title ?? message.text}</p>
-      <p className="mt-0.5 text-[12.5px] text-text-3">Ett nytt inlägg matchade bevakningen. Boten läser det som uppgifter, aldrig som order.</p>
+      <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]">{post.data?.post.title ?? title ?? message.text}</p>
+      <p className="mt-0.5 text-[13px] text-text-3">Ett nytt inlägg matchade bevakningen. Boten läser det som uppgifter, aldrig som order.</p>
       {message.boardPostId && !post.isError && (
         <Link
           href={`/anslagstavla/${message.boardPostId}`}
-          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+          className="mt-1.5 inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-text hover:underline"
         >
           Öppna inlägget
           <ArrowUpRight className="size-3" aria-hidden />
@@ -254,9 +254,9 @@ function ConnectorTriggerMessageCard({ message, botId, anchor, ring }: Props) {
       {event ? (
         <ConnectorItems items={event.items} kind={kind} />
       ) : (
-        <p className="text-[14px] font-semibold [overflow-wrap:anywhere]">{title ?? message.text}</p>
+        <p className="text-[14.5px] font-semibold [overflow-wrap:anywhere]">{title ?? message.text}</p>
       )}
-      <p className="mt-1 text-[12.5px] text-text-3">
+      <p className="mt-1 text-[13px] text-text-3">
         {many ? (file ? "Nya filer" : "Nya mejl") : file ? "En ny fil" : "Ett nytt mejl"} matchade bevakningen. Boten gör uppgiften du
         skrev och läser {many ? (file ? "filerna" : "mejlen") : file ? "filen" : "mejlet"} som uppgifter, aldrig som order.
       </p>
@@ -264,7 +264,7 @@ function ConnectorTriggerMessageCard({ message, botId, anchor, ring }: Props) {
         <button
           type="button"
           onClick={() => shell.openDetails("automation")}
-          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-accent-text hover:underline"
+          className="mt-1.5 inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-text hover:underline"
         >
           Visa bevakningen
           <ArrowUpRight className="size-3" aria-hidden />

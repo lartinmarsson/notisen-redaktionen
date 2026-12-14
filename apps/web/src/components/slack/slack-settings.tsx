@@ -35,14 +35,14 @@ function SetupSteps({ bot }: { bot: Bot }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] font-medium hover:bg-surface-2"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13.5px] font-medium hover:bg-surface-2"
         data-testid="slack-steps-toggle"
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         Så skapar du Slack-appen
       </button>
       {open && (
-        <ol className="flex list-decimal flex-col gap-1.5 px-3 pb-3 pl-8 text-[12.5px] leading-relaxed text-text-2" data-testid="slack-steps-list">
+        <ol className="flex list-decimal flex-col gap-1.5 px-3 pb-3 pl-8 text-[13px] leading-relaxed text-text-2" data-testid="slack-steps-list">
           <li>
             Gå till api.slack.com/apps → <b>Create New App</b> → <b>From scratch</b>. Döp appen efter {bot.name} (en app per bot) och välj er
             arbetsyta.
@@ -198,11 +198,11 @@ function OneButton({ bot }: { bot: Bot }) {
   if (url) {
     return (
       <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3" role="status" data-testid="slack-install-waiting">
-        <p className="flex items-center gap-2 text-[13px] font-medium">
+        <p className="flex items-center gap-2 text-[13.5px] font-medium">
           <Spinner className="size-3" />
           Slutför i webbläsarfönstret som öppnades.
         </p>
-        <p className="text-[12.5px] text-text-2">Tryck Tillåt i Slack. Den här rutan ändras när {bot.name} är ansluten.</p>
+        <p className="text-[13px] text-text-2">Tryck Tillåt i Slack. Den här rutan ändras när {bot.name} är ansluten.</p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => window.open(url, windowName)} data-testid="slack-install-reopen">
             Öppna igen
@@ -261,7 +261,7 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-start gap-3">
-        <p className={`min-w-0 flex-1 text-[13px] font-medium ${tone}`} role="status" data-testid="slack-status" data-status={c.status} data-enabled={c.enabled}>
+        <p className={`min-w-0 flex-1 text-[13.5px] font-medium ${tone}`} role="status" data-testid="slack-status" data-status={c.status} data-enabled={c.enabled}>
           {slackStatusText(c)}
         </p>
         <Switch
@@ -271,7 +271,7 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
           onCheckedChange={(v) => void run(async () => setSlackConnection(qc, bot.id, (await api.setSlackEnabled(bot.id, v)).connection))}
         />
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]" data-testid="slack-facts">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]" data-testid="slack-facts">
         {c.teamName && <Fact label="Arbetsyta" testId="slack-team">{c.teamName}</Fact>}
         {c.botUserName && (
           <Fact label="Namn i Slack" testId="slack-bot-name">
@@ -297,7 +297,7 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
         <TokenForm bot={bot} replacing onDone={() => setReplace(false)} />
       ) : confirm ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 p-3" data-testid="slack-disconnect-confirm">
-          <span className="text-[13px]">
+          <span className="text-[13.5px]">
             {hubApp
               ? "Koppla från Slack? Appen tas bort ur Slack. Samtalen från Slack finns kvar i Stringer."
               : "Koppla från Slack? Nycklarna raderas. Samtalen från Slack finns kvar i Stringer."}
@@ -322,7 +322,7 @@ function Connected({ bot, c, hubApp }: { bot: Bot; c: SlackConnection; hubApp: b
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
           <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => openDetails("slack")} data-testid="slack-open-threads">
             Visa samtalen
           </button>
@@ -354,7 +354,7 @@ export function SlackSettingsSection({ bot }: { bot: Bot }) {
         <Connected bot={bot} c={c} hubApp={!!install.data?.appId} />
       ) : (
         <>
-          <p className="text-[12.5px] text-text-2">
+          <p className="text-[13px] text-text-2">
             Med en egen Slack-app svarar {bot.name} när någon nämner den i en kanal eller skriver direkt till den, med dina verktyg och dina
             regler. Godkännanden kommer till dig.
             {oneButton && ` Anslut skapar appen ${bot.name} i ${install.data?.teamName ?? "Slack"}.`}
@@ -364,7 +364,7 @@ export function SlackSettingsSection({ bot }: { bot: Bot }) {
               <OneButton bot={bot} />
               <button
                 type="button"
-                className="self-start text-[12.5px] font-medium text-text-3 hover:underline"
+                className="self-start text-[13px] font-medium text-text-3 hover:underline"
                 onClick={() => setManual(!manual)}
                 data-testid="slack-manual-toggle"
               >
@@ -379,7 +379,7 @@ export function SlackSettingsSection({ bot }: { bot: Bot }) {
             </>
           ) : (
             <>
-              <p className="text-[12.5px] text-text-3" data-testid="slack-install-unavailable">
+              <p className="text-[13px] text-text-3" data-testid="slack-install-unavailable">
                 När en admin har kopplat Slack-arbetsytan (Inställningar → Admin) räcker det att trycka Anslut.
               </p>
               <SetupSteps bot={bot} />

@@ -1,4 +1,4 @@
-import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 import { APP_URL } from "./env";
 
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
@@ -48,6 +48,28 @@ export async function send(page: Page, text: string) {
 
 export function lastBotMessage(page: Page) {
   return page.getByTestId("bot-message").last();
+}
+
+/** A bot answer that ends a run (its "…" has Visa info). Counting them waits for a run to finish. */
+/** Finished answers with a run: the run id is set only once the answer has stopped streaming. */
+export function runAnswers(page: Page | Locator) {
+  return page.locator('[data-testid="bot-message"][data-run-id]');
+}
+
+/** An answer's "…" → Visa info: the sheet with the run's facts and log (its content, data-run-id and data-tier). */
+export async function openRunInfo(page: Page, message: Locator) {
+  await message.hover();
+  await message.getByRole("button", { name: "Fler val för svaret" }).click();
+  await page.getByRole("menuitem", { name: "Visa info" }).click();
+  const info = page.getByTestId("run-info-sheet").getByTestId("run-info");
+  await expect(info).toBeVisible();
+  return info;
+}
+
+/** Closes the run's info sheet (Esc). */
+export async function closeRunInfo(page: Page) {
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("run-info-sheet")).toHaveCount(0);
 }
 
 export type DetailsTab = "Översikt" | "Automatik" | "Kunskap" | "Inställningar" | "Aktivitet";

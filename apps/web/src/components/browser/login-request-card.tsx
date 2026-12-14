@@ -101,10 +101,10 @@ export function LoginRequestCard({
       {context}
       <header className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 ${pending ? "bg-attention-soft" : "bg-surface-2"}`}>
         <KeyRound className={`size-4 shrink-0 ${pending ? "text-attention" : "text-text-3"}`} aria-hidden />
-        <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
+        <h3 id={titleId} className="min-w-0 flex-1 text-[13.5px] font-semibold">
           {botName} ber dig logga in
         </h3>
-        <Badge tone={pending ? "attention" : login.status === "done" ? "ok" : "neutral"} className="h-6 px-2 text-[12px]">
+        <Badge tone={pending ? "attention" : login.status === "done" ? "ok" : "neutral"} className="h-6 px-2 text-[12.5px]">
           {login.status === "done" && <Check className="size-3" aria-hidden />}
           <span data-testid="login-status">{BROWSER_LOGIN_STATUS_LABELS[login.status]}</span>
         </Badge>
@@ -115,11 +115,11 @@ export function LoginRequestCard({
             <Globe className="size-4 shrink-0 text-text-3" aria-hidden />
             {login.domain || login.url}
           </p>
-          <p className="truncate text-[12.5px] text-text-3" title={login.url}>
+          <p className="truncate text-[13px] text-text-3" title={login.url}>
             {login.url}
           </p>
         </div>
-        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]">
+        <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px]">
           <span className="text-text-3">{botName} skriver: </span>
           <span className="[overflow-wrap:anywhere]" data-testid="login-reason">
             {login.reason}
@@ -127,10 +127,10 @@ export function LoginRequestCard({
         </div>
         {pending ? (
           <>
-            <p className="text-[12.5px] text-text-2" data-testid="login-expires">
+            <p className="text-[13px] text-text-2" data-testid="login-expires">
               Går ut {formatAhead(login.expiresAt)}. {inLiveView ? "Logga in här i webbläsaren" : "Logga in i webbläsaren"} och tryck Klar, så fortsätter {botName}.
             </p>
-            <p className="text-[12.5px] font-medium text-text" data-testid="login-no-password-note">
+            <p className="text-[13px] font-medium text-text" data-testid="login-no-password-note">
               Skriv aldrig ett lösenord i chatten. Logga in i webbläsarens live-vy – det du skriver där sparas inte och visas aldrig för
               boten.
             </p>
@@ -160,7 +160,7 @@ export function LoginRequestCard({
           </>
         ) : (
           <>
-            <p className={`text-[13px] ${login.status === "done" ? "text-ok" : "text-text-2"}`} data-testid="login-outcome">
+            <p className={`text-[13.5px] ${login.status === "done" ? "text-ok" : "text-text-2"}`} data-testid="login-outcome">
               {outcome}
             </p>
             <ErrorText error={error} />

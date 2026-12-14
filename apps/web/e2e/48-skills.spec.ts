@@ -3,7 +3,7 @@ import { apiRoutine, automationRow, openBotTab } from "./automation-helpers";
 import { apiBot } from "./collab-helpers";
 import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openDetails, PHONE, send, signIn, unique } from "./helpers";
+import { closeRunInfo, lastBotMessage, openDetails, openRunInfo, PHONE, runAnswers, send, signIn, unique } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
 import { SITE } from "./fake-site";
 
@@ -95,17 +95,19 @@ test("a skill in Kunskap: create, change the steps, versions and restore, run wi
   const current = ((await list.json()) as { skills: { name: string; version: number }[] }).skills.find((s) => s.name === name)!.version;
   expect(current).toBe(5);
 
-  // Kör with an input: the run starts in the thread with the skill, shown under the answer.
+  // Kör with an input: the run starts in the thread with the skill, shown in the answer's Visa info.
+  const answers = await runAnswers(page).count();
   await row.getByTestId("skill-open").click();
   await detail.getByTestId("skill-run-input").fill("Gör veckorapporten för vecka 49");
   await detail.getByTestId("skill-run-button").click();
   await expect(sheet(page)).toBeHidden();
   await expect(page.getByTestId("user-message").filter({ hasText: "Gör veckorapporten för vecka 49" })).toBeVisible();
   await expect(page.getByTestId("system-message").filter({ hasText: `Använder färdigheten "${name}" (version ${current})` })).toBeVisible({ timeout: 20_000 });
-  const info = lastBotMessage(page).getByTestId("run-info");
-  await expect(info.getByTestId("run-info-text")).toContainText(`Färdighet: ${name} (v${current})`, { timeout: 20_000 });
-  await info.getByTestId("run-info-toggle").click();
+  await expect(runAnswers(page)).toHaveCount(answers + 1, { timeout: 20_000 });
+  const info = await openRunInfo(page, runAnswers(page).last());
+  await expect(info.getByTestId("run-info-text")).toContainText(`Färdighet: ${name} (v${current})`);
   await expect(info.getByTestId("run-skill")).toHaveText(`${name}, version ${current}`);
+  await closeRunInfo(page);
 
   // Aktivitet: the run with the skill; the row in Kunskap counts the use and how it ended.
   const activity = await openDetails(page, "Aktivitet");

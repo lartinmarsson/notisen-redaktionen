@@ -35,7 +35,7 @@ export function GroupField({ id, value, onChange, options }: { id: string; value
   const shown = options.filter((o) => o !== value.trim() && (!typed || o.toLocaleLowerCase("sv").includes(typed)));
   return (
     <div className="flex flex-col gap-1.5" data-testid="group-field">
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13.5px] font-medium">
         Egen grupp
       </label>
       <TextInput
@@ -54,7 +54,7 @@ export function GroupField({ id, value, onChange, options }: { id: string; value
               key={o}
               type="button"
               onClick={() => onChange(o)}
-              className="rounded-full border border-line px-2.5 py-0.5 text-[12.5px] text-text-2 hover:border-line-strong hover:bg-surface-2 hover:text-text"
+              className="rounded-full border border-line px-2.5 py-0.5 text-[13px] text-text-2 hover:border-line-strong hover:bg-surface-2 hover:text-text"
               data-testid="group-option"
             >
               {o}
@@ -110,7 +110,7 @@ export function GroupDialog({
       >
         <GroupField id="group-dialog-input" value={value} onChange={setValue} options={options} />
         {error && (
-          <p role="alert" className="text-[13px] text-danger">
+          <p role="alert" className="text-[13.5px] text-danger">
             {error}
           </p>
         )}
@@ -133,7 +133,7 @@ export function GroupDialog({
 export function GroupMark({ group }: { group: string | null }) {
   if (!group) return null;
   return (
-    <span className="truncate rounded border border-line px-1.5 text-[11.5px] text-text-3" data-testid="group-mark" title={`Egen grupp: ${group}`}>
+    <span className="truncate rounded border border-line px-1.5 text-[12px] text-text-3" data-testid="group-mark" title={`Egen grupp: ${group}`}>
       {group}
     </span>
   );

@@ -22,10 +22,10 @@ export function ToolWishesAdmin() {
   const [showClosed, setShowClosed] = useState(false);
   return (
     <section className="flex flex-col gap-2" data-testid="tool-wishes-admin" aria-labelledby="tool-wishes-title">
-      <h3 id="tool-wishes-title" className="text-[14px] font-semibold">
+      <h3 id="tool-wishes-title" className="text-[14.5px] font-semibold">
         Önskade verktyg
       </h3>
-      <p className="text-[12.5px] text-text-3">Verktyg som en bot har saknat och som dess ägare skickat vidare. Markera Klar när det finns.</p>
+      <p className="text-[13px] text-text-3">Verktyg som en bot har saknat och som dess ägare skickat vidare. Markera Klar när det finns.</p>
       {wishes.isPending ? (
         <Spinner className="size-4 text-text-3" label="Laddar" />
       ) : wishes.error ? (
@@ -37,7 +37,7 @@ export function ToolWishesAdmin() {
           return (
             <>
               {open.length === 0 ? (
-                <p className="text-[13px] text-text-3" data-testid="tool-wishes-empty">
+                <p className="text-[13.5px] text-text-3" data-testid="tool-wishes-empty">
                   Inga önskade verktyg väntar.
                 </p>
               ) : (
@@ -48,7 +48,7 @@ export function ToolWishesAdmin() {
                 </ul>
               )}
               {closed.length > 0 && (
-                <button type="button" className="self-start text-[12.5px] font-medium text-accent-text hover:underline" onClick={() => setShowClosed(!showClosed)} data-testid="tool-wishes-closed-toggle">
+                <button type="button" className="self-start text-[13px] font-medium text-accent-text hover:underline" onClick={() => setShowClosed(!showClosed)} data-testid="tool-wishes-closed-toggle">
                   {showClosed ? "Dölj klara" : `Visa klara och återtagna (${closed.length})`}
                 </button>
               )}
@@ -85,10 +85,10 @@ function WishRow({ wish }: { wish: ToolWish }) {
   return (
     <li className="flex items-start gap-3 px-3 py-2" data-testid="tool-wish-row" data-status={wish.status} data-wish-id={wish.id}>
       <Wrench className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
-      <div className="min-w-0 flex-1 text-[13px]">
+      <div className="min-w-0 flex-1 text-[13.5px]">
         <p className="font-medium">{wish.tool}</p>
         <p className="text-text-2 [overflow-wrap:anywhere]">{wish.why}</p>
-        <p className="text-[12px] text-text-3">
+        <p className="text-[12.5px] text-text-3">
           {wish.botName} ({wish.ownerName}) · {formatWhen(wish.createdAt)}
         </p>
         <ErrorText error={error} />
@@ -99,7 +99,7 @@ function WishRow({ wish }: { wish: ToolWish }) {
           Klar
         </Button>
       ) : (
-        <span className="shrink-0 text-[12px] text-text-3">{CLOSED[wish.status]}</span>
+        <span className="shrink-0 text-[12.5px] text-text-3">{CLOSED[wish.status]}</span>
       )}
     </li>
   );

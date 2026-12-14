@@ -50,10 +50,10 @@ function EmergencyStop({ active }: { active: boolean }) {
       <div className="flex items-start gap-3">
         <OctagonAlert className={`mt-0.5 size-5 shrink-0 ${active ? "text-danger" : "text-text-2"}`} aria-hidden />
         <div className="flex-1">
-          <h3 id="estop-title" className="text-[14px] font-semibold">
+          <h3 id="estop-title" className="text-[14.5px] font-semibold">
             Nödstopp {active ? "är aktivt" : ""}
           </h3>
-          <p className="mt-0.5 text-[13px] text-text-2">
+          <p className="mt-0.5 text-[13.5px] text-text-2">
             {active
               ? "Alla uppdrag är stoppade och inga nya startar. Alla ser en banner om det."
               : "Stoppar alla pågående och väntande uppdrag för alla användare direkt, och hindrar nya tills du stänger av det."}
@@ -65,7 +65,7 @@ function EmergencyStop({ active }: { active: boolean }) {
               </Button>
             ) : confirming ? (
               <>
-                <span className="text-[13px] font-medium">Stoppa allt nu?</span>
+                <span className="text-[13.5px] font-medium">Stoppa allt nu?</span>
                 <Button variant="danger" onClick={() => void flip(true)} disabled={busy} data-testid="estop-confirm">
                   Ja, aktivera nödstopp
                 </Button>
@@ -147,7 +147,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
       </div>
       <DefaultReviewModelField value={settings.defaultReviewModelId} models={chatModels} onChange={(id) => void save({ defaultReviewModelId: id })} />
       <div className="flex max-w-md flex-col gap-1" data-testid="image-model-field">
-        <label htmlFor="image-model" className="text-[13px] font-medium">
+        <label htmlFor="image-model" className="text-[13.5px] font-medium">
           Bildmodell
         </label>
         <Select
@@ -173,7 +173,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
       </div>
       <ErrorText error={error} />
       {saved && !error && (
-        <p role="status" className="text-[13px] text-text-3">
+        <p role="status" className="text-[13.5px] text-text-3">
           Sparat
         </p>
       )}

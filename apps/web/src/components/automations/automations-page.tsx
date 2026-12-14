@@ -19,7 +19,7 @@ export function AutomationsPage() {
         <MenuButton />
         <CalendarClock className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="text-[15px] font-semibold">Automationer</h1>
-        <span className="tabular text-[13px] text-text-3" data-testid="automations-count">
+        <span className="tabular text-[13.5px] text-text-3" data-testid="automations-count">
           {items.length}
         </span>
       </header>

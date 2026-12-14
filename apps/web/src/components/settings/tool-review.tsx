@@ -91,7 +91,7 @@ function ReviewRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <label htmlFor={checkboxId} className="text-[13.5px] font-semibold [overflow-wrap:anywhere]">
+            <label htmlFor={checkboxId} className="text-[14px] font-semibold [overflow-wrap:anywhere]">
               {tool.title ?? tool.name}
             </label>
             {tool.title && <code className="text-xs text-text-3">{tool.name}</code>}
@@ -104,13 +104,13 @@ function ReviewRow({
               <Quote className="size-3" aria-hidden />
               Serverns egen beskrivning (inte kontrollerad)
             </figcaption>
-            <blockquote className="mt-0.5 line-clamp-4 text-[12.5px] leading-snug text-text-2 [overflow-wrap:anywhere]" title={tool.description}>
+            <blockquote className="mt-0.5 line-clamp-4 text-[13px] leading-snug text-text-2 [overflow-wrap:anywhere]" title={tool.description}>
               {tool.description || "(ingen beskrivning)"}
             </blockquote>
             {tool.changedSinceReview && tool.previousDescription !== null && tool.previousDescription !== tool.description && (
               <div className="mt-1.5 border-t border-line pt-1.5" data-testid="previous-description">
                 <span className="text-[11px] font-medium tracking-wide text-text-3 uppercase">När den godkändes senast</span>
-                <p className="mt-0.5 line-clamp-4 text-[12.5px] leading-snug text-text-3 line-through [overflow-wrap:anywhere]">
+                <p className="mt-0.5 line-clamp-4 text-[13px] leading-snug text-text-3 line-through [overflow-wrap:anywhere]">
                   {tool.previousDescription || "(ingen beskrivning)"}
                 </p>
               </div>
@@ -202,7 +202,7 @@ function CategoryChip({
       aria-pressed={on}
       data-chip={category}
       onClick={onToggle}
-      className={`h-6 rounded-md border px-1.5 text-[11.5px] font-medium ${
+      className={`h-6 rounded-md border px-1.5 text-[12px] font-medium ${
         on
           ? danger
             ? "border-danger/40 bg-danger-soft text-danger"
@@ -274,7 +274,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
   return (
     <div className="flex flex-col gap-3" data-testid="tool-review">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h5 className="text-[13.5px] font-semibold">Godkänn verktyg</h5>
+        <h5 className="text-[14px] font-semibold">Godkänn verktyg</h5>
         <Segmented
           label="Visa"
           value={filter}
@@ -288,7 +288,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
           ]}
         />
       </div>
-      <p className="text-[12.5px] text-text-2">
+      <p className="text-[13px] text-text-2">
         Sätt Läs för verktyg som bara hämtar uppgifter, och Skriv med rätt kategorier för allt som ändrar, skickar eller
         raderar. Beskrivningen kommer från servern och kan vara fel – bedöm vad verktyget faktiskt kan göra.
       </p>
@@ -297,7 +297,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
         className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2"
         data-testid="bulk-bar"
       >
-        <label className="flex items-center gap-2 text-[13px]">
+        <label className="flex items-center gap-2 text-[13.5px]">
           <input
             type="checkbox"
             className="size-4 accent-[var(--color-accent)]"
@@ -330,7 +330,7 @@ export function ToolReview({ connector }: { connector: AdminConnector }) {
       </div>
       <ErrorText error={error} />
       {shown.length === 0 ? (
-        <p className="text-[13px] text-text-3">{filter === "todo" ? "Allt är godkänt." : "Inga verktyg."}</p>
+        <p className="text-[13.5px] text-text-3">{filter === "todo" ? "Allt är godkänt." : "Inga verktyg."}</p>
       ) : (
         <ul className="divide-y divide-line">
           {shown.map((t) => (

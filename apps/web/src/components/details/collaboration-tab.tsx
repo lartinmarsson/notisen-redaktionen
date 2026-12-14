@@ -78,7 +78,7 @@ function AddEntry({ bot, entries }: { bot: Bot; entries: AskEntry[] }) {
       }}
     >
       <div className="flex flex-col gap-1">
-        <label htmlFor={subjectId} className="text-[12.5px] text-text-3">
+        <label htmlFor={subjectId} className="text-[13px] text-text-3">
           Lägg till en kollega eller en bot
         </label>
         <Select id={subjectId} value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="ask-entry-subject">
@@ -105,7 +105,7 @@ function AddEntry({ bot, entries }: { bot: Bot; entries: AskEntry[] }) {
       </div>
       <div className="flex items-end gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <label htmlFor={ruleId} className="text-[12.5px] text-text-3">
+          <label htmlFor={ruleId} className="text-[13px] text-text-3">
             Regel
           </label>
           <Select id={ruleId} value={rule} onChange={(e) => setRule(e.target.value as AskEntryRule)} data-testid="ask-entry-rule">
@@ -131,7 +131,7 @@ function EntryRow({ bot, entry }: { bot: Bot; entry: AskEntry }) {
   const name = entryName(entry);
   return (
     <li className="flex flex-col gap-1 py-2" data-testid="ask-entry" data-subject-name={entry.subjectName}>
-      <span className="text-[13px] font-medium [overflow-wrap:anywhere]">{name}</span>
+      <span className="text-[13.5px] font-medium [overflow-wrap:anywhere]">{name}</span>
       <div className="flex items-center gap-2">
         <Select
           aria-label={`Regel för ${name}`}
@@ -178,8 +178,8 @@ export function CollaborationTab({ bot }: { bot: Bot }) {
     <div className="flex flex-col gap-5" data-testid="collaboration-tab">
       <section className="flex flex-col gap-3">
         <div>
-          <h3 className="text-[13px] font-semibold">Frågor från kollegors bots</h3>
-          <p className="mt-1 text-[12.5px] text-text-2" data-testid="ask-explainer">
+          <h3 className="text-[13.5px] font-semibold">Frågor från kollegors bots</h3>
+          <p className="mt-1 text-[13px] text-text-2" data-testid="ask-explainer">
             När en annan bot frågar {bot.name} svarar den med dina verktyg och behörigheter, och allt som skriver eller
             skickar något frågar dig först. Dina egna bots kan alltid fråga.
           </p>
@@ -211,8 +211,8 @@ export function CollaborationTab({ bot }: { bot: Bot }) {
                     className="mt-1 accent-[var(--accent)]"
                   />
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-medium">{ASK_POLICY_LABELS[p]}</span>
-                    <span className="block text-[12px] text-text-3">{ASK_POLICY_HINTS[p]}</span>
+                    <span className="block text-[13.5px] font-medium">{ASK_POLICY_LABELS[p]}</span>
+                    <span className="block text-[12.5px] text-text-3">{ASK_POLICY_HINTS[p]}</span>
                   </span>
                 </label>
               ))}
@@ -220,9 +220,9 @@ export function CollaborationTab({ bot }: { bot: Bot }) {
             <ErrorText error={policyChange.error} />
 
             <div className="flex flex-col gap-2">
-              <h4 className="text-[12.5px] font-semibold text-text-2">Listan</h4>
+              <h4 className="text-[13px] font-semibold text-text-2">Listan</h4>
               {access.data.entries.length === 0 ? (
-                <p className="text-[12.5px] text-text-3" data-testid="ask-entries-empty">
+                <p className="text-[13px] text-text-3" data-testid="ask-entries-empty">
                   Ingen i listan än. ”Tillåt alltid” på en fråga lägger till boten här.
                 </p>
               ) : (

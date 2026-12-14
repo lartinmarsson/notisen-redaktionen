@@ -38,7 +38,7 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
         type="button"
         aria-expanded={showCode}
         onClick={() => setShowCode(!showCode)}
-        className="-ml-1 inline-flex items-center gap-1 self-start rounded px-1 text-[12.5px] font-medium text-text-2 hover:bg-surface-2 hover:text-text"
+        className="-ml-1 inline-flex items-center gap-1 self-start rounded px-1 text-[13px] font-medium text-text-2 hover:bg-surface-2 hover:text-text"
         data-testid="code-run-toggle"
       >
         <ChevronRight className={`size-3 transition-transform ${showCode ? "rotate-90" : ""}`} aria-hidden />
@@ -46,7 +46,7 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
         {!showCode && errorLine !== null && <span className="font-normal text-danger">· fel på rad {errorLine}</span>}
       </button>
       {showCode && (
-        <pre className="scroll-thin max-h-80 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12px] leading-relaxed" data-testid="code-run-code">
+        <pre className="scroll-thin max-h-80 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12.5px] leading-relaxed" data-testid="code-run-code">
           {code.split("\n").map((l, i) => (
             <span
               key={i}
@@ -64,7 +64,7 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
       )}
       {outcome && (
         <p
-          className={`text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere] ${failed ? "text-danger" : "text-text-2"}`}
+          className={`text-[13.5px] whitespace-pre-wrap [overflow-wrap:anywhere] ${failed ? "text-danger" : "text-text-2"}`}
           data-testid="code-run-outcome"
         >
           {outcome}
@@ -73,8 +73,8 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
       )}
       {r && r.output && (
         <div>
-          <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Utskrift</p>
-          <pre className="scroll-thin max-h-64 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12px] whitespace-pre-wrap" data-testid="code-run-output">
+          <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Utskrift</p>
+          <pre className="scroll-thin max-h-64 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12.5px] whitespace-pre-wrap" data-testid="code-run-output">
             {r.output}
           </pre>
           {r.truncated && <p className="text-xs text-text-3">Utskriften kortades.</p>}
@@ -82,15 +82,15 @@ export function CodeRun({ toolCall }: { toolCall: ToolCall }) {
       )}
       {r && r.value !== null && (
         <div>
-          <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Värde</p>
-          <pre className="scroll-thin max-h-64 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12px] whitespace-pre-wrap" data-testid="code-run-value">
+          <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Värde</p>
+          <pre className="scroll-thin max-h-64 overflow-auto rounded-md border border-line bg-surface-2 p-2 font-mono text-[12.5px] whitespace-pre-wrap" data-testid="code-run-value">
             {r.value}
           </pre>
         </div>
       )}
       {r && r.files.length > 0 && (
         <div>
-          <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Skrivna filer</p>
+          <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Skrivna filer</p>
           <FileChips files={r.files} className="mt-1" />
         </div>
       )}

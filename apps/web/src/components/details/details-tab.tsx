@@ -66,7 +66,7 @@ export function ProfileForm({ bot, onDone }: { bot: Bot; onDone?: () => void }) 
         />
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">Utseende</span>
+        <span className="text-[13.5px] font-medium">Utseende</span>
         <AvatarPicker value={avatar} onChange={setAvatar} name={name} />
       </div>
       <ErrorText error={update.error ? errorMessage(update.error) : null} />
@@ -75,7 +75,7 @@ export function ProfileForm({ bot, onDone }: { bot: Bot; onDone?: () => void }) 
           Spara ändringar
         </Button>
         {saved && !dirty && (
-          <span role="status" className="text-[13px] text-text-3">
+          <span role="status" className="text-[13.5px] text-text-3">
             Sparat
           </span>
         )}
@@ -120,11 +120,11 @@ function TierRow({ bot, tier, models, update }: { bot: Bot; tier: ModelTier; mod
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line p-3" data-testid="tier-row" data-tier={tier}>
       <div>
-        <p className="text-[13.5px] font-semibold">{TIER_LABELS[tier]}</p>
-        <p className="text-[12.5px] text-text-3">{TIER_HINTS[tier]}</p>
+        <p className="text-[14px] font-semibold">{TIER_LABELS[tier]}</p>
+        <p className="text-[13px] text-text-3">{TIER_HINTS[tier]}</p>
       </div>
       <div className="grid gap-2">
-        <label className="flex flex-col gap-1 text-[12.5px] text-text-2" htmlFor={id}>
+        <label className="flex flex-col gap-1 text-[13px] text-text-2" htmlFor={id}>
           Modell
           <Select
             id={id}
@@ -147,7 +147,7 @@ function TierRow({ bot, tier, models, update }: { bot: Bot; tier: ModelTier; mod
             <ModelOptions models={models} />
           </Select>
         </label>
-        <label className="flex flex-col gap-1 text-[12.5px] text-text-2" htmlFor={`${id}-fallback`}>
+        <label className="flex flex-col gap-1 text-[13px] text-text-2" htmlFor={`${id}-fallback`}>
           Reservmodell
           <Select
             id={`${id}-fallback`}
@@ -186,7 +186,7 @@ function LockPicker({ bot, models, update }: { bot: Bot; models: ModelList; upda
   };
   return (
     <div className="flex flex-col gap-2" data-testid="tier-lock" data-lock={kind}>
-      <span className="text-[13px] font-medium">Lås</span>
+      <span className="text-[13.5px] font-medium">Lås</span>
       <Segmented<LockKind>
         label="Lås"
         value={kind}
@@ -240,7 +240,7 @@ function LockPicker({ bot, models, update }: { bot: Bot; models: ModelList; upda
 function SelfCheckPicker({ bot, update }: { bot: Bot; update: ReturnType<typeof useUpdateBot> }) {
   return (
     <div className="flex flex-col gap-2" data-testid="self-check" data-mode={bot.selfCheck}>
-      <span className="text-[13px] font-medium">Självgranskning</span>
+      <span className="text-[13.5px] font-medium">Självgranskning</span>
       <Segmented<SelfCheckMode>
         label="Självgranskning"
         value={bot.selfCheck}
@@ -268,7 +268,7 @@ export function ModelSettings({ bot }: { bot: Bot }) {
     );
   return (
     <div className="flex flex-col gap-4" data-testid="model-settings">
-      <p className="text-[12.5px] text-text-3">Reservmodellen tar över om nivåns modell inte svarar.</p>
+      <p className="text-[13px] text-text-3">Reservmodellen tar över om nivåns modell inte svarar.</p>
       {TIER_ORDER.map((t) => (
         <TierRow key={t} bot={bot} tier={t} models={models.data} update={update} />
       ))}
@@ -296,7 +296,7 @@ export function BudgetForm({ bot }: { bot: Bot }) {
   return (
     <form onSubmit={save} className="flex flex-col gap-3">
       <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-        <div className="flex items-baseline justify-between text-[13px]">
+        <div className="flex items-baseline justify-between text-[13.5px]">
           <span className="text-text-2">Kostnad idag</span>
           <span className="tabular font-semibold" data-testid="spent-today">
             {formatUsd(bot.spentTodayUsd)}
@@ -305,7 +305,7 @@ export function BudgetForm({ bot }: { bot: Bot }) {
         </div>
         {bot.dailyBudgetUsd !== null && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden>
-            <div className={`h-full rounded-full ${share >= 1 ? "bg-danger" : "bg-accent"}`} style={{ width: `${share * 100}%` }} />
+            <div className={`h-full rounded-full ${share >= 1 ? "bg-danger" : "bg-text-3"}`} style={{ width: `${share * 100}%` }} />
           </div>
         )}
       </div>

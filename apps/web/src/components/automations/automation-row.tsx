@@ -104,7 +104,7 @@ export function AutomationRow({
         data-testid="automation-open"
       >
         <span className="flex items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium" data-testid="automation-name">
+          <span className="truncate text-[14px] font-medium" data-testid="automation-name">
             {a.name}
           </span>
           {st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
@@ -112,7 +112,7 @@ export function AutomationRow({
           {a.source.kind === "routine" && a.source.routine.important && <ImportantMark title="Rutinens svar granskas av en annan modell" />}
           {a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
         </span>
-        <span className="flex items-center gap-1.5 text-[12.5px] text-text-3">
+        <span className="flex items-center gap-1.5 text-[13px] text-text-3">
           <span className="truncate" data-testid="automation-when">
             {a.when}
           </span>
@@ -129,7 +129,7 @@ export function AutomationRow({
           )}
         </span>
       </button>
-      <span className="relative flex shrink-0 items-center gap-2 text-[12.5px] text-text-2 tabular">
+      <span className="relative flex shrink-0 items-center gap-2 text-[13px] text-text-2 tabular">
         <span className="hidden min-w-16 text-right sm:inline">
           <NextRun a={a} />
         </span>

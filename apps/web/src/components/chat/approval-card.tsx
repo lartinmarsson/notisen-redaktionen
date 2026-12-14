@@ -96,7 +96,7 @@ function StatusBadge({ approval }: { approval: Approval }) {
           ? "danger"
           : "neutral";
   return (
-    <Badge tone={tone} className="h-6 px-2 text-[12px]">
+    <Badge tone={tone} className="h-6 px-2 text-[12.5px]">
       {approval.status === "allowed_once" || approval.status === "allowed_always" ? (
         <Check className="size-3" aria-hidden />
       ) : approval.status === "denied" ? (
@@ -117,7 +117,7 @@ function RoutineProposalView({ lines }: { lines: string[] }) {
     .filter((r): r is { label: string; value: string } => r !== null);
   if (rows.length === 0) return null;
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="routine-proposal-card">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13.5px]" data-testid="routine-proposal-card">
       {rows.map((r) => (
         <div key={r.label} className="contents" data-testid="routine-proposal-row">
           <dt className="text-text-3">{r.label}</dt>
@@ -149,16 +149,16 @@ function SkillProposalView({ botId, args, unknownTools }: { botId: string; args:
   const requirements = strList(args.requirements);
   const askTools = strList(args.askTools);
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px]" data-testid="skill-proposal-card">
+    <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13.5px]" data-testid="skill-proposal-card">
       <div>
-        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Färdighet</p>
+        <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Färdighet</p>
         <p className="font-semibold" data-testid="skill-proposal-name">
           {typeof args.name === "string" ? args.name : ""}
         </p>
         {typeof args.description === "string" && <p className="text-text-2">{args.description}</p>}
       </div>
       <div>
-        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Steg</p>
+        <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Steg</p>
         <ol className="list-decimal space-y-0.5 pl-5" data-testid="skill-proposal-steps">
           {steps.map((x, i) => (
             <li key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -168,7 +168,7 @@ function SkillProposalView({ botId, args, unknownTools }: { botId: string; args:
         </ol>
       </div>
       <div>
-        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Krav</p>
+        <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Krav</p>
         {requirements.length === 0 ? (
           <p className="text-text-3">Inga krav.</p>
         ) : (
@@ -182,7 +182,7 @@ function SkillProposalView({ botId, args, unknownTools }: { botId: string; args:
         )}
       </div>
       <div>
-        <p className="text-[11.5px] font-semibold tracking-wide text-text-3 uppercase">Fråga alltid före</p>
+        <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Fråga alltid före</p>
         {askTools.length === 0 ? (
           <p className="text-text-3">Inga verktyg.</p>
         ) : (
@@ -190,7 +190,7 @@ function SkillProposalView({ botId, args, unknownTools }: { botId: string; args:
             {askTools.map((t) => (
               <li key={t} className="flex flex-wrap items-center gap-2" data-tool={t} data-unknown={unknownTools.has(t) ? "true" : undefined}>
                 {unknownTools.has(t) ? <code className="rounded bg-surface px-1">{t}</code> : <span title={t}>{toolLabel(t).label}</span>}
-                {unknownTools.has(t) && <span className="text-[12.5px] text-attention">Boten har inget sådant verktyg: det sparas men har ingen verkan.</span>}
+                {unknownTools.has(t) && <span className="text-[13px] text-attention">Boten har inget sådant verktyg: det sparas men har ingen verkan.</span>}
               </li>
             ))}
           </ul>
@@ -259,14 +259,14 @@ function ClosedByMessageCard({
       className="overflow-hidden rounded-xl border border-dashed border-line bg-surface/60"
     >
       {context}
-      <div className="flex flex-col gap-1.5 px-4 py-2.5 text-[13px]">
+      <div className="flex flex-col gap-1.5 px-4 py-2.5 text-[13.5px]">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <ShieldAlert className="size-3.5 shrink-0 text-text-3" aria-hidden />
-          <h3 id={titleId} className="min-w-0 flex-1 text-[12.5px] font-medium text-text-2">
+          <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-medium text-text-2">
             Stängd utan beslut · {name}
           </h3>
           {state === "sent" ? (
-            <span className="text-[12px] text-text-3" data-testid="approval-take-up-sent">
+            <span className="text-[12.5px] text-text-3" data-testid="approval-take-up-sent">
               Skickat
             </span>
           ) : (
@@ -280,7 +280,7 @@ function ClosedByMessageCard({
           {headline}
         </p>
         {approval.resolutionNote && (
-          <p className="text-[12px] text-text-3" data-testid="approval-resolution-note">
+          <p className="text-[12.5px] text-text-3" data-testid="approval-resolution-note">
             {approval.resolutionNote}
           </p>
         )}
@@ -424,17 +424,17 @@ function ApprovalCardView({
       data-status={approval.status}
       data-approval-id={approval.id}
       className={`overflow-hidden rounded-xl border bg-surface ${
-        pending ? "border-attention-line shadow-pop" : "border-line"
+        pending ? "border-attention-line/70 shadow-card" : "border-line"
       }`}
     >
       {context}
       <header
-        className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 ${
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 ${
           pending ? "bg-attention-soft" : "bg-surface-2"
         }`}
       >
         <ShieldAlert className={`size-4 shrink-0 ${pending ? "text-attention" : "text-text-3"}`} aria-hidden />
-        <h3 id={titleId} className="min-w-0 flex-1 text-[13px] font-semibold">
+        <h3 id={titleId} className="min-w-0 flex-1 text-[13.5px] font-semibold">
           {pending
             ? browser
               ? `${botName} vill göra något i webbläsaren`
@@ -446,10 +446,10 @@ function ApprovalCardView({
         <StatusBadge approval={approval} />
       </header>
 
-      <div className="flex flex-col gap-3 px-4 py-3.5">
+      <div className="flex flex-col gap-3 px-5 py-4">
         {askedByOther && (
           <div
-            className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2"
+            className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-text-2"
             data-testid="asked-by-other-note"
           >
             <MessagesSquare className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
@@ -459,13 +459,13 @@ function ApprovalCardView({
           </div>
         )}
         {outsideLimits && note && (
-          <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13px] text-text" data-testid="outside-limits-note">
+          <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13.5px] text-text" data-testid="outside-limits-note">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
             <span className="[overflow-wrap:anywhere]">{note}</span>
           </div>
         )}
         {skillAsk && (
-          <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-text-2" data-testid="skill-ask-note">
+          <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-text-2" data-testid="skill-ask-note">
             <GraduationCap className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
             <span>
               {skillName
@@ -476,20 +476,20 @@ function ApprovalCardView({
         )}
         {guardedUrl ? (
           <div className="flex flex-col gap-1.5 rounded-lg border border-attention-line bg-attention-soft px-3 py-2.5" data-testid="address-guard">
-            <p className="flex items-start gap-2 text-[13px] text-text">
+            <p className="flex items-start gap-2 text-[13.5px] text-text">
               <GlobeLock className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
               <span>
                 {botName} har själv byggt den här adressen efter att ha läst innehåll utifrån. En adress kan föra ut uppgifter, så boten frågar först.
               </span>
             </p>
-            <p className="font-mono text-[13px] break-all text-text select-all" data-testid="address-guard-url">
+            <p className="font-mono text-[13.5px] break-all text-text select-all" data-testid="address-guard-url">
               {guardedUrl}
             </p>
           </div>
         ) : (
           approval.reason === "external_content" &&
           note && (
-            <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13px] text-text" data-testid="external-content-note">
+            <div className="flex items-start gap-2 rounded-lg border border-attention-line bg-attention-soft px-3 py-2 text-[13.5px] text-text" data-testid="external-content-note">
               <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
               <span className="whitespace-pre-wrap">{note}</span>
             </div>
@@ -533,7 +533,7 @@ function ApprovalCardView({
               };
               return (
                 <div key={key} className="flex flex-col gap-1" data-edit-field={key}>
-                  <label htmlFor={id} className="text-[12.5px] text-text-3">
+                  <label htmlFor={id} className="text-[13px] text-text-3">
                     {argLabel(key)}
                     {kind === "json" && <span className="ml-1.5 text-text-3">(JSON)</span>}
                   </label>
@@ -547,7 +547,7 @@ function ApprovalCardView({
                       {...common}
                       rows={kind === "json" ? Math.min(14, Math.max(3, value.split("\n").length)) : 5}
                       spellCheck={kind !== "json"}
-                      className={`${kind === "json" ? "font-mono text-[12.5px]" : ""} ${fieldError ? "border-danger" : ""}`}
+                      className={`${kind === "json" ? "font-mono text-[13px]" : ""} ${fieldError ? "border-danger" : ""}`}
                       onChange={(e) => set(e.target.value)}
                     />
                   ) : (
@@ -573,7 +573,7 @@ function ApprovalCardView({
         )}
 
         {!pending && (
-          <div className="flex flex-col gap-0.5 text-[12.5px] text-text-2">
+          <div className="flex flex-col gap-0.5 text-[13px] text-text-2">
             {approval.decidedAt && (
               <span>
                 {APPROVAL_STATUS_LABELS[approval.status]}

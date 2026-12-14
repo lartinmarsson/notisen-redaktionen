@@ -80,13 +80,13 @@ export function ReflectionSettingsSection({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-4" data-testid="reflection-settings" data-enabled={s.enabled}>
       <div className="flex items-start gap-3">
-        <p className="min-w-0 flex-1 text-[12.5px] text-text-2">
+        <p className="min-w-0 flex-1 text-[13px] text-text-2">
           En gång i veckan går {bot.name} igenom veckans uppdrag och lämnar förslag. Inget ändras förrän du godtar ett förslag.
         </p>
         <Switch label={`Veckoreflektion för ${bot.name}`} checked={s.enabled} disabled={busy} onCheckedChange={(v) => void save({ enabled: v })} />
       </div>
       {s.enabled && (
-        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
           <label htmlFor={`reflection-day-${bot.id}`} className="text-text-2">
             Varje
           </label>
@@ -116,7 +116,7 @@ export function ReflectionSettingsSection({ bot }: { bot: Bot }) {
             data-testid="reflection-time"
           />
           {s.nextReflectionAt && (
-            <span className="text-[12px] text-text-3" title={formatFull(s.nextReflectionAt)} data-testid="reflection-next">
+            <span className="text-[12.5px] text-text-3" title={formatFull(s.nextReflectionAt)} data-testid="reflection-next">
               Nästa {formatRelative(s.nextReflectionAt)}
             </span>
           )}
@@ -127,10 +127,10 @@ export function ReflectionSettingsSection({ bot }: { bot: Bot }) {
           {running ? <Spinner className="size-3" /> : <Play className="size-3" aria-hidden />}
           Kör nu
         </Button>
-        <span className="text-[12px] text-text-3">Går igenom de senaste sju dagarna.</span>
+        <span className="text-[12.5px] text-text-3">Går igenom de senaste sju dagarna.</span>
       </div>
       {note && (
-        <p role="status" className="text-[12.5px] text-text-2" data-testid="reflection-note">
+        <p role="status" className="text-[13px] text-text-2" data-testid="reflection-note">
           {note}
         </p>
       )}
@@ -147,9 +147,9 @@ function ReflectionHistory({ bot }: { bot: Bot }) {
   if (reflections.error) return <ErrorText error={errorMessage(reflections.error)} />;
   return (
     <div className="flex flex-col gap-1.5">
-      <h4 className="text-[13px] font-semibold">Historik</h4>
+      <h4 className="text-[13.5px] font-semibold">Historik</h4>
       {reflections.data.length === 0 ? (
-        <p className="text-[12.5px] text-text-3" data-testid="reflection-history-empty">
+        <p className="text-[13px] text-text-3" data-testid="reflection-history-empty">
           Ingen veckoreflektion än.
         </p>
       ) : (
@@ -170,7 +170,7 @@ function ReflectionRow({ bot, reflection: r, open, onToggle }: { bot: Bot; refle
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-surface-2" data-testid="reflection-row-toggle">
         <ChevronRight className={`mt-1 size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-x-2 text-[13px]">
+          <span className="flex flex-wrap items-center gap-x-2 text-[13.5px]">
             <span className="font-medium" title={formatFull(r.createdAt)}>
               {formatDay(r.createdAt)}
             </span>
@@ -178,11 +178,11 @@ function ReflectionRow({ bot, reflection: r, open, onToggle }: { bot: Bot; refle
             <span className="text-text-3" data-testid="reflection-count">
               {r.proposalCount === 0 ? "inga förslag" : `${r.proposalCount} förslag`}
             </span>
-            {r.manual && <span className="text-[12px] text-text-3">Kört för hand</span>}
+            {r.manual && <span className="text-[12.5px] text-text-3">Kört för hand</span>}
           </span>
           {/* Opened, the summary is below in full; only a status other than Klar is said here. */}
           {(!open || r.status !== "done") && (
-            <span className={`block text-[12.5px] text-text-2 ${open ? "" : "truncate"}`} data-testid="reflection-summary">
+            <span className={`block text-[13px] text-text-2 ${open ? "" : "truncate"}`} data-testid="reflection-summary">
               {open ? STATUS_TEXT[r.status] : short}
             </span>
           )}
@@ -200,9 +200,9 @@ function ProposalRow({ proposal: p }: { proposal: ImprovementProposal }) {
     <li data-testid="reflection-proposal" data-status={p.status} data-kind={p.kind}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-baseline gap-2 rounded px-1 text-left hover:bg-surface-2" data-testid="reflection-proposal-toggle">
         <ChevronRight className={`size-3 shrink-0 self-center text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        <span className="shrink-0 text-[12px] text-text-3">{kindLabel(p)}</span>
+        <span className="shrink-0 text-[12.5px] text-text-3">{kindLabel(p)}</span>
         <span className="min-w-0 flex-1 truncate">{p.title}</span>
-        <span className="shrink-0 text-[12px] text-text-3">{IMPROVEMENT_STATUS_LABELS[p.status]}</span>
+        <span className="shrink-0 text-[12.5px] text-text-3">{IMPROVEMENT_STATUS_LABELS[p.status]}</span>
       </button>
       {open && (
         <div className="mt-1.5 mb-1">
@@ -218,7 +218,7 @@ function ReflectionDetail({ bot, reflection: r }: { bot: Bot; reflection: Reflec
   const openRun = useOpenRun(bot.id);
   const mine = (improvements.data ?? []).filter((p) => p.reflectionId === r.id);
   return (
-    <div className="flex flex-col gap-2 px-3 pb-3 pl-8 text-[13px]" data-testid="reflection-detail">
+    <div className="flex flex-col gap-2 px-3 pb-3 pl-8 text-[13.5px]" data-testid="reflection-detail">
       {r.summary && <p className="whitespace-pre-wrap text-text [overflow-wrap:anywhere]">{r.summary}</p>}
       {r.status === "skipped" && r.skipReason && <p className="text-text-3">{PROACTIVE_SKIP_LABELS[r.skipReason]}</p>}
       {mine.length > 0 && (
@@ -228,7 +228,7 @@ function ReflectionDetail({ bot, reflection: r }: { bot: Bot; reflection: Reflec
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-3 text-[12.5px]">
+      <div className="flex flex-wrap items-center gap-3 text-[13px]">
         {mine.some((p) => p.status === "open") && (
           <Link href={`/vantar?bot=${encodeURIComponent(bot.id)}`} className="font-medium text-accent-text hover:underline" data-testid="reflection-to-inbox">
             Besvara i Väntar på dig

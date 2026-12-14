@@ -38,15 +38,15 @@ function SkillRow({ skill }: { skill: Skill }) {
         data-testid="skill-open"
       >
         <span className="flex items-center gap-2">
-          <span className={`truncate text-[13.5px] font-medium ${skill.enabled ? "" : "text-text-3"}`} data-testid="skill-row-name">
+          <span className={`truncate text-[14px] font-medium ${skill.enabled ? "" : "text-text-3"}`} data-testid="skill-row-name">
             {skill.name}
           </span>
           {skill.important && <ImportantMark title="Färdighetens svar granskas av en annan modell" />}
         </span>
-        <span className="block truncate text-[12.5px] text-text-3" data-testid="skill-row-description">
+        <span className="block truncate text-[13px] text-text-3" data-testid="skill-row-description">
           {skill.description}
         </span>
-        <span className="flex items-center gap-1.5 text-[12px] text-text-3" data-testid="skill-row-uses">
+        <span className="flex items-center gap-1.5 text-[12.5px] text-text-3" data-testid="skill-row-uses">
           {usesText(skill)}
           {used ? ` · ${used}` : ""}
           <SkillLastMark skill={skill} />
@@ -93,7 +93,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
   return (
     <section className="flex flex-col gap-2" data-testid="skills-section">
       <div className="flex items-center gap-2">
-        <h3 className="flex-1 text-[13px] font-semibold">Färdigheter</h3>
+        <h3 className="flex-1 text-[13.5px] font-semibold">Färdigheter</h3>
         <Button size="sm" onClick={() => newSkill(bot.id)} data-testid="skill-new">
           <Plus className="size-3.5" aria-hidden />
           Ny färdighet
@@ -101,20 +101,20 @@ export function SkillsSection({ bot }: { bot: Bot }) {
       </div>
       <p className="text-xs text-text-3">Sparade sätt att göra en uppgift: steg, krav och verktyg som alltid frågar. Boten väljer en när beskrivningen passar.</p>
       {skills.isPending ? (
-        <p className="text-[13px] text-text-3">Hämtar färdigheterna …</p>
+        <p className="text-[13.5px] text-text-3">Hämtar färdigheterna …</p>
       ) : skills.error ? (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-[13.5px] text-danger">
           {errorMessage(skills.error)}
         </p>
       ) : skills.data.length === 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border border-dashed border-line px-3 py-3 text-[13px] text-text-3" data-testid="skills-empty">
+        <div className="flex items-center gap-2 rounded-lg border border-dashed border-line px-3 py-3 text-[13.5px] text-text-3" data-testid="skills-empty">
           <GraduationCap className="size-4 shrink-0" aria-hidden />
           Inga färdigheter än. Skapa en här, eller spara en färdig körning som färdighet från svarets meny.
         </div>
       ) : (
         sections(skills.data).map((sec) => (
           <div key={sec.title ?? "all"} className="flex flex-col gap-1" data-testid="skill-group" data-group={sec.title ?? ""}>
-            {sec.title && <h4 className="mt-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">{sec.title}</h4>}
+            {sec.title && <h4 className="mt-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">{sec.title}</h4>}
             <ul className="divide-y divide-line rounded-lg border border-line">
               {sec.items.map((s) => (
                 <SkillRow key={s.id} skill={s} />

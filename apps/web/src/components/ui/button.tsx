@@ -8,11 +8,11 @@ const VARIANTS: Record<Variant, string> = {
   primary: "bg-accent text-on-accent hover:bg-accent-hover border border-transparent",
   secondary: "bg-surface text-text border border-line-strong hover:bg-surface-2",
   ghost: "bg-transparent text-text-2 border border-transparent hover:bg-surface-2 hover:text-text",
-  danger: "bg-danger text-white border border-transparent hover:opacity-90 dark:text-[#1c0a0b]",
+  danger: "bg-danger text-on-danger border border-transparent hover:opacity-90",
 };
 
 const SIZES: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-[13px] gap-1.5",
+  sm: "h-7 px-2.5 text-[13.5px] gap-1.5",
   md: "h-9 px-3.5 text-sm gap-2",
   lg: "h-12 px-5 text-[15px] gap-2",
 };

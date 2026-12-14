@@ -49,7 +49,7 @@ function Steps({ exchange, detail, bot }: { exchange: Exchange; detail: NonNulla
   const steps = useMemo(() => stepsOf(exchange, detail), [exchange, detail]);
   if (steps.length === 0) {
     return (
-      <p className="text-[13px] text-text-3">
+      <p className="text-[13.5px] text-text-3">
         {exchange.status === "awaiting_permission" ? "Inga steg än – frågan väntar på ditt tillstånd." : "Inga steg än."}
       </p>
     );
@@ -78,7 +78,7 @@ function Steps({ exchange, detail, bot }: { exchange: Exchange; detail: NonNulla
         if (s.kind === "tool") return <ToolRow key={s.id} toolCall={s.toolCall} />;
         if (s.kind === "exchange") return <ExchangeRow key={s.id} toolCall={s.toolCall} />;
         return (
-          <div key={s.id} className="sm:pl-9">
+          <div key={s.id} className="sm:pl-10">
             <ApprovalCard approval={s.approval} toolCall={s.toolCall} />
           </div>
         );
@@ -114,7 +114,7 @@ export function ExchangePage() {
             ? `${partyName(ex.asker, meId)} ${ex.kind === "handoff" ? "lämnar över till" : "frågar"} ${partyName(ex.target, meId)}`
             : "Fråga mellan bots"}
         </h1>
-        {ex && <ExchangeStatusText status={ex.status} kind={ex.kind} delivery={ex.handoffDelivery} className="text-[13px]" />}
+        {ex && <ExchangeStatusText status={ex.status} kind={ex.kind} delivery={ex.handoffDelivery} className="text-[13.5px]" />}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-6">
@@ -133,7 +133,7 @@ export function ExchangePage() {
               {backTo && (
                 <Link
                   href={`/bot/${backTo.id}`}
-                  className="-mb-2 inline-flex items-center gap-1 self-start text-[13px] text-text-2 hover:text-text"
+                  className="-mb-2 inline-flex items-center gap-1 self-start text-[13.5px] text-text-2 hover:text-text"
                 >
                   <ArrowLeft className="size-3.5" aria-hidden />
                   Till {backTo.name}
@@ -148,7 +148,7 @@ export function ExchangePage() {
                   aria-label="Frågan"
                   data-testid="exchange-question-card"
                 >
-                  <p className="text-[12.5px] text-text-3">
+                  <p className="text-[13px] text-text-3">
                     Från boten <span className="font-medium text-text-2">{partyName(ex.asker, meId)}</span>
                     {" · "}
                     <time dateTime={ex.createdAt} title={formatFull(ex.createdAt)}>
@@ -174,14 +174,14 @@ export function ExchangePage() {
               )}
 
               {!detail && ex.status === "awaiting_permission" && (
-                <p className="text-[13px] text-text-2" data-testid="exchange-waiting">
+                <p className="text-[13.5px] text-text-2" data-testid="exchange-waiting">
                   Väntar på att {ex.target.ownerName} tillåter frågan.
                 </p>
               )}
 
               {detail && (
                 <section aria-label={`${ex.target.botName}s steg`}>
-                  <h2 className="mb-2 text-[13px] font-semibold">{ex.target.botName}s steg</h2>
+                  <h2 className="mb-2 text-[13.5px] font-semibold">{ex.target.botName}s steg</h2>
                   <Steps exchange={ex} detail={detail} bot={targetBot} />
                 </section>
               )}
@@ -194,12 +194,12 @@ export function ExchangePage() {
                 >
                   {ex.status === "answered" && ex.answer !== null && (
                     <>
-                      {detail && <p className="text-[12.5px] text-text-3">Svaret som skickades till {ex.asker.botName}:</p>}
+                      {detail && <p className="text-[13px] text-text-3">Svaret som skickades till {ex.asker.botName}:</p>}
                       <ExchangeAnswer text={ex.answer} />
                     </>
                   )}
                   {reason && (
-                    <p className="text-[13.5px] text-danger" data-testid="exchange-reason">
+                    <p className="text-[14px] text-danger" data-testid="exchange-reason">
                       {reason}
                     </p>
                   )}

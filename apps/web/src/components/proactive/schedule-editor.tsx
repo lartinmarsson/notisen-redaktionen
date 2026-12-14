@@ -58,7 +58,7 @@ export function describeDraft(s: RoutineSchedule): string {
 function TimesEditor({ times, onChange, idPrefix }: { times: string[]; onChange: (t: string[]) => void; idPrefix: string }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[12.5px] text-text-3" id={`${idPrefix}-times`}>
+      <span className="text-[13px] text-text-3" id={`${idPrefix}-times`}>
         Tider (svensk tid)
       </span>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-labelledby={`${idPrefix}-times`}>
@@ -132,7 +132,7 @@ export function ScheduleEditor({
                   onClick={() =>
                     onChange({ ...value, days: on ? value.days.filter((d) => d !== w.day) : [...value.days, w.day].sort() })
                   }
-                  className={`h-8 min-w-11 rounded-lg border px-2 text-[12.5px] font-medium ${
+                  className={`h-8 min-w-11 rounded-lg border px-2 text-[13px] font-medium ${
                     on ? "border-accent bg-accent-soft text-accent-text" : "border-line-strong text-text-2 hover:bg-surface-2"
                   }`}
                   data-testid="schedule-day"
@@ -148,7 +148,7 @@ export function ScheduleEditor({
       )}
       {value.kind === "monthly" && (
         <>
-          <label className="flex items-center gap-2 text-[13px]" htmlFor={`${idPrefix}-day`}>
+          <label className="flex items-center gap-2 text-[13.5px]" htmlFor={`${idPrefix}-day`}>
             Dag i månaden
             <TextInput
               id={`${idPrefix}-day`}
@@ -166,7 +166,7 @@ export function ScheduleEditor({
         </>
       )}
       {value.kind === "interval" && (
-        <label className="flex items-center gap-2 text-[13px]" htmlFor={`${idPrefix}-minutes`}>
+        <label className="flex items-center gap-2 text-[13.5px]" htmlFor={`${idPrefix}-minutes`}>
           Var
           <TextInput
             id={`${idPrefix}-minutes`}

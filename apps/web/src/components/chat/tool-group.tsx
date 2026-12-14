@@ -21,12 +21,12 @@ export function ToolGroup({ toolCalls, working }: { toolCalls: ToolCall[]; worki
   const busy = working || toolCalls.some((t) => t.outcome === "running");
   const what = displayToolName(latest.tool, latest.connectorId ? (latest.connectorName ?? "App") : null, undefined);
   return (
-    <div className="pl-9" data-testid="tool-group" data-count={toolCalls.length} data-working={busy}>
+    <div className="pl-10" data-testid="tool-group" data-count={toolCalls.length} data-working={busy}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="group flex max-w-full items-center gap-2 rounded-md py-1 pr-2 pl-1 text-left text-[12.5px] text-text-2 hover:bg-surface-2"
+        className="group flex max-w-full items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-2 text-left text-[13px] text-text-2 transition-colors hover:bg-surface-2"
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         {busy ? <Spinner className="size-3.5 shrink-0 text-accent" /> : <Check className="size-3.5 shrink-0 text-ok" aria-hidden />}
@@ -40,7 +40,7 @@ export function ToolGroup({ toolCalls, working }: { toolCalls: ToolCall[]; worki
         </span>
       </button>
       {open && (
-        <div className="-ml-9 flex flex-col gap-1" data-testid="tool-group-rows">
+        <div className="-ml-10 flex flex-col gap-1" data-testid="tool-group-rows">
           {toolCalls.map((t) => (
             <ToolRow key={t.id} toolCall={t} />
           ))}

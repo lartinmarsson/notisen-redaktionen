@@ -143,7 +143,7 @@ export function ChatHeader({
             <span className="truncate text-[15px] font-semibold" data-testid="chat-title">
               {bot.name}
             </span>
-            {bot.label && <span className="hidden truncate text-[13px] text-text-3 sm:inline">{bot.label}</span>}
+            {bot.label && <span className="hidden truncate text-[13.5px] text-text-3 sm:inline">{bot.label}</span>}
           </span>
           {/* Fixed height so the header never shifts when the status line appears. */}
           <span className="flex h-4 items-center gap-1.5 text-xs" aria-live="polite" data-testid="status-line">
@@ -210,7 +210,7 @@ function BrowserInUse({ bot, browser }: { bot: Bot; browser: BrowserProfileStatu
       role="status"
       data-testid="chat-browser-in-use"
       data-takeover={browser.takeover ? "true" : "false"}
-      className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-[13px] text-text-2 sm:px-4"
+      className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-[13.5px] text-text-2 sm:px-4"
     >
       <MonitorPlay className="size-3.5 shrink-0 text-text-3" aria-hidden />
       <span className="min-w-0 flex-1 truncate">
@@ -236,7 +236,7 @@ function SignInNeeded({ bot }: { bot: Bot }) {
     <div
       role="status"
       data-testid="chat-needs-sign-in"
-      className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
+      className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13.5px] text-attention sm:px-4"
     >
       <CircleAlert className="size-3.5 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1">
@@ -281,7 +281,7 @@ function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | 
         data-testid={
           p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : p.where === "slack" ? "chat-slack-waiting" : "chat-permission-waiting"
         }
-        className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13px] text-attention sm:px-4"
+        className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13.5px] text-attention sm:px-4"
       >
         {p.where === "group" ? (
           <UsersRound className="size-3.5 shrink-0" aria-hidden />

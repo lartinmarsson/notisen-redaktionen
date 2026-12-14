@@ -141,21 +141,21 @@ function Access({ login, bots }: { login: VaultLogin; bots: Bot[] }) {
   const rest = (botId: string) => login.access.filter((a) => a.botId !== botId);
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Vilka bots får använda den</p>
+      <p className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Vilka bots får använda den</p>
       {bots.length === 0 ? (
-        <p className="text-[13px] text-text-3">Du har inga bots.</p>
+        <p className="text-[13.5px] text-text-3">Du har inga bots.</p>
       ) : (
         <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
           {bots.map((b) => {
             const a = of(b.id);
             return (
               <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2" data-testid="vault-access" data-bot-id={b.id}>
-                <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-medium">
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px] font-medium">
                   <BotAvatar avatar={b.avatar} size={20} />
                   <span className="truncate">{b.name}</span>
                 </span>
                 {a && (
-                  <label className="flex items-center gap-2 text-[12.5px] text-text-2">
+                  <label className="flex items-center gap-2 text-[13px] text-text-2">
                     <Switch
                       checked={a.requireApproval}
                       disabled={busy}
@@ -165,7 +165,7 @@ function Access({ login, bots }: { login: VaultLogin; bots: Bot[] }) {
                     <span data-testid="vault-access-ask">Fråga varje gång</span>
                   </label>
                 )}
-                <label className="flex items-center gap-2 text-[12.5px] text-text-2">
+                <label className="flex items-center gap-2 text-[13px] text-text-2">
                   <Switch
                     checked={a !== undefined}
                     disabled={busy}
@@ -180,7 +180,7 @@ function Access({ login, bots }: { login: VaultLogin; bots: Bot[] }) {
         </ul>
       )}
       <ErrorText error={error} />
-      <p className="text-[12px] text-text-3">
+      <p className="text-[12.5px] text-text-3">
         Med Fråga varje gång får du ett kort med inloggningens namn och användarnamn innan boten fyller i. Boten ser aldrig lösenordet.
       </p>
     </div>
@@ -193,23 +193,23 @@ function Usage({ login, bots }: { login: VaultLogin; bots: Bot[] }) {
   const name = (id: string | null) => (id ? (bots.find((b) => b.id === id)?.name ?? "En bot") : "—");
   return (
     <div className="flex flex-col gap-2" data-testid="vault-usage">
-      <p className="text-[12px] font-semibold tracking-wide text-text-3 uppercase">Användning</p>
+      <p className="text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Användning</p>
       {usage.isPending ? (
         <Spinner className="size-4 text-text-3" label="Laddar" />
       ) : usage.error ? (
         <ErrorText error={errorMessage(usage.error)} />
       ) : usage.data.length === 0 ? (
-        <p className="text-[13px] text-text-3" data-testid="vault-usage-empty">
+        <p className="text-[13.5px] text-text-3" data-testid="vault-usage-empty">
           Ingen bot har använt den än.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-line rounded-lg border border-line text-[13px]">
+        <ul className="flex flex-col divide-y divide-line rounded-lg border border-line text-[13.5px]">
           {usage.data.map((u) => (
             <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5" data-testid="vault-usage-row" data-outcome={u.outcome}>
               <span className={`font-medium ${u.outcome === "filled" ? "text-ok" : "text-text-2"}`}>{OUTCOME[u.outcome]}</span>
               <span>{name(u.botId)}</span>
               <span className="text-text-3">{u.domain}</span>
-              <span className="ml-auto text-[12px] text-text-3 tabular">{formatWhen(u.createdAt)}</span>
+              <span className="ml-auto text-[12.5px] text-text-3 tabular">{formatWhen(u.createdAt)}</span>
             </li>
           ))}
         </ul>
@@ -244,14 +244,14 @@ function LoginRow({ login, bots, onEdit }: { login: VaultLogin; bots: Bot[]; onE
         >
           <KeyRound className="size-4 shrink-0 text-text-3" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13.5px] font-medium" data-testid="vault-login-title">
+            <span className="block truncate text-[14px] font-medium" data-testid="vault-login-title">
               {login.title}
             </span>
-            <span className="block truncate text-[12px] text-text-3">
+            <span className="block truncate text-[12.5px] text-text-3">
               <span data-testid="vault-login-site">{login.site}</span> · <span data-testid="vault-login-username">{login.username}</span>
             </span>
           </span>
-          <span className="shrink-0 text-[12px] text-text-3" data-testid="vault-login-access-summary">
+          <span className="shrink-0 text-[12.5px] text-text-3" data-testid="vault-login-access-summary">
             {allowed === 0 ? "Ingen bot" : allowed === 1 ? "1 bot" : `${allowed} bots`}
           </span>
           <ChevronDown className={`size-4 shrink-0 text-text-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
@@ -295,7 +295,7 @@ export function VaultSection() {
 
   return (
     <div className="flex flex-col gap-5" data-testid="vault-section">
-      <p className="text-[13px] text-text-2">
+      <p className="text-[13.5px] text-text-2">
         Inloggningar som dina bots får fylla i på sajter. Boten ser aldrig lösenordet: hubben skriver det direkt i sidans fält. Bara
         användarnamn och lösenord, aldrig kortnummer eller BankID.
       </p>
@@ -306,7 +306,7 @@ export function VaultSection() {
       ) : (
         <>
           <div className="flex flex-col gap-2" data-testid="vault-provider">
-            <p className="text-[13px]">
+            <p className="text-[13.5px]">
               <span className="text-text-3">Valv: </span>
               <span className="font-medium" data-testid="vault-provider-label">
                 {vault.data.provider.label}
@@ -314,7 +314,7 @@ export function VaultSection() {
             </p>
             {vault.data.provider.development && (
               <p
-                className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[12.5px] text-attention"
+                className="flex items-start gap-2 rounded-lg border border-attention-line/60 bg-attention-soft px-3 py-2 text-[13px] text-attention"
                 data-testid="vault-dev-notice"
               >
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -326,14 +326,14 @@ export function VaultSection() {
             )}
           </div>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[14px] font-semibold">Inloggningar</h3>
+            <h3 className="text-[14.5px] font-semibold">Inloggningar</h3>
             <Button variant="primary" onClick={() => setEditing("new")} data-testid="vault-add">
               <Plus className="size-4" aria-hidden />
               Lägg till inloggning
             </Button>
           </div>
           {vault.data.logins.length === 0 ? (
-            <p className="text-[13px] text-text-3" data-testid="vault-empty">
+            <p className="text-[13.5px] text-text-3" data-testid="vault-empty">
               Inga inloggningar än.
             </p>
           ) : (

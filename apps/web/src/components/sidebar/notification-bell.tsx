@@ -76,11 +76,11 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
   return (
     <div className="flex min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <span className="text-[13.5px] font-semibold">Notiser</span>
+        <span className="text-[14px] font-semibold">Notiser</span>
         {unread && (
           <button
             type="button"
-            className="text-[12.5px] font-medium text-accent-text hover:underline"
+            className="text-[13px] font-medium text-accent-text hover:underline"
             onClick={() => void markRead(null)}
             data-testid="notifications-read-all"
           >
@@ -89,7 +89,7 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
         )}
       </div>
       {items.length === 0 ? (
-        <p className="px-3 py-6 text-center text-[13px] text-text-3">Inga notiser än.</p>
+        <p className="px-3 py-6 text-center text-[13.5px] text-text-3">Inga notiser än.</p>
       ) : (
         <ul className="scroll-thin min-h-0 flex-1 divide-y divide-line overflow-y-auto" data-testid="notification-list">
           {items.map((n) => (
@@ -108,12 +108,12 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
                   aria-hidden
                 />
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[13px] font-medium" data-testid="notification-title">
+                  <span className="text-[13.5px] font-medium" data-testid="notification-title">
                     {n.title}
                     {!n.read && <span className="sr-only"> (oläst)</span>}
                   </span>
-                  {n.body && <span className="line-clamp-2 text-[12.5px] text-text-2">{n.body}</span>}
-                  <span className="text-[11.5px] text-text-3">
+                  {n.body && <span className="line-clamp-2 text-[13px] text-text-2">{n.body}</span>}
+                  <span className="text-[12px] text-text-3">
                     {n.botName ? `${n.botName} · ` : ""}
                     {formatWhen(n.deliveredAt)}
                     {n.urgent ? " · Brådskande" : ""}
@@ -178,7 +178,7 @@ export function NotificationBell({ onNavigate }: { onNavigate?: () => void }) {
           <div className="border-t border-line px-3 py-2">
             <button
               type="button"
-              className="inline-flex items-center gap-1.5 text-[12.5px] text-text-2 hover:text-text"
+              className="inline-flex items-center gap-1.5 text-[13px] text-text-2 hover:text-text"
               onClick={() => {
                 close();
                 shell.openSettings("notifications");

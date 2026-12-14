@@ -42,10 +42,10 @@ export function PublicBotView({ botId }: { botId: string }) {
             <BotAvatar avatar={pub.avatar} size={48} />
             <div className="min-w-0">
               <h1 className="truncate text-lg font-semibold">{pub.name}</h1>
-              <p className="text-[13px] text-text-2">{pub.ownerName}s bot</p>
+              <p className="text-[13.5px] text-text-2">{pub.ownerName}s bot</p>
             </div>
           </div>
-          <dl className="mt-5 grid grid-cols-[96px_1fr] gap-y-2.5 text-[13.5px]">
+          <dl className="mt-5 grid grid-cols-[96px_1fr] gap-y-2.5 text-[14px]">
             <dt className="text-text-3">Etikett</dt>
             <dd>{pub.label ?? "–"}</dd>
             <dt className="text-text-3">Område</dt>
@@ -55,7 +55,7 @@ export function PublicBotView({ botId }: { botId: string }) {
             <dt className="text-text-3">Ägare</dt>
             <dd>{pub.ownerName}</dd>
           </dl>
-          <p className="mt-5 flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2.5 text-[12.5px] text-text-2">
+          <p className="mt-5 flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px] text-text-2">
             <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             Samtal, minne och instruktioner är privata för {pub.ownerName}. Du ser bara botens namn, etikett, område och
             status.
