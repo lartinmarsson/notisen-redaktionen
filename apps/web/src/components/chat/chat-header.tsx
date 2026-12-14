@@ -4,6 +4,7 @@ import type { Bot, BrowserProfileStatus, Run } from "@redaktionen/shared";
 import { CircleAlert, Hash, MessagesSquare, MonitorPlay, PanelRight, Search, UsersRound } from "lucide-react";
 import { useBrowserStatus } from "@/lib/browser-queries";
 import Link from "next/link";
+import { Fragment } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { dmThreadId, slackThreadIdOf, useConnectors, useInbox, useMeId, useRuns } from "@/lib/queries";
 import { formatWhen } from "@/lib/format";
@@ -11,6 +12,7 @@ import { RUN_STATUS_LABELS } from "@/lib/labels";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
 import { BotDropdown } from "../sidebar/bot-menu";
+import { ApprovalCard } from "./approval-card";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -250,8 +252,47 @@ function SignInNeeded({ bot }: { bot: Bot }) {
 }
 
 /**
+ * The cards this bot waits on in an exchange (it works for another bot): the same items and
+ * ApprovalCard as Väntar på dig, so a decision in either place shows in both (approval.resolved
+ * and inbox.updated keep the inbox current). Only the owner's own inbox holds them (S-12); a
+ * card decided as someone's substitute is never shown in the bot's chat.
+ */
+function ExchangeApprovals({ bot, exchangeId }: { bot: Bot; exchangeId: string }) {
+  const inbox = useInbox();
+  const meId = useMeId();
+  const qc = useQueryClient();
+  if (!meId || bot.ownerId !== meId) return null;
+  // A hand-over's run works in this DM, so its cards are in the transcript already: only the
+  // cards of a run in the exchange's own thread (bot asks bot) are shown here.
+  const dm = dmThreadId(qc, bot.id);
+  const approvals = (inbox.data?.items ?? []).flatMap((i) =>
+    i.kind === "approval" &&
+    !i.substituteFor &&
+    i.approval.botId === bot.id &&
+    i.approval.exchangeId === exchangeId &&
+    (dm === null || i.approval.threadId !== dm)
+      ? [i.approval]
+      : [],
+  );
+  if (approvals.length === 0) return null;
+  return (
+    <div
+      className="scroll-thin flex max-h-[55dvh] shrink-0 flex-col gap-3 overflow-y-auto border-b border-attention-line/60 bg-attention-soft/40 px-3 py-3 sm:px-4"
+      data-testid="chat-exchange-approvals"
+      data-exchange-id={exchangeId}
+    >
+      {approvals.map((a) => (
+        <div key={a.id} className="mx-auto w-full max-w-3xl">
+          <ApprovalCard approval={a} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Cards in an exchange or a group (and colleagues' questions) are never in this DM: one line
- * per place points there.
+ * per place points there. An exchange's cards are shown under its line, to decide here too.
  */
 function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | undefined }) {
   const elsewhere = (places ?? []).filter((p): p is Exclude<WaitingPlace, { where: "dm" }> => p.where !== "dm");
@@ -275,26 +316,28 @@ function WaitingElsewhere({ bot, places }: { bot: Bot; places: WaitingPlace[] | 
             : `En kollegas bot vill fråga ${bot.name} och väntar på ditt tillstånd.`;
     const linkText = p.where === "exchange" ? "Öppna frågan" : p.where === "group" ? "Öppna gruppen" : "Öppna Väntar på dig";
     return (
-      <div
-        key={p.where === "exchange" ? p.exchangeId : p.where === "group" ? p.groupId : p.where}
-        role="status"
-        data-testid={
-          p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : p.where === "slack" ? "chat-slack-waiting" : "chat-permission-waiting"
-        }
-        className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13.5px] text-attention sm:px-4"
-      >
-        {p.where === "group" ? (
-          <UsersRound className="size-3.5 shrink-0" aria-hidden />
-        ) : p.where === "slack" ? (
-          <Hash className="size-3.5 shrink-0" aria-hidden />
-        ) : (
-          <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
-        )}
-        <span className="min-w-0 flex-1">{text}</span>
-        <Link href={href} className="shrink-0 font-semibold underline-offset-2 hover:underline">
-          {linkText}
-        </Link>
-      </div>
+      <Fragment key={p.where === "exchange" ? p.exchangeId : p.where === "group" ? p.groupId : p.where}>
+        <div
+          role="status"
+          data-testid={
+            p.where === "exchange" ? "chat-exchange-waiting" : p.where === "group" ? "chat-group-waiting" : p.where === "slack" ? "chat-slack-waiting" : "chat-permission-waiting"
+          }
+          className="flex shrink-0 items-center gap-2 border-b border-attention-line/60 bg-attention-soft px-3 py-1.5 text-[13.5px] text-attention sm:px-4"
+        >
+          {p.where === "group" ? (
+            <UsersRound className="size-3.5 shrink-0" aria-hidden />
+          ) : p.where === "slack" ? (
+            <Hash className="size-3.5 shrink-0" aria-hidden />
+          ) : (
+            <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
+          )}
+          <span className="min-w-0 flex-1">{text}</span>
+          <Link href={href} className="shrink-0 font-semibold underline-offset-2 hover:underline">
+            {linkText}
+          </Link>
+        </div>
+        {p.where === "exchange" && <ExchangeApprovals bot={bot} exchangeId={p.exchangeId} />}
+      </Fragment>
     );
   });
 }
