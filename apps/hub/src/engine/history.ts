@@ -365,7 +365,7 @@ export function withFileNote(text: string, files: readonly MessageFile[], fromPe
 }
 
 /** Pictures a model may see when a person attaches them (png, jpeg, webp, gif). */
-export const IMAGE_FILE = /\.(png|jpe?g|webp|gif)$/i;
+export const IMAGE_FILE = /\.(png|jpe?g|webp|gif|avif|heic|heif)$/i;
 /** Larger pictures stay a path in the note. */
 export const MAX_ATTACHED_IMAGE_BYTES = 5 * 1024 * 1024;
 /** At most this many pictures per message are shown to the model. */

@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
+import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connectorConnections, models } from "../src/db/schema.js";
 import { attachmentParts, safeAttachmentName } from "../src/gateway/tools/gmail-attachments.js";
@@ -30,6 +31,9 @@ const MESSAGE = {
   },
 };
 const DATA: Record<string, Buffer> = { "att-bild": PNG, "att-text": NOTE };
+/** A mail whose picture is an AVIF called .jpg (what pictures saved from the web often are); filled in beforeAll. */
+const AVIF_MESSAGE = { id: "18f00000000a71f1", payload: { mimeType: "multipart/mixed", parts: [] as unknown[] } };
+let AVIF: Buffer;
 
 let t: TestHub;
 let martin: Client;
@@ -53,10 +57,15 @@ beforeAll(async () => {
       return send(200, { size: DATA[attachment[2]!]!.length, data: DATA[attachment[2]!]!.toString("base64url") });
     }
     if (url.pathname === `/gmail/v1/users/me/messages/${MESSAGE.id}`) return send(200, MESSAGE);
+    if (url.pathname === `/gmail/v1/users/me/messages/${AVIF_MESSAGE.id}`) return send(200, AVIF_MESSAGE);
     return send(404, { error: "not found" });
   });
   await new Promise<void>((resolve) => gmail.listen(0, "127.0.0.1", resolve));
   gmailUrl = `http://127.0.0.1:${(gmail.address() as AddressInfo).port}`;
+  AVIF = await sharp({ create: { width: 64, height: 48, channels: 3, background: { r: 200, g: 40, b: 40 } } })
+    .avif()
+    .toBuffer();
+  AVIF_MESSAGE.payload.parts.push({ mimeType: "image/jpeg", filename: "261214-Panghus.jpg", body: { size: AVIF.length, data: AVIF.toString("base64url") } });
   mcp = await startFakeMcp();
   t = await startHub({ config: { gmailRestAttachments: true, gmailApiUrl: gmailUrl } });
   martin = await t.login("Martin");
@@ -132,6 +141,26 @@ describe("gmail_get_attachments", () => {
         `/gmail/v1/users/me/messages/${MESSAGE.id}/attachments/att-text`,
       ]);
       expect(seen.every((s) => s.authorization?.includes("en-nyckel"))).toBe(true);
+    } finally {
+      await images(false);
+    }
+  });
+
+  it("an AVIF picture, whatever it is called, is saved as it is and shown to the model as a JPEG", async () => {
+    const bot = await botWithGmail(martin);
+    await images(true);
+    try {
+      const result = await call(martin, bot.id, { messageId: AVIF_MESSAGE.id });
+      expect(result.content).toContain("den följer med här");
+      expect(result.content).not.toContain("formatet AVIF");
+      expect(result.images).toHaveLength(1);
+      expect(result.images![0]!.mediaType).toBe("image/jpeg");
+      const meta = await sharp(Buffer.from(result.images![0]!.data, "base64")).metadata();
+      expect([meta.format, meta.width, meta.height]).toEqual(["jpeg", 64, 48]);
+      // The saved file is the original.
+      const saved = result.content.match(/\/workspace\/(bifogat\/gmail-\d{14}-[0-9a-f]{4})\/261214-Panghus\.jpg/)!;
+      const root = path.join(t.hub.ctx.config.dataDir, "workspaces", martin.user.id);
+      expect((await readFile(path.join(root, saved[1]!, "261214-Panghus.jpg"))).equals(AVIF)).toBe(true);
     } finally {
       await images(false);
     }

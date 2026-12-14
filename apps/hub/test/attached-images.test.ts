@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { messages, models } from "../src/db/schema.js";
 import { NO_IMAGES_NOTE, REFUSED_IMAGES_NOTE } from "../src/engine/engine.js";
@@ -93,7 +94,32 @@ describe("a person's attached pictures (V-07)", () => {
     expect(result).not.toContain("PNG");
   });
 
-  it("an AVIF or HEIC, whatever it is called, is not sent as a picture: the model is told, and the run finishes", async () => {
+  it("a real AVIF, whatever it is called, reaches the model as a JPEG", async () => {
+    const avif = await sharp({ create: { width: 64, height: 48, channels: 3, background: { r: 200, g: 40, b: 40 } } })
+      .avif()
+      .toBuffer();
+    expect(avif.toString("latin1", 4, 12)).toBe("ftypavif");
+    await upload(martin, "bifogat/h/hus.jpg", avif);
+    await upload(martin, "bifogat/h/hus2.avif", avif);
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await images(true);
+    try {
+      const sent = await sendWithFiles(bot.id, "Här är en fil.", ["bifogat/h/hus.jpg", "bifogat/h/hus2.avif"]);
+      expect((await martin.get(`/runs/${sent.runId}`)).body.run.status).toBe("completed");
+      const last = userTurns(t.script.requests[0]!).at(-1)!;
+      expect(last.images).toHaveLength(2);
+      for (const image of last.images!) {
+        expect(image.mediaType).toBe("image/jpeg");
+        const meta = await sharp(Buffer.from(image.data, "base64")).metadata();
+        expect([meta.format, meta.width, meta.height]).toEqual(["jpeg", 64, 48]);
+      }
+      expect(last.content).not.toContain("formatet AVIF");
+    } finally {
+      await images(false);
+    }
+  });
+
+  it("an AVIF or HEIC that cannot be read is not sent as a picture: the model is told, and the run finishes", async () => {
     // A file saved from the web as .jpg that is really an AVIF: sent as a picture, the provider refuses the whole call.
     const avif = Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from("ftypavif"), Buffer.alloc(40)]);
     const heic = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic"), Buffer.alloc(40)]);

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ConnectorUnavailableError, NeedsAuthError } from "../../connectors/types.js";
 import { botConnectors, browserScreenshots, connectorConnections, connectors } from "../../db/schema.js";
 import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
+import { toJpeg } from "../../files/image-convert.js";
 import { attachedImageType } from "../../providers/openai-compatible.js";
 import { defineTool, type ToolContext, ToolError, type ToolOutput } from "../types.js";
 import { workspaceRoot } from "./workspace.js";
@@ -182,10 +183,19 @@ export const gmailAttachmentsTool = defineTool({
       const shown = `/workspace/${folder}/${name}`;
       const type = attachedImageType(data);
       const what = `${shown} (${part.mimeType ?? "okänd typ"}, ${kb(data.length)})`;
-      if (type && "mime" in type && data.length <= MAX_SHOWN_IMAGE_BYTES) {
+      // A format models do not take (AVIF) is made into a JPEG for the model; the saved file is the original.
+      const jpeg = type && "unsupported" in type && data.length <= MAX_SHOWN_IMAGE_BYTES ? await toJpeg(data) : null;
+      if ((type && "mime" in type && data.length <= MAX_SHOWN_IMAGE_BYTES) || jpeg) {
         const [row] = await ctx.app.db
           .insert(browserScreenshots)
-          .values({ ownerId: ctx.ownerId, botId: ctx.botId, runId: ctx.runId, purpose: "model", mime: type.mime, data })
+          .values({
+            ownerId: ctx.ownerId,
+            botId: ctx.botId,
+            runId: ctx.runId,
+            purpose: "model",
+            mime: jpeg ? "image/jpeg" : (type as { mime: string }).mime,
+            data: jpeg ?? data,
+          })
           .returning({ id: browserScreenshots.id });
         imageIds.push(row!.id);
         lines.push(`- ${what} – en bild; den följer med här så att du ser den om modellen kan se bilder.`);
