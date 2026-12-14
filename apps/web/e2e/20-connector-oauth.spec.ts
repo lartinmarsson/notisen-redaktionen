@@ -14,7 +14,7 @@ import {
 } from "./connector-helpers";
 import { startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, newSignedInPage, openBotSettings, send, signIn, unique } from "./helpers";
+import { expectAppsNeedSignIn, lastBotMessage, newSignedInPage, openBotSettings, openFromSettings, send, signIn, unique } from "./helpers";
 import { APP_URL } from "./env";
 
 /** On the fake provider's consent page: sign in as `account` and approve. */
@@ -49,7 +49,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await page.keyboard.press("Escape");
 
     // The plus → the provider's consent page → back in the app as Kopplad, with a confirmation.
-    await page.getByTestId("connectors-link").click();
+    await openFromSettings(page, "connectors-link");
     const card = connectorCard(page, name);
     await expect(card).toHaveAttribute("data-status", "not_connected");
     await card.getByTestId("connect").click();
@@ -113,7 +113,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(otherCard.getByTestId("connection-status")).toHaveAttribute("data-status", "needs_auth", { timeout: 20_000 });
     // The app's page says why, on the account.
     await expect((await openApp(other, name)).getByTestId("connection-reason")).toBeVisible();
-    await expect(other.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
+    await expectAppsNeedSignIn(other, true);
     await other.close();
 
     // The failed call's row says why (by its error code) and links to signing in again.
@@ -123,7 +123,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await expect(reconnect).toHaveText(`Logga in igen hos ${name}`);
     await expect(page.getByTestId("bot-message").filter({ hasText: "inloggningen behöver förnyas" })).toHaveCount(1);
     await expect(page.getByTestId("chat-needs-sign-in")).toBeVisible();
-    await expect(page.getByTestId("connectors-needs-auth")).toContainText("Behöver inloggning");
+    await expectAppsNeedSignIn(page, true);
 
     // The row's link leads to the app's page, where Koppla om fixes it.
     await reconnect.click();
@@ -134,7 +134,7 @@ test("OAuth: connect through the provider's consent page, per-person status, rev
     await consent(page, mcp.baseUrl, "martin");
     await expect(page.getByTestId("connect-notice")).toHaveAttribute("data-tone", "ok");
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
-    await expect(page.getByTestId("connectors-needs-auth")).toHaveCount(0);
+    await expectAppsNeedSignIn(page, false);
 
     await page.goto(`/bot/${botId}`);
     await expect(page.getByTestId("chat-needs-sign-in")).toHaveCount(0);

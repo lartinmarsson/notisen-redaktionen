@@ -12,7 +12,7 @@ import {
 } from "./connector-helpers";
 import { type FakeMcp, startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBotSettings, openToolSection, send, signIn, unique } from "./helpers";
+import { lastBotMessage, openBotSettings, openFromSettings, openToolSection, send, signIn, unique } from "./helpers";
 
 /**
  * Scenarios 1, 2, 5 and 6: a no-auth connector from adding it to the bot using it.
@@ -46,7 +46,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await page.keyboard.press("Escape");
 
     // Appar: a connector without login is shared and connected for everyone, no plus; its page says so.
-    await page.getByTestId("connectors-link").click();
+    await openFromSettings(page, "connectors-link");
     await expect(page).toHaveURL(/\/kopplingar$/);
     const card = connectorCard(page, name);
     await expect(card.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");

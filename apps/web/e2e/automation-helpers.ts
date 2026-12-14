@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Locator, type Page } from "@playwright/test";
+import { openFromSettings } from "./helpers";
 
 /** Setup for the Automationer page and the bot's Automatik tab: things that run, made over the API. */
 
@@ -45,7 +46,7 @@ export function automationRow(scope: Page | Locator, name: string): Locator {
 }
 
 export async function openAutomations(page: Page): Promise<Locator> {
-  await page.getByTestId("automations-link").click();
+  await openFromSettings(page, "automations-link");
   await expect(page.getByTestId("automations-page")).toBeVisible();
   return page.getByTestId("automation-list");
 }

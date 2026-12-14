@@ -26,8 +26,13 @@ test("on a phone: Appar from the drawer, connect, approve a connector tool call"
 
     await page.getByTestId("open-sidebar").click();
     const drawer = page.getByRole("dialog", { name: "Sidopanel" });
-    await drawer.getByTestId("connectors-link").click();
+    // Appar is under Inställningar: the account menu in the drawer opens it (and closes the drawer).
+    await drawer.getByTestId("account-menu").click();
+    await page.getByRole("menuitem", { name: "Inställningar" }).click();
     await expect(drawer).toBeHidden();
+    const settings = page.getByTestId("settings-dialog");
+    await settings.getByTestId("connectors-link").click();
+    await expect(settings).toBeHidden();
     await expect(page).toHaveURL(/\/kopplingar$/);
     // The plus is big enough to tap; for an app with a key of your own it opens the app's page with the key form.
     const connect = connectorCard(page, name).getByTestId("connect");

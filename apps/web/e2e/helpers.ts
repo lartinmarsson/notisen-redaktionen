@@ -143,6 +143,27 @@ export async function openSettings(page: Page, section: "general" | "design" | "
   return dialog;
 }
 
+/** Automationer and Appar are reached from Inställningar: the link opens the page and closes the dialog. */
+export async function openFromSettings(page: Page, link: "automations-link" | "connectors-link") {
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("menuitem", { name: "Inställningar" }).click();
+  const dialog = page.getByTestId("settings-dialog");
+  await dialog.getByTestId(link).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Inställningar's Appar link says when an account needs a new sign-in (it was in the sidebar before). */
+export async function expectAppsNeedSignIn(page: Page, needs: boolean) {
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("menuitem", { name: "Inställningar" }).click();
+  const dialog = page.getByTestId("settings-dialog");
+  const mark = dialog.getByTestId("connectors-needs-auth");
+  if (needs) await expect(mark).toContainText("Behöver inloggning");
+  else await expect(mark).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+}
+
 export async function createBot(page: Page, name: string) {
   await page.getByTestId("new-bot").click();
   const dialog = page.getByRole("dialog", { name: "Ny bot" });

@@ -35,6 +35,12 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
             </a>
           ),
           img: ({ src, alt }) => <ImageAsLink src={src} alt={alt} />,
+          // A wide table scrolls sideways inside the message bubble instead of spilling out of it.
+          table: ({ children }) => (
+            <div className="scroll-thin max-w-full overflow-x-auto" data-testid="md-table">
+              <table>{children}</table>
+            </div>
+          ),
         }}
       >
         {text}
