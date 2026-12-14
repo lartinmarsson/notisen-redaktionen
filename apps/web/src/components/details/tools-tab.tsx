@@ -13,7 +13,7 @@ import type {
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert, Globe, Info, Lock, Plug, Search, Wrench } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import {
   APP_ACCESS_CHOICES,
@@ -199,10 +199,10 @@ function asksFirst(t: BotTool): boolean {
   return t.enabled && !t.forbidden && (t.rule === "ask" || t.rule === "ask_once_per_run" || !t.reviewed);
 }
 
-/** "12 verktyg · 3 frågar först". */
-function toolCountLine(tools: BotTool[]): string {
+/** ["12 verktyg", "3 frågar först"]: shown as "12 verktyg · 3 frågar först". */
+function toolCountParts(tools: BotTool[]): string[] {
   const ask = tools.filter(asksFirst).length;
-  return `${tools.length} verktyg${ask > 0 ? ` · ${ask} frågar först` : ""}`;
+  return [`${tools.length} verktyg`, ...(ask > 0 ? [`${ask} frågar först`] : [])];
 }
 
 /** A tool matches the search on its Swedish name, its technical name or what it does. */
@@ -237,7 +237,8 @@ function ToolSection({
   icon: React.ReactNode;
   title: string;
   badge?: React.ReactNode;
-  summary: string;
+  /** Parts joined with " · "; a line only breaks between parts. */
+  summary: string[];
   action?: React.ReactNode;
   children: React.ReactNode;
 } & { [data: `data-${string}`]: string | undefined }) {
@@ -265,7 +266,12 @@ function ToolSection({
                 {badge}
               </span>
               <span className="text-[12.5px] font-normal leading-snug text-text-3" data-testid="tool-section-summary">
-                {summary}
+                {summary.map((part, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && " · "}
+                    <span className="whitespace-nowrap">{part}</span>
+                  </Fragment>
+                ))}
               </span>
             </span>
           </button>
@@ -310,7 +316,7 @@ function ConnectorGroup({
   const visible = listed.filter((t) => matchesTool(t, query));
   const hidden = tools.length - listed.length;
   const needsConnect = !connected && connector.status !== "disabled";
-  const summary = access === "off" ? APP_ACCESS_LABELS.off : `${APP_ACCESS_LABELS[choice]} · ${toolCountLine(listed)}`;
+  const summary = access === "off" ? [APP_ACCESS_LABELS.off] : [APP_ACCESS_LABELS[choice], ...toolCountParts(listed)];
 
   const setAccess = async (next: AppAccessChoice) => {
     setBusy(true);
@@ -414,16 +420,16 @@ function BrowserToolsNote({ tools, onOpenBrowser }: { tools: BotTool[]; onOpenBr
   const reason = tools.find((t) => isBrowserTool(t.name) && t.unavailableReason)?.unavailableReason;
   if (!reason) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5 text-[13px] text-text-2" data-testid="browser-tools-unavailable">
-      <Globe className="size-3.5 shrink-0 text-text-3" aria-hidden />
+    <p className="flex items-start gap-2.5 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5 text-[13px] text-text-2" data-testid="browser-tools-unavailable">
+      <Globe className="mt-0.5 size-3.5 shrink-0 text-text-3" aria-hidden />
       <span>
-        <span className="font-medium text-text">Webbläsaren:</span> {reason}
+        <span className="font-medium text-text">Webbläsaren:</span> {reason}{" "}
+        {onOpenBrowser && (
+          <button type="button" className="font-medium text-accent-text hover:underline" onClick={onOpenBrowser} data-testid="browser-tools-open-settings">
+            Öppna Webbläsare
+          </button>
+        )}
       </span>
-      {onOpenBrowser && (
-        <button type="button" className="font-medium text-accent-text hover:underline" onClick={onOpenBrowser} data-testid="browser-tools-open-settings">
-          Öppna Webbläsare
-        </button>
-      )}
     </p>
   );
 }
@@ -525,7 +531,7 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
             </span>
           }
           title="Inbyggda"
-          summary={toolCountLine(builtin)}
+          summary={toolCountParts(builtin)}
           data-testid="builtin-tools"
         >
           <p className="text-[13px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
