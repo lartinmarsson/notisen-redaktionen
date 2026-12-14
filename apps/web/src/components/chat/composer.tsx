@@ -3,7 +3,7 @@
 import type { Message, ModelTier } from "@redaktionen/shared";
 import { ArrowUp, Check, ChevronDown, Flag, Paperclip, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ClipboardEvent, forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { excerpt } from "@/lib/format";
 import { errorMessage, UPLOAD_MAX_BYTES, uploadWorkspaceFile } from "@/lib/api";
 import { formatBytes } from "@/lib/skills-queries";
@@ -26,7 +26,23 @@ type Attachment = {
   path: string | null;
   error: string | null;
   abort: AbortController;
+  /** A picture: a small preview (an object URL, revoked when the chip goes). */
+  preview: string | null;
 };
+
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+
+/**
+ * A pasted screenshot (Win+Shift+S) comes as "image.png": it gets a readable name with the time, e.g.
+ * skarmklipp-20261214-101500.png. Files copied from a folder keep their names.
+ */
+export function pastedName(file: File, at: Date, n: number): string {
+  const ext = IMAGE_EXT[file.type];
+  if (!ext || (file.name && !/^image\.\w+$/i.test(file.name))) return file.name || "fil";
+  const p = (v: number) => String(v).padStart(2, "0");
+  const stamp = `${at.getFullYear()}${p(at.getMonth() + 1)}${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`;
+  return `skarmklipp-${stamp}${n > 0 ? `-${n + 1}` : ""}.${ext}`;
+}
 
 /** Uploads land in their own folder per upload, so a file never replaces an earlier one with the same name. */
 function uploadPath(name: string): string {
@@ -94,7 +110,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const room = MAX_FILES - files.length;
     if (list.length > room) setFileNote(`Högst ${MAX_FILES} filer per meddelande.`);
     for (const file of list.slice(0, Math.max(0, room))) {
-      const a: Attachment = { id: crypto.randomUUID(), name: file.name, size: file.size, progress: 0, path: null, error: null, abort: new AbortController() };
+      const preview = IMAGE_EXT[file.type] ? URL.createObjectURL(file) : null;
+      const a: Attachment = { id: crypto.randomUUID(), name: file.name, size: file.size, progress: 0, path: null, error: null, abort: new AbortController(), preview };
       setFiles((fs) => [...fs, a]);
       uploadWorkspaceFile(uploadPath(file.name), file, (progress) => patchFile(a.id, { progress }), a.abort.signal)
         .then((res) => patchFile(a.id, { path: res.file.path, progress: 1 }))
@@ -106,7 +123,36 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   };
   const removeFile = (a: Attachment) => {
     a.abort.abort();
+    if (a.preview) URL.revokeObjectURL(a.preview);
     setFiles((fs) => fs.filter((f) => f.id !== a.id));
+  };
+  // The previews of chips still there when the composer goes (another bot, another page).
+  const previews = useRef<string[]>([]);
+  previews.current = files.flatMap((f) => (f.preview ? [f.preview] : []));
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
+
+  /**
+   * Ctrl+V with files on the clipboard (a screenshot from Win+Shift+S, files copied in a folder) attaches them.
+   * Text on the clipboard pastes as text and nothing is attached: Word and Excel also put a picture of the
+   * copied text there. Without attachments (groups) paste is left alone.
+   */
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!attachments) return;
+    const data = e.clipboardData;
+    if (data.getData("text/plain").trim()) return;
+    const pasted = Array.from(data.items)
+      .filter((i) => i.kind === "file")
+      .map((i) => i.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (pasted.length === 0) return;
+    e.preventDefault();
+    const at = new Date();
+    addFiles(
+      pasted.map((f, n) => {
+        const name = pastedName(f, at, n);
+        return name === f.name ? f : new File([f], name, { type: f.type, lastModified: f.lastModified });
+      }),
+    );
   };
   const uploading = files.some((f) => !f.path && !f.error);
   const ready = files.filter((f) => f.path).map((f) => f.path!);
@@ -171,6 +217,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setText("");
       setTier(null);
       setImportant(false);
+      for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
       setFiles([]);
       setFileNote(null);
     }
@@ -210,6 +257,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 >
                   {!f.path && !f.error && (
                     <span className="absolute inset-y-0 left-0 bg-accent/15" style={{ width: `${Math.round(f.progress * 100)}%` }} aria-hidden />
+                  )}
+                  {f.preview && (
+                    <img src={f.preview} alt="" className="relative size-6 shrink-0 rounded object-cover" data-testid="composer-file-preview" />
                   )}
                   <span className="relative min-w-0 truncate font-medium">{f.name}</span>
                   <span className="tabular relative shrink-0 text-text-3">
@@ -308,6 +358,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 onTyping?.();
               }}
               onClick={(e) => findMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onPaste={onPaste}
               onBlur={() => setMention(null)}
               onKeyDown={(e) => {
                 if (listOpen) {

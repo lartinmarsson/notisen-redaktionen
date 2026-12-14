@@ -104,6 +104,37 @@ test("drag and drop onto the thread attaches; a file the bot shares downloads; g
   await expect(page.getByTestId("composer-attach")).toHaveCount(0);
 });
 
+test("Ctrl+V with a screenshot attaches it with a readable name and a preview; text pastes as text", async ({ page }) => {
+  await signIn(page, "Fredrik");
+  const bot = await apiBot(page.request, "Klistrare");
+  await page.goto(`/bot/${bot.id}`);
+  const input = page.getByTestId("composer-input");
+  const paste = (withText: boolean) =>
+    input.evaluate(
+      (el, { png, withText }) => {
+        const d = new DataTransfer();
+        const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+        d.items.add(new File([bytes], "image.png", { type: "image/png" }));
+        if (withText) d.setData("text/plain", "Text från Excel");
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+      },
+      { png: PNG.toString("base64"), withText },
+    );
+
+  // Text on the clipboard (Word and Excel add a picture of it): no file is attached.
+  await input.focus();
+  await paste(true);
+  await expect(composerFiles(page)).toHaveCount(0);
+
+  await paste(false);
+  await expect(page.locator('[data-testid="composer-file"][data-state="done"]')).toHaveCount(1);
+  await expect(composerFiles(page).first()).toContainText(/skarmklipp-\d{8}-\d{6}\.png/);
+  await expect(page.getByTestId("composer-file-preview")).toHaveCount(1);
+  await send(page, "Vad ser du på bilden?");
+  const mine = page.getByTestId("user-message").filter({ hasText: "Vad ser du på bilden?" }).last();
+  await expect(mine.getByTestId("file-chip-name")).toHaveText(/skarmklipp-\d{8}-\d{6}\.png/);
+});
+
 test("too large and a full workspace are said in words; the workspace view lists, opens, downloads and uploads", async ({ page }) => {
   await signIn(page, "Kristoffer");
   const bot = await apiBot(page.request, "Arkivarie");
