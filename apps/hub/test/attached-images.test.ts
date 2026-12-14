@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { messages, models } from "../src/db/schema.js";
-import { NO_IMAGES_NOTE } from "../src/engine/engine.js";
+import { NO_IMAGES_NOTE, REFUSED_IMAGES_NOTE } from "../src/engine/engine.js";
+import { ProviderError } from "../src/providers/types.js";
 import { completeTurns } from "../src/engine/transcripts.js";
 import { toWireMessages } from "../src/providers/openai-compatible.js";
 import type { ChatMessage } from "../src/providers/types.js";
@@ -88,8 +89,51 @@ describe("a person's attached pictures (V-07)", () => {
     t.script.push({ toolCalls: [{ name: "read_file", args: { path: "bifogat/b/bild.png" } }] }, { text: "Ok." });
     await martin.waitForRun((await martin.send(bot.id, "Läs bilden")).runId!);
     const result = t.script.requests[1]!.find((m) => m.role === "tool")!.content;
-    expect(result).toContain("Filen är en bild och read_file läser bara text och PDF.");
+    expect(result).toContain("Filen är en bild och read_file läser bara text, PDF och Word.");
     expect(result).not.toContain("PNG");
+  });
+
+  it("an AVIF or HEIC, whatever it is called, is not sent as a picture: the model is told, and the run finishes", async () => {
+    // A file saved from the web as .jpg that is really an AVIF: sent as a picture, the provider refuses the whole call.
+    const avif = Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from("ftypavif"), Buffer.alloc(40)]);
+    const heic = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic"), Buffer.alloc(40)]);
+    await upload(martin, "bifogat/f/hus.jpg", avif);
+    await upload(martin, "bifogat/f/mobil.png", heic);
+    await upload(martin, "bifogat/f/riktig.png", PNG);
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await images(true);
+    try {
+      const sent = await sendWithFiles(bot.id, "Här är en fil.", ["bifogat/f/hus.jpg", "bifogat/f/mobil.png", "bifogat/f/riktig.png"]);
+      expect((await martin.get(`/runs/${sent.runId}`)).body.run.status).toBe("completed");
+      const last = userTurns(t.script.requests[0]!).at(-1)!;
+      // Only the real picture is sent, with the type its bytes say.
+      expect(last.images).toHaveLength(1);
+      expect(last.images![0]!.mediaType).toBe("image/png");
+      expect(last.content).toContain("hus.jpg är i formatet AVIF (oavsett filnamn)");
+      expect(last.content).toContain("mobil.png är i formatet HEIC");
+      expect(last.content).toContain("be Martin skicka den som JPG eller PNG");
+      expect(JSON.stringify(toWireMessages([last]))).not.toContain("image/avif");
+    } finally {
+      await images(false);
+    }
+  });
+
+  it("a picture the provider refuses does not fail the run: the call goes again without it, and the model is told", async () => {
+    await upload(martin, "bifogat/g/bild.png", PNG);
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await images(true);
+    try {
+      t.script.push({ error: new ProviderError("http", "Modelleverantören svarade med ett fel (HTTP 400). Svar: unsupported image format", "", 400) }, { text: "Jag ser inte bilden." });
+      const res = await martin.post(`/bots/${bot.id}/messages`, { text: "Här är en fil.", files: ["bifogat/g/bild.png"] });
+      const run = await martin.waitForRun(res.body.runId);
+      expect(run.status).toBe("completed");
+      expect(userTurns(t.script.requests[0]!).at(-1)!.images).toHaveLength(1);
+      const again = userTurns(t.script.requests[1]!).at(-1)!;
+      expect(again.images).toBeUndefined();
+      expect(again.content).toContain(REFUSED_IMAGES_NOTE);
+    } finally {
+      await images(false);
+    }
   });
 
   it("a picture over 5 MB and a file that is not a picture stay a path in the note", async () => {

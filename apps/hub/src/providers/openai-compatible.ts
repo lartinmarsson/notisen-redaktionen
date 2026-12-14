@@ -192,6 +192,23 @@ export function imageTypeOf(data: Buffer): { mime: string; ext: string } | null 
   return null;
 }
 
+/**
+ * What a picture a person attached really is, by its first bytes (a file called .jpg can be an AVIF saved from
+ * the web): a type every model that sees images takes, or the name of a format they do not (AVIF, HEIC), or
+ * null when it is no picture we know. A model call with a format the provider refuses fails the whole run.
+ */
+export function attachedImageType(data: Buffer): { mime: string } | { unsupported: string } | null {
+  const known = imageTypeOf(data);
+  if (known) return { mime: known.mime };
+  if (data.length > 6 && data.toString("latin1", 0, 4) === "GIF8") return { mime: "image/gif" };
+  if (data.length > 12 && data.toString("latin1", 4, 8) === "ftyp") {
+    const brand = data.toString("latin1", 8, 12);
+    if (brand === "avif" || brand === "avis") return { unsupported: "AVIF" };
+    if (["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)) return { unsupported: "HEIC" };
+  }
+  return null;
+}
+
 /** Any OpenAI-compatible Chat Completions API (OpenAI, xAI, OpenRouter, CLIProxy, …). */
 export class OpenAICompatibleProvider implements ModelProvider {
   constructor(private readonly opts: OpenAICompatibleOptions) {}

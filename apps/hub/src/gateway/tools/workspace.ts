@@ -1,6 +1,7 @@
 import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { DOCX_MAX_BYTES, DocxError, extractDocx, formatDocxRead } from "../../files/docx.js";
 import { extractPdf, formatPdfRead, isPdf, parsePages, PDF_MAX_BYTES, PdfError } from "../../files/pdf.js";
 import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
@@ -87,7 +88,7 @@ export const listFilesTool = defineTool({
 
 export const readFileTool = defineTool({
   name: "read_file",
-  description: "Läs en textfil eller PDF i arbetsytan.",
+  description: "Läs en textfil, PDF eller Word-fil (.docx) i arbetsytan.",
   schema: z.object({
     path: PathSchema,
     pages: z.string().max(20).optional().describe("PDF-sidor, t.ex. \"5-10\"."),
@@ -106,10 +107,18 @@ export const readFileTool = defineTool({
     if (path.extname(file).toLowerCase() === ".pdf" || (s.size > 4 && isPdf(await readHead(file)))) return readPdf(file, s.size, args.pages);
     // A picture read as text is only noise (and many tokens): a person's pictures reach a model that sees images.
     if (/^\.(png|jpe?g|gif|webp)$/i.test(path.extname(file))) {
-      throw new ToolError("Filen är en bild och read_file läser bara text och PDF. Bilder som personen bifogar ser du direkt om modellen kan se bilder; annars be personen beskriva bilden.");
+      throw new ToolError("Filen är en bild och read_file läser bara text, PDF och Word. Bilder som personen bifogar ser du direkt om modellen kan se bilder; annars be personen beskriva bilden.");
     }
+    if (/^\.doc[xm]$/i.test(path.extname(file))) return readDocx(file, s.size);
     if (s.size > MAX_READ_BYTES) throw new ToolError(`Filen är för stor att läsa (${s.size} byte, max ${MAX_READ_BYTES}).`);
-    return readFile(file, "utf8");
+    const data = await readFile(file);
+    // Not text (an old .doc, a spreadsheet, a zip …): its bytes read as text are noise, and a NUL cannot be stored.
+    if (data.includes(0)) {
+      throw new ToolError(
+        `Filen ${display(root, file)} är ingen textfil och går inte att läsa som text. read_file läser text, PDF och Word (.docx); be personen spara filen som .docx, PDF eller text.`,
+      );
+    }
+    return data.toString("utf8");
   },
 });
 
@@ -121,6 +130,17 @@ async function readHead(file: string): Promise<Uint8Array> {
     return buf;
   } finally {
     await fh.close();
+  }
+}
+
+/** A Word file's text (files/docx.ts): headings, paragraphs and tables as plain text, capped. */
+async function readDocx(file: string, size: number): Promise<string> {
+  if (size > DOCX_MAX_BYTES) throw new ToolError(`Word-filen är för stor att läsa (${size} byte, max ${DOCX_MAX_BYTES}).`);
+  try {
+    return formatDocxRead(extractDocx(await readFile(file)));
+  } catch (err) {
+    if (err instanceof DocxError) throw new ToolError(err.message);
+    throw err;
   }
 }
 

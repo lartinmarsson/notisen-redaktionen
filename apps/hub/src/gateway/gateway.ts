@@ -1488,7 +1488,8 @@ export class ToolGateway {
     const ctx = this.toolContext(inv, extra);
     const started = Date.now();
     // A-03: a password the vault filled never appears in any tool result, whatever the tool.
-    const scrub = (text: string) => this.app.browser.scrub(inv.ownerId, text);
+    // And never a NUL: the database cannot store one, so a tool that returned binary would fail the whole run.
+    const scrub = (text: string) => this.app.browser.scrub(inv.ownerId, text).replaceAll("\u0000", "");
     const scrubCode = (c: ToolCallCode | undefined): ToolCallCode | null =>
       c ? { ...c, output: scrub(c.output), value: c.value === null ? null : scrub(c.value), error: c.error === null ? null : scrub(c.error) } : null;
     try {
