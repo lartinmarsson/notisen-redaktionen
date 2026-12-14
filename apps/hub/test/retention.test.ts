@@ -233,7 +233,7 @@ describe("G-09: retention of the log tables (M9 step C)", () => {
         shot(done.id, old),
       ])
       .returning({ id: browserScreenshots.id });
-    const card = (screenshotId: string, status: "pending" | "approved") => ({
+    const card = (screenshotId: string, status: "pending" | "allowed_once") => ({
       runId: done.id,
       botId: bot.id,
       ownerId: martin.user.id,
@@ -249,7 +249,7 @@ describe("G-09: retention of the log tables (M9 step C)", () => {
     });
     const cards = await db
       .insert(approvals)
-      .values([card(oldOpenCard!.id, "pending"), card(oldDecidedCard!.id, "approved")])
+      .values([card(oldOpenCard!.id, "pending"), card(oldDecidedCard!.id, "allowed_once")])
       .returning({ id: approvals.id });
     try {
       expect(await t.hub.ctx.retention.pruneScreenshots()).toBeGreaterThanOrEqual(2);
