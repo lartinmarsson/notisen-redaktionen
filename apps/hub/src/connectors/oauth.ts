@@ -1,5 +1,6 @@
 import {
   discoverOAuthServerInfo,
+  extractWWWAuthenticateParams,
   exchangeAuthorization,
   refreshAuthorization,
   registerClient,
@@ -104,6 +105,38 @@ const PUBLISHED_ENDPOINTS = [
 ] as const;
 
 /**
+ * Asks the server without signing in and reads, from its 401, the address of its sign-in details
+ * (WWW-Authenticate: Bearer resource_metadata=…). Undefined when the server gives none, does not answer, or
+ * gives an address that is not acceptable.
+ */
+async function advertisedResourceMetadata(
+  url: string,
+  fetchFn: typeof fetch,
+  acceptable: (advertised: URL) => Promise<unknown>,
+): Promise<URL | undefined> {
+  try {
+    const res = await fetchFn(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Stringer", version: "1" } },
+      }),
+    });
+    await res.body?.cancel().catch(() => undefined);
+    if (res.status !== 401) return undefined;
+    const advertised = extractWWWAuthenticateParams(res).resourceMetadataUrl;
+    // An address the hub may not call is left unused: the standard addresses are tried instead, as before.
+    if (advertised) await acceptable(advertised);
+    return advertised;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Discovers the authorization server and makes sure the hub has a client there.
  * Discovery is cached on the connector; `fresh` forces a new lookup.
  */
@@ -127,7 +160,12 @@ export async function resolveOAuth(
   if (opts.fresh || !state.authorizationServerUrl) {
     let info;
     try {
-      info = await discoverOAuthServerInfo(connector.url, { fetchFn });
+      // The server's own 401 says where its sign-in details are (RFC 9728); without it only the standard
+      // addresses are tried, and a server under a path (…/functions/v1/mcp) is then not found.
+      const resourceMetadataUrl = await advertisedResourceMetadata(connector.url, fetchFn, async (advertised) => {
+        if (strict) await checkPublishedUrl(advertised.href, "inloggningsuppgifterna", opts.net);
+      });
+      info = await discoverOAuthServerInfo(connector.url, { fetchFn, ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}) });
     } catch (err) {
       if (violations[0]) refuse(violations[0]);
       throw new OAuthSetupError(`Kunde inte läsa serverns inloggningsuppgifter: ${(err as Error).message}`);

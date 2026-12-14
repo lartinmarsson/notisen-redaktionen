@@ -27,6 +27,28 @@ beforeEach(() => t.script.reset());
 const lastToolResult = (msgs: ChatMessage[]) =>
   [...msgs].reverse().find((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool")!.content;
 
+describe("a server under a path of a shared host", () => {
+  it("is found through the address its 401 gives: the hub registers itself and sends the person to sign in", async () => {
+    const nested = await startFakeMcp({ auth: "oauth", dcr: true, underPath: true });
+    try {
+      const connector = await addConnector(martin, nested, { mode: "oauth" });
+      const res = await martin.post(`/connectors/${connector.id}/connect`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const authUrl = new URL(res.body.authorizationUrl);
+      expect(authUrl.origin + authUrl.pathname).toBe(`${nested.baseUrl}/authorize`);
+      expect(authUrl.searchParams.get("client_id")).toBeTruthy();
+      expect(authUrl.searchParams.get("resource")).toBe(`${nested.baseUrl}/mcp`);
+      // The whole way: sign in at the provider, come back, connected.
+      const provider = await fetch(authUrl, { redirect: "manual", headers: { "x-fake-user": "martin" } });
+      expect(provider.status).toBe(302);
+      await callback(martin, provider.headers.get("location")!);
+      expect((await martin.get(`/connectors/${connector.id}`)).body.connector.status).toBe("connected");
+    } finally {
+      await nested.stop();
+    }
+  });
+});
+
 /** Starts a sign-in and lets the fake provider log `account` in; returns the hub callback URL. */
 async function signInAtProvider(c: Client, connectorId: string, account: string): Promise<string> {
   const res = await c.post(`/connectors/${connectorId}/connect`);

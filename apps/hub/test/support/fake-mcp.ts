@@ -33,6 +33,12 @@ export interface FakeMcpOptions {
   publishedBase?: string;
   /** auth "oauth": protected-resource metadata `authorization_servers` (default: [publishedBase]). */
   authorizationServers?: string[];
+  /**
+   * auth "oauth": like a server that lives under a path of a shared host: its sign-in details are only at
+   * /mcp/.well-known/oauth-protected-resource (the address its 401 gives), the authorization server is
+   * <base>/auth, and the standard addresses at the root answer 404.
+   */
+  underPath?: boolean;
   /** auth "oauth": fields replaced in the authorization server metadata. */
   metadata?: Record<string, string>;
   /**
@@ -163,6 +169,7 @@ export class FakeMcpServer {
       auth: opts.auth ?? "none",
       keys: opts.keys ?? {},
       dcr: opts.dcr ?? true,
+      underPath: opts.underPath ?? false,
       accessTtlSec: opts.accessTtlSec ?? 3600,
       ...(opts.staticClient ? { staticClient: opts.staticClient } : {}),
       publishedBase: opts.publishedBase,
@@ -241,12 +248,20 @@ export class FakeMcpServer {
     const p = url.pathname;
     if (this.opts.auth === "oauth") {
       const pub = this.opts.publishedBase ?? this.baseUrl;
+      if (this.opts.underPath) {
+        if (p === "/mcp/.well-known/oauth-protected-resource") {
+          return json(res, 200, { resource: `${pub}/mcp`, authorization_servers: [`${pub}/auth`] });
+        }
+        if (p.includes("/.well-known/") && p !== "/.well-known/oauth-authorization-server/auth") {
+          return json(res, 404, { error: "requested path is invalid" });
+        }
+      }
       if (p.startsWith("/.well-known/oauth-protected-resource")) {
         return json(res, 200, { resource: `${pub}/mcp`, authorization_servers: this.opts.authorizationServers ?? [pub] });
       }
-      if (p === "/.well-known/oauth-authorization-server" || p === "/.well-known/openid-configuration") {
+      if (p === "/.well-known/oauth-authorization-server" || p === "/.well-known/openid-configuration" || p === "/.well-known/oauth-authorization-server/auth") {
         return json(res, 200, {
-          issuer: pub,
+          issuer: this.opts.underPath ? `${pub}/auth` : pub,
           authorization_endpoint: `${pub}/authorize`,
           token_endpoint: `${pub}/token`,
           revocation_endpoint: `${pub}/revoke`,
@@ -290,7 +305,7 @@ export class FakeMcpServer {
     res.writeHead(401, {
       "content-type": "application/json",
       ...(this.opts.auth === "oauth"
-        ? { "www-authenticate": `Bearer resource_metadata="${this.baseUrl}/.well-known/oauth-protected-resource"` }
+        ? { "www-authenticate": `Bearer resource_metadata="${this.baseUrl}${this.opts.underPath ? "/mcp" : ""}/.well-known/oauth-protected-resource"` }
         : {}),
     });
     res.end(JSON.stringify({ error: "invalid_token" }));
