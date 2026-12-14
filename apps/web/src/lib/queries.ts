@@ -4,6 +4,8 @@ import {
   type InfiniteData,
   type InvalidateQueryFilters,
   type QueryClient,
+  infiniteQueryOptions,
+  queryOptions,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -70,6 +72,8 @@ export async function refresh(qc: QueryClient, filters: InvalidateQueryFilters =
     .findAll(filters)
     .filter((q) => q.state.data === undefined && q.state.fetchStatus === "fetching");
   await qc.invalidateQueries(filters);
+  // Prefetched queries have no observer yet. Invalidation alone doesn't wait for them.
+  await Promise.allSettled(firstLoads.map((q) => q.promise));
   await Promise.all(firstLoads.map((q) => refresh(qc, { queryKey: q.queryKey, exact: true })));
 }
 
@@ -290,8 +294,11 @@ export function useGroupMessages(groupId: string) {
 }
 
 function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => Promise<MessagesResponse>) {
-  const qc = useQueryClient();
-  return useInfiniteQuery({
+  return useInfiniteQuery(threadOptions(useQueryClient(), key, fetchPage));
+}
+
+function threadOptions(qc: QueryClient, key: ThreadKey, fetchPage: (page: MessagesPageParam) => Promise<MessagesResponse>) {
+  return infiniteQueryOptions({
     queryKey: key,
     // A page fetched while run.updated events arrived must not put older run copies back.
     // Compare with the cache as it is when the answer lands (not when the fetch started): a
@@ -355,8 +362,23 @@ export function resetToLatest(qc: QueryClient, botId: string): Promise<void> {
 }
 
 export function useRuns(botId: string) {
-  const qc = useQueryClient();
-  return useQuery({
+  return useQuery(runsOptions(useQueryClient(), botId));
+}
+
+/** Prime only missing conversation data. Never mark it read, warm connectors or refetch a history on hover. */
+export function prefetchThread(qc: QueryClient, id: string, kind: "bot" | "group") {
+  if (kind === "group") {
+    const key = qk.groupMessages(id);
+    if (!qc.getQueryData(key)) void qc.prefetchInfiniteQuery(threadOptions(qc, key, (page) => api.groupMessages(id, page)));
+    return;
+  }
+  const key = qk.messages(id);
+  if (!qc.getQueryData(key)) void qc.prefetchInfiniteQuery(threadOptions(qc, key, (page) => api.messages(id, page)));
+  if (!qc.getQueryData(qk.runs(id))) void qc.prefetchQuery(runsOptions(qc, id));
+}
+
+function runsOptions(qc: QueryClient, botId: string) {
+  return queryOptions({
     queryKey: qk.runs(botId),
     // A refetch that started before a run.updated must not put the older copy back: compare
     // with the cache as it is when the answer lands, not when the fetch started.
@@ -795,7 +817,24 @@ export function useSections() {
 }
 
 export function useGroups() {
-  return useQuery({ queryKey: qk.groups, queryFn: api.groups, select: (d) => d.groups });
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.groups,
+    queryFn: async () => {
+      const next = await api.groups();
+      const current = qc.getQueryData<GroupsResponse>(qk.groups);
+      if (!current) return next;
+      const held = new Map(current.groups.map((g) => [g.id, g]));
+      return { ...next, groups: next.groups.map((g) => newerGroup(held.get(g.id), g)).sort(byActivity) };
+    },
+    select: (d) => d.groups,
+  });
+}
+
+function newerGroup(held: Group | undefined, incoming: Group): Group {
+  if (!held) return incoming;
+  if (held.updatedAt !== incoming.updatedAt) return held.updatedAt > incoming.updatedAt ? held : incoming;
+  return (held.observedAt ?? 0) > (incoming.observedAt ?? 0) ? held : incoming;
 }
 
 function byActivity(a: Group, b: Group): number {
@@ -809,7 +848,7 @@ export function upsertGroup(qc: QueryClient, group: Group): void {
   qc.setQueryData<GroupsResponse>(qk.groups, (old) => {
     if (!old) return old;
     const held = old.groups.find((g) => g.id === group.id);
-    if (held && held.updatedAt > group.updatedAt) return old;
+    if (newerGroup(held, group) === held) return old;
     return { groups: replaceById(old.groups, group).sort(byActivity) };
   });
 }

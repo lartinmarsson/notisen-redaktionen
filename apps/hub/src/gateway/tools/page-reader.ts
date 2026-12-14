@@ -350,10 +350,14 @@ export function findContacts(text: string, hrefs: string[] = []): Contacts {
     if (!emails.has(e.toLowerCase())) emails.set(e.toLowerCase(), e);
   };
   for (const h of hrefs) {
-    if (/^mailto:/i.test(h)) addEmail(decodeURIComponent(h));
-    else if (/^tel:/i.test(h)) {
-      const t = decodeURIComponent(h.slice(4)).trim();
-      for (const m of t.matchAll(PHONE)) addPhone(m[0]);
+    try {
+      if (/^mailto:/i.test(h)) addEmail(decodeURIComponent(h.split("?")[0]!));
+      else if (/^tel:/i.test(h)) {
+        const t = decodeURIComponent(h.slice(4)).trim();
+        for (const m of t.matchAll(PHONE)) addPhone(m[0]);
+      }
+    } catch {
+      // A malformed percent escape in one link must not discard the other contact details.
     }
   }
   for (const m of text.matchAll(EMAIL)) addEmail(m[0]);
@@ -410,9 +414,19 @@ export function extractPage(html: string, pageUrl: string): ReadablePage {
   const root = contentRoot(body);
   const markdown = tidy(render(root, base, 0, false));
 
-  // Contact details anywhere on the page (the footer is dropped from the text, its details are not).
-  const hrefs = [...elements(body)].filter((e) => e.tag === "a" && e.attrs.href).map((e) => e.attrs.href!);
-  const contact = contactLine(findContacts(rawText(body).replace(/\s+/g, " "), hrefs));
+  // Some pages put the footer after </body>. Read visible contact information there too, but skip hidden traps.
+  const hrefs: string[] = [];
+  const visible: string[] = [];
+  const contacts = (e: El) => {
+    if (isHidden(e)) return;
+    if (e.tag === "a" && e.attrs.href) hrefs.push(e.attrs.href);
+    for (const c of e.children) {
+      if (typeof c === "string") visible.push(c);
+      else contacts(c);
+    }
+  };
+  contacts(doc);
+  const contact = contactLine(findContacts(visible.join(" ").replace(/\s+/g, " "), hrefs));
 
   // Links in menus and footers, so the bot can go on to "Kontakt" or "Om oss".
   // Links already in the main text are not repeated (exact addresses: "/" is not "/projekt").

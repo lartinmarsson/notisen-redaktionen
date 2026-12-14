@@ -322,6 +322,7 @@ function GroupChat({ group }: { group: Group }) {
       ) : (
         <Composer
           ref={composer}
+          key={group.id}
           draftKey={`group:${group.id}`}
           targetName={group.name}
           placeholder="Skriv till gruppen – @ för att nämna en bot …"

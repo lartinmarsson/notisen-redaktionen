@@ -102,12 +102,14 @@ function statusLine(
     // Parked on another bot's answer (ask_bot): working, not waiting for you.
     if (run.waitingForExchangeId) return { text: run.statusLine ?? "Väntar på svar från en annan bot", tone: "work" };
     if (run.status === "waiting_approval") return { text: run.statusLine ?? "Väntar på ditt godkännande", tone: "attention" };
+    if (run.status === "queued") return { text: "I kö", tone: "muted" };
     return { text: run.statusLine ?? RUN_STATUS_LABELS[run.status], tone: "work" };
   }
   if (bot.status === "waiting") return { text: "Väntar på dig", tone: "attention" };
   if (bot.status === "error") return { text: errorLine(bot), tone: "error" };
   if (bot.archived) return { text: "Arkiverad", tone: "muted" };
   if (bot.paused) return { text: "Pausad", tone: "muted" };
+  if (bot.status === "working") return { text: "Arbetar", tone: "work" };
   return null;
 }
 
@@ -128,7 +130,7 @@ export function ChatHeader({
   const line = statusLine(bot, activeRun, places, bot.browserEnabled ? browser.data : undefined);
   return (
     <>
-    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 sm:px-3">
+    <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line bg-surface/75 px-2 sm:px-4">
       <MenuButton />
       <button
         type="button"
@@ -168,7 +170,9 @@ export function ChatHeader({
                 </span>
               </>
             ) : (
-              <span className="truncate text-text-3">Ledig</span>
+              <span className="flex items-center gap-1.5 text-text-2">
+                <span aria-hidden className="size-1.5 rounded-full bg-ok" />Ledig
+              </span>
             )}
           </span>
         </span>

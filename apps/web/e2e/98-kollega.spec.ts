@@ -9,6 +9,7 @@ const shots = process.env.SHOTS_DIR;
  */
 test("steps are under Visa info, a decided card folds away, and the bot types until the whole answer comes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => localStorage.setItem("stringer:live-replies", "off"));
   await signIn(page, "Martin");
   const name = unique("Kollegan");
   await createBot(page, name);

@@ -11,6 +11,7 @@ import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { AccountMenu } from "./account-menu";
 import { NotificationBell } from "./notification-bell";
+import { QuickSwitch } from "./quick-switch";
 import { BotRow, ColleagueBotRow } from "./bot-row";
 import { BotSections, CreateSectionArea } from "./bot-sections";
 import { GroupRow } from "./group-row";
@@ -91,7 +92,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full w-full flex-col">
       <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2.5 lg:px-4">
-        <span className="pl-1 text-[17px] font-semibold tracking-tight">Stringer</span>
+        <span className="flex items-center gap-2 pl-1 text-[19px] font-bold tracking-[-0.045em]">
+          <img src="/icons/icon-192.png" alt="" width="26" height="26" className="rounded-lg" />
+          Stringer
+        </span>
         <NotificationBell onNavigate={onNavigate} />
         <span className="flex-1" />
         <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">
@@ -100,6 +104,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Button>
       </div>
 
+      <QuickSwitch onNavigate={onNavigate} />
       <nav className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
         <Link
           href="/vantar"

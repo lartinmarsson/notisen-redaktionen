@@ -10,7 +10,20 @@ import { formatBytes } from "@/lib/skills-queries";
 import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
 import { Spinner } from "../ui/spinner";
 
-export type ComposerHandle = { focus: () => void; addFiles: (files: File[]) => void };
+export type ComposerHandle = { focus: () => void; addFiles: (files: File[]) => void; insertPrompt: (prompt: string) => void };
+
+function readDraft(key: string) {
+  try { return sessionStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+
+function saveDraft(key: string, value: string) {
+  try {
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // Keep the editor usable when the browser disallows storage.
+  }
+}
 
 /** The hub's limit per uploaded file (WORKSPACE_UPLOAD_MAX_BYTES), shown as a hint; the hub enforces it. */
 export const UPLOAD_LIMIT_TEXT = `högst ${UPLOAD_MAX_BYTES / 1024 / 1024} MB per fil`;
@@ -87,7 +100,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
   ref,
 ) {
-  const [text, setText] = useState("");
+  const storageKey = `redaktionen:draft:${draftKey}`;
+  const [text, setText] = useState(() => readDraft(storageKey));
   // The tier holds for the next message only; a steering message keeps the running task's tier.
   const [tier, setTier] = useState<ModelTier | null>(null);
   // "Viktigt" holds for the next message only, like the tier.
@@ -157,16 +171,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const uploading = files.some((f) => !f.path && !f.error);
   const ready = files.filter((f) => f.path).map((f) => f.path!);
 
-  useImperativeHandle(ref, () => ({ focus: () => area.current?.focus(), addFiles }));
+  useImperativeHandle(ref, () => ({
+    focus: () => area.current?.focus(),
+    addFiles,
+    insertPrompt: (prompt) => {
+      setText((draft) => draft ? `${draft}\n${prompt}` : prompt);
+      area.current?.focus();
+      onTyping?.();
+    },
+  }));
 
-  // Drafts survive switching bots and groups.
-  useEffect(() => {
-    setText(sessionStorage.getItem(`redaktionen:draft:${draftKey}`) ?? "");
-  }, [draftKey]);
-  useEffect(() => {
-    if (text) sessionStorage.setItem(`redaktionen:draft:${draftKey}`, text);
-    else sessionStorage.removeItem(`redaktionen:draft:${draftKey}`);
-  }, [text, draftKey]);
+  // Each thread mounts its own composer. Persist before navigation, even for an immediate switch.
+  useLayoutEffect(() => saveDraft(storageKey, text), [storageKey, text]);
 
   const options = useMemo(() => {
     if (!mentions || !mention) return [];
@@ -214,14 +230,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const ok = await onSend(t, working ? null : tier, ready, importantChoice && important);
     setSending(false);
     if (ok) {
-      setText("");
+      // The reply may arrive after navigation, or after the user started a new draft.
+      if (readDraft(storageKey) === text) saveDraft(storageKey, "");
+      setText((draft) => draft === text ? "" : draft);
       setTier(null);
       setImportant(false);
       for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
-      setFiles([]);
+      setFiles((current) => current.filter((f) => !files.some((sent) => sent.id === f.id)));
       setFileNote(null);
     }
-    area.current?.focus();
+    if (document.activeElement === document.body || document.activeElement?.closest('[data-testid="composer-card"]')) {
+      area.current?.focus();
+    }
   };
 
   return (
@@ -290,7 +310,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               {fileNote && <p>{fileNote}</p>}
             </div>
           )}
-          <div className="relative flex items-end gap-2 p-2.5 pl-4">
+          <div className="relative flex flex-wrap items-end gap-x-1 gap-y-1 p-2.5 pl-4 sm:flex-nowrap sm:gap-2">
             {attachments && (
               <>
                 <input
@@ -388,24 +408,25 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               }}
               aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
               placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
-              className="max-h-60 min-h-[38px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-text-3 focus:outline-none focus-visible:outline-none"
+              className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
               data-testid="composer-input"
             />
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
             {importantChoice && <ImportantToggle on={important} onChange={setImportant} />}
             {working && (
-              // A quiet grey spinner rather than a labelled button (Martin 2026-12-07): it shows that the bot
-              // works, and a click stops the task.
               <button
                 type="button"
                 onClick={onStop}
                 disabled={stopping}
                 aria-label={stopLabel}
                 title={stopLabel}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-text-3 transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-50"
+                className="ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full text-text-2 transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-50 sm:ml-0"
                 data-testid="stop-button"
               >
-                <Spinner className="size-4.5" />
+                <span className="relative grid place-items-center" aria-hidden>
+                  <Spinner className="size-5" />
+                  <span className="absolute size-2 rounded-[2px] bg-current" />
+                </span>
               </button>
             )}
             <button
@@ -413,10 +434,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               onClick={() => void submit()}
               disabled={(!text.trim() && ready.length === 0) || sending || uploading}
               aria-label={working ? "Skicka som styrning" : "Skicka"}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-30"
+              className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-35 ${working ? "" : "ml-auto sm:ml-0"}`}
               data-testid="send-button"
             >
-              <ArrowUp className="size-4.5" aria-hidden />
+              {sending ? <Spinner className="size-4.5" label="Skickar …" /> : <ArrowUp className="size-4.5" aria-hidden />}
             </button>
           </div>
         </div>

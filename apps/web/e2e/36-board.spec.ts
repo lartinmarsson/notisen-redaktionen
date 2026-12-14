@@ -185,6 +185,13 @@ test("filters: status, type, area and text", async ({ page }) => {
   await expect(rows.first()).toContainText(`${tag} fynd ekonomi`);
   await page.getByTestId("board-filter-status").getByRole("radio", { name: "Klara" }).click();
   await expect(page.getByTestId("board-empty")).toHaveText("Inga inlägg matchar filtret.");
+  await page.setViewportSize({ width: 360, height: 720 });
+  const title = page.getByRole("heading", { name: "Anslagstavla" });
+  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Rensa alla filter" }).click();
+  await expect(page.getByTestId("board-filter-q")).toHaveValue("");
+  await expect(page.getByTestId("board-filter-status").getByRole("radio", { name: "Alla" })).toHaveAttribute("aria-checked", "true");
+  await expect(rows.first()).toBeVisible();
 });
 
 /** G-07 on the board: what a bot writes after reading the board (outside content) is marked. */

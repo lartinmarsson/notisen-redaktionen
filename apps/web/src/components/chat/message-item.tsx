@@ -4,6 +4,7 @@ import type { Bot, Message, Run } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert, CornerDownRight, CornerUpLeft, Info, Navigation, Square, ThumbsDown, ThumbsUp } from "lucide-react";
 import { memo, useState } from "react";
+import { useLiveReplies } from "@/lib/live-replies";
 import { api, errorMessage } from "@/lib/api";
 import { excerpt, formatFull, formatTime } from "@/lib/format";
 import { ADDRESS_REASON_LABELS, joinNames } from "@/lib/labels";
@@ -150,6 +151,20 @@ function AnswerMenu({ bot, run, canSaveSkill, steps }: { bot: Speaker; run: Run;
       <RowMenu label="Fler val för svaret" alwaysVisible items={items} />
       {info && <RunInfoSheet run={run} botName={bot.name} steps={steps} open onOpenChange={setInfo} />}
     </>
+  );
+}
+
+const replyStyle = "max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]";
+
+/** Deltas already arrive once per frame. Parse rich text and enable links only once the message is final. */
+function StreamingReply({ text, label }: { text: string; label?: string | null }) {
+  const live = useLiveReplies();
+  if (!live || !text.trim()) return <TypingBubble label={label} />;
+  return (
+    <div className={replyStyle} data-testid="bot-bubble" aria-busy="true">
+      <span className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="live-reply">{text}</span>
+      <span className="ml-1 inline-block h-4 w-0.5 translate-y-0.5 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden />
+    </div>
   );
 }
 
@@ -346,9 +361,9 @@ export const MessageItem = memo(function MessageItem({
           {slackFrom === "owner" && <span data-testid="slack-from">Du i Slack</span>}
           {important && <ImportantMark />}
           {steered && (
-            <span className="flex items-center gap-1 text-accent-text" data-testid="steered-marker">
+            <span className="flex items-center gap-1 text-text-3" data-testid="steered-marker">
               <Navigation className="size-3" aria-hidden />
-              Styrde det pågående uppdraget
+              Uppdaterade uppdraget
             </span>
           )}
           {time("md:hidden")}
@@ -387,11 +402,10 @@ export const MessageItem = memo(function MessageItem({
         {/* The answer's text in a bubble, like the person's own messages; cards and tool rows stay outside it.
             Wide tables and code scroll sideways inside it (markdown.tsx, .prose-msg pre). */}
         {streaming ? (
-          // The answer is being written: dots, like someone typing. The text comes in one piece when it is done.
-          <TypingBubble label={typingLabel} />
+          <StreamingReply text={message.text} label={typingLabel} />
         ) : (
           <div
-            className="max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]"
+            className={replyStyle}
             data-testid="bot-bubble"
           >
             {message.text ? <Markdown text={message.text} /> : <span className="text-text-3">(tomt svar)</span>}

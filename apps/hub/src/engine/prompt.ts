@@ -44,6 +44,8 @@ export function buildSystemPrompt(input: {
   toolSearch?: boolean;
   /** The run has web_fetch: said next to "the browser is off", or the model takes that as "cannot read the web". */
   webFetch?: boolean;
+  webSearch?: boolean;
+  hasApps?: boolean;
   /** R5: the run has delegate_research (the owner's own task in the bot's thread). */
   research?: boolean;
   /** M8 step B (S-08): a DM task that another bot's area covers much better (at most two; empty otherwise). */
@@ -83,9 +85,21 @@ export function buildSystemPrompt(input: {
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- Personers meddelanden börjar med hubbens tidsmärkning [Skickat …], hubbens uppdrag med [Uppdraget startade …] (svensk tid). Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
     "- Större uppdrag: skriv först en kort plan (var underlaget finns, i vilka omgångar du arbetar, vad som räknas som klart) och anropa första verktyget i samma svar. Ger ett sätt lite, byt sätt. Ett svar utan verktygsanrop avslutar uppdraget: skriv aldrig att du fortsätter eller återkommer och stanna inte för att lägesrapportera – arbeta tills det är klart eller du behöver ägarens besked.",
-    "- Hämta sparsamt: korta listor först, detaljer bara för det som behövs. Det du nyss hämtat finns kvar i samtalet; hämta det inte igen.",
+    "- Hämta sparsamt. Gör oberoende läsningar i samma steg. Återanvänd resultat och hämta bara det som saknas.",
     "- Samlar du många saker: spara dem löpande med table_append (5–20 rader åt gången) och läs filen med table_read innan du svarar. Ska du lägga till fler: fortsätt i samma fil.",
   );
+  if (input.hasApps) {
+    lines.push(
+      "- Använd appens MCP-verktyg först. Saknas ett filter eller avvisas det? Kontrollera tillåtna värden. Behåll övriga avgränsningar, läs en liten sida och sålla lokalt om fältet finns. Fortsätt sida för sida tills målet nåtts eller sidorna är slut. Upprepa inte samma fel och byt inte till webbläsaren för ett saknat filter.",
+      "- Vid uppdateringar som ändrar urvalet, samla först unika id:n. Kontrollera varje träff mot urvalet före ändring. Saknas nödvändiga fält eller åtkomst, förklara begränsningen.",
+    );
+  }
+  if (input.webSearch) {
+    lines.push("- Sök med offentliga sökord. Börja med primärkällor, kontrollera datum och identitet, ange källa. Fördjupa vid luckor eller motstridiga uppgifter.");
+  }
+  if (input.webFetch && (input.webSearch || input.hasApps || bot.browserEnabled)) {
+    lines.push('- Känd webbplats? Läs direkt med web_fetch. För kontaktuppgifter, använd fraga="kontakt" på företagets egen sida. Följ kontaktlänken bara vid behov. Gissa aldrig mejladresser.');
+  }
   if (input.research) {
     lines.push("- Stor insamling eller research: dela i 2–5 oberoende delar med delegate_research, slå ihop, jämför med målet och fortsätt med luckorna.");
   }

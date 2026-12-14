@@ -591,10 +591,11 @@ export function PendingPage() {
   ].filter((i) => !botFilter || botOf(i) === botFilter);
   const waitingCount = items.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length;
   const scanning = own.filter((b) => !b.archived && b.scanEnabled);
+  const ongoing = own.filter((b) => !b.archived && !b.hidden && (b.status === "working" || b.status === "error" || b.unreadCount));
   const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
+      <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line bg-surface/75 px-2 sm:px-4">
         <MenuButton />
         <Inbox className="hidden size-4 text-text-2 sm:block" aria-hidden />
         <h1 className="text-[15px] font-semibold">Väntar på dig</h1>
@@ -643,10 +644,31 @@ export function PendingPage() {
                 </div>
               )}
               {waitingCount === 0 && items.length === 0 && (
-                <div className="py-12 text-center" data-testid="pending-empty">
-                  <p className="text-[15px] font-medium">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>
-                  <p className="mt-1 text-[13.5px] text-text-3">Här hamnar det dina bots behöver ett beslut om, och deras förslag.</p>
-                </div>
+                <>
+                  <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-5 py-10 text-center" data-testid="pending-empty">
+                    <span className="mb-3 grid size-11 place-items-center rounded-full bg-ok/10 text-ok"><Check className="size-6" aria-hidden /></span>
+                    <p className="text-lg font-semibold">{filterBot ? `Inget från ${filterBot.name} väntar på dig.` : "Inget väntar på dig."}</p>
+                    <p className="mt-1 text-sm text-text-2">Här ser du förslag och uppdrag som behöver ditt beslut.</p>
+                  </div>
+                  {!botFilter && ongoing.length > 0 && (
+                    <section>
+                      <h2 className="mb-3 text-sm font-semibold">Aktuellt i dina samtal</h2>
+                      <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
+                        {ongoing.map((b) => (
+                          <Link key={b.id} href={`/bot/${b.id}`} prefetch={false}
+                            className="flex items-center gap-3 px-4 py-3 text-sm first:rounded-t-2xl last:rounded-b-2xl hover:bg-surface-2">
+                            <BotAvatar avatar={b.avatar} size={30} working={b.status === "working"} />
+                            <span className="min-w-0 flex-1 truncate font-medium">{b.name}</span>
+                            {b.status === "error" ? <span className="text-danger">Något gick fel</span> :
+                              b.status === "working" ? <span className="text-ok">Arbetar</span> : null}
+                            {!!b.unreadCount && <span className="text-text-2">{b.unreadCount} olästa</span>}
+                            <ChevronRight className="size-4 text-text-3" aria-hidden />
+                          </Link>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
               )}
               {SECTIONS.map((sec) => {
                 const list = items.filter((i) => sectionOf(i) === sec.id);

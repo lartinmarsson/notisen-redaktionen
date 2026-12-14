@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { lastBotMessage, send, sidebarBot, signIn } from "./helpers";
 
-test("Martin signs in, has his default bot and sees the bot type, then the whole reply", async ({ page }) => {
+test("Martin signs in, has his default bot and reads the reply as it arrives", async ({ page }) => {
   await signIn(page, "Martin", { expectNotice: true });
 
   await expect(sidebarBot(page, "Redaktören")).toBeVisible();
@@ -13,12 +13,12 @@ test("Martin signs in, has his default bot and sees the bot type, then the whole
 
   const reply = lastBotMessage(page);
   await expect(reply).toHaveAttribute("data-status", "streaming");
-  await expect(reply.getByTestId("typing-bubble")).toBeVisible();
-  // None of the text is shown until the answer is done.
-  await expect(reply).not.toContainText("Du skrev");
+  await expect(reply.getByTestId("live-reply")).toContainText("Du skrev");
+  await expect(reply).toHaveAttribute("data-status", "streaming");
   await expect(page.getByTestId("stop-button")).toBeVisible();
 
   await expect(reply).toHaveAttribute("data-status", "complete", { timeout: 20_000 });
+  await expect(reply.getByTestId("live-reply")).toHaveCount(0);
   await expect(reply).toContainText("Du skrev");
   await expect(page.getByTestId("stop-button")).toBeHidden();
 

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "dr
 import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
 import { resolveInWorkspace } from "../gateway/tools/workspace.js";
+import { WebReads } from "../gateway/web-reads.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -188,6 +189,7 @@ interface ActiveLoop {
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx {
+  webReads: WebReads;
   run: RunRow;
   state: RunState;
   bot: BotRow;
@@ -806,7 +808,7 @@ export class RunEngine implements AgentEngine {
     if (!bot || !owner) return;
 
     const fresh = claimed.state === null;
-    const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal };
+    const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal, webReads: new WebReads() };
     this.publishRun(rc);
     await publishBot(this.app, bot.id);
 
@@ -1889,6 +1891,8 @@ export class RunEngine implements AgentEngine {
       slack,
       toolSearch: runTools.search,
       webFetch: tools.some((t) => t.name === "web_fetch"),
+      webSearch: tools.some((t) => t.name === "web_search"),
+      hasApps: runTools.search || tools.some((t) => !this.app.tools.get(t.name)),
       research: tools.some((t) => t.name === "delegate_research"),
       areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
       workFiles: await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
@@ -2126,27 +2130,7 @@ export class RunEngine implements AgentEngine {
         continue;
       }
       await this.updateRun(rc, { statusLine: await this.app.gateway.statusLineFor(call) });
-      const out = await this.app.gateway.invoke({
-        runId: rc.run.id,
-        botId: rc.bot.id,
-        ownerId: rc.owner.id,
-        threadId: rc.run.threadId,
-        call,
-        signal: rc.signal,
-        humanSourceMessageId: rc.state.humanSourceMessageId,
-        approvedOnceTools: rc.state.approvedOnceTools,
-        tainted: rc.state.tainted,
-        exchange: rc.state.exchange ?? null,
-        memoryBlocked: rc.state.memoryBlocked === true,
-        scan: rc.run.trigger === "scan",
-        reflection: rc.run.trigger === "reflection",
-        seenUrls: rc.state.seenUrls ?? [],
-        skill: rc.state.skill ?? null,
-        slack: rc.state.slack ?? null,
-        toolSearch: rc.state.toolSearch === true,
-        foundTools: rc.state.foundTools ?? [],
-        research: this.researchFor(rc),
-      });
+      const out = await this.app.gateway.invoke({ ...this.invocationBase(rc), call });
       const done = await this.afterTool(rc, calls, i, out);
       if (done !== null) return done;
     }
@@ -2269,6 +2253,7 @@ export class RunEngine implements AgentEngine {
 
   private invocationBase(rc: RunCtx) {
     return {
+      webReads: rc.webReads,
       runId: rc.run.id,
       botId: rc.bot.id,
       ownerId: rc.owner.id,

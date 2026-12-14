@@ -4,6 +4,7 @@ import type { AppContext } from "../context.js";
 import type { ExchangeRunContext } from "../engine/state.js";
 import type { SkillSnapshot } from "../skills/service.js";
 import type { ResearchRunner } from "../engine/research.js";
+import type { WebReads } from "./web-reads.js";
 
 /** Which run the tools are offered for (the gateway's filters; see ToolGateway.specsForBot). */
 export interface SpecOpts {
@@ -21,6 +22,7 @@ export interface SpecOpts {
 }
 
 export interface ToolContext {
+  webReads?: WebReads;
   app: AppContext;
   botId: string;
   ownerId: string;

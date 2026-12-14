@@ -3,10 +3,12 @@
 import type { Bot, Group } from "@redaktionen/shared";
 import Link from "next/link";
 import { BotAvatar } from "../ui/avatar";
+import { useThreadIntent } from "./use-thread-intent";
 
 /** A group in the sidebar: the members' avatars, who is answering right now, and unread messages. */
 export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bots: Bot[]; active: boolean; onNavigate?: () => void }) {
   const unread = group.unreadCount;
+  const intent = useThreadIntent(active ? undefined : group.id, "group");
   const speaking = group.activeBotId ? group.members.find((m) => m.botId === group.activeBotId)?.name : undefined;
   const avatars = group.members
     .slice(0, 3)
@@ -22,6 +24,7 @@ export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bo
       data-group-id={group.id}
     >
       <Link
+        {...intent}
         href={`/grupp/${group.id}`}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}

@@ -27,9 +27,10 @@ function useMarkRead(bot: Bot) {
 
   const mark = useCallback(() => {
     if (document.visibilityState !== "visible") return;
+    const id = botRef.current.id;
     api
-      .markRead(botRef.current.id)
-      .then(() => markBotRead(qc, botRef.current.id))
+      .markRead(id)
+      .then(() => markBotRead(qc, id))
       .catch(() => {
         // Marking read is best effort; the count is corrected by the next bot.updated.
       });
@@ -128,7 +129,12 @@ function DmView({ bot }: { bot: Bot }) {
   const activeRunId = activeRun?.id;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
   const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
-  const typingLabel = activeRun?.statusLine ?? null;
+  // Only acknowledge an actual start. A custom quick line, a tool or a wait always takes precedence.
+  const starting = activeRun?.trigger === "message" && activeRun.status === "running" &&
+    activeRun.steps === 0 && activeRun.statusLine === "Tänker …";
+  const typingLabel = starting
+    ? "Jag kollar på det direkt."
+    : activeRun?.status === "queued" ? "I kö" : activeRun?.statusLine ?? null;
   const typing = useMemo(() => (atWork ? { bot, label: typingLabel } : null), [atWork, bot, typingLabel]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -290,7 +296,7 @@ function DmView({ bot }: { bot: Bot }) {
           ref={transcript}
           label={`Samtal med ${bot.name}`}
           speakerFor={() => bot}
-          empty={<EmptyThreadHint bot={bot} />}
+          empty={!activeRun && <EmptyThreadHint bot={bot} onPick={(prompt) => composer.current?.insertPrompt(prompt)} />}
           items={items}
           messages={messages}
           loading={messagesQuery.isPending}
@@ -310,6 +316,7 @@ function DmView({ bot }: { bot: Bot }) {
           typing={typing}
         />
         <Composer
+          key={bot.id}
           ref={composer}
           draftKey={bot.id}
           targetName={bot.name}

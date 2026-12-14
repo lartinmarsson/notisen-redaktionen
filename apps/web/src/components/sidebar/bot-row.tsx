@@ -6,6 +6,7 @@ import Link from "next/link";
 import { BOT_STATUS_LABELS } from "@/lib/labels";
 import { BotAvatar } from "../ui/avatar";
 import { BotContextMenu, BotDropdown } from "./bot-menu";
+import { useThreadIntent } from "./use-thread-intent";
 
 function StatusDot({ status }: { status: Bot["status"] }) {
   // Working shows on the figure itself: its body turns (BotAvatar working).
@@ -17,6 +18,7 @@ function StatusDot({ status }: { status: Bot["status"] }) {
 
 /** One of your own bots in the sidebar. */
 export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean; onNavigate?: () => void }) {
+  const intent = useThreadIntent(active ? undefined : bot.id, "bot");
   const unread = bot.unreadCount ?? 0;
   const needsYou = bot.status === "waiting";
   const needsSignIn = (bot.connectorsNeedingAuth?.length ?? 0) > 0;
@@ -38,6 +40,7 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
         data-bot-name={bot.name}
       >
         <Link
+          {...intent}
           href={`/bot/${bot.id}`}
           onClick={onNavigate}
           aria-current={active ? "page" : undefined}
@@ -68,6 +71,11 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
               <span className="flex items-center gap-1 text-[13px] font-semibold text-attention" data-testid="bot-needs-sign-in">
                 <span className="size-1.5 rounded-full bg-attention" aria-hidden />
                 App behöver inloggning
+              </span>
+            ) : bot.status === "working" ? (
+              <span className="flex items-center gap-1.5 truncate text-[12.5px] font-medium text-ok" data-testid="bot-working">
+                <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                Arbetar
               </span>
             ) : (
               bot.label && <span className="block truncate text-[13px] text-text-3">{bot.label}</span>

@@ -14,7 +14,11 @@ test("create a bot, rename it, and its profile persists after reload", async ({ 
 
   await expect(page.getByTestId("chat-title")).toHaveText(name);
   await expect(page).toHaveURL(/\/bot\/[0-9a-f-]{36}$/);
-  await expect(page.getByTestId("empty-thread-hint")).toContainText("Vilket jobb den ska göra");
+  const start = page.getByTestId("empty-thread-hint");
+  await expect(start).toContainText(`${name} är redo`);
+  await start.getByRole("button", { name: /Gör research/ }).click();
+  await expect(page.getByTestId("composer-input")).toHaveValue(/Jämför aktuella källor/);
+  await expect(start).toBeVisible();
   await expect(sidebarBot(page, name)).toBeVisible();
 
   // Rename from the bot's "…" menu in the sidebar.

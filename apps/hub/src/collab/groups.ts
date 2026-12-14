@@ -121,6 +121,8 @@ export class GroupService {
 
   async view(row: GroupRow): Promise<Group> {
     const { db } = this.app;
+    // Record before issuing the queries. A read receipt and a finished turn may arrive in reverse order.
+    const observedAt = performance.timeOrigin + performance.now();
     const [members, active, queued, unread, botTurns, [last]] = await Promise.all([
       this.members(db, row.threadId),
       db
@@ -149,6 +151,7 @@ export class GroupService {
       activeBotId: active[0]?.botId ?? null,
       queuedBotIds: queued.map((q) => q.botId),
       botTurnsInRow: botTurns.started,
+      observedAt,
       lastMessageAt: isoOrNull(last?.at ?? null),
       createdAt: iso(row.createdAt),
       updatedAt: iso(row.updatedAt),

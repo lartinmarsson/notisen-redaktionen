@@ -2,6 +2,8 @@
 
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { type ThemeChoice, setThemeChoice, useThemeChoice } from "@/lib/theme";
+import { setLiveReplies, useLiveReplies } from "@/lib/live-replies";
+import { Switch } from "../ui/switch";
 
 const OPTIONS: { value: ThemeChoice; label: string; hint: string; Icon: typeof Sun }[] = [
   { value: "light", label: "Ljust", hint: "Alltid ljust", Icon: Sun },
@@ -42,6 +44,7 @@ function Preview({ mode }: { mode: "light" | "dark" | "split" }) {
 
 export function DesignSection() {
   const choice = useThemeChoice();
+  const live = useLiveReplies();
   return (
     <div className="flex max-w-xl flex-col gap-6">
       <section>
@@ -73,6 +76,13 @@ export function DesignSection() {
             );
           })}
         </div>
+      </section>
+      <section className="flex items-center justify-between gap-5 border-t border-line pt-5">
+        <div>
+          <h3 className="text-[15px] font-semibold">Visa svaret medan det skrivs</h3>
+          <p className="mt-1 text-[13.5px] text-text-2">Stäng av för att läsa hela svaret först när det är klart.</p>
+        </div>
+        <Switch label="Visa svaret medan det skrivs" checked={live} onCheckedChange={setLiveReplies} />
       </section>
     </div>
   );

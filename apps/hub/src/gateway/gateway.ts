@@ -41,6 +41,7 @@ import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
 import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 
 export interface Invocation {
+  webReads?: ToolContext["webReads"];
   runId: string;
   botId: string;
   ownerId: string;
@@ -134,6 +135,13 @@ interface EffectiveRule {
   isDefault: boolean;
   /** The limits under allow_within (empty otherwise). */
   limits: ToolLimit[];
+}
+
+/** Rebuilt for each model step. Execution and post-approval checks always use fresh rules. */
+interface OfferRules {
+  byTool: Map<string, typeof toolRules.$inferSelect>;
+  autonomy: BotAutonomy;
+  writeAllowed: Set<string>;
 }
 
 export const DENIED_RESULT = "Ägaren nekade den här åtgärden. Den har inte utförts. Försök inte igen med samma åtgärd i det här uppdraget.";
@@ -261,23 +269,22 @@ export class ToolGateway {
     return pollTool(this.app, input);
   }
 
-  async effectiveRule(botId: string, tool: RegisteredTool): Promise<EffectiveRule> {
-    const [row] = await this.app.db
-      .select()
-      .from(toolRules)
-      .where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name)));
+  async effectiveRule(botId: string, tool: RegisteredTool, offer?: OfferRules): Promise<EffectiveRule> {
+    const row = offer
+      ? offer.byTool.get(tool.name)
+      : (await this.app.db.select().from(toolRules).where(and(eq(toolRules.botId, botId), eq(toolRules.tool, tool.name))))[0];
     let fallback = tool.defaultRule ?? defaultRule(tool.toolClass, tool.categories);
     // A stored rule the tool no longer allows (allow on browser_click …) counts as the default.
     const stored = row?.rule && ruleAllowed(tool, row.rule) ? row.rule : null;
     // The owner's "Läsa och skriva utan att fråga" for the app: reviewed writes that only send
     // something run without a card. A rule stored for the tool wins; delete/pay/sign still ask.
     if (!stored && fallback === "ask" && tool.connector && connectorWriteRuleCovers(tool)) {
-      if (await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
+      if (offer ? offer.writeAllowed.has(tool.connector.id) : await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
     }
     // Kör fritt: the owner lets the bot send without a card. A tool that asks by its own default (a proposal, a
     // browser action), an unreviewed app tool and delete/pay/sign still ask, and a rule stored for the tool wins.
     if (!stored && fallback === "ask" && !tool.defaultRule && freeRunCovers(tool) && ruleAllowed(tool, "allow")) {
-      if ((await this.autonomy(botId)) === "free") fallback = "allow";
+      if ((offer?.autonomy ?? (await this.autonomy(botId))) === "free") fallback = "allow";
     }
     const rule = stored ?? fallback;
     return {
@@ -630,11 +637,26 @@ export class ToolGateway {
   private async offeredTools(botId: string, ownerId: string | undefined, opts: SpecOpts): Promise<RegisteredTool[]> {
     const out: RegisteredTool[] = [];
     if (opts.noTools) return out;
-    const primary = await this.isPrimary(botId);
-    const browserOn = (await this.browserEnabled(botId)) && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
-    const connectorTools = ownerId ? await this.app.connectors.toolsForBot(botId, ownerId) : [];
-    const imageModel = await this.imageModelChosen();
-    const slackOn = await this.app.slack.toolsOn(botId);
+    const { db } = this.app;
+    const [[bot], rows, connectorTools, imageModel, slackOn] = await Promise.all([
+      db.select({ primary: bots.isPrimary, browser: bots.browserEnabled, autonomy: bots.autonomy }).from(bots).where(eq(bots.id, botId)),
+      db.select().from(toolRules).where(eq(toolRules.botId, botId)),
+      ownerId ? this.app.connectors.toolsForBot(botId, ownerId) : [],
+      this.imageModelChosen(),
+      this.app.slack.toolsOn(botId),
+    ]);
+    const primary = bot?.primary === true;
+    const browserOn = bot?.browser && !opts.scan && !opts.reflection && (!opts.exchange || !!opts.handoff);
+    const writes = connectorTools.some((t) => connectorWriteRuleCovers(t))
+      ? await db.select({ id: botConnectors.connectorId }).from(botConnectors).where(
+          and(eq(botConnectors.botId, botId), eq(botConnectors.access, "read_write"), eq(botConnectors.writeRule, "allow")),
+        )
+      : [];
+    const offer: OfferRules = {
+      byTool: new Map(rows.map((r) => [r.tool, r])),
+      autonomy: bot?.autonomy ?? "ask",
+      writeAllowed: new Set(writes.map((r) => r.id)),
+    };
     let taskRoles: Set<string> | null = null;
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
       if (isForbidden(tool.categories)) continue;
@@ -661,7 +683,7 @@ export class ToolGateway {
       if (tool.ownerPrivate && opts.crossOwner && !opts.handoff) continue;
       // W-02: browser tools only when the owner has turned the browser on for the bot.
       if (tool.browser && !browserOn) continue;
-      const eff = await this.effectiveRule(botId, tool);
+      const eff = await this.effectiveRule(botId, tool, offer);
       if (!eff.enabled || eff.rule === "block") continue;
       if (opts.scan && !this.scanAllows(tool, eff.rule)) continue;
       if (opts.reflection && !this.reflectionAllows(tool, eff.rule)) continue;
@@ -1429,6 +1451,7 @@ export class ToolGateway {
     return {
       approval: extra.approval ?? null,
       siteRuleDomain: extra.siteRuleDomain ?? null,
+      webReads: inv.webReads,
       app: this.app,
       botId: inv.botId,
       ownerId: inv.ownerId,

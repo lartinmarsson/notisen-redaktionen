@@ -40,6 +40,8 @@ export const GroupSchema = z.object({
   queuedBotIds: z.array(IdSchema),
   /** Turns in a row started by a bot since the person last wrote (max GROUP_MAX_BOT_TURNS). */
   botTurnsInRow: z.number().int(),
+  /** Epoch milliseconds when the hub began reading live state. Turn changes do not edit the group row. */
+  observedAt: z.number().optional(),
   lastMessageAt: TimestampSchema.nullable(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,

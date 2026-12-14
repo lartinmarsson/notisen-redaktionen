@@ -82,7 +82,7 @@ export function partTurn(args: ResearchArgs, index: number, maxSteps: number): s
     `[Deluppgift ${index + 1} av ${args.delar.length}] Du gör en del av ett större uppdrag, i en egen kontext. Bara din slutsammanfattning går tillbaka till huvuduppdraget.`,
     `Hela uppdraget: ${args.uppdrag}`,
     `Din del: ${args.delar[index]!.uppgift}`,
-    `- Arbeta bara med din del. Sök brett, byt sätt när ett ger lite. Du har högst ${maxSteps} steg.`,
+    `- Arbeta bara med din del. Anropa oberoende källor i samma steg. Byt metod vid luckor och sluta när du har belägg. Du har högst ${maxSteps} steg.`,
     "- Du kan läsa och skriva filer i arbetsytan, inget annat. Behövs något som kräver ägarens godkännande: gör det inte, skriv det i sammanfattningen.",
     "- Avsluta med ett svar utan verktygsanrop: en kompakt sammanfattning (högst cirka 1 500 tokens) med fynden som fakta eller rader, var och en med sin källadress, och vad som saknas.",
   ].join("\n");

@@ -9,9 +9,10 @@ import { recordTiming } from "../../engine/timings.js";
 import { type AddressPolicy, resolvePublicAddresses, SsrfError } from "../../lib/ssrf.js";
 import type { ChatMessage } from "../../providers/types.js";
 import { extractLinks } from "../links.js";
+import { reusableResponse } from "../web-reads.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 import { extractPdf, PDF_MAX_BYTES, PdfError, pagesText } from "../../files/pdf.js";
-import { decodeBody, extractPage, splitParts } from "./page-reader.js";
+import { contactLine, decodeBody, extractPage, findContacts, splitParts } from "./page-reader.js";
 
 const MAX_BYTES = 1_000_000;
 /** R2: a long page comes in parts of about this size instead of being cut. */
@@ -27,6 +28,7 @@ export const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
 interface RawResponse {
+  reuse: boolean;
   status: number;
   location: string | undefined;
   contentType: string;
@@ -84,6 +86,7 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal,
           if (done) return;
           done = true;
           resolve({
+            reuse: reusableResponse(res.headers),
             status: res.statusCode ?? 0,
             location: res.headers.location,
             contentType: String(res.headers["content-type"] ?? ""),
@@ -128,6 +131,8 @@ function notReadable(kind: "image" | "binary", contentType: string): string {
 
 /** A fetched page, made readable. */
 export interface FetchedPage {
+  /** False when a response in the redirect chain restricts reuse. */
+  reuse?: boolean;
   /** The address after redirects. */
   url: string;
   title: string | null;
@@ -148,10 +153,12 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
     throw new ToolError(`"${rawUrl}" är ingen giltig adress.`);
   }
   const signal = AbortSignal.any([outer, AbortSignal.timeout(TIMEOUT_MS)]);
+  let reuse = true;
   try {
     for (let hop = 0; ; hop++) {
       checkScheme(url);
       const res = await requestOnce(url, policy, signal);
+      reuse &&= res.reuse;
       if (res.status >= 300 && res.status < 400 && res.location) {
         if (hop >= MAX_REDIRECTS) throw new ToolError("För många omdirigeringar.");
         url = new URL(res.location, url);
@@ -159,15 +166,15 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
       }
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
       const kind = contentKind(res.contentType, res.body);
-      if (kind === "pdf") return await pdfPage(url, res);
+      if (kind === "pdf") return { ...(await pdfPage(url, res)), reuse };
       if (kind !== "text") throw new ToolError(notReadable(kind, res.contentType));
       const raw = decodeBody(res.body, res.contentType);
       const isHtml = /html/i.test(res.contentType) || /^\s*<(!doctype|html)/i.test(raw);
       if (!isHtml) {
-        return { url: url.toString(), title: null, description: null, text: raw.trim(), contact: null, menuLinks: null, truncated: res.truncated };
+        return { url: url.toString(), title: null, description: null, text: raw.trim(), contact: null, menuLinks: null, truncated: res.truncated, reuse };
       }
       const page = extractPage(raw, url.toString());
-      return { url: url.toString(), ...page, text: page.markdown, truncated: res.truncated };
+      return { url: url.toString(), ...page, text: page.markdown, truncated: res.truncated, reuse };
     }
   } catch (err) {
     if (err instanceof ToolError || err instanceof ToolRefusal) throw err;
@@ -345,14 +352,37 @@ async function answerFromPage(ctx: ToolContext, page: FetchedPage, question: str
     .join("\n");
 }
 
+/** Compact evidence for company research. Offer real links from the page, never invent or open a URL. */
+export function contactResult(page: FetchedPage): string {
+  const found = page.contact ?? contactLine(findContacts(page.text));
+  const next = new Set<string>();
+  const source = new URL(page.url);
+  for (const match of [page.menuLinks, page.text].join("\n").matchAll(/\[([^\]\n]{1,100})\]\((https?:\/\/[^\s)]+)\)/gi)) {
+    if (!/kontakt|contact|personal|medarbetar|om[ -]oss|about[ -]us/i.test(match[1]!)) continue;
+    const url = URL.parse(match[2]!);
+    if (!url || url.origin !== source.origin || url.username || url.password || url.href.length > 2000) continue;
+    if (url.href.split("#")[0] === source.href.split("#")[0]) continue;
+    next.add(url.href);
+    if (next.size === 3) break;
+  }
+  return [
+    `Källa: ${page.url}`,
+    page.title?.slice(0, 180),
+    found ?? "Inga kontaktuppgifter hittades i den lästa texten.",
+    page.truncated ? TOO_BIG : null,
+    next.size ? `Relevanta länkar på sidan: ${[...next].join(" · ")}` : null,
+  ].filter(Boolean).join("\n");
+}
+
 export const webFetchTool = defineTool({
   name: "web_fetch",
   description:
-    'Hämta en webbsida som text, i delar (del, 1 är första). Vill du bara veta något, t.ex. "org.nr, telefon och e-post", skriv det i fraga: då får du bara svaret, med citat.',
+    'Läs webbsida eller PDF. fraga="kontakt" ger direkt mejl, telefon, org.nr och kontaktlänkar. Annan fraga ger svar med citat. Utan fråga får du text i delar.',
   schema: z.object({
-    url: z.string().min(1).max(2000).describe("Fullständig adress"),
+    url: z.string().min(1).max(2000),
     fraga: z.string().trim().max(500).optional(),
     del: z.number().int().min(1).max(999).optional(),
+    uppdatera: z.boolean().optional().describe("Hämta på nytt inom 60 s"),
   }),
   toolClass: "read",
   categories: [],
@@ -371,7 +401,9 @@ export const webFetchTool = defineTool({
   },
   summarize: (a) => `Hämta sidan ${a.url}${a.fraga ? ` och leta efter: ${a.fraga}` : a.del && a.del > 1 ? ` (del ${a.del})` : ""}`,
   execute: async (args, ctx) => {
-    const page = await fetchPage(args.url, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
+    const read = () => fetchPage(args.url, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
+    const page = await (ctx.webReads?.pages.get(args.url, !!args.uppdatera, read) ?? read());
+    if (/^(kontakt|kontaktuppgifter|e-?post|mejl)$/i.test(args.fraga ?? "")) return contactResult(page);
     if (args.fraga) {
       const answer = await answerFromPage(ctx, page, args.fraga);
       if (answer) return answer;

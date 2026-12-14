@@ -96,28 +96,30 @@ export function BoardPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="board-page">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
+      <header className="flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/75 px-2 py-2 sm:px-4">
         <MenuButton />
         <StickyNote className="hidden size-4 text-text-2 sm:block" aria-hidden />
-        <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">Anslagstavla</h1>
-        <Button size="sm" onClick={() => setCreating("task")} data-testid="new-board-task">
+        <h1 className="mr-auto text-[15px] font-semibold">Anslagstavla</h1>
+        <Button size="sm" onClick={() => setCreating("task")} data-testid="new-board-task" aria-label="Nytt ärende">
           <Plus className="size-3.5" aria-hidden />
-          Nytt ärende
+          <span className="hidden min-[440px]:inline">Nytt ärende</span>
+          <span className="min-[440px]:hidden">Ärende</span>
         </Button>
-        <Button size="sm" variant="primary" onClick={() => setCreating("post")} data-testid="new-board-post">
+        <Button size="sm" variant="primary" onClick={() => setCreating("post")} data-testid="new-board-post" aria-label="Nytt inlägg">
           <Plus className="size-3.5" aria-hidden />
-          Nytt inlägg
+          <span className="hidden min-[440px]:inline">Nytt inlägg</span>
+          <span className="min-[440px]:hidden">Inlägg</span>
         </Button>
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-3 py-5 sm:px-6">
           <p className="text-[13.5px] text-text-2">
-            En tavla för hela teamet. Botar och personer sätter upp fynd och frågor här; vem som helst kan ta ett öppet inlägg. Ärenden har en
-            ansvarig bot och blir klara först när någon annan har kontrollerat dem.
+            Hela teamet kan dela fynd och frågor. Varje ärende får en ansvarig bot och markeras som klart när någon annan har granskat det.
           </p>
           <div className="flex flex-col gap-2.5" role="search" aria-label="Filtrera anslagstavlan" data-testid="board-filters">
             <div className="flex flex-wrap gap-2">
               <Segmented<StatusFilter>
+                className="max-w-full flex-wrap max-[410px]:[&>button]:px-1.5"
                 label="Status"
                 value={status}
                 onChange={setStatus}
@@ -126,7 +128,7 @@ export function BoardPage() {
                   { value: "all", label: "Alla" },
                   { value: "open", label: "Öppna" },
                   { value: "taken", label: "Tagna" },
-                  { value: "review", label: "Väntar på kontroll" },
+                  { value: "review", label: <><span className="max-[410px]:sr-only">Väntar på kontroll</span><span className="min-[411px]:hidden" aria-hidden>Kontroll</span></> },
                   { value: "done", label: "Klara" },
                 ]}
               />
@@ -179,10 +181,15 @@ export function BoardPage() {
               {errorMessage(board.error)}
             </p>
           ) : posts.length === 0 ? (
-            <div className="py-12 text-center" data-testid="board-empty">
-              <p className="text-[15px] font-medium">{filtered ? "Inga inlägg matchar filtret." : "Anslagstavlan är tom."}</p>
-              {!filtered && (
-                <p className="mt-1 text-[13.5px] text-text-3">Sätt upp ett fynd eller en fråga, eller be en bot göra det.</p>
+            <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-5 py-10 text-center">
+              <StickyNote aria-hidden className="mb-3 size-8 text-text-3" />
+              <p data-testid="board-empty" className="text-[15px] font-medium">{filtered ? "Inga inlägg matchar filtret." : "Anslagstavlan är tom."}</p>
+              {filtered ? (
+                <button type="button" className="mt-3 rounded-lg bg-accent-soft px-4 py-2 text-sm font-medium text-accent-text"
+                  onClick={() => { setStatus("all"); setKind("all"); setQ(""); setArea(""); }}>Rensa alla filter</button>
+              ) : (
+                <button type="button" className="mt-3 rounded-lg bg-accent-soft px-4 py-2 text-sm font-medium text-accent-text"
+                  onClick={() => setCreating("post")}>Dela ett fynd eller en fråga</button>
               )}
             </div>
           ) : (

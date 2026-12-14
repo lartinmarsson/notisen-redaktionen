@@ -13,10 +13,12 @@ let base: string;
 /** What the fake search service received, and what it answers next (per path). */
 const seen: { path: string; key: string | undefined; body: Record<string, unknown> }[] = [];
 let answer: { status: number; body: unknown } | null = null;
+let pages = 0;
 
 beforeAll(async () => {
   fake = http.createServer((req, res) => {
     if (req.method === "GET") {
+      pages++;
       res.writeHead(200, { "content-type": "text/html" }).end("<html><title>Salong Saxen</title><body>Kontakt: info@saxen.example</body></html>");
       return;
     }
@@ -68,6 +70,7 @@ afterAll(async () => {
 beforeEach(() => {
   t.script.reset();
   seen.length = 0;
+  pages = 0;
   answer = null;
 });
 
@@ -83,6 +86,40 @@ async function searchOnce(botId: string, args: Record<string, unknown>) {
 }
 
 describe("web_search", () => {
+  it("shares identical public reads only inside one run, keeps the audit trail and avoids an extra model for contacts", async () => {
+    const bot = await martin.createBot(t);
+    const find = { name: "web_search", args: { query: "Saxen" } };
+    const contact = { name: "web_fetch", args: { url: `${base}/lista`, fraga: "kontakt" } };
+    t.script.push(
+      { toolCalls: [find, find] },
+      { toolCalls: [contact, contact] },
+      { toolCalls: [{ name: "web_fetch", args: { url: contact.args.url, del: 1 } }, find] },
+      { text: "Klart." },
+    );
+    const { runId } = await martin.send(bot.id, "Hitta Saxens kontaktuppgifter.");
+    await martin.waitForRun(runId!, ["completed"]);
+    expect(t.script.requests).toHaveLength(4);
+    const results = t.script.requests.at(-1)!.filter((m) => m.role === "tool").map((m) => m.content);
+    expect(results).toHaveLength(6);
+    expect(results[2]).toContain("Källa: " + contact.args.url);
+    expect(results[2]).toContain("info@saxen.example");
+    expect(results[3]).toBe(results[2]);
+    expect(results[4]).toContain("Adress: ");
+    expect((await martin.get(`/runs/${runId}`)).body.toolCalls).toHaveLength(6);
+    expect(seen).toHaveLength(1);
+    expect(pages).toBe(1);
+    t.script.push(
+      { toolCalls: [find] },
+      { toolCalls: [contact] },
+      { toolCalls: [find, contact].map((c) => ({ name: c.name, args: { ...c.args, uppdatera: true } })) },
+      { text: "Klart." },
+    );
+    const again = await martin.send(bot.id, "Kontrollera igen.");
+    await martin.waitForRun(again.runId!, ["completed"]);
+    expect(seen).toHaveLength(3);
+    expect(pages).toBe(3);
+  });
+
   it("searches the web: the key goes in the header, Swedish results, hits come back as wrapped data with their links", async () => {
     const bot = await martin.createBot(t);
     const { run, detail, result } = await searchOnce(bot.id, { query: "frisör Ängelholm" });

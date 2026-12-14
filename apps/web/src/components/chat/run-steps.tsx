@@ -63,7 +63,7 @@ export function TypingBubble({ label }: { label?: string | null }) {
       className="flex items-center gap-2.5 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3"
       data-testid="typing-bubble"
       role="status"
-      aria-label={label ? `Skriver … ${label}` : "Skriver …"}
+      aria-label={label || "Skriver …"}
     >
       <span className="typing-dots" aria-hidden>
         <span />
@@ -71,7 +71,7 @@ export function TypingBubble({ label }: { label?: string | null }) {
         <span />
       </span>
       {label && (
-        <span className="min-w-0 truncate text-[13px] text-text-3" data-testid="typing-label">
+        <span className="min-w-0 text-[14px] leading-snug text-text-2 [overflow-wrap:anywhere]" data-testid="typing-label">
           {label}
         </span>
       )}

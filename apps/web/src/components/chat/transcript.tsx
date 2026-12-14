@@ -1,6 +1,7 @@
 "use client";
 
 import type { Message } from "@redaktionen/shared";
+import { ArrowDown } from "lucide-react";
 import type { ThreadKey } from "@/lib/queries";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatDay, sameDay } from "@/lib/format";
@@ -100,6 +101,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const topSentinel = useRef<HTMLDivElement>(null);
   const bottomSentinel = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const [away, setAway] = useState(false);
   // Pinning to the bottom only makes sense when the bottom is the end of the thread.
   const pinnable = useRef(!hasNewer);
   pinnable.current = !hasNewer;
@@ -156,6 +158,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
     atBottom.current = true;
+    setAway(false);
   }, []);
 
   useImperativeHandle(
@@ -238,9 +241,11 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     // After a jump the newest messages may not be loaded: the end of what is loaded is not the
     // bottom of the thread, so appending the next page must not pull the view down.
     atBottom.current = pinnable.current && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    setAway(!atBottom.current);
   };
 
   return (
+    <>
     <div
       ref={scroller}
       onScroll={onScroll}
@@ -370,5 +375,15 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
         <div ref={bottomSentinel} />
       </div>
     </div>
+    {away && !hasNewer && (
+      <div className="relative flex h-0 shrink-0 justify-center">
+        <button type="button" aria-label="Till senaste meddelandet" title="Till senaste meddelandet"
+          onClick={scrollToBottom} data-testid="jump-to-bottom"
+          className="absolute bottom-3 z-10 grid size-10 place-items-center rounded-full border border-line-strong bg-surface shadow-pop hover:bg-surface-2">
+          <ArrowDown className="size-5" aria-hidden />
+        </button>
+      </div>
+    )}
+    </>
   );
 });

@@ -9,6 +9,7 @@ export function Dialog({
   onOpenChange,
   title,
   description,
+  initialFocus,
   children,
   width = "max-w-md",
 }: {
@@ -16,6 +17,7 @@ export function Dialog({
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: React.ReactNode;
+  initialFocus?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
   width?: string;
 }) {
@@ -24,6 +26,11 @@ export function Dialog({
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-50 bg-[rgb(40_30_20/0.28)] backdrop-blur-[2px] dark:bg-black/60" />
         <RDialog.Content
+          onOpenAutoFocus={(event) => {
+            if (!initialFocus?.current) return;
+            event.preventDefault();
+            initialFocus.current.focus({ preventScroll: true });
+          }}
           className={`fixed top-1/2 left-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[calc(100vw-24px)] ${width} -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop focus:outline-none`}
           aria-describedby={description ? undefined : undefined}
         >

@@ -89,13 +89,14 @@ async function search(baseUrl: string, key: string, path: "search" | "places" | 
 export const webSearchTool = defineTool({
   name: "web_search",
   description:
-    'Sök på webben (Google). typ "webb": titel, adress, utdrag. "nyheter": artiklar med källa och datum, för färska händelser. "företag": lokala företag med adress, telefon och webbplats, t.ex. "frisör Ängelholm". Fler träffar: nästa sida.',
+    'Sök med Google. Välj "nyheter" för aktuella händelser och "företag" för lokala företag med telefon och webbplats. Skicka oberoende sökningar tillsammans. Byt sökord vid få träffar.',
   schema: z.object({
     query: z.string().min(2).max(300).describe("Sökorden"),
     typ: z.enum(["webb", "nyheter", "företag"]).default("webb").describe('"webb" (standard), "nyheter" eller "företag"'),
     tid: z.enum(["timme", "dygn", "vecka", "månad", "år"]).optional().describe("Bara den senaste perioden"),
     sajt: z.string().min(3).max(100).regex(/^[a-z0-9.-]+$/i).optional().describe('Bara en webbplats, t.ex. "polisen.se"'),
     sida: z.number().int().min(1).max(20).default(1).describe("Sida i träfflistan, 1 är första"),
+    uppdatera: z.boolean().optional().describe("Sök på nytt inom 30 s"),
   }),
   toolClass: "read",
   categories: [],
@@ -112,11 +113,14 @@ export const webSearchTool = defineTool({
     const recent = args.tid && !places ? args.tid : null;
     if (recent) req.tbs = RECENCY[recent];
     const path = places ? "places" : args.typ === "nyheter" ? "news" : "search";
-    const body = await search(searchApiUrl, searchApiKey, path, req, ctx.signal);
-    const hits = places ? formatPlaces(body) : path === "news" ? formatNews(body) : formatWebHits(body);
     const scope = [args.typ, recent ? `senaste ${recent}` : null, args.sajt ? `bara ${args.sajt}` : null, `sida ${args.sida}`];
     const head = `Sökning: ${args.query} (${scope.filter((x) => x !== null).join(", ")})`;
-    if (hits.length === 0) return `${head}\n\nInga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
-    return `${head}\n\n${hits.join("\n\n")}`;
+    const read = async () => {
+      const body = await search(searchApiUrl, searchApiKey, path, req, ctx.signal);
+      const hits = places ? formatPlaces(body) : path === "news" ? formatNews(body) : formatWebHits(body);
+      return hits.length ? hits.join("\n\n") : `Inga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
+    };
+    const hits = await (ctx.webReads?.searches.get(JSON.stringify([path, req]), !!args.uppdatera, read) ?? read());
+    return `${head}\n\n${hits}`;
   },
 });
