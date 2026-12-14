@@ -65,6 +65,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     scanEnabled: b.scanEnabled,
     browserEnabled: b.browserEnabled,
     freeBrowsing: b.freeBrowsing,
+    autonomy: b.autonomy,
     autoMemory: b.autoMemory,
     toolLoading: b.toolLoading,
     notifications: b.notifications,

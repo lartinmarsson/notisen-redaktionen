@@ -1,16 +1,17 @@
 "use client";
 
-import type { Bot, NotificationKind, NotificationKindToggles } from "@redaktionen/shared";
+import { autonomyLevel, type Bot, browsesFreely, type NotificationKind, type NotificationKindToggles } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Brain, Cpu, Globe, Hash, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
+import { Bell, Brain, Cpu, Gauge, Globe, Hash, Lightbulb, Users, Wallet, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
 import { formatUsd } from "@/lib/format";
-import { ASK_POLICY_LABELS, NOTIFICATION_KIND_LABELS, TIER_LABELS } from "@/lib/labels";
+import { ASK_POLICY_LABELS, AUTONOMY_ALWAYS, AUTONOMY_HELP, AUTONOMY_LABELS, AUTONOMY_LEVELS, AUTONOMY_RISK, NOTIFICATION_KIND_LABELS, TIER_LABELS } from "@/lib/labels";
 import { setNotificationSettings, useNotificationSettings } from "@/lib/proactive-queries";
 import { useAskAccess, useModels, useTools, useUpdateBot } from "@/lib/queries";
 import { ErrorText, Select } from "../ui/field";
+import { Segmented } from "../ui/segmented";
 import { SettingsGroup } from "../ui/settings-group";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
@@ -101,6 +102,39 @@ function BotNotifications({ bot }: { bot: Bot }) {
   );
 }
 
+/**
+ * Självständighet: one choice for how often the bot asks, instead of a switch per kind of card. Only the owner
+ * sets it. The old Fri surfning switch is part of it ("Självständig"), so choosing a level clears the switch.
+ */
+function AutonomySettings({ bot }: { bot: Bot }) {
+  const update = useUpdateBot(bot.id);
+  const level = autonomyLevel(bot);
+  const risk = AUTONOMY_RISK[level];
+  return (
+    <div className="flex flex-col gap-2" data-testid="autonomy">
+      <Segmented
+        value={level}
+        label={`Självständighet för ${bot.name}`}
+        options={AUTONOMY_LEVELS.map((v) => ({ value: v, label: AUTONOMY_LABELS[v] }))}
+        onChange={(v) => update.mutate({ autonomy: v, freeBrowsing: false })}
+        disabled={update.isPending}
+        className="self-start"
+        testId="autonomy-level"
+      />
+      <p className="text-[13px] text-text-2" data-testid="autonomy-help">
+        {AUTONOMY_HELP[level](bot.name)}
+      </p>
+      {risk && (
+        <p className="text-[13px] text-attention" data-testid="autonomy-risk">
+          {risk}
+        </p>
+      )}
+      <p className="text-xs text-text-3">{AUTONOMY_ALWAYS}</p>
+      <ErrorText error={update.error ? errorMessage(update.error) : null} />
+    </div>
+  );
+}
+
 /** M1: the owner's switch for the background memory extraction. */
 function AutoMemorySettings({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
@@ -149,6 +183,14 @@ export function SettingsTab({ bot }: { bot: Bot }) {
 
   return (
     <div className="flex flex-col" data-testid="settings-tab">
+      <SettingsGroup
+        title="Självständighet"
+        icon={<Gauge className={ICON} aria-hidden />}
+        summary={AUTONOMY_LABELS[autonomyLevel(bot)]}
+        testId="group-autonomy"
+      >
+        <AutonomySettings bot={bot} />
+      </SettingsGroup>
       <SettingsGroup title="Modell och nivåer" icon={<Cpu className={ICON} aria-hidden />} summary={modelSummary(bot, models.data)} testId="group-model">
         <ModelSettings bot={bot} />
       </SettingsGroup>
@@ -173,12 +215,10 @@ export function SettingsTab({ bot }: { bot: Bot }) {
           browser.data?.available === false
             ? "Finns inte på hubben"
             : bot.browserEnabled
-              ? bot.freeBrowsing
-                ? "På · Fri surfning"
+              ? browsesFreely(bot)
+                ? "På · frågar inte på någon sajt"
                 : `På · ${rules.data?.length ? rules.data.length === 1 ? "1 tillåten sajt" : `${rules.data.length} tillåtna sajter` : "frågar före varje klick"}`
-              : bot.freeBrowsing
-                ? "Av · Fri surfning"
-                : "Av"
+              : "Av"
         }
         testId="group-browser"
         open={browserOpen}

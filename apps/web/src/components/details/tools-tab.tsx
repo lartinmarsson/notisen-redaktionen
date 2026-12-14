@@ -17,6 +17,7 @@ import { Fragment, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import {
   APP_ACCESS_CHOICES,
+  APP_ACCESS_FREE_NOTE,
   APP_ACCESS_HELP,
   APP_ACCESS_LABELS,
   type AppAccessChoice,
@@ -387,7 +388,7 @@ function ConnectorGroup({
           ))}
         </Select>
         <p className="text-xs text-text-3" data-testid="connector-access-help">
-          {APP_ACCESS_HELP[choice]}
+          {choice === "read_write" && bot.autonomy === "free" ? APP_ACCESS_FREE_NOTE : APP_ACCESS_HELP[choice]}
         </p>
       </div>
       <ErrorText error={error} />

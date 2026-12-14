@@ -224,8 +224,8 @@ export class TransferService {
         if (!locked || locked.ownerId !== from.id) throw conflict("Boten har redan flyttats eller raderats.");
         const [row] = await tx
           .update(bots)
-          // Fri surfning risks the owner's own data: the new owner turns it on themselves if they want it.
-          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, updatedAt: new Date() })
+          // Fri surfning and the level risk the owner's own data: the new owner sets them if they want them.
+          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, autonomy: "ask", updatedAt: new Date() })
           .where(eq(bots.id, bot.id))
           .returning();
         const own = { ownerId: to.id };

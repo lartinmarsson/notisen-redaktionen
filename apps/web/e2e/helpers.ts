@@ -132,6 +132,7 @@ export async function openDetails(page: Page, tab?: DetailsTab) {
 }
 
 const GROUPS = {
+  Självständighet: "group-autonomy",
   "Modell och nivåer": "group-model",
   "Verktyg och appar": "group-tools",
   Webbläsare: "group-browser",

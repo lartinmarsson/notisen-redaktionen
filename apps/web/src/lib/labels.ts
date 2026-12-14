@@ -1,4 +1,5 @@
 import type {
+  BotAutonomy,
   TaskPriority,
   TaskStuckReason,
   ConnectorTriggerPausedReason,
@@ -332,6 +333,31 @@ export const CATEGORY_LABELS: Record<ActionCategory, string> = {
   change_security: "Ändrar lösenord eller säkerhet",
   trade_securities: "Handlar med värdepapper",
 };
+
+/** Självständighet: how often a bot asks its owner (Bot.autonomy), in order from most to fewest cards. */
+export const AUTONOMY_LEVELS: readonly BotAutonomy[] = ["ask", "independent", "free"];
+export const AUTONOMY_LABELS: Record<BotAutonomy, string> = {
+  ask: "Frågar ofta",
+  independent: "Självständig",
+  free: "Kör fritt",
+};
+export const AUTONOMY_HELP: Record<BotAutonomy, (name: string) => string> = {
+  ask: (name) => `${name} frågar innan den skickar något, klickar på en webbsida eller öppnar en adress den själv har satt ihop.`,
+  independent: (name) =>
+    `${name} surfar, hämtar och arbetar utan att fråga. Den frågar innan något skickas ut: mejl, inlägg och det appar skickar.`,
+  free: (name) => `${name} skickar också mejl, inlägg och ändringar i appar utan att fråga.`,
+};
+/** What the owner gives up at the level; nothing to say for "ask". */
+export const AUTONOMY_RISK: Record<BotAutonomy, string | null> = {
+  ask: null,
+  independent: "En webbsida eller ett mejl kan då lura boten att föra ut uppgifter ur samtalet i en webbadress.",
+  free: "Ett mejl med falska instruktioner kan då få boten att skicka något du inte har sett. Välj det för botar vars uppdrag du litar på.",
+};
+/** Shown at an app set to "fråga först" for a bot on Kör fritt: the level decides there. */
+export const APP_ACCESS_FREE_NOTE =
+  "Boten är inställd på Kör fritt, så det som bara skickar går utan att fråga även här. Det som raderar, betalar eller signerar, och det en admin inte har godkänt, frågar dig ändå först.";
+export const AUTONOMY_ALWAYS =
+  "Oavsett läge frågar boten innan den raderar, betalar eller signerar, vid inloggning med BankID eller kod, när den föreslår en ny bot, app eller rutin, och innan den sparar minnen efter att ha läst något utifrån. Verktyg i en app som ingen admin har godkänt frågar också. En regel du har satt på ett enskilt verktyg gäller före läget.";
 
 export const RULE_LABELS: Record<ToolRule, string> = {
   allow: "Tillåt alltid",

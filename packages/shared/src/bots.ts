@@ -65,6 +65,20 @@ export type AvatarInput = z.infer<typeof AvatarInputSchema>;
 
 export const BotNameSchema = z.string().trim().min(2, "Namnet måste ha minst 2 tecken").max(30, "Namnet får ha högst 30 tecken");
 
+/**
+ * Självständighet: how often the bot stops to ask its owner. One choice per bot, set only by the owner.
+ * - ask ("Frågar ofta"): every default card.
+ * - independent ("Självständig"): Fri surfning – no card for an address the bot built itself, nor for click,
+ *   type and key in the browser. What leaves the house (mail, a post, an app's sending tool) still asks.
+ * - free ("Kör fritt"): as independent, and what at most sends runs without a card too.
+ * Unchanged at every level: G-06 is never done; delete, pay/book and sign ask; a strong login asks (G-08); a
+ * proposal (new bot, settings, app, routine, skill) asks (L-08); memory after outside content asks (M-04); an
+ * app tool no admin has reviewed asks; a colleague's bot never makes mine write unseen (S-12); a scan stays
+ * read-only; and a rule the owner stored for one tool wins over the level.
+ */
+export const BotAutonomySchema = z.enum(["ask", "independent", "free"]);
+export type BotAutonomy = z.infer<typeof BotAutonomySchema>;
+
 /** Full bot, only ever returned to its owner. */
 export const BotSchema = z.object({
   id: IdSchema,
@@ -128,6 +142,8 @@ export const BotSchema = z.object({
    * starts with it off.
    */
   freeBrowsing: z.boolean(),
+  /** How often the bot asks its owner; see BotAutonomySchema. A copy and a moved bot start at "ask". */
+  autonomy: BotAutonomySchema,
   /**
    * M1: after the owner's own messages in the bot's DM, a background call picks out lasting facts and saves them
    * (createdBy "auto"). On by default; only the owner sets it (PATCH /bots/:id { autoMemory }) — no tool can.
@@ -192,6 +208,16 @@ export const CreateBotRequestSchema = z.object({
 });
 export type CreateBotRequest = z.infer<typeof CreateBotRequestSchema>;
 
+/** Fri surfning applies to the bot: the old switch, or any level above "ask". */
+export function browsesFreely(bot: { freeBrowsing: boolean; autonomy: BotAutonomy }): boolean {
+  return bot.freeBrowsing || bot.autonomy !== "ask";
+}
+
+/** The level as the owner sees it: the old Fri surfning switch counts as "independent". */
+export function autonomyLevel(bot: { freeBrowsing: boolean; autonomy: BotAutonomy }): BotAutonomy {
+  return bot.autonomy === "ask" && bot.freeBrowsing ? "independent" : bot.autonomy;
+}
+
 /** PATCH /bots/:id — all fields optional. Changing modelId never touches memory or history. */
 export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   /** A changed avatar is given whole, colour included. */
@@ -203,6 +229,8 @@ export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
   browserEnabled: z.boolean().optional(),
   /** Only the owner (this route); see BotSchema.freeBrowsing. */
   freeBrowsing: z.boolean().optional(),
+  /** Only the owner (this route); see BotAutonomySchema. No tool can set it (L-08). */
+  autonomy: BotAutonomySchema.optional(),
   /** Only the owner (this route); see BotSchema.autoMemory. */
   autoMemory: z.boolean().optional(),
 });

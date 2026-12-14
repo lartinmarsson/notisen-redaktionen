@@ -1,4 +1,4 @@
-import type { BrowserApproval, ToolRule } from "@redaktionen/shared";
+import { type BrowserApproval, browsesFreely, type ToolRule } from "@redaktionen/shared";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -42,10 +42,10 @@ async function hasSiteRule(ctx: ToolContext, domain: string): Promise<boolean> {
   return !!row;
 }
 
-/** Fri surfning: the owner lets the bot click, type and press keys on every site (strong logins still ask). */
+/** Fri surfning (the switch, or a level above "ask"): the bot clicks, types and presses keys on every site (strong logins still ask). */
 async function freeBrowsing(ctx: ToolContext): Promise<boolean> {
-  const [bot] = await ctx.app.db.select({ on: bots.freeBrowsing }).from(bots).where(eq(bots.id, ctx.botId));
-  return bot?.on === true;
+  const [bot] = await ctx.app.db.select({ freeBrowsing: bots.freeBrowsing, autonomy: bots.autonomy }).from(bots).where(eq(bots.id, ctx.botId));
+  return !!bot && browsesFreely(bot);
 }
 
 /** The site may be acted on without a card: a site rule for it, or Fri surfning. */

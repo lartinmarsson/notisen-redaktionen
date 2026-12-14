@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot, BotTool } from "@redaktionen/shared";
+import { autonomyLevel, type Bot, type BotTool, browsesFreely } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { MonitorPlay, TriangleAlert } from "lucide-react";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { upsertSiteRule, useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
 import { formatWhen } from "@/lib/format";
+import { AUTONOMY_LABELS } from "@/lib/labels";
 import { qk, refresh, useUpdateBot } from "@/lib/queries";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
@@ -39,9 +40,9 @@ function SiteRules({ bot }: { bot: Bot }) {
     <div className="flex flex-col gap-2" data-testid="site-rules">
       <h4 className="text-[13.5px] font-semibold">Tillåtna sajter</h4>
       <p className="text-[13px] text-text-2">På en tillåten sajt klickar och skriver {bot.name} utan att fråga dig.</p>
-      {bot.freeBrowsing && (
+      {browsesFreely(bot) && (
         <p className="text-[13px] text-attention" data-testid="site-rules-free-browsing">
-          Fri surfning är på och gäller över listan: {bot.name} frågar inte på någon sajt, utom där du loggat in med BankID eller kod.
+          {bot.name} är inställd på {AUTONOMY_LABELS[autonomyLevel(bot)]}, och det gäller över listan: den frågar inte på någon sajt, utom där du loggat in med BankID eller kod.
         </p>
       )}
       {rules.isPending ? (
@@ -87,7 +88,7 @@ function SiteRules({ bot }: { bot: Bot }) {
 
 /**
  * Webbläsare (W-02): off by default; only the owner turns it on. When the hub has no browser its
- * reason is shown instead of the controls. Fri surfning (owner only) sits below it.
+ * reason is shown instead of the controls. Whether the bot asks per site follows Självständighet (settings-tab).
  */
 export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools: BotTool[]; renderTool: (t: BotTool) => React.ReactNode }) {
   const qc = useQueryClient();
@@ -95,8 +96,6 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
   const update = useUpdateBot(bot.id);
   const toggle = (on: boolean) =>
     update.mutate({ browserEnabled: on }, { onSettled: () => void refresh(qc, { queryKey: qk.tools(bot.id) }) });
-  const toggleFree = (on: boolean) => update.mutate({ freeBrowsing: on });
-  // The leak guard covers web_fetch too, so Fri surfning is shown even when the browser is off.
   const browserOn = bot.browserEnabled && status.data?.available !== false;
 
   return (
@@ -123,18 +122,11 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
           />
         </div>
       )}
-      <div className="flex items-start gap-3" data-testid="free-browsing">
-        <div className="min-w-0 flex-1">
-          <h4 className="text-[13.5px] font-semibold">Fri surfning</h4>
-          <p className="text-[13px] text-text-2">
-            {browserOn
-              ? `${bot.name} öppnar adresser och klickar och skriver på alla sajter utan att fråga dig – också adresser den själv byggt efter att ha läst sidor. Sajter där du loggat in med BankID eller kod frågar fortfarande.`
-              : `${bot.name} öppnar adresser utan att fråga dig – också adresser den själv byggt efter att ha läst sidor.`}{" "}
-            En sida kan då lura boten att föra ut uppgifter ur samtalet, så slå bara på det för uppdrag där det är värt det.
-          </p>
-        </div>
-        <Switch label={`Fri surfning för ${bot.name}`} checked={bot.freeBrowsing} disabled={update.isPending} onCheckedChange={toggleFree} />
-      </div>
+      <p className="text-[13px] text-text-2" data-testid="free-browsing">
+        {browsesFreely(bot)
+          ? `${bot.name} är inställd på ${AUTONOMY_LABELS[autonomyLevel(bot)]} och öppnar adresser${browserOn ? ", klickar och skriver" : ""} utan att fråga dig.`
+          : `Ska ${bot.name} sluta fråga per adress och sajt? Välj Självständig under Självständighet högst upp.`}
+      </p>
       <ErrorText error={update.error ? errorMessage(update.error) : null} />
       {browserOn && (
         <>
@@ -151,8 +143,8 @@ export function BotBrowserSection({ bot, tools, renderTool }: { bot: Bot; tools:
             <div className="flex flex-col gap-1">
               <h4 className="text-[13.5px] font-semibold">Regler per åtgärd</h4>
               <p className="text-xs text-text-3" data-testid="tool-per-site">
-                {bot.freeBrowsing
-                  ? "Fri surfning är på och gäller över reglerna nedan, men en spärr stoppar fortfarande verktyget."
+                {browsesFreely(bot)
+                  ? `${AUTONOMY_LABELS[autonomyLevel(bot)]} gäller över reglerna nedan, men en spärr stoppar fortfarande verktyget.`
                   : "Klicka, skriva och trycka tangenter tillåts per sajt, aldrig för alla sajter (under Tillåtna sajter ovan)."}
               </p>
               <ul className="divide-y divide-line" aria-label="Webbläsarens verktyg">

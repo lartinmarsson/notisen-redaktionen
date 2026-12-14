@@ -107,8 +107,9 @@ export async function duplicateBot(ctx: AppContext, user: UserRow, botId: string
           // Proactive work, like routines, waits until the owner turns it on for the copy.
           scanEnabled: false,
           reflectionEnabled: false,
-          // Fri surfning is the owner's call for one bot's work; a copy starts without it.
+          // Fri surfning and the level are the owner's call for one bot's work; a copy starts without them.
           freeBrowsing: false,
+          autonomy: "ask",
         })
         .returning();
       const copy = bot!;

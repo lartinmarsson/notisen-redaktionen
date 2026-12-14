@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   APPROVAL_CATEGORIES,
+  browsesFreely,
   type ApprovalChoice,
   type ApprovalReason,
   type BrowserApproval,
+  type BotAutonomy,
   type BotTool,
   type BotToolLoading,
   type ToolLoading,
@@ -26,7 +28,7 @@ import { getSettings } from "../services/settings.js";
 import { type ApprovalRow, type ExchangeRow, type ToolCallRow, toApproval, toToolCall } from "../services/serialize.js";
 import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
-import { connectorWriteRuleCovers, defaultRule, isForbidden } from "./rules.js";
+import { connectorWriteRuleCovers, defaultRule, freeRunCovers, isForbidden } from "./rules.js";
 import { brokenLimits, limitsAllowed, limitsText, outsideLimitsNote } from "./limits.js";
 import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
@@ -272,6 +274,11 @@ export class ToolGateway {
     if (!stored && fallback === "ask" && tool.connector && connectorWriteRuleCovers(tool)) {
       if (await this.connectorWritesAllowed(botId, tool.connector.id)) fallback = "allow";
     }
+    // Kör fritt: the owner lets the bot send without a card. A tool that asks by its own default (a proposal, a
+    // browser action), an unreviewed app tool and delete/pay/sign still ask, and a rule stored for the tool wins.
+    if (!stored && fallback === "ask" && !tool.defaultRule && freeRunCovers(tool) && ruleAllowed(tool, "allow")) {
+      if ((await this.autonomy(botId)) === "free") fallback = "allow";
+    }
     const rule = stored ?? fallback;
     return {
       enabled: row?.enabled ?? true,
@@ -372,10 +379,16 @@ export class ToolGateway {
     return bot?.on === true;
   }
 
-  /** Fri surfning: the owner lets the leak guard through for this bot (asked only when the guard would ask). */
+  /** Fri surfning (the switch, or a level above "ask"): the leak guard lets this bot through (asked only when the guard would ask). */
   private async freeBrowsing(botId: string): Promise<boolean> {
-    const [bot] = await this.app.db.select({ on: bots.freeBrowsing }).from(bots).where(eq(bots.id, botId));
-    return bot?.on === true;
+    const [bot] = await this.app.db.select({ freeBrowsing: bots.freeBrowsing, autonomy: bots.autonomy }).from(bots).where(eq(bots.id, botId));
+    return !!bot && browsesFreely(bot);
+  }
+
+  /** Självständighet: the level the owner chose for the bot ("ask" for a bot that is gone). */
+  private async autonomy(botId: string): Promise<BotAutonomy> {
+    const [bot] = await this.app.db.select({ autonomy: bots.autonomy }).from(bots).where(eq(bots.id, botId));
+    return bot?.autonomy ?? "ask";
   }
 
   /** Why a browser tool may not run in this call (W-02), or null. */

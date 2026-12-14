@@ -8,6 +8,7 @@ import type {
   ApprovalSlack,
   ApprovalStatus,
   Avatar,
+  BotAutonomy,
   ConnectorAccess,
   ConnectorWriteRule,
   ConnectorAuthMode,
@@ -266,6 +267,8 @@ export const bots = pgTable(
      * A site with a strong login (G-08) still asks, and G-06 is unchanged.
      */
     freeBrowsing: boolean("free_browsing").notNull().default(false),
+    /** Självständighet (shared BotAutonomySchema): how often the bot asks. Only the owner sets it, never a bot. */
+    autonomy: text("autonomy").$type<BotAutonomy>().notNull().default("ask"),
     /** M1: background extraction of lasting facts from the owner's messages (on by default; only the owner sets it). */
     autoMemory: boolean("auto_memory").notNull().default(true),
     /** M7 step B: how connector tools reach the model (all | search | auto). */

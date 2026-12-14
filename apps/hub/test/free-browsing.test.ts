@@ -91,6 +91,19 @@ describe("Fri surfning", () => {
     expect(system).not.toContain("Fri surfning är på");
   });
 
+  it("Självständighet above \"ask\" counts as Fri surfning: a built address goes through without the old switch", async () => {
+    for (const level of ["independent", "free"]) {
+      const bot = await martin.createBot(t);
+      const res = await martin.patch(`/bots/${bot.id}`, { autonomy: level });
+      expect(res.body.bot).toMatchObject({ autonomy: level, freeBrowsing: false });
+      t.script.push(fetchCall(`${origin}/start`), fetchCall(`${origin}/byggd?niva=${level}`), { text: "Klart." });
+      const run = await martin.waitForRun((await martin.send(bot.id, "Läs")).runId!);
+      expect(run.status).toBe("completed");
+      expect((await calls(run.id)).map((c) => c.outcome)).toEqual(["ok", "ok"]);
+      expect(hits).toContain(`/byggd?niva=${level}`);
+    }
+  });
+
   it("on, in a scan: an address nobody wrote and nothing read is still refused", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     await setFree(bot, true);

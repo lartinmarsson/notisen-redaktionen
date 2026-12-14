@@ -330,6 +330,13 @@
       "when": 1797264000000,
       "tag": "0047_bot_sektioner",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797350400000,
+      "tag": "0048_sjalvstandighet",
+      "breakpoints": true
     }
   ]
 }
