@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <InstallHint />
         <div className="flex min-h-0 flex-1">
           <aside
-            className="hidden w-[272px] shrink-0 border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] md:flex"
+            className="hidden w-[272px] shrink-0 lg:w-[320px] border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] md:flex"
             aria-label="Sidopanel"
           >
             <Sidebar />

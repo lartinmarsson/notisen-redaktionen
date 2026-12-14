@@ -27,30 +27,30 @@ export function GroupRow({ group, bots, active, onNavigate }: { group: Group; bo
         aria-current={active ? "page" : undefined}
         aria-label={stateText ? `${group.name} (${stateText})` : group.name}
         data-bot-link
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pr-2 pl-2"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pr-2 pl-2"
       >
         {/* Two members' avatars, overlapping corner to corner. */}
-        <span className="relative size-7 shrink-0" aria-hidden>
+        <span className="relative size-[38px] shrink-0" aria-hidden>
           {avatars.slice(0, 2).map((b, i) => (
             <span key={b.id} className={`absolute ${i === 0 ? "top-0 left-0" : "right-0 bottom-0"}`}>
-              <BotAvatar avatar={b.avatar} size={18} className="ring-2 ring-surface" />
+              <BotAvatar avatar={b.avatar} size={25} className="rounded-lg ring-2 ring-surface" />
             </span>
           ))}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-[14px] ${unread > 0 ? "font-semibold" : "font-medium"}`}>{group.name}</span>
+          <span className={`block truncate text-[15.5px] ${unread > 0 ? "font-semibold" : "font-medium"}`}>{group.name}</span>
           {speaking ? (
-            <span className="flex items-center gap-1 text-xs text-accent-text" data-testid="group-speaking">
+            <span className="flex items-center gap-1 text-[13px] text-accent-text" data-testid="group-speaking">
               <span className="pulse-dot size-1.5 rounded-full bg-accent" />
               <span className="truncate">{speaking} svarar …</span>
             </span>
           ) : (
-            <span className="block truncate text-xs text-text-3">{group.members.length} bots</span>
+            <span className="block truncate text-[13px] text-text-3">{group.members.length} bots</span>
           )}
         </span>
         {unread > 0 && (
           <span
-            className="tabular min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[11px] leading-5 font-semibold text-on-accent"
+            className="tabular min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[12px] leading-5 font-semibold text-on-accent"
             aria-hidden
             data-testid="group-unread"
           >

@@ -34,19 +34,19 @@ export function AccountMenu() {
   };
 
   return (
-    <div className="border-t border-line p-2">
+    <div className="border-t border-line p-2 lg:px-3">
       <DropdownMenu.Root>
         <DropdownMenu.Trigger
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-surface-2 data-[state=open]:bg-surface-2"
+          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-2 data-[state=open]:bg-surface-2"
           aria-label={`Konto: ${me.name}`}
           data-testid="account-menu"
         >
-          <span className="inline-flex size-7 items-center justify-center rounded-full bg-surface-3 text-xs font-semibold">
+          <span className="inline-flex size-8 items-center justify-center rounded-full bg-surface-3 text-[13px] font-semibold">
             {me.name.slice(0, 1)}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13.5px] font-medium">{me.name}</span>
-            <span className="block truncate text-[12px] text-text-3">
+            <span className="block truncate text-[14.5px] font-medium">{me.name}</span>
+            <span className="block truncate text-[12.5px] text-text-3">
               {me.role === "admin" ? "Admin" : "Medlem"}
             </span>
           </span>

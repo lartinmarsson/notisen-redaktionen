@@ -43,39 +43,39 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
           aria-current={active ? "page" : undefined}
           aria-label={stateText ? `${bot.name} (${stateText})` : bot.name}
           data-bot-link
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pr-1 pl-2"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pr-1 pl-2"
         >
           <span className="relative">
-            <BotAvatar avatar={bot.avatar} size={32} working={bot.status === "working"} />
+            <BotAvatar avatar={bot.avatar} size={38} working={bot.status === "working"} />
             <StatusDot status={bot.status} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
-              <span className={`truncate text-[14px] ${unread > 0 ? "font-semibold" : "font-medium"} ${active ? "text-accent-text" : "text-text"}`}>
+              <span className={`truncate text-[15.5px] ${unread > 0 ? "font-semibold" : "font-medium"} ${active ? "text-accent-text" : "text-text"}`}>
                 {bot.name}
               </span>
               {bot.isPrimary && <Star className="size-3 shrink-0 fill-current text-text-3" aria-hidden />}
               {bot.paused && <Pause className="size-3 shrink-0 text-text-3" aria-hidden />}
             </span>
             {needsYou ? (
-              <span className="flex items-center gap-1 text-xs font-semibold text-attention" data-testid="needs-you">
+              <span className="flex items-center gap-1 text-[13px] font-semibold text-attention" data-testid="needs-you">
                 <span className="size-1.5 rounded-full bg-attention" aria-hidden />
                 Behöver dig
               </span>
             ) : bot.status === "error" ? (
-              <span className="block truncate text-xs text-danger">Något gick fel</span>
+              <span className="block truncate text-[13px] text-danger">Något gick fel</span>
             ) : needsSignIn ? (
-              <span className="flex items-center gap-1 text-xs font-semibold text-attention" data-testid="bot-needs-sign-in">
+              <span className="flex items-center gap-1 text-[13px] font-semibold text-attention" data-testid="bot-needs-sign-in">
                 <span className="size-1.5 rounded-full bg-attention" aria-hidden />
                 App behöver inloggning
               </span>
             ) : (
-              bot.label && <span className="block truncate text-xs text-text-3">{bot.label}</span>
+              bot.label && <span className="block truncate text-[13px] text-text-3">{bot.label}</span>
             )}
           </span>
           {unread > 0 && (
             <span
-              className="tabular min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[11px] leading-5 font-semibold text-on-accent"
+              className="tabular min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-[12px] leading-5 font-semibold text-on-accent"
               aria-hidden
               data-testid="unread-count"
             >
@@ -110,15 +110,15 @@ export function ColleagueBotRow({
         aria-current={active ? "page" : undefined}
         data-bot-link
         title={bot.area ?? undefined}
-        className={`flex items-center gap-2.5 rounded-xl px-2 py-1.5 ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
+        className={`flex items-center gap-3 rounded-xl px-2 py-2 ${active ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"}`}
       >
         <span className="relative">
-          <BotAvatar avatar={bot.avatar} size={26} working={bot.status === "working"} />
+          <BotAvatar avatar={bot.avatar} size={32} working={bot.status === "working"} />
           <StatusDot status={bot.status} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13.5px] text-text">{bot.name}</span>
-          <span className="block truncate text-[12px] text-text-3">
+          <span className="block truncate text-[14.5px] text-text">{bot.name}</span>
+          <span className="block truncate text-[12.5px] text-text-3">
             {bot.ownerName}
             {bot.label ? ` · ${bot.label}` : ""}
           </span>
