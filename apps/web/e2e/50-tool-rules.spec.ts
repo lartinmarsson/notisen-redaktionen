@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { enableBrowser } from "./browser-helpers";
 import { apiBot } from "./collab-helpers";
-import { openBotSettings, signIn } from "./helpers";
+import { openBotSettings, openToolSection, signIn } from "./helpers";
 
 /**
  * The rules per tool as one compact row each (name, Läs/Skriv, the rule, on/off; the description
@@ -43,6 +43,7 @@ test("rule choices per tool: click, type and key offer no Tillåt alltid; the de
 
   // Verktyg och appar: the same rows; a rule changes from the compact choice.
   const tools = await openBotSettings(page, "Verktyg och appar");
+  await openToolSection(tools.getByTestId("builtin-tools"));
   const mail = tools.locator('[data-testid="tool-item"][data-tool="send_email"]');
   await expect(mail.getByTestId("tool-class")).toHaveText("Skriv");
   await mail.getByTestId("tool-rule").selectOption("block");

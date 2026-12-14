@@ -119,6 +119,14 @@ export async function openBotSettings(page: Page, group: keyof typeof GROUPS) {
   return panel;
 }
 
+/** Verktyg och appar: opens one folded section (an app's connector-group, or builtin-tools). */
+export async function openToolSection(section: Locator) {
+  const toggle = section.getByTestId("tool-section-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  return section;
+}
+
 /** Översikt with the profile form open (name, label, area, instructions, avatar). */
 export async function openProfile(page: Page) {
   const panel = await openDetails(page, "Översikt");

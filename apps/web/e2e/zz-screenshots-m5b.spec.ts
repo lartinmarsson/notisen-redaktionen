@@ -2,7 +2,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiRoutine, apiWebhook, daily, openBotTab, setArea } from "./automation-helpers";
 import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { openBotSettings, send, signIn } from "./helpers";
+import { openBotSettings, openToolSection, send, signIn } from "./helpers";
 import { sendAndWait } from "./proactive-helpers";
 import { APP_URL } from "./env";
 
@@ -193,6 +193,7 @@ async function shoot(browser: Browser, scheme: "light" | "dark", device: "deskto
     await page.getByTestId("group-browser").locator('[data-testid="tool-item"]').first().scrollIntoViewIfNeeded();
     await shot("95-regler-webblasare");
     const tools = await openBotSettings(page, "Verktyg och appar");
+    await openToolSection(tools.getByTestId("builtin-tools"));
     await tools.locator('[data-testid="tool-item"][data-tool="send_email"]').getByTestId("tool-info").click();
     await shot("96-regler-verktyg");
     await page.keyboard.press("Escape");

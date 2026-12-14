@@ -12,7 +12,7 @@ import {
 } from "./connector-helpers";
 import { type FakeMcp, startFakeMcp } from "./fake-mcp";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBotSettings, send, signIn, unique } from "./helpers";
+import { lastBotMessage, openBotSettings, openToolSection, send, signIn, unique } from "./helpers";
 
 /**
  * Scenarios 1, 2, 5 and 6: a no-auth connector from adding it to the bot using it.
@@ -66,11 +66,16 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     const group = connectorGroup(panel, name);
     await expect(group).toBeVisible();
     await expect(group.getByTestId("connection-status")).toHaveAttribute("data-status", "connected");
+    // Folded at first: the header says what is set.
+    await expect(group.getByTestId("tool-section-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expect(group.getByTestId("tool-section-summary")).toHaveText("Av");
+    await openToolSection(group);
     await expect(group.getByTestId("tool-item")).toHaveCount(0);
     await group.getByTestId("connector-access").selectOption({ label: "Läsa och skriva – fråga först" });
     await expect(group.getByTestId("connector-access")).toHaveValue("read_write");
     await expect(group.getByTestId("tool-item")).toHaveCount(3);
     await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte godkänd av admin – frågar alltid.");
+    await expect(group.getByTestId("tool-section-summary")).toHaveText(/^Läsa och skriva – fråga först · 3 verktyg · [1-3] frågar först$/);
 
     // The app's page shows what each bot may use.
     await page.goto("/kopplingar");
@@ -158,6 +163,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
 
     // 5. Läs hides write tools (also from the model); Av removes the group's tools.
     panel = await openBotSettings(page, "Verktyg och appar");
+    await openToolSection(connectorGroup(panel, name));
     const access = connectorGroup(panel, name).getByTestId("connector-access");
     await access.selectOption({ label: "Bara läsa" });
     await expect(access).toHaveValue("read");

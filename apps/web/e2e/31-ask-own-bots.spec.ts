@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { apiBot, idle, lastExchangeRow } from "./collab-helpers";
 import { addToolModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, openBotSettings, openDetails, send, signIn } from "./helpers";
+import { lastBotMessage, openBotSettings, openDetails, openToolSection, send, signIn } from "./helpers";
 
 /** S-02: between one person's own bots there is no card; the question shows as a row with the answer. */
 test("asking your own bot: no card, an inline row with the answer, and the exchange view with the steps", async ({ page }) => {
@@ -72,6 +72,7 @@ test("the question's context (underlag) shows in the row, and the tools tab name
     await expect(row.getByTestId("exchange-answer")).toContainText(`Hej ${asker.name}!`);
 
     const panel = await openBotSettings(page, "Verktyg och appar");
+    await openToolSection(panel.getByTestId("builtin-tools"));
     const tool = panel.locator('[data-testid="tool-item"][data-tool="ask_bot"]');
     await expect(tool).toContainText("Fråga en annan bot");
     await expect(tool).toContainText("Frågar en annan bot i teamet");
