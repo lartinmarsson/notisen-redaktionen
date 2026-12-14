@@ -435,6 +435,8 @@ export const runs = pgTable(
   (t) => [
     index("runs_bot_created_idx").on(t.botId, t.createdAt),
     index("runs_skill_idx").on(t.skillId),
+    index("runs_thread_created_idx").on(t.threadId, t.createdAt),
+    index("runs_trigger_message_idx").on(t.triggerMessageId),
     // Never two active runs in one thread.
     uniqueIndex("runs_one_active_per_thread_uq")
       .on(t.threadId)
@@ -495,6 +497,9 @@ export const messages = pgTable(
       .where(sql`${t.slackTs} is not null`),
     index("messages_thread_created_id_idx").on(t.threadId, t.createdAt, t.id),
     index("messages_run_idx").on(t.runId),
+    index("messages_exchange_idx")
+      .on(t.exchangeId)
+      .where(sql`${t.exchangeId} is not null`),
     index("messages_fts_idx").using("gin", sql`to_tsvector('swedish', ${t.text})`),
   ],
 );
@@ -585,7 +590,20 @@ export const approvals = pgTable(
     expiresAt: ts("expires_at").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("approvals_owner_status_idx").on(t.ownerId, t.status), index("approvals_run_idx").on(t.runId)],
+  (t) => [
+    index("approvals_owner_status_idx").on(t.ownerId, t.status),
+    index("approvals_run_idx").on(t.runId),
+    // Open cards: the expiry sweep, a thread's cards closed by a new message, a bot's open cards.
+    index("approvals_pending_expires_idx")
+      .on(t.expiresAt)
+      .where(sql`${t.status} = 'pending'`),
+    index("approvals_pending_thread_idx")
+      .on(t.threadId)
+      .where(sql`${t.status} = 'pending'`),
+    index("approvals_pending_bot_idx")
+      .on(t.botId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
 );
 
 export const toolCalls = pgTable(
@@ -1711,7 +1729,7 @@ export const browserScreenshots = pgTable(
     data: bytea("data").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("browser_screenshots_owner_idx").on(t.ownerId)],
+  (t) => [index("browser_screenshots_owner_idx").on(t.ownerId), index("browser_screenshots_created_idx").on(t.createdAt)],
 );
 
 /** The development vault's items (A-01 dev provider): username + password only (A-05), encrypted. */
@@ -2055,7 +2073,11 @@ export const slackThreads = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("slack_threads_uq").on(t.botId, t.channelId, t.threadTs), index("slack_threads_bot_last_idx").on(t.botId, t.lastMessageAt)],
+  (t) => [
+    uniqueIndex("slack_threads_uq").on(t.botId, t.channelId, t.threadTs),
+    index("slack_threads_bot_last_idx").on(t.botId, t.lastMessageAt),
+    index("slack_threads_thread_idx").on(t.threadId),
+  ],
 );
 
 /** Events and interactions handled once (Slack may deliver an event twice). */

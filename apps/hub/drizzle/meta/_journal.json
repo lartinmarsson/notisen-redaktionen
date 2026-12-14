@@ -309,6 +309,13 @@
       "when": 1797068000000,
       "tag": "0044_webbpush",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797069000000,
+      "tag": "0045_index_stad",
+      "breakpoints": true
     }
   ]
 }
