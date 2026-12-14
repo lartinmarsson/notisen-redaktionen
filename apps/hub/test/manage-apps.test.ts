@@ -1,5 +1,7 @@
 import type { AdminConnector, Approval, Bot } from "@redaktionen/shared";
+import { isNotNull } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { connectors } from "../src/db/schema.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -36,6 +38,9 @@ async function primary(c: Client, name: string): Promise<Bot> {
 beforeAll(async () => {
   t = await startHub();
   fake = await startFakeMcp();
+  // Each test file has its own SECRETS_KEY: a connector another file left with a stored secret cannot be
+  // read here, and the admin list (which this file asks for) would fail on it.
+  await t.hub.ctx.db.delete(connectors).where(isNotNull(connectors.secretsEnc));
   martin = await t.login("Martin");
   fredrik = await t.login("Fredrik");
   chief = await primary(martin, `Appchefen ${stamp}`);
