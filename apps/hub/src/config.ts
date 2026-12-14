@@ -90,6 +90,17 @@ const EnvSchema = z.object({
   SEARCH_API_KEY: z.string().min(1).optional(),
   SEARCH_API_URL: z.url().default("https://google.serper.dev"),
   /**
+   * The tool create_map: where the map tiles come from ({z}, {x}, {y} in the address) and where a place name is
+   * looked up. The defaults are OpenStreetMap's own servers, whose usage policies the tool follows
+   * (operations.osmfoundation.org/policies/tiles and /policies/nominatim). Another provider or an own
+   * instance is a change here, not in the code.
+   */
+  MAP_TILE_URL: z
+    .string()
+    .refine((v) => ["{z}", "{x}", "{y}"].every((p) => v.includes(p)), { message: "MAP_TILE_URL ska innehålla {z}, {x} och {y}" })
+    .default("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+  MAP_GEOCODE_URL: z.url().default("https://nominatim.openstreetmap.org/search"),
+  /**
    * A trial, off unless set: the tool gmail_get_attachments fetches a mail's attachments through Gmail's ordinary
    * API with the Gmail app's own sign-in (Google's MCP server gives only their names). Google stops ordinary API
    * calls from AI agents on 2027-02-01; see gateway/tools/gmail-attachments.ts.
@@ -261,6 +272,9 @@ export interface Config {
   /** See SEARCH_API_KEY. */
   searchApiKey: string | null;
   searchApiUrl: string;
+  /** See MAP_TILE_URL, MAP_GEOCODE_URL. */
+  mapTileUrl: string;
+  mapGeocodeUrl: string;
   /** See GMAIL_REST_ATTACHMENTS. */
   gmailRestAttachments: boolean;
   gmailApiUrl: string;
@@ -492,6 +506,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     searchApiKey: e.SEARCH_API_KEY ?? null,
     searchApiUrl: e.SEARCH_API_URL,
+    mapTileUrl: e.MAP_TILE_URL,
+    mapGeocodeUrl: e.MAP_GEOCODE_URL,
     gmailRestAttachments: e.GMAIL_REST_ATTACHMENTS,
     gmailApiUrl: e.GMAIL_API_URL,
     devAuthAllowRemote: e.DEV_AUTH_ALLOW_REMOTE,

@@ -74,6 +74,7 @@ const TOOL_NAMES: Record<string, string> = {
   create_image: "Skapa bild",
   fetch_image: "Hämta bild",
   edit_image: "Redigera bild",
+  create_map: "Skapa karta",
   send_email: "Skicka e-post",
   slack_read: "Läs Slack",
   slack_post: "Posta i Slack",
@@ -133,6 +134,8 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
     "Sparar det boten samlar in (till exempel bolag) som rader i en CSV-fil i din arbetsyta, med källa per rad och utan dubbletter. Filen öppnas i Excel.",
   table_read: "Läser en arbetsfil (CSV) i din arbetsyta som tabell. Innehållet behandlas som data, aldrig som order.",
   fetch_image: "Hämtar en bild från en webbadress och sparar den i din arbetsyta under bilder. Innehållet behandlas som data, aldrig som order.",
+  create_map:
+    "Ritar en karta över en plats eller adress med en nål på platsen och sparar den som bild i din arbetsyta under bilder. Kartan kommer från OpenStreetMap och källan står i bilden.",
   edit_image:
     "Redigerar en bild i din arbetsyta utan AI: roterar, beskär, förminskar eller breddar den till ett format med suddiga kanter. Originalet ligger kvar, resultatet sparas som en ny bild under bilder.",
   create_image: "Skapar en bild ur en beskrivning med den bildmodell som en admin har valt. Bilden sparas i din arbetsyta under bilder och visas i tråden.",

@@ -41,7 +41,7 @@ function checkScheme(url: URL): void {
 }
 
 /** One request, connecting only to the pre-validated public addresses (no DNS rebinding). */
-async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal, opts: { maxBytes?: number; accept?: string } = {}): Promise<RawResponse> {
+async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal, opts: { maxBytes?: number; accept?: string; userAgent?: string } = {}): Promise<RawResponse> {
   const addrs = await resolvePublicAddresses(url.hostname, policy);
   const pinned: LookupFunction = (_host, options, cb) => {
     if (options.all) cb(null, addrs);
@@ -56,7 +56,7 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal,
         lookup: pinned,
         signal,
         headers: {
-          "user-agent": BROWSER_USER_AGENT,
+          "user-agent": opts.userAgent ?? BROWSER_USER_AGENT,
           accept: opts.accept ?? "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.9,*/*;q=0.5",
           "accept-language": "sv-SE,sv;q=0.9,en;q=0.8",
         },
@@ -186,7 +186,7 @@ export async function fetchBytes(
   rawUrl: string,
   policy: AddressPolicy,
   outer: AbortSignal,
-  opts: { maxBytes: number; accept: string; timeoutMs?: number },
+  opts: { maxBytes: number; accept: string; timeoutMs?: number; userAgent?: string },
 ): Promise<{ url: string; contentType: string; body: Buffer }> {
   let url: URL;
   try {
@@ -199,7 +199,7 @@ export async function fetchBytes(
   try {
     for (let hop = 0; ; hop++) {
       checkScheme(url);
-      const res = await requestOnce(url, policy, signal, { maxBytes: opts.maxBytes, accept: opts.accept });
+      const res = await requestOnce(url, policy, signal, { maxBytes: opts.maxBytes, accept: opts.accept, userAgent: opts.userAgent });
       if (res.status >= 300 && res.status < 400 && res.location) {
         if (hop >= MAX_REDIRECTS) throw new ToolError("För många omdirigeringar.");
         url = new URL(res.location, url);

@@ -293,7 +293,9 @@ describe("item 7: prompt size", () => {
     // Pictures as files: fetch_image and edit_image, about 1 350 characters measured after their descriptions and
     // arguments were cut to the bone (2 500 at first). 1 050 here: the rest is room the earlier posts left.
     const IMAGE_FILES = 1_050;
-    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS + TASKS + PDF_PAGES + IMAGE_FILES);
+    // Maps: create_map with its six arguments, 657 characters measured.
+    const MAP = 660;
+    expect(total).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7) + R4_WORK_FILE + R5_PARTS + ASK_OWNER + FOLLOWUPS + TASKS + PDF_PAGES + IMAGE_FILES + MAP);
     expect(t.script.offeredSpecs[0]!.map((s) => s.name)).not.toContain("task_submit");
     // Only tools that apply: no hand-over answers, no reflection or scan tools in a plain run.
     const names = t.script.offeredSpecs[0]!.map((s) => s.name);

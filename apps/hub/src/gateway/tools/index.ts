@@ -21,6 +21,7 @@ import { proposeSkillTool, useSkillTool } from "./skills.js";
 import { searchToolsTool } from "./tool-search.js";
 import { runCodeTool } from "./code.js";
 import { createImageTool } from "./create-image.js";
+import { createMapTool } from "./create-map.js";
 import { editImageTool, fetchImageTool } from "./image-files.js";
 import { addAppTool } from "./manage-apps.js";
 import { createBotTool, updateBotTool } from "./manage-bots.js";
@@ -47,6 +48,7 @@ export function builtinTools(): RegisteredTool[] {
     createImageTool,
     fetchImageTool,
     editImageTool,
+    createMapTool,
     runCodeTool,
     sendEmailTool,
     slackReadTool,
