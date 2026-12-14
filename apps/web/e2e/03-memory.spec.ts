@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { lastBotMessage, openBot, openDetails, send, signIn } from "./helpers";
+import { closeRunInfo, lastBotMessage, openBot, openDetails, openSteps, send, signIn } from "./helpers";
 
 test("a remembered fact shows up under Minne with its source, and can be edited and deleted", async ({ page }) => {
   await signIn(page, "Martin");
@@ -7,7 +7,10 @@ test("a remembered fact shows up under Minne with its source, and can be edited 
 
   await send(page, "kom ihåg att jag föredrar korta svar");
   await expect(lastBotMessage(page)).toContainText("lagt på minnet");
-  await expect(page.getByTestId("tool-row").filter({ hasText: "Kom ihåg" }).last()).toHaveAttribute("data-outcome", "ok");
+  // What the bot did is with the answer (Visa info), not in the chat.
+  const steps = await openSteps(page, lastBotMessage(page));
+  await expect(steps.getByTestId("tool-row").filter({ hasText: "Kom ihåg" })).toHaveAttribute("data-outcome", "ok");
+  await closeRunInfo(page);
 
   const panel = await openDetails(page, "Kunskap");
   const note = panel.getByTestId("memory-user").getByTestId("memory-note").filter({ hasText: "Jag föredrar korta svar" });

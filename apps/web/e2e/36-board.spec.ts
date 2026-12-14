@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { apiBot, idle } from "./collab-helpers";
 import { addToolModel, createBotOnModel } from "./connector-helpers";
 import { startFakeOpenAI } from "./fake-openai";
-import { lastBotMessage, newSignedInPage, openBotSettings, openToolSection, send, signIn, unique } from "./helpers";
+import { closeRunInfo, lastBotMessage, newSignedInPage, openBotSettings, openSteps, openToolSection, send, signIn, unique } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -31,9 +31,11 @@ test("a bot posts on the board and it appears live for a colleague", async ({ br
     const title = unique("Kaffemaskinen är trasig");
     await martin.page.goto(`/bot/${bot.id}`);
     await send(martin.page, `anslå ${title}: Någon behöver ringa servicefirman.`);
-    const tool = martin.page.locator('[data-testid="tool-row"][data-tool="board_post"]').last();
-    await expect(tool.getByTestId("tool-row-name")).toHaveText("Sätt upp på anslagstavlan", { timeout: 20_000 });
     await idle(martin.page);
+    const steps = await openSteps(martin.page);
+    const tool = steps.locator('[data-testid="tool-row"][data-tool="board_post"]');
+    await expect(tool.getByTestId("tool-row-name")).toHaveText("Sätt upp på anslagstavlan");
+    await closeRunInfo(martin.page);
 
     const row = boardRow(fredrik.page, title);
     await expect(row).toBeVisible({ timeout: 15_000 });

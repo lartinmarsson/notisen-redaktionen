@@ -206,6 +206,22 @@ body {
 }
 .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
 
+/* The bot is writing: three dots that rise in turn (TypingBubble). */
+.typing-dots { display: inline-flex; align-items: center; gap: 4px; height: 20px; }
+.typing-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--text-3);
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+.typing-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots > span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
 /* A working bot: its figure's body turns, the face or initial stays still (BotAvatar). */
 @keyframes figure-turn {
   to { transform: rotate(360deg); }
@@ -224,6 +240,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-caret::after { animation: none; }
   .figure-turn { animation: pulse-dot 1.8s ease-in-out infinite; }
+  .typing-dots > span { animation: pulse-dot 1.4s ease-in-out infinite; }
   .flow-motion { display: none; }
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { lastBotMessage, openBot, openSettings, send, signIn } from "./helpers";
+import { closeRunInfo, lastBotMessage, openBot, openSettings, openSteps, send, signIn } from "./helpers";
 
 test("Ändra: the edited recipient is what gets sent", async ({ page }) => {
   await signIn(page, "Martin");
@@ -12,10 +12,13 @@ test("Ändra: the edited recipient is what gets sent", async ({ page }) => {
   await card.getByLabel("Till").fill("andra@example.com");
   await card.getByRole("button", { name: "Tillåt med ändringarna" }).click();
 
-  await expect(card).toHaveAttribute("data-status", "allowed_once");
-  await expect(card.locator('[data-arg="to"]')).toContainText("andra@example.com");
-  await expect(card.locator('[data-arg="to"]')).toContainText("Botens förslag: test@example.com");
   await expect(lastBotMessage(page)).toContainText("andra@example.com");
+  // The decided card is kept with the answer, under Visa info.
+  const decided = (await openSteps(page, lastBotMessage(page))).getByTestId("approval-card");
+  await expect(decided).toHaveAttribute("data-status", "allowed_once");
+  await expect(decided.locator('[data-arg="to"]')).toContainText("andra@example.com");
+  await expect(decided.locator('[data-arg="to"]')).toContainText("Botens förslag: test@example.com");
+  await closeRunInfo(page);
 
   const settings = await openSettings(page, "outbox");
   const edited = settings.getByTestId("outbox-mail").filter({ hasText: "Ändrad mottagare" });
@@ -32,9 +35,11 @@ test("Neka: nothing is sent and the bot acknowledges", async ({ page }) => {
   await expect(card).toHaveAttribute("data-status", "pending");
   await card.getByRole("button", { name: "Neka" }).click();
 
-  await expect(card).toHaveAttribute("data-status", "denied");
-  await expect(card).toContainText("Nekad");
   await expect(lastBotMessage(page)).toContainText("låter jag bli");
+  const decided = (await openSteps(page, lastBotMessage(page))).getByTestId("approval-card");
+  await expect(decided).toHaveAttribute("data-status", "denied");
+  await expect(decided).toContainText("Nekad");
+  await closeRunInfo(page);
   await expect(page.getByTestId("pending-count")).toHaveText("0");
 
   const settings = await openSettings(page, "outbox");

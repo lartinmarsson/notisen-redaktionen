@@ -1,10 +1,34 @@
-import { type Browser, type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { APP_URL } from "./env";
 
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 
+/**
+ * Specs that are about the step rows themselves (a tool row's error and link, a question's states while it
+ * runs, a decided card's text): they run with the steps kept in the chat (the app's STEPS_IN_CHAT_KEY), where
+ * the rows are from the first moment. That the chat folds them under Visa info is 98-kollega.spec.ts.
+ */
+const STEPS_IN_CHAT_SPECS = new Set<string>([
+  "19-connector-flow.spec.ts",
+  "20-connector-oauth.spec.ts",
+  "27-connector-disabled.spec.ts",
+  "29-connector-allow-always.spec.ts",
+  "31-ask-own-bots.spec.ts",
+  "32-ask-colleague.spec.ts",
+  "33-ask-write-tool.spec.ts",
+  "34-ask-stop-phone.spec.ts",
+  "35-handoff.spec.ts",
+  "49-files-code.spec.ts",
+  "58-m7b-people-live.spec.ts",
+  "59-tool-search.spec.ts",
+  "67-ask-approve-in-chat.spec.ts",
+]);
+
 /** Signs in through the dev picker and accepts the one-time provider notice. */
 export async function signIn(page: Page, name: string, opts: { expectNotice?: boolean } = {}) {
+  if (STEPS_IN_CHAT_SPECS.has(test.info().file.split(/[\\/]/).pop()!)) {
+    await page.context().addInitScript(() => localStorage.setItem("stringer.steg-i-chatten", "1"));
+  }
   await page.goto("/logga-in");
   await page.getByTestId(`dev-user-${name}`).click();
   const notice = page.getByRole("dialog", { name: "Innan du börjar" });
@@ -64,6 +88,14 @@ export async function openRunInfo(page: Page, message: Locator) {
   const info = page.getByTestId("run-info-sheet").getByTestId("run-info");
   await expect(info).toBeVisible();
   return info;
+}
+
+/** What the bot did on the way to an answer (default: the latest): Visa info → Steg på vägen, with the rows the chat folds away. */
+export async function openSteps(page: Page, message: Locator = runAnswers(page).last()) {
+  const info = await openRunInfo(page, message);
+  const steps = info.getByTestId("run-info-steps");
+  await expect(steps).toBeVisible();
+  return steps;
 }
 
 /** Closes the run's info sheet (Esc). */

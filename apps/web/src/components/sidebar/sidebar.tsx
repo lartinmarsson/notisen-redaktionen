@@ -85,8 +85,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="flex h-full w-full flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
-        <span className="pl-1 text-[15px] font-semibold tracking-tight">Stringer</span>
+      <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2.5 lg:px-4">
+        <span className="pl-1 text-[17px] font-semibold tracking-tight">Stringer</span>
         <NotificationBell onNavigate={onNavigate} />
         <span className="flex-1" />
         <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">
@@ -95,22 +95,22 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Button>
       </div>
 
-      <nav className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Bots" onKeyDown={onListKeyDown}>
+      <nav className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
         <Link
           href="/vantar"
           onClick={onNavigate}
           aria-current={pathname === "/vantar" ? "page" : undefined}
           data-testid="pending-link"
-          className={`group mb-3 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+          className={`group mb-3 flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-[15px] font-medium ${
             pathname === "/vantar" ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <Inbox className="size-4 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
+          <Inbox className="size-[18px] text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           Väntar på dig
           <span
             data-testid="pending-count"
             aria-label={`${pendingCount} väntar`}
-            className={`tabular ml-auto min-w-5 rounded-full px-1.5 text-center text-[11px] leading-5 font-semibold ${
+            className={`tabular ml-auto min-w-5 rounded-full px-1.5 text-center text-[12px] leading-5 font-semibold ${
               pendingCount > 0 ? "bg-attention text-white dark:text-[#1c1405]" : "text-text-3"
             }`}
           >
@@ -124,11 +124,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           aria-current={pathname.startsWith("/anslagstavla") ? "page" : undefined}
           data-testid="board-link"
-          className={`group -mt-2 mb-3 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[14px] font-medium ${
+          className={`group -mt-2 mb-3 flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-[15px] font-medium ${
             pathname.startsWith("/anslagstavla") ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
           }`}
         >
-          <StickyNote className="size-4 shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
+          <StickyNote className="size-[18px] shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
           Anslagstavla
         </Link>
 

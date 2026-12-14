@@ -247,7 +247,9 @@ test("after outside content: the skill proposal warns first; an address the bot 
     await expect(card.getByTestId("skill-proposal-name")).toHaveText(name);
     await expect(card.getByTestId("approval-allow-always")).toHaveCount(0);
     await card.getByRole("button", { name: "Neka" }).click();
-    await expect(card).toHaveAttribute("data-status", "denied");
+    // Decided: nothing waits any more (the card is then kept with the answer, under Visa info).
+    const waiting = page.locator('[data-testid="approval-card"][data-status="pending"]');
+    await expect(waiting).toHaveCount(0);
 
     // An address that is not in anything written or read (escaped in the message, so not verbatim):
     // the card shows the full address prominently and says why.
@@ -259,7 +261,7 @@ test("after outside content: the skill proposal warns first; an address the bot 
     await expect(guard.getByTestId("address-guard")).toContainText(`${bot.name} har själv byggt den här adressen`);
     await expect(guard.getByTestId("approval-allow-always")).toHaveCount(0);
     await guard.getByRole("button", { name: "Neka" }).click();
-    await expect(guard).toHaveAttribute("data-status", "denied");
+    await expect(waiting).toHaveCount(0);
   } finally {
     await openai.close();
   }

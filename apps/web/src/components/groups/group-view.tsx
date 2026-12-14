@@ -187,6 +187,11 @@ function GroupChat({ group }: { group: Group }) {
   );
 
   const working = group.activeRunId !== null || group.queuedBotIds.length > 0;
+  // The member answering right now gets a typing bubble; what it does on the way is under its answer's Visa info.
+  const activeRunId = group.activeRunId;
+  const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
+  const activeBot = group.activeBotId ? own.find((b) => b.id === group.activeBotId) : undefined;
+  const typing = useMemo(() => (activeBot ? { bot: activeBot, label: null } : null), [activeBot]);
 
   const onSend = useCallback(
     async (text: string, _tier: unknown, _files: string[], important: boolean) => {
@@ -302,6 +307,9 @@ function GroupChat({ group }: { group: Group }) {
         highlightId={highlightId}
         onReply={onReply}
         onJump={onJump}
+        foldSteps
+        activeRunIds={activeRunIds}
+        typing={typing}
       />
       {group.archived ? (
         <div className="shrink-0 border-t border-line px-3 py-3 text-center text-[13.5px] text-text-2 sm:px-6" data-testid="group-archived-note">

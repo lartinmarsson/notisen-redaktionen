@@ -35,7 +35,7 @@ export function useBotActions(bot: Bot): BotAction[] {
       label: "Aktivitet",
       onSelect: () => (pathname === `/bot/${bot.id}` ? shell.openDetails("activity") : router.push(`/bot/${bot.id}?flik=aktivitet`)),
     },
-    { key: "rename", separatorBefore: true, label: "Byt namn", onSelect: () => shell.openRename(bot) },
+    { key: "rename", separatorBefore: true, label: "Byt namn och utseende", onSelect: () => shell.openRename(bot) },
     { key: "pin", label: bot.pinned ? "Lossa" : "Fäst", onSelect: () => patch({ pinned: !bot.pinned }) },
     { key: "hide", label: bot.hidden ? "Visa" : "Dölj", onSelect: () => patch({ hidden: !bot.hidden }) },
   ];
