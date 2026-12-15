@@ -21,22 +21,44 @@ export function viewKindOf(name: string): ViewKind {
 
 const TEXT_MAX = 512 * 1024;
 
+// Decode across UTF-8 chunk boundaries. Stop as soon as the first extra
+// character proves that the preview needs a truncation notice.
+async function previewText(response: Response) {
+  if (!response.body) return "";
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text;
+      const room = TEXT_MAX - text.length;
+      if (value.length > room) {
+        void reader.cancel().catch(() => undefined);
+        const preview = (text + value.slice(0, room)).replace(/[\uD800-\uDBFF]$/, "");
+        return `${preview}\n\n… (filen är längre; ladda ner den för att se allt)`;
+      }
+      text += value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** A text file as plain text, never as HTML. */
 function TextBody({ path }: { path: string }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    let gone = false;
-    fetch(workspaceFileUrl(path, true), { credentials: "same-origin" })
+    const request = new AbortController();
+    const { signal } = request;
+    fetch(workspaceFileUrl(path, true), { credentials: "same-origin", signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(res.status === 404 ? "Filen finns inte längre i arbetsytan." : `Filen kunde inte hämtas (HTTP ${res.status}).`);
-        const t = await res.text();
-        if (!gone) setText(t.length > TEXT_MAX ? `${t.slice(0, TEXT_MAX)}\n\n… (filen är längre; ladda ner den för att se allt)` : t);
+        const preview = await previewText(res);
+        if (!signal.aborted) setText(preview);
       })
-      .catch((err: unknown) => !gone && setError(err instanceof Error ? err.message : "Filen kunde inte hämtas."));
-    return () => {
-      gone = true;
-    };
+      .catch((err: unknown) => !signal.aborted && setError(err instanceof Error ? err.message : "Filen kunde inte hämtas."));
+    return () => request.abort();
   }, [path]);
   if (error) return <p className="p-4 text-[13.5px] text-danger">{error}</p>;
   if (text === null) return <p className="p-4 text-[13.5px] text-text-3">Hämtar filen …</p>;

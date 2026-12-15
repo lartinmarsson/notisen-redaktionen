@@ -24,6 +24,7 @@ export type Shell = {
   me: User;
   openCreateBot: () => void;
   openCreateGroup: () => void;
+  openReleases: () => void;
   /** `preset` (Kopplingar only): a ready-made connector's key; the add form opens filled in from it. */
   openSettings: (section?: SettingsSection, preset?: string) => void;
   openRename: (bot: Bot) => void;

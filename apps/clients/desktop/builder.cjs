@@ -17,6 +17,7 @@ module.exports = {
   extraMetadata: { stringerSignedRelease: release },
   forceCodeSigning: release,
   asar: true,
+  electronLanguages: ["sv", "en-US", "en-GB"],
   electronFuses: {
     runAsNode: false,
     enableCookieEncryption: true,

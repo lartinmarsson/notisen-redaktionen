@@ -2,11 +2,12 @@
 
 const path = require("node:path");
 const {
-  app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen,
+  app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, screen,
   protocol, session, shell, Tray,
 } = require("electron");
 const { secureSession, restrictNavigation } = require("./security.cjs");
 const { authApi, createPairing } = require("./pair.cjs");
+const { trackIdle } = require("./idle.cjs");
 const { SITE, GATE, classify, returnPath, topFrameRequest } = require("./policy.cjs");
 
 const mac = process.platform === "darwin";
@@ -14,6 +15,7 @@ const asset = (name) => path.join(__dirname, "../assets", name);
 const hotkey = "CommandOrControl+Shift+K";
 const signed = app.isPackaged && require("../package.json").stringerSignedRelease === true;
 let win, tray, pair, quitAllowed = false, confirming = false;
+let sleeping = null;
 
 app.enableSandbox();
 app.setAppUserModelId("se.notisenmedia.stringer");
@@ -22,6 +24,12 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 function show() {
+  if (sleeping !== null && !quitAllowed) {
+    const landing = sleeping;
+    sleeping = null;
+    create(landing);
+    return;
+  }
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
@@ -110,6 +118,8 @@ function menus() {
   const shortcut = registered ? (mac ? "⌘⇧K" : "Ctrl+Skift+K") : "";
   tray.setToolTip(shortcut ? "Stringer · " + shortcut : "Stringer");
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Stringer " + app.getVersion(), enabled: false },
+    { type: "separator" },
     { label: "Visa Stringer", click: show },
     { ...botItem, label: shortcut ? "Sök bot  ·  " + shortcut : botItem.label },
     { type: "separator" }, closeItem,
@@ -117,7 +127,7 @@ function menus() {
   tray.on("click", show);
 }
 
-function create() {
+function create(landing = "/") {
   const ses = session.fromPartition("persist:stringer");
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
@@ -133,12 +143,23 @@ function create() {
   });
   const wc = win.webContents;
   let state = { state: "checking" };
-  let landing = "/";
   let checking = false;
   let changing = false;
   const api = authApi(ses);
+  const queueIdle = trackIdle(win, {
+    canSleep: () => !!tray && !checking && !changing && !confirming && !quitAllowed &&
+      ["ready", "expired", "limited", "offline", "error"].includes(state.state),
+    sleep: () => {
+      const old = win;
+      sleeping = landing;
+      pair = null;
+      win = null;
+      old.destroy();
+    },
+  });
   function render(next) {
     state = next;
+    queueIdle();
     if (!wc.isDestroyed() && wc.getURL() === GATE) wc.send("pair:status", state);
   }
   async function gate(next) {
@@ -172,12 +193,11 @@ function create() {
   }
 
   pair = createPairing({ api, render, openBrowser: (url) => shell.openExternal(url), connected: loadApp });
-  secureSession(ses, win);
   restrictNavigation(win, (url) => {
     landing = returnPath(url);
     void gate("ready");
   });
-  const onGate = (event, fn) => ipcMain.on(event, ({ sender, senderFrame }) => {
+  const onGate = (event, fn) => wc.ipc.on(event, ({ sender, senderFrame }) => {
     if (sender === wc && topFrameRequest(wc, senderFrame, GATE)) fn();
   });
   onGate("pair:ready", () => render(state));
@@ -193,7 +213,9 @@ function create() {
   onGate("pair:retry", () => {
     if (["error", "offline"].includes(state.state)) void check();
   });
-  wc.on("render-process-gone", () => { if (!quitAllowed) void gate("offline"); });
+  wc.on("render-process-gone", () => {
+    if (!quitAllowed && win && !wc.isDestroyed() && win.webContents === wc) void gate("offline");
+  });
   win.once("ready-to-show", show);
   win.on("close", (e) => {
     if (quitAllowed) return;
@@ -201,9 +223,7 @@ function create() {
     if (tray) win.hide();
     else void exit();
   });
-  try { menus(); } catch { /* Without a tray the window closes the application. */ }
   void gate("checking").then(check);
-  updates();
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -211,6 +231,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", show);
   app.on("activate", show);
+  app.on("window-all-closed", () => {
+    if (sleeping === null && !quitAllowed) app.quit();
+  });
   app.on("before-quit", (e) => {
     if (!quitAllowed && win && !win.isDestroyed()) {
       e.preventDefault();
@@ -223,5 +246,10 @@ if (!app.requestSingleInstanceLock()) {
     globalShortcut.unregisterAll();
     tray?.destroy();
   });
-  app.whenReady().then(create);
+  app.whenReady().then(() => {
+    secureSession(session.fromPartition("persist:stringer"), () => win);
+    create();
+    try { menus(); } catch { /* Without a tray the window closes the application. */ }
+    updates();
+  });
 }

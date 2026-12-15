@@ -53,6 +53,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sectionDialog, setSectionDialog] = useState<SectionDialogTarget | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [detailsOpen, setDetailsOpenState] = useState(false);
+  const [releasesOpen, setReleasesOpen] = useState(false);
   const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("overview");
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
 
@@ -134,6 +135,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               setSettingsPreset(section === "connectors" ? (preset ?? null) : null);
             },
             openRename: setRenameBot,
+            openReleases: () => {
+              setSidebarOpen(false);
+              setReleasesOpen(true);
+            },
             openDelete: setDeleteBot,
             openSectionDialog: setSectionDialog,
             sidebarOpen,
@@ -170,7 +175,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <PendingTitle />
         <EmergencyBanner />
         <ConnectionBanner state={connection} />
-        <UpdateNotice connection={connection} />
+        <UpdateNotice connection={connection} historyOpen={releasesOpen} setHistoryOpen={setReleasesOpen} />
         <InstallHint />
         <div className="flex min-h-0 flex-1">
           <aside

@@ -297,9 +297,15 @@ function useThreadPages(key: ThreadKey, fetchPage: (page: MessagesPageParam) => 
   return useInfiniteQuery(threadOptions(useQueryClient(), key, fetchPage));
 }
 
+// Keep quick switches warm. Only unused queries are collected, so reading a
+// long transcript never loses pages. Prefetch and mounted views must use the
+// same lifetime because TanStack Query retains the longest gcTime seen.
+const THREAD_GC_MS = 90_000;
+
 function threadOptions(qc: QueryClient, key: ThreadKey, fetchPage: (page: MessagesPageParam) => Promise<MessagesResponse>) {
   return infiniteQueryOptions({
     queryKey: key,
+    gcTime: THREAD_GC_MS,
     // A page fetched while run.updated events arrived must not put older run copies back.
     // Compare with the cache as it is when the answer lands (not when the fetch started): a
     // run.updated that arrived meanwhile is newer than the page.
@@ -380,6 +386,7 @@ export function prefetchThread(qc: QueryClient, id: string, kind: "bot" | "group
 function runsOptions(qc: QueryClient, botId: string) {
   return queryOptions({
     queryKey: qk.runs(botId),
+    gcTime: THREAD_GC_MS,
     // A refetch that started before a run.updated must not put the older copy back: compare
     // with the cache as it is when the answer lands, not when the fetch started.
     queryFn: async () => {
@@ -408,6 +415,7 @@ export function useRunDetail(runId: string | null) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qk.run(runId ?? "none"),
+    gcTime: THREAD_GC_MS,
     queryFn: async () => {
       const next = await api.run(runId!);
       const held = qc.getQueryData<RunDetailResponse>(qk.run(runId!));

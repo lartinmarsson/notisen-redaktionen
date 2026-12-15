@@ -264,7 +264,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             {error}
           </p>
         )}
-        <div className="rounded-2xl border border-line bg-surface shadow-card transition-shadow focus-within:border-accent/45 focus-within:shadow-pop focus-within:ring-4 focus-within:ring-accent/10" data-testid="composer-card">
+        <div className="rounded-2xl border border-line bg-surface shadow-card transition-shadow focus-within:border-accent/45 focus-within:shadow-pop focus-within:ring-4 focus-within:ring-accent/10" data-testid="composer-card" data-stringer-composer="">
           {replyTo && (
             <div className="flex items-start gap-2 border-b border-line px-3.5 py-2 text-xs text-text-2" data-testid="reply-preview">
               <span className="min-w-0 flex-1 border-l-2 border-line-strong pl-2">
@@ -419,7 +419,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               }}
               aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
               placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
-              className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
+              className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:truncate placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
               data-testid="composer-input"
             />
             <Dictation busy={setDictating} disabled={sending} onText={(words) => {

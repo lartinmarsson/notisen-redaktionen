@@ -204,6 +204,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       if (prevFirst.current) prevFirstTop.current = itemNode(el, prevFirst.current)?.offsetTop ?? null;
     });
     ro.observe(content);
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
@@ -250,6 +251,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       ref={scroller}
       onScroll={onScroll}
       className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      style={{ marginBottom: "var(--stringer-notice-height, 0px)" }}
       data-testid="transcript"
       role="log"
       aria-label={label}

@@ -21,6 +21,10 @@ Under **Inställningar → Allmänt → Kopplade datorer** i webbläsaren kan du
 
 ## Utgivning
 
+Lägg en ny post först i `apps/web/releases.json` inför en ändring som användarna ska känna till. Ge webbversionen ett eget nummer, ange datum, en kort rubrik och konkreta ändringar. `desktopVersion` är numret på den tillhörande datorappen. Den kan vara oförändrad genom flera webbutgåvor. Skriv enbart offentlig information. Lämna aldrig ut namn på konton, detaljer från uppdrag eller intern driftinformation.
+
+Öppna klienter kontrollerar `/version` var femte minut när fönstret visas samt vid återanslutning. Den som vill läsa mer kan välja **Visa ändringar** eller **Nytt i Stringer** under sitt namn. Då hämtar klienten `/version/history`. Vid en publicering utan ny handskriven post ger driftskriptet uppdateringen ett eget tilläggsnummer och beskriver vilka delar som ändrats. En testad återställning visar historiken för den version som körs.
+
 Utveckling och lokala tester beskrivs i [datorappens README](../apps/clients/desktop/README.md). Vid en ny datorversion uppdateras versionsnumret i `apps/clients/desktop/package.json` och dess låsfil tillsammans. Arbetsflödet Stringer Desktop kör separata byggen i GitHub Actions och kontrollerar båda Mac-paketen. Efter godkända byggen publiceras ett förhandssläpp för `desktop-v<version>` med tre installationsfiler och SHA-256. En redan publicerad version skrivs aldrig över.
 
 Webbservern hämtar filuppgifter från det publika GitHub-repot först när någon besöker nedladdningssidan. Den visar enbart slutförda filer för sitt eget versionsnummer med förväntat namn, adress, storlek och kontrollsumma. Om en fil saknas eller versionskontrollen inte fungerar finns webbläsaralternativet kvar. Vid en återställning visar webben sin tidigare version. GitHubs förhandsversioner används aldrig som kanal för automatiska programuppdateringar.

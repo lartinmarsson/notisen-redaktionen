@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, FolderOpen, FolderPlus, LogOut, Plug, Settings } from "lucide-react";
+import { ChevronsUpDown, FolderOpen, FolderPlus, History, LogOut, Plug, Settings } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
@@ -17,7 +17,7 @@ const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2.5 outline-none select-none data-[highlighted]:bg-surface-2";
 
 export function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
-  const { me, openSettings, openSectionDialog } = useShell();
+  const { me, openSettings, openSectionDialog, openReleases } = useShell();
   const qc = useQueryClient();
   const router = useRouter();
   const toast = useToast();
@@ -72,6 +72,10 @@ export function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
             <DropdownMenu.Item className={ITEM} onSelect={() => openSettings("general")}>
               <Settings className="size-3.5" aria-hidden />
               Inställningar
+            </DropdownMenu.Item>
+            <DropdownMenu.Item className={ITEM} onSelect={openReleases} data-testid="menu-releases">
+              <History className="size-3.5" aria-hidden />
+              Nytt i Stringer
             </DropdownMenu.Item>
             <DropdownMenu.Item className={ITEM} onSelect={() => void logout()}>
               <LogOut className="size-3.5" aria-hidden />

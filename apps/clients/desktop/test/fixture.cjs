@@ -87,4 +87,22 @@ app.whenReady().then(() => {
   });
 });
 app.on("will-quit", () => server.close());
+// Exercise the real window/IPC lifecycle without waiting for a minute or
+// putting any time controls in production code.
+const idle = require("../src/idle.cjs");
+const trackIdle = idle.trackIdle;
+idle.trackIdle = (win, opts) => {
+  let countdown;
+  app.testIdle = () => {
+    win.emit("hide");
+    assert.ok(countdown);
+    countdown();
+    countdown = undefined;
+  };
+  return trackIdle(win, {
+    ...opts,
+    schedule(fn) { countdown = fn; return { unref() {} }; },
+    clear() { countdown = undefined; },
+  });
+};
 require("../src/main.cjs");

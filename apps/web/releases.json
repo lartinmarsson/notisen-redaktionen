@@ -1,0 +1,25 @@
+[
+  {
+    "version": "0.1.1",
+    "desktopVersion": "0.1.1",
+    "date": "2026-12-15",
+    "title": "Mer plats för chatten och en egen ändringshistorik",
+    "changes": [
+      "Klicka på botens namn mitt över chatten för att öppna detaljer och inställningar.",
+      "Under kontomenyn hittar du Nytt i Stringer. Där kan du gå tillbaka och se vad som ändrats.",
+      "Stringer frigör minne från inaktiva chattar tidigare och läser bara början av stora textfiler när du förhandsvisar dem.",
+      "Datorappen har mindre installationsfiler och kan frigöra minne när fönstret är dolt. Hämta version 0.1.1 för att få de ändringarna."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "desktopVersion": "0.1.0",
+    "date": "2026-12-15",
+    "title": "Stringer för Windows och Mac",
+    "changes": [
+      "Använd samma botar och chattar i webbläsaren och datorappen. Koppla datorn med en engångskod och logga ut den på distans från inställningarna.",
+      "Öppna botsökningen från andra program med Ctrl + Skift + K på Windows eller ⌘ + Skift + K på Mac.",
+      "Du väljer när chatten ska laddas om. Stringer väntar på att inspelningar och uppladdningar ska bli klara."
+    ]
+  }
+]

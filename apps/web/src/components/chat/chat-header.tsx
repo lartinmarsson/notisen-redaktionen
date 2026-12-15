@@ -1,7 +1,7 @@
 "use client";
 
 import type { Bot, BrowserProfileStatus, Run } from "@redaktionen/shared";
-import { CircleAlert, Hash, MessagesSquare, MonitorPlay, PanelRight, Search, UsersRound } from "lucide-react";
+import { ChevronDown, CircleAlert, Hash, MessagesSquare, MonitorPlay, Search, UsersRound } from "lucide-react";
 import { useBrowserStatus } from "@/lib/browser-queries";
 import Link from "next/link";
 import { Fragment } from "react";
@@ -16,6 +16,7 @@ import { ApprovalCard } from "./approval-card";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import styles from "./chat-header.module.css";
 
 /** Where the bot waits for its owner, from Väntar på dig (Bot.status counts every thread). */
 type WaitingPlace =
@@ -130,66 +131,36 @@ export function ChatHeader({
   const line = statusLine(bot, activeRun, places, bot.browserEnabled ? browser.data : undefined);
   return (
     <>
-    <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line bg-surface/75 px-2 sm:px-4">
-      <MenuButton />
+    <header className={styles.bar}>
+      <div className={styles.navigation}><MenuButton /></div>
       <button
         type="button"
         onClick={() => setDetailsOpen(!detailsOpen)}
         aria-expanded={detailsOpen}
         aria-controls="details-panel"
-        aria-label={`${bot.name}: visa detaljer`}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-surface-2"
+        aria-label={`${bot.name}: ${detailsOpen ? "stäng" : "visa"} detaljer`}
+        aria-describedby="chat-bot-status"
+        title={[bot.name, bot.label, line?.text ?? "Ledig"].filter(Boolean).join(" · ")}
+        className={styles.identity}
         data-testid="chat-header"
       >
-        <BotAvatar avatar={bot.avatar} size={32} working={bot.status === "working"} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            <span className="truncate text-[15px] font-semibold" data-testid="chat-title">
-              {bot.name}
-            </span>
-            {bot.label && <span className="hidden truncate text-[13.5px] text-text-3 sm:inline">{bot.label}</span>}
-          </span>
-          {/* Fixed height so the header never shifts when the status line appears. */}
-          <span className="flex h-4 items-center gap-1.5 text-xs" aria-live="polite" data-testid="status-line">
-            {line ? (
-              <>
-                {line.tone === "work" && <Spinner className="size-3 text-accent" />}
-                {line.tone === "attention" && <span className="size-1.5 rounded-full bg-attention" aria-hidden />}
-                <span
-                  className={`truncate ${
-                    line.tone === "attention"
-                      ? "font-medium text-attention"
-                      : line.tone === "error"
-                        ? "text-danger"
-                        : line.tone === "work"
-                          ? "text-text-2"
-                          : "text-text-3"
-                  }`}
-                >
-                  {line.text}
-                </span>
-              </>
-            ) : (
-              <span className="flex items-center gap-1.5 text-text-2">
-                <span aria-hidden className="size-1.5 rounded-full bg-ok" />Ledig
-              </span>
-            )}
-          </span>
+        <BotAvatar avatar={bot.avatar} size={24} working={bot.status === "working"} />
+        <span className={styles.name} data-testid="chat-title">{bot.name}</span>
+        {bot.label && <span className={styles.label}>{bot.label}</span>}
+        <span id="chat-bot-status" className={styles.status} data-tone={line?.tone ?? "idle"} aria-live="polite" data-testid="status-line">
+          {line?.tone === "work"
+            ? <Spinner className="size-3 shrink-0 text-accent" />
+            : <span aria-hidden className={styles.dot} />}
+          <span className="truncate">{line?.text ?? "Ledig"}</span>
         </span>
+        <ChevronDown className={styles.chevron} aria-hidden />
       </button>
-      <IconButton label="Sök i tråden" aria-pressed={searchOpen} onClick={onToggleSearch} data-testid="search-toggle">
-        <Search className="size-4" aria-hidden />
-      </IconButton>
-      <span className="hidden sm:contents">
-        <IconButton
-          label={detailsOpen ? "Stäng detaljer" : "Visa detaljer"}
-          aria-pressed={detailsOpen}
-          onClick={() => setDetailsOpen(!detailsOpen)}
-        >
-          <PanelRight className="size-4" aria-hidden />
+      <div className={styles.actions}>
+        <IconButton label="Sök i tråden" aria-pressed={searchOpen} onClick={onToggleSearch} data-testid="search-toggle">
+          <Search className="size-4" aria-hidden />
         </IconButton>
-      </span>
-      <BotDropdown bot={bot} triggerClassName="size-9" testId="chat-bot-menu" />
+        <BotDropdown bot={bot} triggerClassName="size-9" testId="chat-bot-menu" />
+      </div>
     </header>
     <SignInNeeded bot={bot} />
     {bot.browserEnabled && browser.data && <BrowserInUse bot={bot} browser={browser.data} />}

@@ -30,6 +30,16 @@ Kör `npm run build:mac` på macOS för att bygga DMG och zip för Intel och App
 3. Datorappen öppnar Stringer när den nya sessionen har verifierats. En tidigare kopplad dator med giltig session går direkt till Stringer.
 4. Använd **Ctrl + Skift + K** eller **⌘ + Skift + K** för att visa Stringer och söka efter en bot eller grupp. Om ett annat program använder samma kortkommando kan du öppna sökningen via appens meny. Stängningsknappen döljer fönstret. Avsluta via ikonen i systemfältet eller menyraden, **Ctrl + Q** eller **⌘ + Q**. Appen frågar först om webben markerar osparat arbete.
 
+## Minne och bakgrund
+
+Fönstret ligger kvar vid korta byten. När det är dolt väntar Stringer normalt en minut. Väntan kortas till 15 sekunder om det tillgängliga minnet vid döljning understiger både 1 GiB och 10 procent av datorns minne.
+
+- En inaktiv inloggningsvy kan då stängas helt. Ikonen och kortkommandot finns kvar. Vid nästa öppning kontrolleras sessionen igen. Minimerade fönster, pågående parkoppling och öppna arbetsytor undantas.
+- En inloggad arbetsyta behåller realtidsanslutningen, aviseringar, utkast och överföringar. Om fönstret fortfarande är dolt, webben saknar flaggan för osparat arbete och minst 2 MiB av bildcachen är oanvänd ber appen Chromium frigöra oanvända resurser i minnet. Ingen schemalagd omladdning sker.
+- Sök efter det installerade versionsnumret högst upp i menyn vid Stringer-ikonen. Systemtexterna paketeras på svenska och engelska.
+
+`npm run smoke` förkortar väntan i testmiljön och mäter två cykler av vila och återöppning på inloggningssidan. Den redovisar antal processer, minnesvärden i KiB och tid tills inloggningsknappen är klar. Summan av processernas arbetsminne kan dubbelräkna delade sidor. Resultaten gäller en isolerad testprofil med lokal server och mjukvarurendering. Testet kontrollerar även att pågående koppling och utkast i den inloggade vyn finns kvar.
+
 ## Distribution
 
 Standardpaketen är testbyggen utan betrodd utgivare. Windows-paketet är osignerat. På macOS används en [ad hoc-signatur](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/) för att kontrollera appens integritet efter paketering. Operativsystemet kan visa en varning eller blockera start. Uppdateringsklienten är avstängd i testbyggen.

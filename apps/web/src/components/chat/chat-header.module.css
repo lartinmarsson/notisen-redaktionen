@@ -1,0 +1,99 @@
+.bar {
+  position: relative;
+  z-index: 12;
+  display: grid;
+  flex: none;
+  height: 56px;
+  place-items: center;
+  pointer-events: none;
+  container: bot-bar / inline-size;
+  background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 88%, transparent) 40%, transparent);
+}
+
+/* Scroll beneath the controls. Alerts, approval cards and search keep their own
+   space when one of them sits between this header and the message log. */
+.bar + [role="log"] {
+  margin-top: -56px;
+  padding-top: 40px;
+  scroll-padding-top: 62px;
+  isolation: isolate;
+}
+
+.identity,
+.navigation,
+.actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+}
+
+.identity {
+  height: 38px;
+  max-width: min(520px, calc(100cqi - 182px));
+  min-width: 0;
+  gap: 8px;
+  padding: 0 11px 0 9px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 9999px;
+  font-size: 14px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 6%);
+  transition: background-color 140ms, border-color 140ms;
+}
+.identity:hover, .identity[aria-expanded="true"] { background: var(--surface-2); }
+.identity[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+.chevron { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.name, .label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name { font-weight: 600; }
+.label { color: var(--text-2); font-size: 13px; max-width: min(184px, 24cqi); }
+.label::before { content: "·"; margin-right: 8px; }
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  min-width: 0;
+  flex: none;
+  max-width: min(192px, 24cqi);
+  color: var(--text-2);
+}
+.status[data-tone="attention"] { color: var(--attention); }
+.status[data-tone="error"] { color: var(--danger); }
+.dot { height: 6px; width: 6px; border-radius: 50%; flex: none; background: currentColor; }
+.status[data-tone="idle"] .dot { background: var(--ok); }
+
+.navigation, .actions {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--bg);
+  border-radius: 999px;
+}
+.navigation { left: 8px; }
+.actions { right: 12px; }
+.actions > button, .navigation > button { border-radius: 50%; width: 36px; height: 36px; }
+.actions > button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+
+@container bot-bar (width < 560px) {
+  .identity {
+    max-width: calc(100cqi - 168px);
+    font-size: 13px;
+    height: 42px;
+    gap: 6px;
+    padding: 0 10px 0 8px;
+  }
+  .label, .chevron { display: none; }
+  .status { max-width: min(115px, 40%); }
+  .actions { right: 6px; }
+  .navigation { left: 6px; }
+}
+@container bot-bar (width < 380px) {
+  .identity { gap: 5px; padding-inline: 6px 8px; }
+  .status { max-width: 46%; }
+}

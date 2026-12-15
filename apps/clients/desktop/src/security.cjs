@@ -12,7 +12,9 @@ const localFiles = new Map([
   [GATE + "icon.png", ["../assets/icon.png", "image/png"]],
 ]);
 
-function secureSession(ses, win) {
+// The persistent partition outlives a signed-out window. Install its handlers
+// exactly once and only grant permissions to the current window.
+function secureSession(ses, getWindow) {
   ses.protocol.handle("stringer-shell", async (req) => {
     const file = localFiles.get(req.url);
     if (!file || req.method !== "GET") return new Response(null, { status: 404 });
@@ -36,7 +38,10 @@ function secureSession(ses, win) {
     done({ cancel: !allowed });
   });
 
-  const inApp = (wc) => !win.isDestroyed() && win.webContents === wc && trusted(wc.getURL());
+  const inApp = (wc) => {
+    const win = getWindow();
+    return !!win && !win.isDestroyed() && win.webContents === wc && trusted(wc.getURL());
+  };
   ses.setPermissionCheckHandler((wc, type, origin, details) => {
     if (!inApp(wc) || !trusted(origin) || details?.embeddingOrigin) return false;
     return type === "clipboard-sanitized-write" || type === "notifications" ||
@@ -46,7 +51,7 @@ function secureSession(ses, win) {
     if (!inApp(wc) || !allowsPermission(type, details)) return done(false);
     if (type === "clipboard-sanitized-write") return done(true);
     const audio = type === "media";
-    dialog.showMessageBox(win, {
+    dialog.showMessageBox(getWindow(), {
       type: "question", buttons: ["Avbryt", "Tillåt"], defaultId: 0, cancelId: 0,
       message: audio ? "Tillåt mikrofonen för röstmeddelanden?" : "Vill du få aviseringar från Stringer?",
       detail: "stringer.notisenmedia.se",
