@@ -33,7 +33,8 @@ jobs:
             os: windows-2025
             script: build:win
           - platform: macos
-            os: macos-15
+            # Build both targets on Intel to avoid the saturated hosted ARM queue.
+            os: macos-15-intel
             script: build:mac
     runs-on: ${{ matrix.os }}
     defaults:
@@ -54,6 +55,8 @@ jobs:
         if: matrix.platform == 'macos'
         run: |
           set -euo pipefail
+          lipo "dist/mac/Stringer.app/Contents/MacOS/Stringer" -verify_arch x86_64
+          lipo "dist/mac-arm64/Stringer.app/Contents/MacOS/Stringer" -verify_arch arm64
           for app in dist/mac/Stringer.app dist/mac-arm64/Stringer.app; do
             codesign --verify --deep --strict --verbose=2 "$app"
           done
