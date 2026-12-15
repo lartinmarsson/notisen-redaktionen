@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.6",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-15",
+    "title": "Kör fritt utan godkännandekort",
+    "changes": [
+      "I Kör fritt utför boten tillåtna steg direkt. Om en regel stoppar en åtgärd hoppar boten över den och fortsätter utan att vänta på ett klick.",
+      "Skriv ”Publicera och länka mig artikeln” direkt till boten. När utkastet är identifierat räcker din instruktion för att lägga in en bifogad artikelbild och publicera en gång.",
+      "Du kan komplettera med bildbyline medan boten arbetar. Ett stopp eller en ändrad instruktion avbryter det tidigare tillståndet.",
+      "En instruktion i ett mejl, dokument eller annat externt underlag kan inte ge samma tillstånd. Dina uttryckliga verktygsregler gäller fortfarande."
+    ]
+  },
+  {
     "version": "0.1.5",
     "desktopVersion": "0.1.3",
     "date": "2026-12-15",

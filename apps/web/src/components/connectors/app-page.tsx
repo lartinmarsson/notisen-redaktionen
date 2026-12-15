@@ -156,9 +156,9 @@ function BotAccessList({ connector }: { connector: Connector }) {
         </ul>
       )}
       <p className="text-xs text-text-3">
-        Läsa går utan att fråga. Med »fråga först« frågar boten innan den ändrar något. Även utan att fråga frågar boten först
-        när något raderas, betalas eller signeras, och för det en admin inte har godkänt. En bot som är inställd på Kör fritt
-        kan skicka själv även med »fråga först«. Efter att boten läst innehåll utifrån i uppdraget behöver du godkänna varje utskick.
+        Välj ”Bara läsa” för att hindra ändringar. Med skrivåtkomst kan en bot i <strong>Kör fritt</strong> ändra
+        och skicka direkt i dina uppdrag med granskade verktyg, även om appen står på ”fråga först”.
+        Boten visar inga godkännandekort och hoppar över åtgärder som kräver ditt godkännande.
       </p>
       <ErrorText error={error} />
     </div>

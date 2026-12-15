@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useBrowserStatus, useSiteRules } from "@/lib/browser-queries";
 import { formatUsd } from "@/lib/format";
-import { ASK_POLICY_LABELS, AUTONOMY_ALWAYS, AUTONOMY_HELP, AUTONOMY_LABELS, AUTONOMY_LEVELS, AUTONOMY_RISK, NOTIFICATION_KIND_LABELS, TIER_LABELS } from "@/lib/labels";
+import { ASK_POLICY_LABELS, AUTONOMY_HELP, AUTONOMY_LABELS, AUTONOMY_LEVELS, AUTONOMY_RISK, autonomyLimits, NOTIFICATION_KIND_LABELS, TIER_LABELS } from "@/lib/labels";
 import { setNotificationSettings, useNotificationSettings } from "@/lib/proactive-queries";
 import { useAskAccess, useModels, useTools, useUpdateBot } from "@/lib/queries";
 import { ErrorText, Select } from "../ui/field";
@@ -129,7 +129,7 @@ function AutonomySettings({ bot }: { bot: Bot }) {
           {risk}
         </p>
       )}
-      <p className="text-xs text-text-3">{AUTONOMY_ALWAYS}</p>
+      <p className="text-xs text-text-3">{autonomyLimits(level)}</p>
       <ErrorText error={update.error ? errorMessage(update.error) : null} />
     </div>
   );

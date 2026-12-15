@@ -152,6 +152,15 @@ it.each(["free", "allow_within"] as const)("still checks an external write under
   }
   t.script.push({ toolCalls: [sourceCall("article")] }, { toolCalls: [write] }, done);
   const current = await run();
+  if (mode === "free") {
+    expect(current.status).toBe("completed");
+    expect(effects.publish).toBe(0);
+    expect(await pending()).toEqual([]);
+    expect((await owner.get("/runs/" + current.id)).body.toolCalls).toContainEqual(
+      expect.objectContaining({ tool: write.name, outcome: "refused" }),
+    );
+    return;
+  }
   expect(current.status).toBe("waiting_approval");
   expect(effects.publish).toBe(0);
   await decide(await card(current.id, write.name), "deny");

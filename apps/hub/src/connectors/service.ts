@@ -37,6 +37,7 @@ import {
   users,
 } from "../db/schema.js";
 import { type RegisteredTool, type ToolContext, ToolError } from "../gateway/types.js";
+import { editorialOperation } from "../gateway/editorial.js";
 import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
@@ -1663,6 +1664,7 @@ export class ConnectorService {
         name: connector.name,
         // Only the card's wording: the categories (send_external) and the rule are unchanged.
         internal: row.reviewed && row.annotations.openWorldHint === false,
+        editorial: editorialOperation(connector, row),
       },
       reviewed: row.reviewed,
       changedSinceReview: !row.reviewed && row.reviewedHash !== null && row.reviewedHash !== row.contentHash,

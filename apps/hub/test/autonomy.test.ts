@@ -50,7 +50,10 @@ async function runs(botId: string, call: ReturnType<typeof toolCall>): Promise<b
   t.script.push(call, { text: "Klart." });
   const { runId } = await martin.send(botId, "Kör");
   const run = await martin.waitForRun(runId!, ["completed", "failed", "stopped", "waiting_approval"]);
-  if (run.status !== "waiting_approval") return run.status === "completed";
+  if (run.status !== "waiting_approval") {
+    const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId!));
+    return run.status === "completed" && calls.some(c => c.outcome === "ok");
+  }
   const [card] = (await pending(botId)).filter((a) => a.runId === runId);
   await martin.post(`/approvals/${card!.id}/decision`, { decision: "deny" });
   await martin.waitForRun(runId!);
@@ -127,7 +130,7 @@ describe("Självständighet", () => {
     await setLevel(bot, "free");
     const free = await system();
     expect(free).toContain("har ställt dig på Kör fritt");
-    expect(free).toContain("Radera, betala och signera kräver fortfarande godkännande.");
+    expect(free).toContain("utan godkännandefrågor");
   });
 
   it("only the owner sets it: a colleague and update_bot cannot, an unknown level is refused, a copy and a moved bot start over", async () => {

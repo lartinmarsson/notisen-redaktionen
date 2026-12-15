@@ -677,6 +677,11 @@ export const toolCalls = pgTable(
     codeResult: jsonb("code_result").$type<ToolCallCode>(),
     /** M7 step B, search_tools: the hits the model saw (ToolCallSearch). */
     searchResult: jsonb("search_result").$type<ToolCallSearch>(),
+    /** Server-derived reference from a successful call, never a model argument or article body. */
+    editorial: jsonb("editorial").$type<{
+      ownerId: string; site: "hub" | "riks" | "bild"; action: "draft" | "update" | "publish" | "upload";
+      article: string; imageHash?: string;
+    }>(),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
   },

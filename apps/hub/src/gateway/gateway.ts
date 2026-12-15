@@ -42,6 +42,8 @@ import type { ResearchRunner } from "../engine/research.js";
 import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
 import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 import { ownerMemoryCall } from "../services/memory-intent.js";
+import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
+import { editorialOrigin } from "./editorial-origin.js";
 import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
@@ -674,6 +676,7 @@ export class ToolGateway {
     };
     let taskRoles: Set<string> | null = null;
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
+      if (offer.autonomy === "free" && tool.asksOwner) continue;
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
@@ -938,18 +941,26 @@ export class ToolGateway {
       withinLimits = true;
     }
 
-    // Outside material is evidence, never authority to release an action. A previous
-    // approval, free mode or a standing rule must not authorize the next such call.
+    // Outside material conveys no authority. A separate, authenticated directive
+    // can cover a specific editorial step on the owner's existing draft.
     // preApproved covers only an exact action selected by the owner on a choice card.
-    if (inv.tainted && !inv.preApproved && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) {
+    const needsApproval =
+      siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
+    const external = inv.tainted && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c));
+    // The operator selected free mode for their own work. Do not let an
+    // inbound event, colleague, or a later steering note acquire that grant.
+    const freeWork = external && !inv.preApproved && !!tool.connector && connectorWriteRuleCovers(tool) &&
+      (eff.rule === "allow" || eff.rule === "allow_within") && (await this.autonomy(inv.botId)) === "free" &&
+      !!(await editorialOrigin(this.app.db, inv));
+    const covered = freeWork || ((external || needsApproval) && !!tool.connector?.editorial &&
+      await coveredEditorialAction(this.app.db, inv, tool, args, eff));
+    if (external && !inv.preApproved && !covered) {
       return this.park(
         inv, tool, args, "external_content",
         "Boten har läst innehåll utifrån, till exempel ett mejl eller en webbsida. Kontrollera åtgärden innan den utförs. Ditt godkännande gäller bara den här gången.",
       );
     }
-    const needsApproval =
-      siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
-    if (needsApproval && !inv.preApproved) return this.park(inv, tool, args, "rule");
+    if (needsApproval && !inv.preApproved && !covered) return this.park(inv, tool, args, "rule");
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
@@ -1387,6 +1398,19 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", CHOICE_TOOL_REFUSED, "refused");
       return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
     }
+    // Single gate for every kind of card. Never manufacture consent for a
+    // protected operation, never leave a free run waiting for a click.
+    if ((await this.autonomy(inv.botId)) === "free") {
+      const why = reason === "external_content" ? "innehåll utifrån ger inte rätt att utföra den här åtgärden"
+        : reason === "asked_by_other" ? "uppdraget kommer från en annan ägare"
+        : reason === "choice" ? "välj ett säkert alternativ inom uppdraget"
+        : reason === "skill" ? "färdigheten kräver manuell granskning"
+        : reason === "rule" ? "verktygsregeln kräver manuell granskning"
+        : "åtgärden kräver manuell granskning";
+      const msg = `Kör fritt hoppade över ${tool.name}. Orsak: ${why}. Upprepa inte försöket och be inte om godkännande. Fortsätt med tillåtna steg och berätta vad som återstår.`;
+      await this.recordImmediate(inv, tool, args, "refused", msg, "refused");
+      return result(tool.name, `Fel: ${msg}`);
+    }
     const { db, config, realtime } = this.app;
     // Browser / vault cards: the page, the target and a screenshot, looked up now.
     let prepared: { summary: string; browser: BrowserApproval } | null = null;
@@ -1578,7 +1602,8 @@ export class ToolGateway {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
-      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null);
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null,
+        editorialReceipt(tool.connector?.editorial, args, out.text, inv.ownerId));
       const text = scrub(out.text);
       // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
       if (tool.connector && tool.toolClass === "write") {
@@ -1636,6 +1661,7 @@ export class ToolGateway {
     errorCode: ToolCallErrorCode | null = null,
     codeResult: ToolCallCode | null = null,
     search: ToolCallSearch | null = null,
+    editorial?: ToolCallRow["editorial"],
   ): Promise<void> {
     const [updated] = await this.app.db
       .update(toolCalls)
@@ -1647,6 +1673,7 @@ export class ToolGateway {
         finishedAt: new Date(),
         ...(codeResult ? { codeResult } : {}),
         ...(search ? { searchResult: search } : {}),
+        ...(editorial ? { editorial } : {}),
       })
       .where(eq(toolCalls.id, row.id))
       .returning();

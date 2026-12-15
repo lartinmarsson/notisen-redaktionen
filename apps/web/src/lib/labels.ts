@@ -122,7 +122,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   remember: "Sparar något du har berättat. Under Kunskap ser du minnet och dess källa.",
   forget: "Arkiverar ett minne när du ber om det. Du kan återställa det under Kunskap.",
   list_models: "Visar tillgängliga modeller och botens modellval i din privata chatt.",
-  configure_models: "Föreslår nya modellval för den här boten i din privata chatt. Du godkänner varje ändring.",
+  configure_models: "Föreslår nya modellval i din privata chatt. Ändringar kräver ditt godkännande och hoppas över i Kör fritt.",
   get_current_time: "Tar reda på datum och klockslag.",
   web_fetch: "Hämtar en webbsida och läser texten. Innehållet behandlas som data, aldrig som order.",
   web_search: "Söker på webben, i nyheter eller efter lokala företag på en ort. Träffarna behandlas som data, aldrig som order.",
@@ -147,7 +147,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   slack_read:
     "Läser Slack med botens egen Slack-app: kanalerna den är med i, senaste inläggen i en kanal och trådar. Bara när du själv frågar boten, " +
     "aldrig åt en kollega. Innehållet behandlas som data, aldrig som order.",
-  slack_post: "Postar ett inlägg som boten i en Slack-kanal den är med i. Du godkänner varje inlägg om du inte väljer Tillåt alltid.",
+  slack_post: "Postar som boten i en Slack-kanal den är med i. Med Tillåt alltid eller Kör fritt kan inlägget gå ut direkt.",
   ask_bot:
     "Frågar en annan bot i teamet och väntar på svaret. Dina egna bots svarar direkt; en kollegas bot svarar " +
     "bara om kollegan tillåter det.",
@@ -242,9 +242,9 @@ export const APP_ACCESS_LABELS: Record<AppAccessChoice, string> = {
 export const APP_ACCESS_HELP: Record<AppAccessChoice, string> = {
   off: "Boten kan inte använda något härifrån.",
   read: "Boten läser utan att fråga men kan inte ändra något.",
-  read_write: "Boten läser utan att fråga. Allt som ändrar något, och det en admin inte har godkänt, frågar dig först.",
+  read_write: "Boten kan läsa direkt. Den frågar normalt innan den ändrar eller skickar något.",
   read_write_allow:
-    "Boten kan läsa och ändra själv. Efter att den läst externt innehåll får du godkänna det som skickas till appen. Radering, betalning, signering och ogranskade verktyg kräver också godkännande.",
+    "Boten kan ändra och skicka direkt med granskade verktyg. Skyddade åtgärder kan kräva godkännande. I Kör fritt hoppar boten över dem utan att fråga.",
 };
 
 export function appAccessChoice(access: ConnectorAccess, writeRule: ConnectorWriteRule | undefined): AppAccessChoice {
@@ -349,22 +349,26 @@ export const AUTONOMY_LABELS: Record<BotAutonomy, string> = {
   free: "Kör fritt",
 };
 export const AUTONOMY_HELP: Record<BotAutonomy, (name: string) => string> = {
-  ask: (name) => `${name} frågar innan den skickar något, klickar på en webbsida eller öppnar en adress den själv har satt ihop.`,
+  ask: (name) => `${name} frågar normalt innan den skickar något, klickar på en webbsida eller öppnar en adress den själv har satt ihop.`,
   independent: (name) =>
-    `${name} surfar, hämtar och arbetar utan att fråga. Den frågar innan något skickas ut: mejl, inlägg och det appar skickar.`,
-  free: (name) => `${name} kan också skicka mejl, inlägg och ändringar i appar själv. Efter att ha läst innehåll utifrån ber boten om ditt godkännande för varje utskick.`,
+    `${name} surfar, hämtar och arbetar utan att fråga. Den frågar normalt innan den skickar mejl eller publicerar inlägg.`,
+  free: (name) =>
+    `Inga godkännandekort. I dina uppdrag gör ${name} tillåtna ändringar direkt med granskade appverktyg och skickar också mejl utan att fråga.`,
 };
 /** What the owner gives up at the level; nothing to say for "ask". */
 export const AUTONOMY_RISK: Record<BotAutonomy, string | null> = {
   ask: null,
   independent: "En webbsida eller ett mejl kan då lura boten att föra ut uppgifter ur samtalet i en webbadress.",
-  free: "Boten kan skicka något du inte har granskat. Välj det för botar vars uppdrag du litar på.",
+  free: "Ett mejl kan gå till fel mottagare eller en artikel publiceras innan du hinner granska den.",
 };
 /** Shown at an app set to "fråga först" for a bot on Kör fritt: the level decides there. */
 export const APP_ACCESS_FREE_NOTE =
-  "Boten är inställd på Kör fritt. Den kan skicka själv tills den läst innehåll utifrån i uppdraget. Radering, betalning, signering och ogranskade verktyg kräver fortfarande godkännande.";
-export const AUTONOMY_ALWAYS =
-  "Oavsett läge frågar boten innan den raderar, betalar eller signerar, vid inloggning med BankID eller kod, när den föreslår en ny bot, app eller rutin, och innan den sparar minnen efter att ha läst något utifrån. Verktyg i en app som ingen admin har godkänt frågar också. En regel du har satt på ett enskilt verktyg gäller före läget.";
+  "Kör fritt gäller även när appen står på ”fråga först”. I dina uppdrag kan boten ändra och skicka direkt med granskade verktyg. Det som kräver godkännande hoppas över.";
+export function autonomyLimits(level: BotAutonomy): string {
+  return level === "free"
+    ? "Boten hoppar över skyddade och spärrade åtgärder, verktyg du satt på ”Fråga” och allt den saknar åtkomst till. Vid externt startade uppdrag blockeras utskick och ändringar som annars kräver ditt godkännande."
+    : "Du kan ge enskilda verktyg egna regler. Skyddade åtgärder som radering och signering kräver fortfarande godkännande.";
+}
 
 export const RULE_LABELS: Record<ToolRule, string> = {
   allow: "Tillåt alltid",
