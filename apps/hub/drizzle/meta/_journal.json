@@ -337,6 +337,13 @@
       "when": 1797350400000,
       "tag": "0048_sjalvstandighet",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797436800000,
+      "tag": "0049_bevakning",
+      "breakpoints": true
     }
   ]
 }

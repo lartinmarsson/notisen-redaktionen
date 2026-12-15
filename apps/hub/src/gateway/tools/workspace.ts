@@ -2,7 +2,7 @@ import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from "n
 import path from "node:path";
 import { z } from "zod";
 import { DOCX_MAX_BYTES, DocxError, extractDocx, formatDocxRead } from "../../files/docx.js";
-import { extractPdf, formatPdfRead, isPdf, parsePages, PDF_MAX_BYTES, PdfError } from "../../files/pdf.js";
+import { extractPdf, formatPdfRead, isPdf, parsePages, PDF_MAX_BYTES, PdfError, searchPdf } from "../../files/pdf.js";
 import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
 import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
 
@@ -55,12 +55,12 @@ export async function resolveInWorkspace(root: string, input: string): Promise<s
 
 export const display = (root: string, p: string) => `/workspace/${path.relative(root, p).split(path.sep).join("/")}`;
 
-const PathSchema = z.string().min(1).max(500).describe('T.ex. "anteckningar/idé.txt".');
+const PathSchema = z.string().min(1).max(500);
 
 export const listFilesTool = defineTool({
   name: "list_files",
   description: "Lista filer i arbetsytan (delas av ägarens bots).",
-  schema: z.object({ path: z.string().max(500).optional().describe("Mapp att lista; tomt = roten.") }),
+  schema: z.object({ path: z.string().max(500).optional() }),
   toolClass: "read",
   categories: [],
   ownerPrivate: true,
@@ -88,10 +88,11 @@ export const listFilesTool = defineTool({
 
 export const readFileTool = defineTool({
   name: "read_file",
-  description: "Läs en textfil, PDF eller Word-fil (.docx) i arbetsytan.",
+  description: "Läs text, Word eller PDF. PDF: pages=5-10, sok ger frasträffar med sidnummer.",
   schema: z.object({
     path: PathSchema,
-    pages: z.string().max(20).optional().describe("PDF-sidor, t.ex. \"5-10\"."),
+    pages: z.string().max(20).optional(),
+    sok: z.string().trim().min(1).max(120).optional(),
   }),
   toolClass: "read",
   categories: [],
@@ -104,7 +105,8 @@ export const readFileTool = defineTool({
     const file = await resolveInWorkspace(root, args.path);
     const s = await stat(file).catch(() => null);
     if (!s || !s.isFile()) throw new ToolError(`Filen ${display(root, file)} finns inte.`);
-    if (path.extname(file).toLowerCase() === ".pdf" || (s.size > 4 && isPdf(await readHead(file)))) return readPdf(file, s.size, args.pages);
+    if (path.extname(file).toLowerCase() === ".pdf" || (s.size > 4 && isPdf(await readHead(file)))) return readPdf(file, s.size, args.pages, args.sok);
+    if (args.sok) throw new ToolError("sok stöds bara för PDF.");
     // A picture read as text is only noise (and many tokens): a person's pictures reach a model that sees images.
     if (/^\.(png|jpe?g|gif|webp|avif|heic|heif)$/i.test(path.extname(file))) {
       throw new ToolError("Filen är en bild och read_file läser bara text, PDF och Word. Bilder som personen bifogar ser du direkt om modellen kan se bilder; annars be personen beskriva bilden.");
@@ -145,12 +147,13 @@ async function readDocx(file: string, size: number): Promise<string> {
 }
 
 /** A PDF's text, page by page (files/pdf.ts): capped, with how to read on. */
-async function readPdf(file: string, size: number, pages: string | undefined): Promise<string> {
+async function readPdf(file: string, size: number, pages: string | undefined, query?: string): Promise<string> {
   if (size > PDF_MAX_BYTES) throw new ToolError(`PDF:en är för stor att läsa (${size} byte, max ${PDF_MAX_BYTES}).`);
   try {
     const data = await readFile(file);
     if (!isPdf(data)) throw new PdfError("Filen heter .pdf men är ingen PDF.");
-    return formatPdfRead(await extractPdf(data, parsePages(pages)));
+    const pdf = await extractPdf(data, parsePages(pages));
+    return query ? searchPdf(pdf, query) : formatPdfRead(pdf);
   } catch (err) {
     if (err instanceof PdfError) throw new ToolError(err.message);
     throw err;

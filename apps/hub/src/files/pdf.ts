@@ -151,3 +151,33 @@ export function formatPdfRead(pdf: PdfText, maxChars = PDF_READ_CHARS): string {
   const more = last < total ? ` Läs vidare med read_file och pages: "${last + 1}-${Math.min(total, last + 30)}".` : "";
   return [head, ...parts, `[Visade ${shown} av ${total}.${more}]`].join("\n\n");
 }
+
+/** Literal, bounded excerpts. Keep the page number and report every gap explicitly. */
+export function searchPdf(pdf: PdfText, query: string): string {
+  const first = pdf.pages[0]?.n ?? 1;
+  const last = pdf.pages.at(-1)?.n ?? 0;
+  const phrase = query.normalize("NFC").trim().replace(/\s+/gu, " ");
+  if (!phrase || phrase.length > 120) throw new PdfError("Sök efter 1–120 tecken.");
+  const term = phrase.toLocaleLowerCase("sv");
+  const hits: string[] = [];
+  let matches = 0;
+  let unreadable = 0;
+  for (const page of pdf.pages) {
+    const text = page.text.normalize("NFC").replace(/\s+/gu, " ").trim();
+    if (!text) { unreadable++; continue; }
+    const index = text.toLocaleLowerCase("sv").indexOf(term);
+    if (index === -1) continue;
+    matches++;
+    if (hits.length >= 12) continue;
+    const start = Math.max(0, index - 130);
+    const stop = index + term.length + 170;
+    hits.push(`Sida ${page.n} · ${start ? "…" : ""}${text.slice(start, stop)}${stop < text.length ? "…" : ""}`);
+  }
+  return [
+    `PDF · genomsökt sida ${first}–${last} av ${pdf.totalPages} · träff på ${matches} ${matches === 1 ? "sida" : "sidor"}. Första träffen per sida visas.`,
+    unreadable ? `${unreadable} ${unreadable === 1 ? "sida" : "sidor"} saknar läsbar text och kunde inte kontrolleras.` : "",
+    ...hits,
+    matches > hits.length ? `Visar ${hits.length} träffsidor. Begränsa med pages för fler.` : "",
+    last < pdf.totalPages ? `Fortsätt med pages="${last + 1}-${Math.min(pdf.totalPages, last + PDF_MAX_PAGES)}".` : "",
+  ].filter(Boolean).join("\n");
+}

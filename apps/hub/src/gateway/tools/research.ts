@@ -16,11 +16,14 @@ export const RESEARCH_ONLY_RESULT = "Deluppgifter kan bara startas i ägarens eg
 export const delegateResearchTool: RegisteredTool = {
   ...defineTool({
     name: "delegate_research",
-    description: "Kör 2–5 oberoende delar av ett stort uppdrag samtidigt, var och en i egen kontext. Ger varje dels sammanfattning med källor.",
+    description: "Kör 2–5 delar parallellt i egna kontexter. Ger sammandrag med källor.",
     schema: z.object({
       uppdrag: z.string().trim().min(1).max(2000).describe("Hela målet"),
       delar: z
-        .array(z.object({ uppgift: z.string().trim().min(1).max(1000) }))
+        .array(z.object({
+          uppgift: z.string().trim().min(1).max(1000),
+          typ: z.enum(["insamling", "analys"]).optional().describe("Insamling för enkla uppslag med Lätt."),
+        }))
         .min(MIN_PARTS)
         .max(MAX_PARTS),
     }),

@@ -88,6 +88,13 @@ const EnvSchema = z.object({
   WEB_FETCH_ALLOW_LOOPBACK: boolFromEnv,
   /** Web search (the tool web_search): a Serper key. Without it the tool is not offered. Never logged. */
   SEARCH_API_KEY: z.string().min(1).optional(),
+  TRANSCRIPTION_URL: z.url().refine((value) => {
+    const url = new URL(value);
+    return !url.username && !url.password && !url.search && !url.hash && (url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+  }, "Använd HTTPS eller en lokal transkriberingstjänst.").optional(),
+  TRANSCRIPTION_MODEL: z.string().trim().min(1).max(128).optional(),
+  TRANSCRIPTION_API_KEY: z.string().min(1).optional(),
   SEARCH_API_URL: z.url().default("https://google.serper.dev"),
   /**
    * The tool create_map: where the map tiles come from ({z}, {x}, {y} in the address) and where a place name is
@@ -272,6 +279,7 @@ export interface Config {
   /** See SEARCH_API_KEY. */
   searchApiKey: string | null;
   searchApiUrl: string;
+  transcription: { url: string; model: string; apiKey: string | null } | null;
   /** See MAP_TILE_URL, MAP_GEOCODE_URL. */
   mapTileUrl: string;
   mapGeocodeUrl: string;
@@ -506,6 +514,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
     webFetchAllowLoopback: e.WEB_FETCH_ALLOW_LOOPBACK,
     searchApiKey: e.SEARCH_API_KEY ?? null,
     searchApiUrl: e.SEARCH_API_URL,
+    transcription: e.TRANSCRIPTION_URL && e.TRANSCRIPTION_MODEL ?
+      { url: e.TRANSCRIPTION_URL, model: e.TRANSCRIPTION_MODEL, apiKey: e.TRANSCRIPTION_API_KEY ?? null } : null,
     mapTileUrl: e.MAP_TILE_URL,
     mapGeocodeUrl: e.MAP_GEOCODE_URL,
     gmailRestAttachments: e.GMAIL_REST_ATTACHMENTS,

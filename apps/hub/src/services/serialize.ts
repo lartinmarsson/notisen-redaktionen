@@ -1,3 +1,4 @@
+import { watchCompetencies } from "@redaktionen/shared";
 import type {
   ActivityEvent,
   AnyActivityEventType,
@@ -63,6 +64,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     hidden: b.hidden,
     isPrimary: b.isPrimary,
     scanEnabled: b.scanEnabled,
+    ...(b.scanWatch ? { competencies: watchCompetencies(b.scanWatch) } : {}),
     browserEnabled: b.browserEnabled,
     freeBrowsing: b.freeBrowsing,
     autonomy: b.autonomy,

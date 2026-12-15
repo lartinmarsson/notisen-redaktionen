@@ -92,6 +92,7 @@ export const webSearchTool = defineTool({
     'Sök med Google. Välj "nyheter" för aktuella händelser och "företag" för lokala företag med telefon och webbplats. Skicka oberoende sökningar tillsammans. Byt sökord vid få träffar.',
   schema: z.object({
     query: z.string().min(2).max(300).describe("Sökorden"),
+    antal: z.number().int().min(1).max(10).optional().describe("Visa bara de första träffarna. Börja med 3 vid bolagsuppslag."),
     typ: z.enum(["webb", "nyheter", "företag"]).default("webb").describe('"webb" (standard), "nyheter" eller "företag"'),
     tid: z.enum(["timme", "dygn", "vecka", "månad", "år"]).optional().describe("Bara den senaste perioden"),
     sajt: z.string().min(3).max(100).regex(/^[a-z0-9.-]+$/i).optional().describe('Bara en webbplats, t.ex. "polisen.se"'),
@@ -121,6 +122,10 @@ export const webSearchTool = defineTool({
       return hits.length ? hits.join("\n\n") : `Inga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
     };
     const hits = await (ctx.webReads?.searches.get(JSON.stringify([path, req]), !!args.uppdatera, read) ?? read());
+    const blocks = args.antal ? hits.split("\n\n") : null;
+    if (blocks && args.antal && blocks.length > args.antal) {
+      return `${head}\n\n${blocks.slice(0, args.antal).join("\n\n")}\n[Visar ${args.antal} av ${blocks.length} träffar.]`;
+    }
     return `${head}\n\n${hits}`;
   },
 });

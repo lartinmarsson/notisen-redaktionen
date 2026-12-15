@@ -31,3 +31,12 @@ export function presetsNotAdded(hosts: (string | null | undefined)[], presets: C
     return !h || !taken.has(h);
   });
 }
+
+/** Logos can match a hostname. Authentication defaults require the exact trusted endpoint. */
+export function presetForAddress(raw: string): ConnectorPreset | undefined {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return undefined;
+    return CONNECTOR_PRESETS.find((p) => new URL(p.url).href === url.href);
+  } catch { return undefined; }
+}

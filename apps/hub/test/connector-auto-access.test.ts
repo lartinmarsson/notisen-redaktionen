@@ -61,6 +61,11 @@ describe("a connected app is on for the person's bots", () => {
     // Every tool loaded at once: Martin has many connected apps on the shared test database, which would put the bot in search mode.
     const after = await martin.createBot(t, { selfCheck: "off", toolLoading: "all" });
     expect(await access(martin, after.id)).toBe("read_write");
+    // Choosing work profiles or a template with every box unchecked does not grant app access.
+    const desk = await martin.createBot(t, { competencies: ["inbox", "reporter"] });
+    const blankTemplate = await martin.createBot(t, { competencies: [], startWithoutApps: true });
+    expect(await access(martin, desk.id)).toBe("off");
+    expect(await access(martin, blankTemplate.id)).toBe("off");
     expect(await access(fredrik, (await fredrik.createBot(t)).id)).toBe("off");
 
     // Nothing is loosened: a tool no admin has reviewed still asks before the call.

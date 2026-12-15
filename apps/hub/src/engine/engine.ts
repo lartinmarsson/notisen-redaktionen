@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
 import { resolveInWorkspace } from "../gateway/tools/workspace.js";
 import { WebReads } from "../gateway/web-reads.js";
+import { inspectSources, watchBrief } from "../proactive/watch.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import {
@@ -189,6 +190,9 @@ interface ActiveLoop {
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx {
+  scanHasPosts?: boolean;
+  checkedWatch?: BotRow["scanWatch"];
+  scanCheck?: BotRow["scanCheck"];
   webReads: WebReads;
   run: RunRow;
   state: RunState;
@@ -848,6 +852,22 @@ export class RunEngine implements AgentEngine {
           payload: { trigger: claimed.trigger, modelId: rc.run.modelId, tier: rc.run.tier, tierReason: rc.run.tierReason },
         });
       }
+      if (fresh && rc.run.trigger === "scan" && rc.bot.scanWatch?.sources.length) {
+        await this.checkLimits(rc);
+        const watch = rc.bot.scanWatch;
+        if (!watch) throw new RunFailure("Bevakningen ändrades under kontrollen.");
+        rc.checkedWatch = watch;
+        const result = await inspectSources(this.app.gateway, this.invocationBase(rc), watch,
+          rc.bot.scanCheck, rc.run.manual, !!rc.scanHasPosts);
+        rc.scanCheck = result.check;
+        rc.signal.throwIfAborted();
+        if (result.check.skippedModel && await this.tryComplete(rc)) return;
+        if (result.text) {
+          rc.state.turns.push({ role: "user", content: result.text });
+          this.rememberLinks(rc, extractLinks(result.text));
+          await this.saveState(rc);
+        }
+      }
       rc.model = await this.resolveModel(rc.run.modelId);
       if (rc.state.pending && (await this.resumePending(rc))) return;
       await this.loop(rc);
@@ -1096,7 +1116,10 @@ export class RunEngine implements AgentEngine {
    */
   private async initScanState(rc: RunCtx): Promise<void> {
     rc.state.history = [];
-    rc.state.turns.push({ role: "user", content: await this.app.scans.runTurn(rc.run, rc.bot) });
+    const scan = await this.app.scans.runTurn(rc.run, rc.bot);
+    rc.scanHasPosts = scan.hasPosts;
+    const brief = rc.bot.scanWatch ? watchBrief(rc.bot.scanWatch) : "";
+    rc.state.turns.push({ role: "user", content: [scan.text, brief].filter(Boolean).join("\n") });
     rc.state.tainted = true;
     rc.state.memoryBlocked = true;
     stampRunStart(rc.state, rc.run.startedAt ?? new Date());
@@ -2276,16 +2299,26 @@ export class RunEngine implements AgentEngine {
   }
 
   /**
-   * R5: delegate_research's parts run as isolated loops of this run's bot and model (engine/research.ts), with
+   * R5: delegate_research's parts run as isolated loops of this run's bot (engine/research.ts), with
    * the run's accounting and limits; null where the tool is not offered.
    */
   private researchFor(rc: RunCtx): ResearchRunner | null {
     if (!researchApplies(rc.run, rc.state)) return null;
-    return (args, signal) =>
-      runResearch(
+    return async (args, signal) => {
+      const { bot, run } = rc;
+      const pinned = run.requestedModelId || run.requestedTier || bot.lockedModelId || bot.lockedTier;
+      const canSplit = !pinned && !run.important && !run.fallbackFromModelName && bot.lightModelId &&
+        bot.lightModelId !== rc.model!.model.id && args.delar.some((p) => p.typ === "insamling");
+      const light = canSplit ? await loadUsableModel(this.app, bot.lightModelId) : null;
+      // The part inherits the full system context. Never move it to a different provider.
+      const collectionModel = light && !isDemoModel(light) && !isDemoReviewModel(light) &&
+        light.model.providerId === rc.model!.model.providerId ? light : undefined;
+      return runResearch(
         {
           gateway: this.app.gateway,
           model: () => rc.model!,
+          collectionModel,
+          timing: (timing) => recordTiming(this.app.db, run.id, timing),
           system: rc.system ?? partSystemFallback(rc.bot.name, rc.owner.name),
           base: this.invocationBase(rc),
           tools: (foundTools) =>
@@ -2302,6 +2335,7 @@ export class RunEngine implements AgentEngine {
         args,
         signal,
       );
+    };
   }
 
   /** M7 step B: tools search_tools found are offered as ordinary tools for the rest of the run (kept in its state). */
@@ -2403,6 +2437,15 @@ export class RunEngine implements AgentEngine {
         .where(eq(runs.id, rc.run.id))
         .returning();
       // The bot's status changes in the same commit as the run's end.
+      if (rc.run.trigger === "scan") {
+        // A failed or stopped scan must see the same material next time.
+        await tx.update(bots).set({ scanBoardSince: rc.run.createdAt })
+          .where(and(eq(bots.id, rc.bot.id), eq(bots.ownerId, rc.owner.id)));
+        if (rc.scanCheck && rc.checkedWatch) {
+          await tx.update(bots).set({ scanCheck: rc.scanCheck })
+            .where(and(eq(bots.id, rc.bot.id), eq(bots.ownerId, rc.owner.id), eq(bots.scanWatch, rc.checkedWatch)));
+        }
+      }
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
       await this.app.autoMemory.runCompleted(row!, rc.bot, tx);

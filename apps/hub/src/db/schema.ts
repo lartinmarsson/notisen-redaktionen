@@ -48,6 +48,7 @@ import type {
   SelfCheckMode,
   ToolLoading,
   RoutineSchedule,
+  ScanWatch,
   RoutineDelivery,
   RoutineStatus,
   RoutinePausedReason,
@@ -279,6 +280,14 @@ export const bots = pgTable(
     scanLastAt: ts("scan_last_at"),
     /** Board posts created after this were already shown to a scan (S-11). */
     scanBoardSince: ts("scan_board_since"),
+    scanWatch: jsonb("scan_watch").$type<ScanWatch>(),
+    scanCheck: jsonb("scan_check").$type<{
+      hashes: (string | null)[];
+      partHashes?: (string[] | null)[];
+      changed: number;
+      failed: number;
+      skippedModel: boolean;
+    }>(),
     /** P-09: the daily cap for scans and briefs (USD); null = none of its own. */
     proactiveBudgetUsd: money("proactive_budget_usd").default(1),
     /** The proactive budget ran out: no scans until then. */
@@ -2241,7 +2250,9 @@ export const approvalSubstitutes = pgTable(
 
 /** Speed: one model call of a run, as measured by the hub. */
 export interface RunTiming {
-  kind: "classify" | "ack" | "model" | "check" | "review" | "goal" | "memory" | "read";
+  kind: "classify" | "ack" | "model" | "check" | "review" | "goal" | "memory" | "read" | "research";
+  /** One-based index within delegate_research. No task text in metrics. */
+  part?: number;
   /** The model's display name. */
   model: string | null;
   /** When the call started (ISO). */

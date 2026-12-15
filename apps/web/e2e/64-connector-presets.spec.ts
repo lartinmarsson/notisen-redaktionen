@@ -117,3 +117,28 @@ test("Appar lists the ready-made apps not added yet; an admin adds one from ther
     expect((await page.request.delete(`/api/admin/connectors/${connector.id}`)).ok()).toBe(true);
   }
 });
+
+test("pasting a known endpoint fills auth locally, only the explicit button checks an unknown endpoint", async ({ page }) => {
+  await signIn(page, "Martin");
+  const settings = await openConnectorsAdmin(page);
+  await settings.getByTestId("add-connector").click();
+  const form = settings.getByTestId("connector-form");
+  const url = form.getByLabel("Serverns adress (MCP)");
+  const mode = form.getByTestId("auth-mode");
+  let n = 0;
+  await page.route("**/api/admin/connectors/auth-hint", (route) => {
+    n++;
+    expect(route.request().postDataJSON()).toEqual({ url: "https://mcp.example/mcp" });
+    return route.fulfill({ json: { hint: "oauth" } });
+  });
+  await url.fill("https://gmailmcp.googleapis.com/mcp/v1self");
+  await expect(mode).toHaveValue("oauth");
+  await expect(form.getByLabel("Namn", { exact: true })).toHaveValue("Gmail");
+  await url.fill("https://gmailmcp.googleapis.com/other");
+  await expect(mode).toHaveValue("none");
+  await url.fill("https://mcp.example/mcp");
+  expect(n).toBe(0);
+  await form.getByRole("button", { name: "Identifiera inloggning" }).click();
+  await expect(mode).toHaveValue("oauth");
+  expect(n).toBe(1);
+});

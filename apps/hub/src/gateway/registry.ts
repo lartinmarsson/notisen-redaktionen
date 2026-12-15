@@ -38,6 +38,7 @@ function stripValidation(v: unknown): unknown {
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     // Inside "properties" the keys are argument names, never keywords.
     if (VALIDATION_ONLY.has(k) && typeof x !== "object") continue;
+    if ((k === "minimum" && x === Number.MIN_SAFE_INTEGER) || (k === "maximum" && x === Number.MAX_SAFE_INTEGER)) continue;
     out[k] = stripValidation(x);
   }
   return out;
@@ -48,7 +49,14 @@ function stripValidation(v: unknown): unknown {
  * (uuid and e-mail patterns, lengths) to keep the request small; the arguments are still validated in
  * full by the gateway. A connector's schema is sent as the server gave it.
  */
+const builtins = new WeakMap<RegisteredTool["schema"], Record<string, unknown>>();
+
 export function modelSchemaOf(tool: RegisteredTool): Record<string, unknown> {
   if (tool.jsonSchema || tool.connector) return jsonSchemaOf(tool);
-  return stripValidation(jsonSchemaOf(tool)) as Record<string, unknown>;
+  // Zod schemas are immutable. Never cache tool availability, rules or external MCP schemas.
+  const cached = builtins.get(tool.schema);
+  if (cached) return cached;
+  const compact = stripValidation(jsonSchemaOf(tool)) as Record<string, unknown>;
+  builtins.set(tool.schema, compact);
+  return compact;
 }

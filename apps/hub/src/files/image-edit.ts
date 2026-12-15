@@ -6,7 +6,7 @@ import { loadSharp } from "./image-convert.js";
  * the new sides with a blurred copy of the same picture (what news sites do with an upright photo) or a plain
  * colour.
  *
- * The result is always a JPEG, at most MAX_SIDE on its longest side.
+ * The result is a JPEG or WebP, at most MAX_SIDE on its longest side.
  */
 
 /** The longest side of an edited picture. */
@@ -17,6 +17,9 @@ const MAX_PIXELS = 60_000_000;
 const MIN_SIDE = 16;
 
 export interface ImageEdit {
+  output?: "jpg" | "webp";
+  /** Opaque rectangles on the auto-oriented original, before any crop or compositing. */
+  redact?: { left: number; top: number; width: number; height: number }[];
   /** Clockwise, after the picture has been turned the way it was taken. */
   rotate?: 90 | 180 | 270;
   /** A part of the picture, in percent of its width and height. */
@@ -76,6 +79,21 @@ export async function editImage(input: Buffer, edit: ImageEdit): Promise<EditedI
     throw new ImageEditError("Filen gick inte att öppna som bild (PNG, JPEG, WebP, GIF och AVIF går att redigera).");
   }
 
+  for (const rect of edit.redact ?? []) {
+    const { left, top, width, height } = rect;
+    if (![left, top, width, height].every(Number.isFinite) || left < 0 || top < 0 ||
+      width <= 0 || height <= 0 || left + width > 100 || top + height > 100) {
+      throw new ImageEditError("Maskeringen måste rymmas i bilden.");
+    }
+    const x0 = Math.floor(left * img.width / 100);
+    const x1 = Math.min(img.width, Math.ceil((left + width) * img.width / 100));
+    const y1 = Math.min(img.height, Math.ceil((top + height) * img.height / 100));
+    for (let y = Math.floor(top * img.height / 100); y < y1; y++) {
+      img.data.fill(0, (y * img.width + x0) * 3, (y * img.width + x1) * 3);
+    }
+  }
+  if (edit.redact?.length) done.push(`svart maskering på ${edit.redact.length} ställen, granska täckningen före användning`);
+
   if (edit.rotate) {
     img = await raw(from(img).rotate(edit.rotate));
     done.push(`roterad ${edit.rotate}° medurs`);
@@ -107,8 +125,15 @@ export async function editImage(input: Buffer, edit: ImageEdit): Promise<EditedI
       done.push(`beskuren till ${name}`);
     } else {
       // The whole picture is kept and the canvas grows: too tall a picture gets new sides, too wide one gets top and bottom.
-      const width = wide ? img.width : Math.round(img.height * ratio);
-      const height = wide ? Math.round(img.width / ratio) : img.height;
+      // Size the canvas before allocating it. A 4:1 output from a 4096px portrait
+      // would otherwise expand to 16384px across before being shrunk to thumbnail size.
+      const desiredWidth = wide ? img.width : Math.round(img.height * ratio);
+      const width = Math.min(desiredWidth, edit.width ?? MAX_SIDE, MAX_SIDE, Math.floor(MAX_SIDE * ratio));
+      const height = Math.min(MAX_SIDE, Math.round(width / ratio));
+      if (width < MIN_SIDE || height < MIN_SIDE) throw new ImageEditError("Bilden blir för liten.");
+      if (img.width > width || img.height > height) {
+        img = await raw(from(img).resize({ width, height, fit: "inside", withoutEnlargement: true }));
+      }
       const background = edit.background ?? "blur";
       let canvas: ReturnType<typeof sharp>;
       if (background === "blur") {
@@ -145,7 +170,9 @@ export async function editImage(input: Buffer, edit: ImageEdit): Promise<EditedI
   }
   if (img.width < MIN_SIDE || img.height < MIN_SIDE) throw new ImageEditError("Bilden blir för liten.");
 
-  const data = await from(img).jpeg({ quality: 90 }).toBuffer();
+  const data = edit.output === "webp" ? await from(img).webp({ quality: 85, effort: 3 }).toBuffer()
+    : await from(img).jpeg({ quality: 90 }).toBuffer();
+  if (edit.output === "webp") done.push("exporterad som WebP");
   return { data, width: img.width, height: img.height, done };
 }
 

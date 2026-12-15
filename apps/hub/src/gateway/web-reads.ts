@@ -20,6 +20,9 @@ export function reusableResponse(headers: IncomingHttpHeaders, now = Date.now())
 /** One active run, including its research parts. Never shared across runs or saved on disk.
  * The gateway still checks every call. Only public web I/O is shared, never an approval or a model answer. */
 export class WebReads {
+  /** A scan can select the changed part inside an authorized read, without a second fetch. */
+  constructor(readonly selectPart?: (page: FetchedPage, parts: readonly string[]) => number | undefined) {}
+
   readonly pages = new RecentReads<FetchedPage>(12, PAGE_TTL_MS, (p) =>
     p.reuse !== false && p.text.length + (p.menuLinks?.length ?? 0) + (p.title?.length ?? 0) +
       (p.contact?.length ?? 0) + (p.description?.length ?? 0) <= 256_000,

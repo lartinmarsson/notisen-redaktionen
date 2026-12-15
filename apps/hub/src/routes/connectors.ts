@@ -23,6 +23,9 @@ import {
   UpdateConnectorRequestSchema,
 } from "@redaktionen/shared";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { defaultConnectorNet } from "../connectors/net.js";
+import { authHint } from "../connectors/oauth.js";
 import { requireAdmin, requireUser, sessionToken } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import { AppError, conflict } from "../lib/errors.js";
@@ -33,6 +36,11 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
   const svc = ctx.connectors;
 
   // ------------------------------------------------------------------ admin
+  app.post("/admin/connectors/auth-hint", async (req) => {
+    requireAdmin(req);
+    const { url } = parse(z.object({ url: z.url().max(2000) }).strict(), req.body);
+    return { hint: await authHint(url, { ...defaultConnectorNet, ...ctx.config.connectors.net }) };
+  });
 
   app.get("/admin/connectors", async (req): Promise<AdminConnectorsResponse> => {
     requireAdmin(req);

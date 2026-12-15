@@ -355,7 +355,7 @@ export const api = {
     post<FeedbackResponse>(`/messages/${messageId}/feedback`, body),
 
   // runs & activity
-  runs: (botId: string) => get<RunsResponse>(`/bots/${botId}/runs${qs({ limit: 30 })}`),
+  runs: (botId: string) => get<RunsResponse>(`/bots/${botId}/runs${qs({ limit: 30, summary: "1" })}`),
   run: (runId: string) => get<RunDetailResponse>(`/runs/${runId}`),
   stopRun: (runId: string) => post<StopRunResponse>(`/runs/${runId}/stop`),
   botEvents: (botId: string, cursor?: string) =>
@@ -631,6 +631,7 @@ export const api = {
     models: () => get<ModelsResponse>("/admin/models"),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),
+    authHint: (url: string) => post<{ hint: "oauth" | "key" | "unknown" }>("/admin/connectors/auth-hint", { url }),
     createConnector: (body: CreateConnectorRequest) => post<CreateConnectorResponse>("/admin/connectors", body),
     connectorUsage: (id: string) => get<ConnectorUsageResponse>(`/admin/connectors/${id}/usage`),
     updateConnector: (id: string, body: UpdateConnectorRequest) =>

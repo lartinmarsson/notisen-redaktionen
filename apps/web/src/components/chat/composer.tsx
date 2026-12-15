@@ -9,6 +9,7 @@ import { errorMessage, UPLOAD_MAX_BYTES, uploadWorkspaceFile } from "@/lib/api";
 import { formatBytes } from "@/lib/skills-queries";
 import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
 import { Spinner } from "../ui/spinner";
+import { Dictation } from "./dictation";
 
 export type ComposerHandle = { focus: () => void; addFiles: (files: File[]) => void; insertPrompt: (prompt: string) => void };
 
@@ -107,6 +108,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // "Viktigt" holds for the next message only, like the tier.
   const [important, setImportant] = useState(false);
   const [sending, setSending] = useState(false);
+  const [dictating, setDictating] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   // The @ list: the query typed after "@" at the caret, and the highlighted option.
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
@@ -225,7 +227,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const submit = async () => {
     // A message needs words; files alone get a plain line saying so.
     const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
-    if (!t || sending || uploading) return;
+    if (!t || sending || uploading || dictating) return;
     setSending(true);
     const ok = await onSend(t, working ? null : tier, ready, importantChoice && important);
     setSending(false);
@@ -411,6 +413,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
               data-testid="composer-input"
             />
+            <Dictation busy={setDictating} disabled={sending} onText={(words) => {
+              setText((draft) => draft ? draft + (draft.match(/\s$/) ? "" : " ") + words : words);
+              area.current?.focus();
+            }} />
             {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
             {importantChoice && <ImportantToggle on={important} onChange={setImportant} />}
             {working && (
@@ -432,7 +438,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={(!text.trim() && ready.length === 0) || sending || uploading}
+              disabled={(!text.trim() && ready.length === 0) || sending || uploading || dictating}
               aria-label={working ? "Skicka som styrning" : "Skicka"}
               className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-35 ${working ? "" : "ml-auto sm:ml-0"}`}
               data-testid="send-button"

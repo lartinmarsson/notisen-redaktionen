@@ -8,6 +8,7 @@ import {
   type SuggestionRule,
   type SuggestionSource,
   type SuggestionsQuery,
+  watchCompetencies,
 } from "@redaktionen/shared";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -162,6 +163,10 @@ export class SuggestionService {
     const { db } = this.app;
     const bot = await findBot(db, botId);
     if (!bot) return "Fel: Boten finns inte.";
+    if (watchCompetencies(bot.scanWatch).some((role) => role !== "operations") &&
+      !input.boardPostId && !input.sources.length) {
+      return "Sparades inte. Ange minst en källa i sources. Använd en neutral beteckning för ett konfidentiellt tips utan uppgifter om tipsaren.";
+    }
     const now = this.now();
     const [{ n }] = (await db.select({ n: count() }).from(suggestions).where(eq(suggestions.scanRunId, runId))) as [{ n: number }];
     if (Number(n) >= MAX_SUGGESTIONS_PER_SCAN) {

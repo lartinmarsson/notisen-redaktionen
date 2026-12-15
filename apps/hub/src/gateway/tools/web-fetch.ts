@@ -245,8 +245,10 @@ const EMPTY = "[Sidan gav ingen läsbar text. Den byggs kanske med JavaScript �
 const TOO_BIG = `[Sidan var större än ${MAX_BYTES / 1_000_000} MB; bara början lästes.]`;
 
 /** One part of the page, with a header saying which part it is and how to get the next. */
-export function formatPart(page: FetchedPage, part: number, note: string | null = null): string {
+export function formatPart(page: FetchedPage, part: number, note: string | null = null,
+  selectPart?: (page: FetchedPage, parts: readonly string[]) => number | undefined): string {
   const parts = splitParts(page.text, PART_CHARS);
+  part = selectPart?.(page, parts) ?? part;
   const n = parts.length;
   if (part > n) throw new ToolError(`Sidan har bara ${n} ${n === 1 ? "del" : "delar"}. Hämta del 1${n > 1 ? `–${n}` : ""}.`);
   const partLine = n === 1 ? null : part < n ? `Del ${part} av ${n}. Hämta nästa med del: ${part + 1}.` : `Del ${part} av ${n} (sista delen).`;
@@ -353,8 +355,23 @@ async function answerFromPage(ctx: ToolContext, page: FetchedPage, question: str
 }
 
 /** Compact evidence for company research. Offer real links from the page, never invent or open a URL. */
-export function contactResult(page: FetchedPage): string {
+export function contactResult(page: FetchedPage, orgnr?: string): string {
   const found = page.contact ?? contactLine(findContacts(page.text));
+  const contacts = findContacts(found ?? "");
+  const expected = orgnr?.replace("-", "");
+  const match = !expected ? null : contacts.orgNrs.length === 0
+    ? "Org.nr saknas i utdraget. Kopplingen till bolaget är obekräftad."
+    : contacts.orgNrs.some((n) => n.replace("-", "") !== expected)
+      ? "Konflikt eller flera org.nr på sidan. Avstå från automatisk sparning."
+      : "Org.nr stämmer med angivet bolag. Kontrollera vem adressen tillhör.";
+  // Show short, literal context, never infer an address, role or person from a domain.
+  const snippets: string[] = [];
+  for (const address of contacts.emails) {
+    const pos = page.text.indexOf(address);
+    if (pos < 0 || snippets.some((snippet) => snippet.includes(address))) continue;
+    const excerpt = page.text.slice(Math.max(0, pos - 85), pos + address.length + 45).trim();
+    snippets.push(excerpt);
+  }
   const next = new Set<string>();
   const source = new URL(page.url);
   for (const match of [page.menuLinks, page.text].join("\n").matchAll(/\[([^\]\n]{1,100})\]\((https?:\/\/[^\s)]+)\)/gi)) {
@@ -369,18 +386,26 @@ export function contactResult(page: FetchedPage): string {
     `Källa: ${page.url}`,
     page.title?.slice(0, 180),
     found ?? "Inga kontaktuppgifter hittades i den lästa texten.",
+    match,
+    ...snippets.map((s) => `Utdrag: ${s}`),
     page.truncated ? TOO_BIG : null,
     next.size ? `Relevanta länkar på sidan: ${[...next].join(" · ")}` : null,
   ].filter(Boolean).join("\n");
 }
 
+/** Keep free-form questions (especially requests for a particular person) on the reader. */
+export function directContacts(question?: string): boolean {
+  return /^(?:(?:visa|hitta|hämta|lista|ge mig|find|show)\s+)?(?:kontakt(?:uppgifter|information)?|e-?post(?:adress(?:er)?)?|mejl(?:adress(?:er)?)?|email(?: addresses)?|contact details)(?: på sidan| på webbplatsen)?[.?!]?$/iu.test(question?.trim() ?? "");
+}
+
 export const webFetchTool = defineTool({
   name: "web_fetch",
   description:
-    'Läs webbsida eller PDF. fraga="kontakt" ger direkt mejl, telefon, org.nr och kontaktlänkar. Annan fraga ger svar med citat. Utan fråga får du text i delar.',
+    'Läs webb/PDF i delar. fraga ger citat. fraga="kontakt" ger mejl, telefon och länkar direkt. orgnr jämför lokalt.',
   schema: z.object({
     url: z.string().min(1).max(2000),
     fraga: z.string().trim().max(500).optional(),
+    orgnr: z.string().trim().regex(/^\d{2}[2-9]\d{3}-?\d{4}$/).optional(),
     del: z.number().int().min(1).max(999).optional(),
     uppdatera: z.boolean().optional().describe("Hämta på nytt inom 60 s"),
   }),
@@ -403,12 +428,12 @@ export const webFetchTool = defineTool({
   execute: async (args, ctx) => {
     const read = () => fetchPage(args.url, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
     const page = await (ctx.webReads?.pages.get(args.url, !!args.uppdatera, read) ?? read());
-    if (/^(kontakt|kontaktuppgifter|e-?post|mejl)$/i.test(args.fraga ?? "")) return contactResult(page);
+    if (directContacts(args.fraga) || (!args.fraga && args.orgnr)) return contactResult(page, args.orgnr);
     if (args.fraga) {
       const answer = await answerFromPage(ctx, page, args.fraga);
       if (answer) return answer;
       return formatPart(page, 1, "[Frågan kunde inte läsas ut av en snabb läsning, så här är sidan som text.]");
     }
-    return formatPart(page, args.del ?? 1);
+    return formatPart(page, args.del ?? 1, null, ctx.webReads?.selectPart);
   },
 });

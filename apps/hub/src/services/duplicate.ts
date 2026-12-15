@@ -89,6 +89,8 @@ export async function duplicateBot(ctx: AppContext, user: UserRow, botId: string
         scanNextAt: _sn,
         scanLastAt: _sl,
         scanBoardSince: _sb,
+        scanCheck: _sc,
+        scanWatch: _sw,
         proactivePausedUntil: _pp,
         budgetNotifiedOn: _bn,
         budgetWarnedOn: _bw,

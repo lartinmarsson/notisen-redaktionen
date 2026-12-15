@@ -115,16 +115,7 @@ async function advertisedResourceMetadata(
   acceptable: (advertised: URL) => Promise<unknown>,
 ): Promise<URL | undefined> {
   try {
-    const res = await fetchFn(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 0,
-        method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Stringer", version: "1" } },
-      }),
-    });
+    const res = await fetchFn(url, initializeRequest());
     await res.body?.cancel().catch(() => undefined);
     if (res.status !== 401) return undefined;
     const advertised = extractWWWAuthenticateParams(res).resourceMetadataUrl;
@@ -382,4 +373,33 @@ export async function revokeToken(o: ResolvedOAuth, token: string, hint: "refres
   } catch {
     // The tokens are deleted locally either way.
   }
+}
+
+function initializeRequest(): RequestInit {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 0, method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Stringer", version: "1" } },
+    }),
+  };
+}
+
+/** Admin-initiated probe only. No credentials, registration, tool calls or metadata fetch.
+ * A bare Bearer challenge is ambiguous; a successful initialize doesn't guarantee anonymous tools. */
+export async function authHint(raw: string, net: ConnectorNet): Promise<"oauth" | "key" | "unknown"> {
+  const url = URL.parse(raw);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return "unknown";
+  try {
+    const res = await withTimeout(guardedFetch(net, []), 5000)(url, initializeRequest());
+    await res.body?.cancel().catch(() => undefined);
+    if (res.status !== 401) return "unknown";
+    const auth = res.headers.get("www-authenticate") ?? "";
+    if (/^api[-_]?key(?:\s|$)/i.test(auth)) return "key";
+    if (/^bearer\s/i.test(auth) && extractWWWAuthenticateParams(res).resourceMetadataUrl?.protocol === "https:") return "oauth";
+  } catch {
+    // Never echo a URL, a response body or headers into the form.
+  }
+  return "unknown";
 }

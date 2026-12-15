@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BotCompetenciesSchema } from "./bot-competencies.js";
 import { IdSchema, TimestampSchema } from "./common.js";
 
 export const BotStatusSchema = z.enum(["idle", "working", "waiting", "error"]);
@@ -129,6 +130,8 @@ export const BotSchema = z.object({
   isPrimary: z.boolean(),
   /** The scan (P-01) is on; see GET /bots/:id/scan. */
   scanEnabled: z.boolean(),
+  /** Private to the owner, so the first task suggestions need no extra request. */
+  competencies: BotCompetenciesSchema.optional(),
   /**
    * The bot may use the browser (W-02). Off by default; only the owner turns it on
    * (PATCH /bots/:id { browserEnabled }) — no tool can (L-08). Off: no browser tools are offered.
@@ -181,6 +184,9 @@ export type BotPublic = z.infer<typeof BotPublicSchema>;
 /** POST /bots */
 export const CreateBotRequestSchema = z.object({
   name: BotNameSchema,
+  /** Ready-made bots start without inherited apps. Later changes use the owner's scan settings. */
+  competencies: BotCompetenciesSchema.optional(),
+  startWithoutApps: z.boolean().optional(),
   label: z.string().trim().max(60).nullable().optional(),
   area: z.string().trim().max(300).nullable().optional(),
   instructions: z.string().max(20000).nullable().optional(),
@@ -219,7 +225,7 @@ export function autonomyLevel(bot: { freeBrowsing: boolean; autonomy: BotAutonom
 }
 
 /** PATCH /bots/:id — all fields optional. Changing modelId never touches memory or history. */
-export const UpdateBotRequestSchema = CreateBotRequestSchema.partial().extend({
+export const UpdateBotRequestSchema = CreateBotRequestSchema.omit({ competencies: true, startWithoutApps: true }).partial().extend({
   /** A changed avatar is given whole, colour included. */
   avatar: AvatarSchema.optional(),
   /** One of the owner's own sections, or null for none. Only this route: a bot cannot move bots. */

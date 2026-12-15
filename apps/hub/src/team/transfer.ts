@@ -225,7 +225,8 @@ export class TransferService {
         const [row] = await tx
           .update(bots)
           // Fri surfning and the level risk the owner's own data: the new owner sets them if they want them.
-          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, autonomy: "ask", updatedAt: new Date() })
+          .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, autonomy: "ask",
+            scanWatch: null, scanCheck: null, ...(locked.scanWatch ? { scanEnabled: false, scanNextAt: null } : {}), updatedAt: new Date() })
           .where(eq(bots.id, bot.id))
           .returning();
         const own = { ownerId: to.id };

@@ -109,14 +109,18 @@ const CROP = /^(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3})$/;
 export const editImageTool = defineTool({
   name: "edit_image",
   description:
-    'Redigera en bild i arbetsytan utan AI (minst en åtgärd). Sparas som ny JPEG i bilder/; originalet rörs inte. Stående bild till liggande: format "16:9".',
+    'Redigera till ny fil i bilder/. Format t.ex. "16:9". crop och redact i procent från vänster,topp,bredd,höjd.',
   schema: z.object({
-    path: z.string().min(1).max(500).describe("Bilden i arbetsytan."),
-    format: z.string().max(5).optional().describe('Bredd:höjd, t.ex. "16:9".'),
-    mode: z.enum(["extend", "crop"]).optional().describe("Med format: extend (standard) fyller ut sidorna med en suddig kopia, crop beskär."),
-    crop: z.string().max(15).optional().describe('Utsnitt "vänster,topp,bredd,höjd" i procent.'),
-    rotate: z.number().int().optional().describe("90, 180 eller 270 grader medurs."),
-    width: z.number().int().min(100).max(4096).optional().describe("Största bredd i px."),
+    path: z.string().min(1).max(500),
+    format: z.string().max(5).optional(),
+    mode: z.enum(["extend", "crop"]).optional(),
+    crop: z.string().max(15).optional(),
+    rotate: z.number().int().optional().describe("90/180/270° medurs"),
+    width: z.number().int().min(100).max(4096).optional(),
+    output: z.enum(["jpg", "webp"]).optional(),
+    background: z.enum(["blur", "black", "white"]).optional(),
+    focus: z.enum(["auto", "center", "top", "bottom", "left", "right"]).optional(),
+    redact: z.array(z.string().max(15)).min(1).max(12).optional().describe("Svarta fält före rotation. Granska resultatet."),
   }),
   toolClass: "write",
   categories: [],
@@ -124,9 +128,16 @@ export const editImageTool = defineTool({
   statusLine: () => "Redigerar bilden …",
   summarize: (a) => `Redigera bilden ${a.path}${a.format ? ` till formatet ${a.format}` : ""}`,
   async execute(args, ctx): Promise<ToolOutput> {
-    if (!args.format && !args.crop && !args.rotate && !args.width) {
-      throw new ToolError("Ange minst en åtgärd: format, crop, rotate eller width.");
+    if (!args.format && !args.crop && !args.rotate && !args.width && !args.output && !args.redact) {
+      throw new ToolError("Ange minst en åtgärd: format, crop, rotate, width, output eller redact.");
     }
+    if (args.focus && (!args.format || args.mode !== "crop")) throw new ToolError("focus kräver format och mode crop.");
+    const redact = args.redact?.map((value) => {
+      const m = CROP.exec(value.replace(/\s+/g, ""));
+      if (!m) throw new ToolError("Skriv varje maskering som vänster,topp,bredd,höjd i procent.");
+      return { left: Number(m[1]), top: Number(m[2]), width: Number(m[3]), height: Number(m[4]) };
+    });
+    if (args.background && (!args.format || args.mode === "crop")) throw new ToolError("background kräver format och mode extend.");
     let format: { w: number; h: number } | undefined;
     if (args.format) {
       const m = /^(\d{1,2}):(\d{1,2})$/.exec(args.format.trim());
@@ -154,6 +165,7 @@ export const editImageTool = defineTool({
     let edited;
     try {
       edited = await editImage(await readFile(file), {
+        output: args.output, redact, focus: args.focus, background: args.background,
         ...(args.rotate ? { rotate: args.rotate as 90 | 180 | 270 } : {}),
         ...(crop ? { crop } : {}),
         ...(format ? { format, mode: args.mode ?? "extend" } : {}),
@@ -164,7 +176,7 @@ export const editImageTool = defineTool({
       throw err;
     }
     const stem = path.basename(file).replace(/\.[a-z0-9]{2,5}$/i, "");
-    const name = `${imageSlug(stem).slice(0, 30)}-redigerad-${tail()}.jpg`;
+    const name = `${imageSlug(stem).slice(0, 30)}-redigerad-${tail()}.${args.output ?? "jpg"}`;
     const shown = await saveToPictures(ctx, name, edited.data);
     const id = await showToModel(ctx, edited.data);
     return {

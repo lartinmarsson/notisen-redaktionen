@@ -4,10 +4,21 @@ import { extractPdf, formatPdfRead, NO_TEXT_LAYER, PDF_MAX_PAGES, PdfError, page
 import type { ChatMessage } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 import { makePdf } from "./support/make-pdf.js";
+import { searchPdf } from "../src/files/pdf.js";
 
 /** PDFs a person attaches or a bot finds: their text, page by page, as data (G-07). */
 
 describe("the PDF reader", () => {
+  it("finds literal Swedish phrases across lines, reports gaps and bounds the evidence", async () => {
+    const pdf = await extractPdf(makePdf(["", "Nästa\nÅR (A)", ...Array(14).fill("Nästa År (A)"), "Slut"]));
+    const excerpt = searchPdf(pdf, "nästa år (a)");
+    expect(excerpt).toContain("Sida 2 · Nästa ÅR (A)");
+    expect(excerpt).toContain("1 sida saknar");
+    expect(excerpt).toContain("Visar 12 träffsidor");
+    expect(excerpt).not.toContain("Sida 15 ·");
+    expect(searchPdf(pdf, ".*")).toContain("träff på 0 sidor");
+    expect(() => searchPdf(pdf, " ")).toThrow(PdfError);
+  });
   it("takes the text out page by page, with markers", async () => {
     const pdf = await extractPdf(makePdf(["Avtal om hyra\nParterna är (A) och (B).", "Hyran är 5 000 kr i månaden."]));
     expect(pdf.totalPages).toBe(2);

@@ -62,6 +62,7 @@ import { ImprovementService } from "./improvement/proposals.js";
 import { ReflectionService } from "./improvement/reflection.js";
 import { registerImprovementRoutes } from "./routes/improvement.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
+import { registerVoiceRoutes } from "./routes/voice.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerBrowserRoutes } from "./routes/browser.js";
 import { SlackService } from "./slack/service.js";
@@ -222,6 +223,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   registerRealtimeRoutes(app, ctx);
   registerBrowserRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
+  registerVoiceRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
   registerImprovementRoutes(app, ctx);
   registerSlackRoutes(app, ctx);

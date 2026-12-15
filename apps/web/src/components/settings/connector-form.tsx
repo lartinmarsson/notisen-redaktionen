@@ -15,7 +15,7 @@ import { api, errorMessage } from "@/lib/api";
 import type { ConnectorPreset } from "@/lib/connector-presets";
 import { AUTH_MODE_LABELS, TRANSPORT_LABELS } from "@/lib/labels";
 import { useConnectorHubInfo } from "@/lib/queries";
-import { hostOf } from "@/lib/preset-match";
+import { hostOf, presetForAddress } from "@/lib/preset-match";
 import { brandIconFor, ConnectorIcon } from "../connectors/connector-icon";
 import { AVATAR_COLORS } from "../ui/avatar";
 import { Badge } from "../ui/badge";
@@ -186,7 +186,8 @@ export function ConnectorForm({
   onDone: (saved: AdminConnector | null, sync?: CreateConnectorSync | null) => void;
 }) {
   const editing = connector !== undefined;
-  const p = editing ? undefined : preset;
+  const [matched, setMatched] = useState<ConnectorPreset>();
+  const p = editing ? undefined : preset ?? matched;
   const hubInfo = useConnectorHubInfo();
   const commandsEnabled = hubInfo.data?.commandsEnabled ?? false;
   const [kind, setKind] = useState<ConnectorKind>(connector?.kind ?? "remote");
@@ -202,6 +203,8 @@ export function ConnectorForm({
   const [initial, setInitial] = useState(connector?.icon.initial ?? p?.initial ?? "");
   const [color, setColor] = useState<string>(connector?.icon.color ?? p?.color ?? AVATAR_COLORS[0]);
   const [url, setUrl] = useState(connector?.url ?? p?.url ?? "");
+  const [hint, setHint] = useState<{ address: string; text: string }>();
+  const [checking, setChecking] = useState(false);
   const [transport, setTransport] = useState<ConnectorTransport>(connector?.transport ?? "auto");
   const [replaceHeaders, setReplaceHeaders] = useState(!editing || connector.headerNames.length === 0);
   const [headers, setHeaders] = useState<Row[]>([]);
@@ -215,6 +218,39 @@ export function ConnectorForm({
   const [scope, setScope] = useState(connector?.auth.oauth?.scope ?? p?.scope ?? "");
   const [clientId, setClientId] = useState(connector?.auth.oauth?.clientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
+  const changeAddress = (value: string) => {
+    setUrl(value);
+    setHint(undefined);
+    if (editing || preset) return;
+    const known = presetForAddress(value);
+    if (matched && known?.key !== matched.key) {
+      if (scope === matched.scope) setScope("");
+      if (name === matched.name) setName("");
+      if (mode === matched.mode) setMode("none");
+      if (secretLabel === matched.secretLabel) setSecretLabel("");
+      setMatched(undefined);
+    }
+    if (known && !secret && !clientSecret && !clientId && !headers.length && (mode === "none" || matched)) {
+      setMatched(known);
+      if (!name || name === matched?.name) setName(known.name);
+      setMode(known.mode);
+      setScope(known.scope ?? "");
+      setSecretLabel(known.secretLabel ?? "");
+    }
+  };
+  const checkSignIn = async () => {
+    const address = url.trim();
+    setChecking(true);
+    try {
+      const { hint: choice } = await api.admin.authHint(address);
+      if (choice === "oauth") setMode("oauth");
+      if (choice === "key") setMode("user_secret");
+      setHint({ address, text: choice === "oauth" ? "Servern anger OAuth. Kontrollera behörigheterna innan du sparar."
+        : choice === "key" ? "Servern anger API-nyckel. Kontrollera header och prefix i tjänstens dokumentation."
+        : "Inloggningen kunde inte avgöras. Välj metod nedan enligt tjänstens dokumentation." });
+    } catch { setHint({ address, text: "Kontrollen misslyckades. Du kan välja inloggning själv." }); }
+    finally { setChecking(false); }
+  };
   const [clearClientSecret, setClearClientSecret] = useState(false);
   const [enabled, setEnabled] = useState(connector?.enabled ?? true);
   const [busy, setBusy] = useState(false);
@@ -281,6 +317,7 @@ export function ConnectorForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (checking || busy) return;
     setError(null);
     if (!editing && mode === "shared_secret" && !secret) return setError("Ange den delade nyckeln.");
     if (isCommand && !command.trim()) return setError("Ange kommandot som startar servern.");
@@ -435,6 +472,7 @@ export function ConnectorForm({
               value={kind}
               options={KIND_OPTIONS}
               onChange={(v) => {
+                if (checking) return;
                 setKind(v);
                 if (v === "command" && mode !== "none" && mode !== "user_secret") setMode("none");
               }}
@@ -496,7 +534,7 @@ export function ConnectorForm({
       ) : (
         <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
           <Field label="Serverns adress (MCP)" htmlFor={`c-url-${idp}`} hint="t.ex. https://mcp.exempel.se/mcp">
-            <TextInput id={`c-url-${idp}`} value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" spellCheck={false} />
+            <TextInput id={`c-url-${idp}`} value={url} onChange={(e) => changeAddress(e.target.value)} disabled={checking} inputMode="url" spellCheck={false} />
           </Field>
           <Field label="Transport" htmlFor={`c-transport-${idp}`}>
             <Select id={`c-transport-${idp}`} value={transport} onChange={(e) => setTransport(e.target.value as ConnectorTransport)}>
@@ -537,10 +575,20 @@ export function ConnectorForm({
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1.5 text-[13.5px] font-medium">Inloggning</legend>
+        {!editing && !isCommand && !p && /^https:\/\/[^?#@]+$/i.test(url.trim()) && !secret && !clientSecret && !clientId && (
+          <div className="flex flex-col items-start gap-1">
+            <Button type="button" size="sm" disabled={checking || busy} onClick={() => void checkSignIn()}>
+              {checking ? "Kontrollerar …" : "Identifiera inloggning"}
+            </Button>
+            <p className="text-[13px] text-text-3" role="status">{hint?.address === url.trim() ? hint.text :
+              "Gör ett anonymt MCP-anrop till adressen. Inga nycklar eller egna headers skickas."}</p>
+          </div>
+        )}
         <Select
           aria-label="Inloggning"
+          disabled={checking}
           value={mode}
-          onChange={(e) => setMode(e.target.value as ConnectorAuthMode)}
+          onChange={(e) => { setHint(undefined); setMode(e.target.value as ConnectorAuthMode); }}
           data-testid="auth-mode"
           className="max-w-sm"
         >
@@ -648,7 +696,7 @@ export function ConnectorForm({
       )}
       <ErrorText error={error} />
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" disabled={busy || name.trim().length < 2 || (isCommand ? !command.trim() : !url.trim())}>
+        <Button type="submit" variant="primary" disabled={busy || checking || name.trim().length < 2 || (isCommand ? !command.trim() : !url.trim())}>
           {busy && <Spinner className="size-3.5" />}
           {editing ? "Spara" : "Lägg till koppling"}
         </Button>

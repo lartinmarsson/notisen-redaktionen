@@ -1,9 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { RecentReads, reusableResponse, WebReads } from "../src/gateway/web-reads.js";
 import { extractPage } from "../src/gateway/tools/page-reader.js";
-import { contactResult, type FetchedPage } from "../src/gateway/tools/web-fetch.js";
+import { contactResult, directContacts, type FetchedPage } from "../src/gateway/tools/web-fetch.js";
 
 describe("public web reads", () => {
+  it("extracts evidence and flags conflicts without treating a company match as proof of identity", () => {
+    const page = { url: "https://firma.test", title: null, truncated: false, description: null, contact: null, menuLinks: null,
+      text: "Org.nr 556677-8899. Försäljningschef Anna Test · anna@firma.test" };
+    expect(contactResult(page, "5566778899")).toContain("Org.nr stämmer");
+    expect(contactResult(page, "556677-8899")).toContain("Försäljningschef Anna Test");
+    expect(contactResult(page, "556677-8822")).toContain("Konflikt");
+    expect(contactResult({ ...page, text: page.text + " Org.nr 556677-8822" }, "5566778899")).toContain("Konflikt");
+    expect(contactResult({ ...page, text: "" }, "5566778899")).toContain("obekräftad");
+    expect(directContacts("Hitta mejladresser på sidan.")).toBe(true);
+    expect(directContacts("Visa e-post till styrelsen")).toBe(false);
+    expect(directContacts("Vad är kontaktpersonens roll?")).toBe(false);
+  });
+
   it("only keeps responses fresh for at least the local reuse window", () => {
     expect(reusableResponse({ "cache-control": "max-age=300, public", age: "30" })).toBe(true);
     expect(reusableResponse({ "cache-control": "max-age=300, private" })).toBe(false);

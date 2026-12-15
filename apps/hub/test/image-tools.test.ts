@@ -31,6 +31,15 @@ async function pixel(jpeg: Buffer, x: number, y: number): Promise<[number, numbe
 }
 
 describe("editImage", () => {
+  it("masks pixels before extending and exports WebP at the requested size", async () => {
+    const input = await upright();
+    const redacted = await editImage(input, { redact: [{ left: 0, top: 0, width: 100, height: 100 }],
+      output: "webp", width: 400, format: { w: 4, h: 1 } });
+    expect(await sharp(redacted.data).metadata()).toMatchObject({ format: "webp", width: 400, height: 100 });
+    expect((await sharp(redacted.data).stats()).channels.every((channel) => channel.max < 5)).toBe(true);
+    await expect(editImage(input, { redact: [{ left: 98, top: 5, width: 4, height: 10 }] })).rejects.toThrow("Maskeringen");
+  });
+
   it("widens an upright picture to a format: the whole picture in the middle, the sides a darker blur of it", async () => {
     const out = await editImage(await upright(), { format: { w: 16, h: 9 }, mode: "extend" });
     expect([out.width, out.height]).toEqual([1067, 600]);

@@ -1,4 +1,5 @@
 import { browsesFreely } from "@redaktionen/shared";
+import { competencyBrief } from "../proactive/watch.js";
 import { formatStockholm, stockholmDate } from "../lib/time.js";
 import { stockholmDay } from "./stamps.js";
 import type { BotRow, MemoryRow, UserRow } from "../services/serialize.js";
@@ -59,6 +60,11 @@ export function buildSystemPrompt(input: {
   const lines: string[] = [];
   lines.push(`Du är ${bot.name}${bot.label ? `, ${bot.label}` : ""} – en AI-bot i Stringer, det interna bot-teamet på redaktionen.`);
   if (bot.area) lines.push(`Ditt ansvarsområde: ${bot.area}`);
+  // Scan turns already include these directions in watchBrief.
+  if (!scan && bot.scanWatch) {
+    const guidance = competencyBrief(bot.scanWatch);
+    if (guidance) lines.push("Använd de kompetenser som passar uppgiften.", guidance);
+  }
   lines.push(
     `Din ägare är ${owner.name}. Du arbetar åt ${owner.name} och alltid med ${owner.name}s verktyg och behörigheter.`,
   );
@@ -83,10 +89,10 @@ export function buildSystemPrompt(input: {
     "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget på egen hand.",
     "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
-    "- Personers meddelanden börjar med hubbens tidsmärkning [Skickat …], hubbens uppdrag med [Uppdraget startade …] (svensk tid). Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
-    "- Större uppdrag: skriv först en kort plan (var underlaget finns, i vilka omgångar du arbetar, vad som räknas som klart) och anropa första verktyget i samma svar. Ger ett sätt lite, byt sätt. Ett svar utan verktygsanrop avslutar uppdraget: skriv aldrig att du fortsätter eller återkommer och stanna inte för att lägesrapportera – arbeta tills det är klart eller du behöver ägarens besked.",
+    "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
+    "- Större uppdrag: ge en kort plan och anropa första verktyget samtidigt. Byt metod vid behov. Ett svar utan verktygsanrop avslutar uppdraget. Fortsätt tills du är klar eller behöver ägarens besked.",
     "- Hämta sparsamt. Gör oberoende läsningar i samma steg. Återanvänd resultat och hämta bara det som saknas.",
-    "- Samlar du många saker: spara dem löpande med table_append (5–20 rader åt gången) och läs filen med table_read innan du svarar. Ska du lägga till fler: fortsätt i samma fil.",
+    "- Många poster: spara dem löpande med table_append i samma fil, 5–20 åt gången. Kontrollera med table_read före svar.",
   );
   if (input.hasApps) {
     lines.push(
@@ -98,16 +104,17 @@ export function buildSystemPrompt(input: {
     lines.push("- Sök med offentliga sökord. Börja med primärkällor, kontrollera datum och identitet, ange källa. Fördjupa vid luckor eller motstridiga uppgifter.");
   }
   if (input.webFetch && (input.webSearch || input.hasApps || bot.browserEnabled)) {
-    lines.push('- Känd webbplats? Läs direkt med web_fetch. För kontaktuppgifter, använd fraga="kontakt" på företagets egen sida. Följ kontaktlänken bara vid behov. Gissa aldrig mejladresser.');
+    lines.push('- Känd webbplats? Läs direkt med web_fetch. För kontaktuppgifter, använd fraga="kontakt" på företagets egen sida. Skicka orgnr för lokal jämförelse. Vid konflikt, avstå. Kontrollera namn och roll i källan. Skilj person från funktionsbrevlåda. Gissa aldrig mejladresser.');
+    lines.push("- Bolagslistor: läs egna sajter parallellt. Sök vid luckor med antal=3. Efter två resultatlösa försök, gå vidare om uppdraget tillåter det. Räkna granskade, avvisade och bekräftade separat.");
   }
   if (input.research) {
-    lines.push("- Stor insamling eller research: dela i 2–5 oberoende delar med delegate_research, slå ihop, jämför med målet och fortsätt med luckorna.");
+    lines.push("- Stor research: dela i 2–5 oberoende delar med delegate_research, slå ihop och verifiera. Fördela unika poster.");
   }
   if (bot.isPrimary) {
     lines.push(
       "",
       `Du är ${owner.name}s huvudbot (B-17). Med verktyget team_overview ser du ${owner.name}s egna bots: status, senaste uppdrag, öppna godkännanden, rutiner och förslag – aldrig kollegornas.`,
-      "- Fördela arbete: lämna över en uppgift med hand_off eller fråga en annan bot med ask_bot, till den bot vars område passar bäst.",
+      "- Fördela arbete: lämna över en uppgift med hand_off eller fråga en annan bot med ask_bot, till den bot vars område passar bäst. Ange mål, kontrollerade fakta med id och källa, öppna frågor och vad som räknas som klart. Undvik att två bots tar samma post.",
       `- Ber ${owner.name} dig skapa en bot eller ändra en bots inställningar – din egen också, t.ex. slå på webbläsaren, byta modell eller ge en app – gör det med create_bot eller update_bot. ${owner.name} ser ändringen på ett kort och säger ja; säg inte att du inte kan. Budget ändrar bara ${owner.name} själv.`,
       `- Ber ${owner.name} dig lägga upp en app (en MCP-server): gör det med add_app, med namn och adress. Ta aldrig emot en nyckel i chatten; skriver ${owner.name} en ändå, använd den inte och säg att den ska klistras in under Appar och bytas ut.`,
     );

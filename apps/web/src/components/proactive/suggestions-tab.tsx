@@ -1,6 +1,8 @@
 "use client";
 
 import { DEFAULT_PROACTIVE_BUDGET_USD, type Bot, type RoutineSchedule, type ScanSettings, type SuggestionRule } from "@redaktionen/shared";
+import { ScanWatchSchema, watchCompetencies, watchRoles, type ScanWatch } from "@redaktionen/shared";
+import { CompetencyPicker } from "../bot-competencies";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Pencil, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
@@ -110,6 +112,7 @@ export function ScanSettingsForm({ bot, scan }: { bot: Bot; scan: ScanSettings }
         </label>
       </div>
 
+      <WatchEditor key={JSON.stringify([bot.id, scan.watch])} scan={scan} busy={busy} save={(watch) => save({ watch })} />
       <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]" data-testid="scan-when">
         <p className="font-medium">{scan.description}</p>
         <p className="text-text-3">
@@ -383,3 +386,47 @@ export function Rules({ bot }: { bot: Bot }) {
   );
 }
 
+
+function WatchEditor({ scan, busy, save }: {
+  scan: ScanSettings; busy: boolean; save: (watch: ScanWatch | null) => Promise<boolean>;
+}) {
+  const [roles, setRoles] = useState(() => watchCompetencies(scan.watch));
+  const [sources, setSources] = useState(scan.watch?.sources.join("\n") ?? "");
+  const [only, setOnly] = useState(scan.watch?.changesOnly ?? false);
+  const [issue, setIssue] = useState("");
+  const check = scan.lastCheck;
+  const urls = sources.split("\n").map((s) => s.trim()).filter(Boolean);
+  const saved = watchCompetencies(scan.watch);
+  const dirty = roles.length !== saved.length || roles.some((r) => !saved.includes(r)) ||
+    sources.trim() !== (scan.watch?.sources.join("\n") ?? "") || only !== !!scan.watch?.changesOnly;
+  return (
+    <form className="flex flex-col gap-3 rounded-xl border border-line p-3 text-[13px]" onSubmit={(event) => {
+      event.preventDefault();
+      const parsed = ScanWatchSchema.safeParse({ ...watchRoles(roles), sources: urls, changesOnly: only });
+      if (!parsed.success) return setIssue(urls.length > 5 ? "Du kan bevaka högst fem sidor." : parsed.error.issues[0]?.message ?? "Kontrollera adresserna.");
+      setIssue("");
+      void save(!roles.length && !urls.length ? null : parsed.data);
+    }}>
+      <CompetencyPicker value={roles} onChange={setRoles} disabled={busy} />
+      <p className="text-text-2">Gäller i chatten och vid genomsökning. Uppdrag och behörigheter ändras separat.</p>
+      {roles.includes("inbox") && <p className="text-text-2">För mejltips behövs läsåtkomst till inkorgen.</p>}
+      <Field label="Offentliga webbsidor" htmlFor={`watch-urls-${scan.botId}`}
+        hint="Högst fem vanliga textsidor, en adress per rad. Använd inga privata länkar eller nycklar. Botens läsbehörigheter gäller.">
+        <TextArea id={`watch-urls-${scan.botId}`} rows={2} placeholder="https://kommun.example/nyheter" value={sources}
+          onChange={(e) => { setSources(e.target.value); setIssue(""); }} disabled={busy} />
+      </Field>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1 shrink-0" checked={only} disabled={busy}
+          onChange={(e) => { setOnly(e.target.checked); setIssue(""); }} />
+        <span>Analysera bara vid ändring
+          <span className="block text-text-3">Schemat använder AI vid nya sidor, ändrad text eller nya relevanta tavleinlägg. Andra källor som mejl väcker då inte boten. Kör nu gör alltid en analys.</span>
+        </span>
+      </label>
+      {check && <p className={check.failed ? "text-attention" : "text-text-2"} role="status">
+        Senaste kontrollen · {check.changed} nya eller ändrade · {check.failed} olästa · {check.skippedModel ? "ingen AI-kostnad" : "AI-analys"}
+      </p>}
+      {issue && <p role="alert" className="text-danger">{issue}</p>}
+      <Button type="submit" size="sm" className="self-start" disabled={busy || !dirty}>Spara bevakning</Button>
+    </form>
+  );
+}

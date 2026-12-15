@@ -375,7 +375,8 @@ export type ToolCall = z.infer<typeof ToolCallSchema>;
 
 /** Speed: one model call of a run as the hub measured it (milliseconds; tokens as the provider reported them). */
 export const RunTimingSchema = z.object({
-  kind: z.enum(["classify", "ack", "model", "check", "review", "goal", "memory", "read"]),
+  kind: z.enum(["classify", "ack", "model", "check", "review", "goal", "memory", "read", "research"]),
+  part: z.number().int().positive().optional(),
   /** The model's display name. */
   model: z.string().nullable(),
   /** When the call started. */
@@ -507,6 +508,7 @@ export type Run = z.infer<typeof RunSchema>;
 /** GET /bots/:id/runs?limit= */
 export const RunsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
+  summary: z.literal("1").optional(),
 });
 export const RunsResponseSchema = z.object({ runs: z.array(RunSchema) });
 export type RunsResponse = z.infer<typeof RunsResponseSchema>;

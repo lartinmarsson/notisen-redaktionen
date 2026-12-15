@@ -1,4 +1,7 @@
 import type { Notification, Run, ScanSettings, Suggestion } from "@redaktionen/shared";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bots, notifications, runs, users } from "../src/db/schema.js";
@@ -532,6 +535,18 @@ describe("the main bot's overview (B-17)", () => {
     expect(result).not.toContain(colleague.name);
     expect(result).toContain("Öppna godkännanden: 0");
 
+    await t.hub.ctx.db.update(bots).set({ paused: true }).where(eq(bots.id, helper.id));
+    t.script.reset();
+    t.script.push(toolCall("team_overview", { fokus: "avvikelser" }), { text: "Kontroll." });
+    const short = await martin.send(primary.id, "Visa bara hinder");
+    await martin.waitForRun(short.runId!);
+    const problems = lastToolResult(t.script.requests[1]!);
+    expect(problems).toContain(helper.name);
+    expect(problems).toContain("pausad");
+    expect(problems).not.toContain(colleague.name);
+    expect(problems).not.toContain("Modell:");
+    await t.hub.ctx.db.update(bots).set({ paused: false }).where(eq(bots.id, helper.id));
+
     // Another bot: not offered, and refused if called anyway.
     t.script.reset();
     t.script.push(toolCall("team_overview"), { text: "Ok." });
@@ -556,3 +571,123 @@ async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 8000): Promis
     await new Promise((r) => setTimeout(r, 40));
   }
 }
+
+describe("bot competencies", () => {
+  it("uses the chosen competencies in chat and in a manual scan, with no schedule or role escalation", async () => {
+    const instructions = "Föreslå vinklar för Luleå.";
+    const bot = await newBot(martin, { instructions, competencies: ["operations", "inbox", "monitor"] });
+    const path = `/bots/${bot.id}/scan`;
+    expect(bot.competencies).toEqual(["operations", "inbox", "monitor"]);
+    const colleague = await fredrik.get(`/bots/${bot.id}`);
+    expect(colleague.body.publicBot).toMatchObject({ id: bot.id });
+    expect(colleague.body.publicBot).not.toHaveProperty("competencies");
+    expect(bot).toMatchObject({ isPrimary: false, browserEnabled: false, scanEnabled: false, instructions });
+    expect((await martin.get(path)).body.scan).toMatchObject({
+      enabled: false, nextScanAt: null, watch: { role: "operations", additionalRoles: ["inbox", "monitor"], sources: [], changesOnly: false },
+    });
+    t.script.push({ text: "Redo." });
+    await martin.waitForRun((await martin.send(bot.id, "Vilket uppdrag har du?")).runId!);
+    const prompt = t.script.requests[0]![0]!.content;
+    expect(prompt).toContain(instructions);
+    expect(prompt).toContain("Som operativ chef");
+    expect(prompt).toContain("Som tipsredaktör");
+    expect(prompt).toContain("Som nyhetsbevakare");
+    expect(prompt).not.toContain("Som grävande reporter");
+    t.script.reset();
+    const run = await scan(bot.id, suggest("Utan belägg", { sources: [] }), { text: "Avstår." });
+    const scanPrompt = JSON.stringify(t.script.requests[0]);
+    expect(scanPrompt.match(/Som tipsredaktör/g)).toHaveLength(1);
+    expect(scanPrompt).toContain("Som nyhetsbevakare");
+    expect(lastToolResult(t.script.requests[1]!)).toContain("Ange minst en källa");
+    expect(run.status).toBe("completed");
+    expect((await martin.get(path)).body.scan.enabled).toBe(false);
+    expect((await martin.patch(path, { watch: null })).body.scan.watch).toBeNull();
+    t.script.reset();
+    t.script.push({ text: "Redo." });
+    await martin.waitForRun((await martin.send(bot.id, "Vilket område bevakar du?")).runId!);
+    expect(t.script.requests[0]![0]!.content).not.toContain("Som tipsredaktör");
+    expect(t.script.requests[0]![0]!.content).toContain(instructions);
+  });
+
+  it("rejects unknown and repeated roles and keeps legacy single-role watches usable", async () => {
+    for (const competencies of [["admin"], ["inbox", "inbox"], ["general"]]) {
+      expect((await martin.post("/bots", { name: "Felaktiga kompetenser", competencies })).status).toBe(400);
+    }
+    const bot = await newBot();
+    const path = `/bots/${bot.id}/scan`;
+    expect((await martin.get(path)).body.scan.watch).toBeNull();
+    const watch = { role: "reporter", sources: [], changesOnly: false };
+    expect((await martin.patch(path, { watch })).body.scan.watch).toEqual(watch);
+    expect((await martin.patch(path, { watch: { ...watch, additionalRoles: ["reporter"] } })).status).toBe(400);
+    expect((await martin.patch(path, { watch: { ...watch, role: "general", additionalRoles: ["inbox"] } })).status).toBe(400);
+    expect((await martin.get(path)).body.scan.watch).toEqual(watch);
+  });
+});
+
+describe("source monitoring", () => {
+  it("only starts AI for changes, the first check and explicit runs, preserving state through outages", async () => {
+    let news = "Kommunen beslutar om biblioteket.";
+    let count = 0;
+    const site = createServer((_req, res) => {
+      count++;
+      res.writeHead(news ? 200 : 503, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<article><p>${news}</p></article>`);
+    });
+    site.listen(0, "127.0.0.1");
+    await once(site, "listening");
+    try {
+      const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/aktuellt`;
+      const bot = await newBot();
+      const watch = { role: "editor", sources: [url, url], changesOnly: true };
+      const path = `/bots/${bot.id}/scan`;
+      expect((await martin.patch(path, { watch: { ...watch, sources: [] } })).status).toBe(400);
+      expect((await martin.patch(path, { watch: { ...watch, sources: ["file:///tmp"] } })).status).toBe(400);
+      expect((await martin.patch(path, { watch })).body.scan.watch.sources).toEqual([url]);
+      const run = async () => {
+        const [row] = await t.hub.ctx.db.select().from(bots).where(eq(bots.id, bot.id));
+        const r = await t.hub.ctx.scans.start(row!, { manual: false });
+        const finished = await martin.waitForRun(r.runId!);
+        await t.hub.ctx.engine.idle();
+        expect(finished.status).toBe("completed");
+        return (await martin.get(path)).body.scan.lastCheck;
+      };
+      t.script.push({ text: "Inget att föreslå." }, { text: "Ny uppgift." });
+      expect(await run()).toEqual({ changed: 1, failed: 0, skippedModel: false });
+      expect(JSON.stringify(t.script.requests[0])).toContain("biblioteket");
+      expect(JSON.stringify(t.script.requests[0])).toContain("nyhetsredaktör");
+      expect(await run()).toEqual({ changed: 0, failed: 0, skippedModel: true });
+      const first = news;
+      news = "";
+      expect(await run()).toEqual({ changed: 0, failed: 1, skippedModel: true });
+      news = first;
+      expect((await run()).skippedModel).toBe(true);
+      news = "Ny skola i kommunen";
+      expect((await run()).changed).toBe(1);
+      expect(t.script.requests).toHaveLength(2);
+      await scan(bot.id, { text: "Manuell kontroll." });
+      expect(t.script.requests).toHaveLength(3);
+      expect(count).toBe(6);
+
+      // The first page of a long bulletin stays exactly the same.
+      t.script.push({ text: "Långt protokoll." }, { text: "Nytt beslut." }, { text: "Kortare protokoll." });
+      const preamble = "Inledning. " + "Tidigare beslut. ".repeat(600);
+      news = preamble + "Allmänna frågor.";
+      expect((await run()).changed).toBe(1);
+      news = preamble + "Idrottshallen öppnar på måndag.";
+      expect((await run()).changed).toBe(1);
+      const updated = JSON.stringify(t.script.requests.at(-1));
+      expect(updated).toContain("Del 2 av 2");
+      expect(updated).toContain("Idrottshallen öppnar på måndag.");
+      expect(updated).not.toContain("Inledning.");
+      news = preamble.slice(0, 7999).trim();
+      expect((await run()).changed).toBe(1);
+      expect(JSON.stringify(t.script.requests.at(-1))).toContain("1 färre delar");
+      expect((await run()).skippedModel).toBe(true);
+      expect(count).toBe(10);
+      expect(t.script.requests).toHaveLength(6);
+      const [stored] = await t.hub.ctx.db.select().from(bots).where(eq(bots.id, bot.id));
+      expect(stored?.scanCheck?.partHashes?.[0]).toHaveLength(1);
+      expect(JSON.stringify(stored?.scanCheck)).not.toContain("Tidigare beslut");
+    } finally { site.close(); }
+  });
+});

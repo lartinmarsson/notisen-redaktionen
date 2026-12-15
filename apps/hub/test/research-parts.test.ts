@@ -63,6 +63,7 @@ const partOf = (msgs: ChatMessage[]) => text(msgs[1]).match(/^Din del: (.+)$/m)?
 const isPart = (msgs: ChatMessage[]) => text(msgs[1]).startsWith("[Deluppgift");
 const botOf = (msgs: ChatMessage[]) => text(msgs[0]).match(/^Du är (.+?)(?:, [^\n]*)? – en AI-bot/)?.[1] ?? "?";
 const universal: ScriptStep = (msgs) => {
+  if (text(msgs[0]).startsWith("Du sorterar uppgifter")) return { text: "standard" };
   const part = partOf(msgs);
   if (part !== null) {
     const fail = failOnce.get(part);
@@ -114,6 +115,28 @@ async function poll<T>(fn: () => T | Promise<T>, ok: (v: T) => boolean, what: st
 }
 
 describe("delegate_research (R5)", () => {
+  it.each([false, true])("routes only simple lookups and measures both parts (locked %s)", async (locked) => {
+    const light = await t.scriptedModel(`scripted-collection-${uniq()}`, "Faktainsamling");
+    const bot = await newBot({ lightModelId: light, ...(locked ? { lockedTier: "standard" } : {}) });
+    planBot(bot, {
+      toolCalls: [{ name: "delegate_research", args: { uppdrag: "Kontrollera fakta", delar: [
+        { uppgift: "Uppslag", typ: "insamling" }, { uppgift: "Källkritik", typ: "analys" },
+      ] } }],
+    }, { text: "Granskat." });
+    const { runId } = await martin.send(bot.id, "Kontrollera fakta");
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    const [row] = await t.hub.ctx.db.select().from(runs).where(eq(runs.id, runId!));
+    const timings = row!.timings!.filter((timing) => timing.kind === "research");
+    expect(timings).toHaveLength(2);
+    expect(timings.find((a) => a.part === 1)?.model).toBe(locked ? row!.modelName : "Faktainsamling");
+    expect(timings.find((a) => a.part === 2)?.model).toBe(row!.modelName);
+    const brief = (await martin.get(`/bots/${bot.id}/runs?summary=1`)).body.runs[0];
+    expect(brief.id).toBe(runId);
+    expect(brief.timings).toBeNull();
+    expect((await martin.get(`/runs/${runId}`)).body.run.timings).toEqual(row!.timings);
+    expect(row!.steps).toBe(2);
+  });
+
   it("runs the parts at the same time in their own contexts; the main loop gets only the summaries, accounted and tainted", async () => {
     const bot = await newBot();
     const ws = await martin.ws();

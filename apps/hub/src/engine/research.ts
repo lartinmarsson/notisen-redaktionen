@@ -5,6 +5,8 @@ import { wrapToolResult } from "../gateway/wrap.js";
 import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelToolCall, type ProviderError } from "../providers/types.js";
 import { type Compactable, compactTurns } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
+import { timingOf } from "./model-timing.js";
+import type { RunTiming } from "../db/schema.js";
 import type { RunRow } from "../services/serialize.js";
 import { concurrentGroup, runGroup } from "./parallel-tools.js";
 import { StopSignal } from "./signals.js";
@@ -23,7 +25,7 @@ import type { ResolvedModel } from "./tiers.js";
 
 export interface ResearchArgs {
   uppdrag: string;
-  delar: { uppgift: string }[];
+  delar: { uppgift: string; typ?: "insamling" | "analys" }[];
 }
 
 /** Runs the parts and returns the text the main loop gets back (the gateway wraps it as outside content). */
@@ -39,6 +41,8 @@ export interface ResearchHost {
   gateway: ToolGateway;
   /** The model the run uses now. */
   model: () => ResolvedModel;
+  collectionModel?: ResolvedModel;
+  timing?: (value: RunTiming) => Promise<void>;
   /** The run's system prompt (the same bot). */
   system: string;
   /** The run's invocation fields; each part keeps its own taint, read addresses and found tools. */
@@ -129,6 +133,9 @@ async function runPartSafely(host: ResearchHost, args: ResearchArgs, index: numb
 async function runPart(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal): Promise<PartResult> {
   // The part's own context, cut like the main loop's when it grows (compact.ts).
   const ctx: Compactable = { turns: [{ role: "user", content: partTurn(args, index, host.maxSteps) }] };
+  // Only an explicit lookup can use the configured light model. A failed lookup stays
+  // on the main model for the rest of this part, without changing the other parts.
+  let collector = args.delar[index]!.typ === "insamling" ? host.collectionModel : undefined;
   const turns = ctx.turns;
   let tainted = host.base.tainted;
   let seenUrls = [...(host.base.seenUrls ?? [])];
@@ -142,8 +149,9 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
     const offered: RunTools = last ? { specs: [], search: false } : await host.tools(foundTools);
     let chat: ChatMessage[] = [];
     // Nothing of a part is shown while it runs: the main loop's retries and fallback apply to every call.
+    const started = Date.now();
     const { value: turn, model: m } = await callWithRetry({
-      model: host.model(),
+      model: collector ?? host.model(),
       call: (mm) => {
         chat = [{ role: "system", content: host.system }, ...turns];
         return mm.provider.streamTurn({
@@ -159,14 +167,22 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
       visible: () => false,
       signal,
       baseDelayMs: host.retryDelayMs,
-      fallback: (err, failed) => host.fallback(err, failed),
+      fallback: (err, failed) => {
+        if (collector && failed.model.id === collector.model.id) {
+          collector = undefined;
+          if (host.model().model.id !== failed.model.id) return Promise.resolve(host.model());
+        }
+        return host.fallback(err, failed);
+      },
       compact: () => compactTurns(ctx, { force: true }),
     });
     const usage = turn.usage ?? {
       inputTokens: estimateMessagesTokens(chat, offered.specs),
       outputTokens: estimateTokens(turn.text + turn.toolCalls.map((c) => c.name + c.arguments).join("")),
     };
+    const timing = timingOf("research", m.model.displayName, started, Date.now(), turn, usage);
     await host.account(m, usage, turn.usage === null);
+    await host.timing?.({ ...timing, part: index + 1 });
     if (last || turn.toolCalls.length === 0) {
       const text = turn.text.trim();
       const summary = text.length > MAX_SUMMARY_CHARS ? `${text.slice(0, MAX_SUMMARY_CHARS)} … (avkortad)` : text;

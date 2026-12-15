@@ -1,4 +1,5 @@
 import type { Avatar, Bot, BotStatus, CreateBotRequest, ModelPurpose, UpdateBotRequest } from "@redaktionen/shared";
+import { watchRoles } from "@redaktionen/shared";
 import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
@@ -336,6 +337,9 @@ export async function createBot(
           label: input.label ?? null,
           area: input.area ?? null,
           instructions: input.instructions ?? null,
+          scanWatch: input.competencies?.length
+            ? { ...watchRoles(input.competencies), sources: [], changesOnly: false }
+            : null,
           avatar,
           modelId,
           isPrimary: input.isPrimary ?? false,
@@ -372,7 +376,7 @@ export async function createBot(
       });
       return bot!;
     });
-    await ctx.connectors.turnOnConnectedFor(bot);
+    if (!input.startWithoutApps && !input.competencies?.length) await ctx.connectors.turnOnConnectedFor(bot);
     await publishBot(ctx, bot.id);
     return bot;
   } catch (err) {

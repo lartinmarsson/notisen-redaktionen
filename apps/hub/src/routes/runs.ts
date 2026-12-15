@@ -6,7 +6,7 @@ import {
   type RunsResponse,
   type StopRunResponse,
 } from "@redaktionen/shared";
-import { asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
@@ -32,8 +32,15 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/bots/:id/runs", async (req): Promise<RunsResponse> => {
     const user = requireUser(req);
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
-    const { limit } = parse(RunsQuerySchema, req.query);
-    const rows = await db.select().from(runs).where(eq(runs.botId, bot.id)).orderBy(desc(runs.createdAt)).limit(limit);
+    const { limit, summary } = parse(RunsQuerySchema, req.query);
+    // The conversation list does not use step timings or live model context. Keep the
+    // parked exchange reference, and fetch complete measurements only on "Visa info".
+    const select = summary ? db.select({
+      ...getTableColumns(runs),
+      state: sql<RunRow["state"]>`case when ${runs.status} = 'waiting_approval' then ${runs.state} else null end`,
+      timings: sql<RunRow["timings"]>`null`,
+    }) : db.select();
+    const rows = await select.from(runs).where(eq(runs.botId, bot.id)).orderBy(desc(runs.createdAt)).limit(limit);
     return { runs: rows.map(toRun) };
   });
 

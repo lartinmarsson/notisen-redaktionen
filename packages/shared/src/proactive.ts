@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BotCompetenciesSchema, BotCompetencySchema } from "./bot-competencies.js";
 import { GroupNameSchema, IdSchema, TimestampSchema } from "./common.js";
 import {
   AutomationRunStatusSchema,
@@ -23,6 +24,19 @@ export const DEFAULT_SCAN_SCHEDULE = { kind: "weekly", days: [1, 2, 3, 4, 5], ti
  * area needs attention and turns it into suggestions. Off by default. Runs on the Lätt tier in a
  * hidden thread of its own (never the DM); always tainted.
  */
+export const ScanWatchSchema = z.object({
+  role: z.union([z.literal("general"), BotCompetencySchema]),
+  additionalRoles: BotCompetenciesSchema.optional(),
+  sources: z.array(z.url({ protocol: /^https?$/, normalize: true, error: "Ange en webbadress som börjar med https:// eller http://." })
+    .max(1000).refine((value) => /^https?:\/\/[^/?#@]+(?:[/?][^#]*)?$/.test(value),
+      "Ange en offentlig webbadress utan inloggning eller sidankare.")).max(5)
+    .transform((values) => [...new Set(values)]),
+  changesOnly: z.boolean(),
+}).refine((w) => !w.changesOnly || w.sources.length > 0, "Lägg till minst en källa.")
+  .refine((w) => !w.additionalRoles?.length || (w.role !== "general" && !w.additionalRoles.includes(w.role)),
+    "Kontrollera valda kompetenser.");
+export type ScanWatch = z.infer<typeof ScanWatchSchema>;
+
 export const ScanSettingsSchema = z.object({
   botId: IdSchema,
   enabled: z.boolean(),
@@ -44,6 +58,8 @@ export const ScanSettingsSchema = z.object({
    * the bot mark a suggestion urgent; urgent suggestions are delivered outside working hours too.
    */
   urgentRule: z.string().nullable(),
+  watch: ScanWatchSchema.nullable().optional(),
+  lastCheck: z.object({ changed: z.number(), failed: z.number(), skippedModel: z.boolean() }).nullable().optional(),
 });
 export type ScanSettings = z.infer<typeof ScanSettingsSchema>;
 
@@ -53,6 +69,7 @@ export const UpdateScanSettingsRequestSchema = z.object({
   schedule: RoutineScheduleSchema.optional(),
   dailyBudgetUsd: z.number().positive().max(1000).nullable().optional(),
   urgentRule: z.string().trim().max(1000).nullable().optional(),
+  watch: ScanWatchSchema.nullable().optional(),
 });
 export type UpdateScanSettingsRequest = z.infer<typeof UpdateScanSettingsRequestSchema>;
 

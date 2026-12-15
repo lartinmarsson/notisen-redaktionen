@@ -86,6 +86,19 @@ async function searchOnce(botId: string, args: Record<string, unknown>) {
 }
 
 describe("web_search", () => {
+  it("can request short results then expand them in the same run without another search", async () => {
+    const bot = await martin.createBot(t);
+    const args = { query: "frisörer", typ: "företag" };
+    t.script.push({ toolCalls: [{ name: "web_search", args: { ...args, antal: 1 } }] },
+      { toolCalls: [{ name: "web_search", args }] }, { text: "Klar." });
+    await martin.waitForRun((await martin.send(bot.id, "Hitta salonger")).runId!, ["completed"]);
+    const results = t.script.requests.at(-1)!.filter((m) => m.role === "tool").map((m) => m.content);
+    expect(results[0]).toContain("Visar 1 av 2");
+    expect(results[0]).not.toContain("Klipp & Kamm");
+    expect(results[1]).toContain("Klipp & Kamm");
+    expect(seen).toHaveLength(1);
+  });
+
   it("shares identical public reads only inside one run, keeps the audit trail and avoids an extra model for contacts", async () => {
     const bot = await martin.createBot(t);
     const find = { name: "web_search", args: { query: "Saxen" } };

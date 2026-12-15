@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { approvals, bots, routines, runs } from "../../db/schema.js";
+import { approvals, bots, routines, runs, suggestions } from "../../db/schema.js";
 import { STUCK_TEXT } from "../../collab/board.js";
 import { formatStockholm } from "../../lib/time.js";
 import { findBot } from "../../services/bots.js";
@@ -82,7 +82,9 @@ export const teamOverviewTool: RegisteredTool = {
     description:
       "Överblick över din ägares egna bots: modell, webbläsare, status, senaste uppdrag, öppna godkännanden, rutiner, förslag och fastnade ärenden. " +
       "Bara huvudboten har verktyget. Fördela arbete med hand_off eller ask_bot.",
-    schema: z.object({}),
+    schema: z.object({
+      fokus: z.enum(["oversikt", "avvikelser"]).optional().describe("Avvikelser ger bara hinder, fel och väntande beslut."),
+    }),
     toolClass: "read",
     categories: [],
     statusLine: () => "Tittar på teamet …",
@@ -91,27 +93,52 @@ export const teamOverviewTool: RegisteredTool = {
       const { db } = ctx.app;
       const self = await findBot(db, ctx.botId);
       if (!self?.isPrimary) throw new ToolError("Bara huvudboten har överblicken.", { code: "primary_only" });
+      // Retrieve just the latest status per bot with the (bot_id, created_at) index.
+      // Never pull chat state or transcripts into an overview.
+      const recentRun = db.select({ trigger: runs.trigger, status: runs.status, endedAt: runs.endedAt })
+        .from(runs).where(eq(runs.botId, bots.id)).orderBy(desc(runs.createdAt)).limit(1).as("recent_run");
       const own = await db
-        .select()
+        .select({ id: bots.id, name: bots.name, label: bots.label, area: bots.area, modelId: bots.modelId,
+          browserEnabled: bots.browserEnabled, paused: bots.paused, status: bots.status,
+          lastTrigger: recentRun.trigger, lastStatus: recentRun.status, lastEnd: recentRun.endedAt })
         .from(bots)
+        .leftJoinLateral(recentRun, sql`true`)
         .where(and(eq(bots.ownerId, self.ownerId), eq(bots.archived, false)))
         .orderBy(bots.createdAt);
       const ids = own.map((b) => b.id);
-      const [pending, routineRows] = await Promise.all([
+      const attention = _args.fokus === "avvikelser";
+      const from = new Date(ctx.app.clock.now().getTime() - 86400_000);
+      const [pending, routineRows, open, failures, models, stuck] = await Promise.all([
         db
           .select({ botId: approvals.botId, summary: approvals.summary })
           .from(approvals)
           .where(and(inArray(approvals.botId, ids), eq(approvals.status, "pending"))),
-        db.select().from(routines).where(inArray(routines.botId, ids)),
+        attention ? [] : db.select({ botId: routines.botId, name: routines.name, schedule: routines.schedule, status: routines.status, nextRunAt: routines.nextRunAt })
+          .from(routines).where(inArray(routines.botId, ids)),
+        db.select({ botId: suggestions.botId, n: count() }).from(suggestions)
+          .where(and(inArray(suggestions.botId, ids), eq(suggestions.status, "open"))).groupBy(suggestions.botId),
+        attention ? db.select({ botId: runs.botId, n: count() }).from(runs)
+          .where(and(inArray(runs.botId, ids), eq(runs.status, "failed"), gte(runs.createdAt, from))).groupBy(runs.botId) : [],
+        attention ? [] : listModels(db, { onlyUsable: false }),
+        ctx.app.board.stuckTasksFor(self.ownerId),
       ]);
-      const modelNames = new Map((await listModels(db, { onlyUsable: false })).map((m) => [m.id, m.displayName]));
+      const modelNames = new Map(models.map((m) => [m.id, m.displayName]));
+      const openByBot = new Map(open.map((s) => [s.botId, s.n]));
+      const errorsByBot = new Map(failures.map((s) => [s.botId, s.n]));
       const lines = [`Din ägares bots (${own.length}):`];
       for (const b of own) {
-        const [last] = await db.select().from(runs).where(eq(runs.botId, b.id)).orderBy(desc(runs.createdAt)).limit(1);
+        const last = b.lastTrigger ? { trigger: b.lastTrigger, status: b.lastStatus, endedAt: b.lastEnd } : null;
         const cards = pending.filter((p) => p.botId === b.id);
+        const openSuggestions = openByBot.get(b.id) ?? 0;
+        const failed = errorsByBot.get(b.id) ?? 0;
+        if (attention) {
+          if (failed || cards.length || openSuggestions || b.status === "error" || b.paused) {
+            lines.push(`- ${b.name} · ${b.paused ? "pausad" : (STATUS[b.status] ?? b.status)} · ${failed} misslyckade uppdrag senaste dygnet · ${cards.length} godkännanden · ${openSuggestions} öppna förslag`);
+          }
+          continue;
+        }
         const rs = routineRows.filter((r) => r.botId === b.id && r.schedule.kind !== "once");
         const active = rs.filter((r) => r.status === "active" && r.nextRunAt).sort((x, y) => x.nextRunAt!.getTime() - y.nextRunAt!.getTime());
-        const openSuggestions = await ctx.app.suggestions.openCount(b.id);
         lines.push(
           [
             `- ${b.name}${b.id === self.id ? " (du)" : ""}${b.label ? ` – ${b.label}` : ""}${b.area ? ` – område: ${b.area}` : ""}`,
@@ -125,7 +152,7 @@ export const teamOverviewTool: RegisteredTool = {
         );
       }
       // Tasks ("ärenden") that are stuck and concern the owner: created by them, or one of their bots works on or checks it.
-      const stuck = await ctx.app.board.stuckTasksFor(self.ownerId);
+      if (attention && lines.length === 1 && !stuck.length) lines.push("Inga avvikelser hittades.");
       if (stuck.length) {
         lines.push(`Fastnade ärenden (${stuck.length}):`);
         for (const { row, reason } of stuck.slice(0, 15)) {

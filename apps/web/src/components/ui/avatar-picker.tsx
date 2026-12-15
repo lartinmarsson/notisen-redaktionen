@@ -5,10 +5,10 @@ import { AVATAR_COLORS, AVATAR_SHAPES, BotAvatar, SHAPE_LABELS } from "./avatar"
 import { TextInput } from "./field";
 
 /** Shape + colour, or initial(s) + colour. */
-export function AvatarPicker({ value, onChange, name }: { value: Avatar; onChange: (a: Avatar) => void; name: string }) {
+export function AvatarPicker({ value, onChange, name, compact }: { value: Avatar; onChange: (a: Avatar) => void; name: string; compact?: boolean }) {
   const initial = value.kind === "initial" ? value.initial : (name.trim().slice(0, 1).toUpperCase() || "R");
   return (
-    <div className="flex flex-col gap-3">
+    <div className={compact ? "flex flex-wrap items-center justify-between gap-3" : "flex flex-col gap-3"}>
       <div role="radiogroup" aria-label="Form" className="flex flex-wrap gap-1.5">
         {AVATAR_SHAPES.map((shape) => {
           const selected = value.kind === "shape" && value.shape === shape;
@@ -48,7 +48,7 @@ export function AvatarPicker({ value, onChange, name }: { value: Avatar; onChang
             const v = e.target.value.toUpperCase();
             onChange({ ...value, initial: v || initial });
           }}
-          className="w-20 text-center"
+          className={compact ? "w-12 px-1 text-center sm:w-14" : "w-20 text-center"}
         />
       )}
       <div role="radiogroup" aria-label="Färg" className="flex flex-wrap gap-2">

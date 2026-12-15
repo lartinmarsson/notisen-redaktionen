@@ -86,6 +86,8 @@ export class ScanService {
       spentTodayUsd: await this.proactiveSpent(bot.id),
       pausedUntil: isoOrNull(paused),
       urgentRule: bot.urgentRule,
+      watch: bot.scanWatch,
+      lastCheck: bot.scanCheck ? { changed: bot.scanCheck.changed, failed: bot.scanCheck.failed, skippedModel: bot.scanCheck.skippedModel } : null,
     };
   }
 
@@ -106,6 +108,7 @@ export class ScanService {
       .update(bots)
       .set({
         scanEnabled: enabled,
+        ...(input.watch !== undefined ? { scanWatch: input.watch, scanCheck: null } : {}),
         ...(input.schedule ? { scanSchedule: schedule } : {}),
         ...(input.dailyBudgetUsd !== undefined ? { proactiveBudgetUsd: input.dailyBudgetUsd } : {}),
         // A higher (or no) cap lifts the pause at once.
@@ -311,7 +314,7 @@ export class ScanService {
   // ------------------------------------------------------------------ the engine's hooks
 
   /** The scan's task, with the new board posts in the bot's area as data (S-11, G-07). */
-  async runTurn(run: RunRow, bot: BotRow): Promise<string> {
+  async runTurn(run: RunRow, bot: BotRow): Promise<{ text: string; hasPosts: boolean }> {
     const { db } = this.app;
     const since = bot.scanBoardSince ?? new Date(run.createdAt.getTime() - FIRST_BOARD_LOOKBACK_MS);
     const posts = (
@@ -324,7 +327,6 @@ export class ScanService {
     )
       .filter((p) => p.authorBotId !== bot.id && areaMatches(bot.area, p.area))
       .slice(0, MAX_BOARD_POSTS);
-    await db.update(bots).set({ scanBoardSince: run.createdAt }).where(eq(bots.id, bot.id));
     const esc = (t: string) => t.replace(/<\/?\s*(tavla|inlägg)/gi, (m) => m.replace("<", "<\\"));
     const lines = [
       `[Genomsökning ${formatStockholm(run.createdAt)}${run.manual ? " – startad av din ägare" : ""}]`,
@@ -349,7 +351,7 @@ export class ScanService {
     } else {
       lines.push("Inga nya öppna inlägg på anslagstavlan inom ditt område sedan förra genomsökningen.");
     }
-    return lines.join("\n");
+    return { text: lines.join("\n"), hasPosts: posts.length > 0 };
   }
 
   /** The scan's system-text context: urgent rule, "föreslå inte sånt här" rules, recent suggestions. */
