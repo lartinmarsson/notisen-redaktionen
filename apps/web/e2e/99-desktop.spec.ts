@@ -109,7 +109,7 @@ test("desktop: unavailable, empty and partial editions keep the browser option",
     return route.fulfill({ json: { ...release, files: requests === 2 ? [] : files.slice(0, 1) } });
   });
   await page.goto("/desktop?returnTo=%2F%2Fexample.invalid");
-  await expect(page.getByRole("alert")).toContainText("Kunde inte hämta");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Kunde inte hämta");
   await expect(web(page)).toHaveAttribute("href", "/logga-in");
   await expect(page.getByRole("list")).toHaveCount(0);
   const retry = page.getByRole("button", { name: "Försök igen" });
