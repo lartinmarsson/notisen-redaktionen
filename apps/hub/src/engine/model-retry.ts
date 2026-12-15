@@ -22,7 +22,7 @@ export interface RetryOptions<T> {
   signal: AbortSignal;
   /** The wait before a retry (config.providerRetryDelayMs); doubled for each 429. */
   baseDelayMs: number;
-  /** The model to go on with after the tries (null: none). */
+  /** The next model, tried immediately on a confirmed overload or after normal retries (null: none). */
   fallback: (err: ProviderError, failed: ResolvedModel) => Promise<ResolvedModel | null>;
   /** Cuts the request in full; true when something was cut. */
   compact?: () => boolean;
@@ -35,7 +35,9 @@ export function retryWaitMs(err: ProviderError, attempt: number, baseDelayMs: nu
 
 export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; model: ResolvedModel }> {
   let model = o.model;
+  const tried = new Set([model.model.id]);
   let retries = 0;
+  let checkedFallback = false;
   let compacted = false;
   for (;;) {
     try {
@@ -48,16 +50,24 @@ export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; 
         throw err;
       }
       if (!isTransientProviderError(err)) throw err;
-      if (retries < (err.status === 429 ? RATE_LIMIT_RETRIES : 1)) {
-        retries++;
-        await sleep(retryWaitMs(err, retries, o.baseDelayMs), o.signal).catch(() => undefined);
+      // The proxy has already exhausted the upstream pool. Keep the usual retry when no reserve is available.
+      const overloaded = err.status === 503 && /auth_unavailable|no auth available|server_is_overloaded|\boverloaded\b/i.test(err.message);
+      const canRetry = retries < (err.status === 429 ? RATE_LIMIT_RETRIES : 1);
+      if (!checkedFallback && (overloaded || !canRetry)) {
+        checkedFallback = true;
+        const fb = await o.fallback(err, model);
         o.signal.throwIfAborted();
-        continue;
+        if (fb && !tried.has(fb.model.id)) {
+          tried.add(fb.model.id);
+          model = fb;
+          retries = 0;
+          checkedFallback = false;
+          continue;
+        }
       }
-      const fb = await o.fallback(err, model);
-      if (!fb) throw err;
-      model = fb;
-      retries = 0;
+      if (!canRetry) throw err;
+      await sleep(retryWaitMs(err, ++retries, o.baseDelayMs), o.signal).catch(() => undefined);
+      o.signal.throwIfAborted();
     }
   }
 }

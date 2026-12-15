@@ -1,6 +1,6 @@
 "use client";
 
-import type { Settings } from "@redaktionen/shared";
+import { isClaudeChatModel, isCliProxy, modelDisplayName, type Settings, type SettingsResponse } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { OctagonAlert } from "lucide-react";
 import { useState } from "react";
@@ -16,9 +16,9 @@ import { SlackWorkspaceAdmin } from "./slack-workspace-admin";
 import { DefaultReviewModelField } from "./review-settings";
 import { ToolWishesAdmin } from "./tool-wishes-admin";
 
-function setSettingsCache(qc: ReturnType<typeof useQueryClient>, settings: Settings) {
-  qc.setQueryData(qk.admin.settings, { settings });
-  qc.setQueryData(qk.settings, { settings });
+function setSettingsCache(qc: ReturnType<typeof useQueryClient>, response: SettingsResponse) {
+  qc.setQueryData(qk.admin.settings, response);
+  qc.setQueryData(qk.settings, response);
 }
 
 function EmergencyStop({ active }: { active: boolean }) {
@@ -32,7 +32,7 @@ function EmergencyStop({ active }: { active: boolean }) {
     setError(null);
     try {
       const res = await api.admin.emergencyStop(next);
-      setSettingsCache(qc, res.settings);
+      setSettingsCache(qc, res);
       setConfirming(false);
     } catch (err) {
       setError(errorMessage(err));
@@ -88,22 +88,35 @@ function EmergencyStop({ active }: { active: boolean }) {
 function GeneralAdmin({ settings }: { settings: Settings }) {
   const qc = useQueryClient();
   const models = useQuery({ queryKey: qk.admin.models, queryFn: api.admin.models });
+  const providers = useQuery({ queryKey: qk.admin.providers, queryFn: api.admin.providers });
   // Image models make pictures (create_image); they are never a bot's model or a reviewer.
   const chatModels = (models.data?.models ?? []).filter((m) => m.purpose === "chat");
   const imageModels = (models.data?.models ?? []).filter((m) => m.purpose === "image");
+  const activeProxies = new Set(providers.data?.providers
+    .filter(p => p.enabled && p.kind === "openai-compatible" && isCliProxy(p.name))
+    .map(p => p.id));
+  const backups = chatModels.filter(m => m.enabled && activeProxies.has(m.providerId) &&
+    m.vendor?.toLowerCase() === "anthropic" && isClaudeChatModel(m.name));
+  const fallbackId = settings.defaultFallbackModelId;
+  const unavailable = !backups.some(m => m.id === fallbackId);
+  const loading = models.isPending || providers.isPending;
   const [cap, setCap, capDirty] = useSyncedDraft(String(settings.botCapPerUser));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [savingFallback, setSavingFallback] = useState(false);
 
   const save = async (body: Parameters<typeof api.admin.updateSettings>[0]) => {
     setError(null);
     setSaved(false);
+    if ("defaultFallbackModelId" in body) setSavingFallback(true);
     try {
       const res = await api.admin.updateSettings(body);
-      setSettingsCache(qc, res.settings);
+      setSettingsCache(qc, res);
       setSaved(true);
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      if ("defaultFallbackModelId" in body) setSavingFallback(false);
     }
   };
 
@@ -139,11 +152,33 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
               .filter((m) => m.enabled)
               .map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.displayName} – {m.providerName}
+                  {modelDisplayName(m)} – {m.providerName}
                 </option>
               ))}
           </Select>
         </Field>
+      </div>
+      <div className="max-w-md">
+        <Field label="Gemensam reserv för GPT" htmlFor="default-fallback-model"
+          hint="Gäller befintliga och nya GPT-botar på samma anslutning. Egna reservval och modellås gäller först.">
+          <Select id="default-fallback-model" data-testid="default-fallback-model"
+            value={fallbackId ?? ""} disabled={loading || savingFallback}
+            onChange={(e) => void save({ defaultFallbackModelId: e.target.value || null })}>
+            <option value="">Ingen reserv</option>
+            {fallbackId && unavailable && <option value={fallbackId} disabled>
+              {loading ? "Hämtar modeller …" : "Den valda reservmodellen är inte tillgänglig"}
+            </option>}
+            {backups.map(m => (
+              <option key={m.id} value={m.id}>{modelDisplayName(m)} – {m.providerName}</option>
+            ))}
+          </Select>
+        </Field>
+        {!loading && !backups.length && !models.error && !providers.error && (
+          <p className="mt-1.5 text-xs text-text-2">
+            {activeProxies.size ? "Välj Hämta Claude under Modelleverantörer → CLIProxy och aktivera en chattmodell."
+              : "Lägg till eller aktivera CLIProxy under Modelleverantörer och välj Hämta Claude."}
+          </p>
+        )}
       </div>
       <DefaultReviewModelField value={settings.defaultReviewModelId} models={chatModels} onChange={(id) => void save({ defaultReviewModelId: id })} />
       <div className="flex max-w-md flex-col gap-1" data-testid="image-model-field">

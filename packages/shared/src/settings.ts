@@ -6,6 +6,8 @@ export const SettingsSchema = z.object({
   emergencyStop: z.boolean(),
   /** Model used for new bots (including the default "Redaktören") when none is given. */
   defaultModelId: IdSchema.nullable(),
+  /** Shared Claude reserve via CLIProxy. Null disables the shared reserve. */
+  defaultFallbackModelId: IdSchema.nullable().default(null),
   /**
    * M6 (L-02): the review model for people who have not chosen their own (GET/PUT /review/settings). It must come
    * from another provider than the model that wrote an answer, or that answer is not reviewed ("not_available").
@@ -38,6 +40,7 @@ export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 export const UpdateSettingsRequestSchema = z.object({
   botCapPerUser: z.number().int().min(1).max(1000).optional(),
   defaultModelId: IdSchema.nullable().optional(),
+  defaultFallbackModelId: IdSchema.nullable().optional(),
   defaultReviewModelId: IdSchema.nullable().optional(),
   imageModelId: IdSchema.nullable().optional(),
 });

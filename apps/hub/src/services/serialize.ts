@@ -48,6 +48,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     lightFallbackModelId: b.lightFallbackModelId,
     standardFallbackModelId: b.standardFallbackModelId,
     heavyFallbackModelId: b.heavyFallbackModelId,
+    useDefaultFallback: b.useDefaultFallback ?? true,
     lockedTier: b.lockedTier,
     lockedModelId: b.lockedModelId,
     selfCheck: b.selfCheck,

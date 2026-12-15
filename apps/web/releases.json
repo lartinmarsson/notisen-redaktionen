@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.3",
+    "desktopVersion": "0.1.2",
+    "date": "2026-12-15",
+    "title": "En gemensam Claude-reserv för GPT",
+    "changes": [
+      "Välj Claude en gång under Inställningar → Admin. Befintliga och nya GPT-botar på samma CLIProxy-anslutning kan använda den gemensamma reserven.",
+      "Vid tydlig överbelastning kan Claude ta över direkt med tidigare verktygsresultat. Modellbytet syns under Visa info.",
+      "Under Modell och nivåer kan varje bot följa det gemensamma valet, ha en egen reserv eller avstå. En låst modell byts inte ut.",
+      "Med Hämta Claude kan en administratör lägga till saknade Claude-modeller utan att ändra befintliga val och priser."
+    ]
+  },
+  {
     "version": "0.1.2",
     "desktopVersion": "0.1.2",
     "date": "2026-12-15",

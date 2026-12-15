@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES, type ModelTier, type RunStatus } from "@redaktionen/shared";
+import { ACTIVE_RUN_STATUSES, eligibleForClaudeFallback, type ModelTier, type RunStatus } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
@@ -50,7 +50,7 @@ import {
 } from "../services/bots.js";
 import { notesForPrompt } from "../services/memory.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
-import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toRun } from "../services/serialize.js";
+import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toModel, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
 import { within } from "../lib/time.js";
 import { AppError } from "../lib/errors.js";
@@ -207,6 +207,8 @@ interface RunCtx {
   system?: string;
   /** B-07: the switch to the fallback model, shared by calls that fail at the same time (research parts). */
   switching?: Promise<ResolvedModel | null>;
+  /** Refreshed along with the emergency stop, with no extra lookup on successful turns. */
+  defaultFallbackModelId?: string | null;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -1242,7 +1244,9 @@ export class RunEngine implements AgentEngine {
   /** Emergency stop and daily budget are checked before every model call. */
   private async checkLimits(rc: RunCtx): Promise<void> {
     const { db } = this.app;
-    if ((await getSettings(db)).emergencyStop) throw new StopSignal("emergency");
+    const settings = await getSettings(db);
+    if (settings.emergencyStop) throw new StopSignal("emergency");
+    rc.defaultFallbackModelId = settings.defaultFallbackModelId;
     const [bot] = await db.select().from(bots).where(eq(bots.id, rc.bot.id));
     if (bot) rc.bot = bot;
     if (rc.bot.paused) throw new StopSignal("paused");
@@ -1747,7 +1751,7 @@ export class RunEngine implements AgentEngine {
   /** The correction round's model: one tier up (Tung stays Tung); a model lock keeps its model. */
   private async escalation(rc: RunCtx): Promise<{ tier: ModelTier | null; model: ResolvedModel }> {
     const modelLocked = !!rc.run.requestedModelId || (rc.run.tierReason === "bot_lock" && !!rc.bot.lockedModelId);
-    if (modelLocked) return { tier: rc.run.tier, model: rc.model! };
+    if (modelLocked || rc.run.fallbackFromModelName) return { tier: rc.run.tier, model: rc.model! };
     const tier = tierUp(rc.run.tier);
     const model = (await loadUsableModel(this.app, tierModelId(rc.bot, tier))) ?? rc.model!;
     return { tier, model };
@@ -1795,21 +1799,33 @@ export class RunEngine implements AgentEngine {
   }
 
   /**
-   * B-07: the model did not answer (after the retries in model-retry.ts) before anything visible streamed:
-   * the tier's fallback takes over for the rest of the run, with a system row in the thread.
-   * Returns null when there is no usable fallback (or one was already used).
+   * Retry just this turn, keeping the tool results. The tier's own reserve takes precedence.
+   * The shared reserve is restricted to the same proxy connection and shown in run details.
    */
   private async switchToFallback(rc: RunCtx, err: ProviderError): Promise<ResolvedModel | null> {
-    if (rc.run.fallbackFromModelName) return null;
-    const fbId = fallbackModelId(rc.bot, rc.run.tier);
-    if (!fbId || fbId === rc.model?.model.id) return null;
+    if (rc.run.fallbackFromModelName || !rc.model || rc.run.requestedModelId) return null;
+    rc.signal.throwIfAborted();
+    await this.checkLimits(rc);
+    if (rc.bot.lockedModelId) return null;
+    const own = fallbackModelId(rc.bot, rc.run.tier);
+    const fbId = own ?? (rc.bot.useDefaultFallback === false ? null : rc.defaultFallbackModelId);
+    if (!fbId || fbId === rc.model.model.id) return null;
     const fb = await loadUsableModel(this.app, fbId);
     if (!fb) return null;
-    const failed = rc.model?.model.displayName ?? rc.run.modelName ?? "Modellen";
-    const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
-    const text = `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
-    const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
-    publishMessageCreated(this.app, rc.bot, row);
+    if (!own) {
+      const before = rc.model.providerRow, after = fb.providerRow;
+      if (before.kind !== "openai-compatible" || after.kind !== before.kind ||
+          before.baseUrl !== after.baseUrl || before.apiKeyEncrypted !== after.apiKeyEncrypted ||
+          !eligibleForClaudeFallback(toModel(rc.model.model, before.name), toModel(fb.model, after.name))) return null;
+    }
+    rc.signal.throwIfAborted();
+    const failed = rc.model.model.displayName;
+    if (own) {
+      const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
+      const text = `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
+      const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
+      publishMessageCreated(this.app, rc.bot, row);
+    }
     await this.updateRun(rc, { modelId: fb.model.id, modelName: fb.model.displayName, fallbackFromModelName: failed });
     await logActivity(this.app.db, {
       actorType: "system",
@@ -1818,7 +1834,7 @@ export class RunEngine implements AgentEngine {
       objectId: rc.run.id,
       botId: rc.bot.id,
       ownerId: rc.owner.id,
-      payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind },
+      payload: { from: failed, to: fb.model.displayName, tier: rc.run.tier, status: err.status ?? null, kind: err.kind, shared: !own },
     });
     return fb;
   }
@@ -1833,7 +1849,9 @@ export class RunEngine implements AgentEngine {
       if (fb) rc.model = fb;
       return fb;
     });
-    const fb = await rc.switching;
+    const pending = rc.switching;
+    const fb = await pending;
+    if (!fb && rc.switching === pending) delete rc.switching;
     return fb && fb.model.id !== failed.model.id ? fb : null;
   }
 

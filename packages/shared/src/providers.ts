@@ -66,6 +66,36 @@ export const ModelSchema = z.object({
 });
 export type Model = z.infer<typeof ModelSchema>;
 
+export function isCliProxy(name: string): boolean {
+  return /^cli[ _-]?proxy(?:[ _-]?api)?$/i.test(name.trim());
+}
+
+/** Match model IDs returned by the proxy, not editable display names. */
+export function isClaudeChatModel(name: string): boolean {
+  return /^(?:anthropic\/)?claude-(?:(?:sonnet|haiku|opus|fable)-\d+(?:[.-]\d+)*|\d+(?:[.-]\d+)*-(?:sonnet|haiku|opus)(?:-\d+)?)(?:-latest)?$/i.test(name);
+}
+
+export function isGptProxyModel(primary: Model | undefined): boolean {
+  return !!primary?.enabled && primary.purpose === "chat" && isCliProxy(primary.providerName) &&
+    primary.vendor?.toLowerCase() === "openai" && /^(?:openai\/)?(?:gpt|codex)(?:-|$)/i.test(primary.name);
+}
+
+/** The shared reserve must use the exact same connection as the failing GPT model. */
+export function eligibleForClaudeFallback(primary: Model | undefined, backup: Model | undefined): boolean {
+  return isGptProxyModel(primary) && !!backup?.enabled && backup.purpose === "chat" && backup.providerId === primary?.providerId &&
+    backup.vendor?.toLowerCase() === "anthropic" && isClaudeChatModel(backup.name);
+}
+
+/** Preserve custom names and include the date when distinct snapshots are listed. */
+export function modelDisplayName(model: Model): string {
+  if (model.name !== model.displayName || !isClaudeChatModel(model.name)) return model.displayName;
+  const parts = model.name.toLowerCase().replace(/^anthropic\//, "").split("-").slice(1);
+  const family = parts.find(p => /^[a-z]+$/.test(p))!;
+  const version = parts.filter(p => /^\d/.test(p) && p.length < 8).join(".");
+  const date = parts.find(p => /^\d{8}$/.test(p) || p === "latest");
+  return `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version}${date ? " · " + date : ""}`;
+}
+
 /** Makers the hub knows (its guesses use these spellings). An admin may enter any other name. */
 export const KNOWN_MODEL_VENDORS = [
   "Anthropic",

@@ -99,6 +99,8 @@ export const BotSchema = z.object({
   lightFallbackModelId: IdSchema.nullable(),
   standardFallbackModelId: IdSchema.nullable(),
   heavyFallbackModelId: IdSchema.nullable(),
+  /** Allow the admin's default reserve when the bot has no applicable reserve of its own. */
+  useDefaultFallback: z.boolean().default(true),
   /** Lock (B-08): every task of the bot runs on this tier (unless a message or routine locks otherwise). */
   lockedTier: ModelTierSchema.nullable(),
   /** Lock (B-08) on one model; beats lockedTier. At most one of the two is set. */
@@ -201,6 +203,7 @@ export const CreateBotRequestSchema = z.object({
   lightFallbackModelId: IdSchema.nullable().optional(),
   standardFallbackModelId: IdSchema.nullable().optional(),
   heavyFallbackModelId: IdSchema.nullable().optional(),
+  useDefaultFallback: z.boolean().optional(),
   /** Setting one lock clears the other (sending both non-null is a 400). */
   lockedTier: ModelTierSchema.nullable().optional(),
   lockedModelId: IdSchema.nullable().optional(),

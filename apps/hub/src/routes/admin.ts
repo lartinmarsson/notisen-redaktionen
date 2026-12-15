@@ -8,6 +8,8 @@ import {
   CreateModelRequestSchema,
   CreateProviderRequestSchema,
   EmergencyStopRequestSchema,
+  isClaudeChatModel,
+  isCliProxy,
   type ModelResponse,
   type ModelsResponse,
   type OkResponse,
@@ -21,11 +23,12 @@ import {
 } from "@redaktionen/shared";
 import { asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { requireAdmin } from "../auth/sessions.js";
 import { assertReviewerChoice, publishReviewSettingsToAll } from "./improvement.js";
 import type { AppContext } from "../context.js";
 import { models, providers } from "../db/schema.js";
-import { conflict, notFound } from "../lib/errors.js";
+import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { type ActivityEntry, listActivity, logActivity } from "../services/activity.js";
 import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
@@ -48,6 +51,13 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     const user = requireAdmin(req);
     const patch = parse(UpdateSettingsRequestSchema, req.body);
     if (patch.defaultModelId) await assertUsableModel(db, patch.defaultModelId);
+    if (patch.defaultFallbackModelId) {
+      const usable = await listModels(db, { onlyUsable: true, purpose: "chat" });
+      const model = usable.find(m => m.id === patch.defaultFallbackModelId);
+      if (!model || !isClaudeChatModel(model.name) || !isCliProxy(model.providerName) || model.vendor?.toLowerCase() !== "anthropic") {
+        throw badRequest("Välj en aktiv Claude-modell från Anthropic via CLIProxy som gemensam reserv.");
+      }
+    }
     // L-02: the default review model must exist and be enabled.
     if (patch.defaultReviewModelId) await assertUsableModel(db, patch.defaultReviewModelId);
     if (patch.defaultReviewModelId) await assertReviewerChoice(db, patch.defaultReviewModelId);
@@ -154,8 +164,10 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/admin/providers/:id/sync-models", async (req): Promise<SyncModelsResponse> => {
     const user = requireAdmin(req);
     const id = paramId(req.params, "Leverantören");
-    const result = await syncModels(ctx, id);
-    await audit(user, "provider.models_synced", "provider", id, { added: result.added });
+    // A misspelled filter must never silently import the entire catalog.
+    const { family } = parse(z.strictObject({ family: z.literal("claude").optional() }), req.query);
+    const result = await syncModels(ctx, id, family);
+    await audit(user, "provider.models_synced", "provider", id, { added: result.added, ...(family ? { family } : {}) });
     return result;
   });
 

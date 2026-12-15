@@ -1,6 +1,6 @@
 "use client";
 
-import { KNOWN_MODEL_VENDORS, type Model, type Provider, type ReasoningEffort } from "@redaktionen/shared";
+import { isClaudeChatModel, isCliProxy, KNOWN_MODEL_VENDORS, type Model, type Provider, type ReasoningEffort } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -327,19 +327,39 @@ function ProviderCard({ provider, models }: { provider: Provider; models: Model[
   const toast = useToast();
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [syncing, setSyncing] = useState<"all" | "claude" | null>(null);
+  const [claudeIds, setClaudeIds] = useState<Set<string>>();
   const builtIn = provider.kind === "mock";
+  const cliProxy = !builtIn && isCliProxy(provider.name);
+  const claude = cliProxy ? models.filter(m => isClaudeChatModel(m.name) && (!claudeIds || claudeIds.has(m.id))) : [];
+  const claudeHelp = !provider.enabled
+    ? "Aktivera leverantören för att hämta Claude."
+    : claudeIds?.size === 0
+      ? "CLIProxy erbjuder inga Claude-modeller för den här anslutningen. Kontrollera åtkomsten i CLIProxy och försök igen."
+      : claude.length && !claude.some(m => m.enabled && m.purpose === "chat")
+        ? "Ingen Claude-modell är aktiv för chatt. Aktivera en chattmodell i listan nedan."
+        : null;
 
-  const sync = async () => {
-    setSyncing(true);
+  const sync = async (family?: "claude") => {
+    setSyncing(family ?? "all");
+    setClaudeIds(undefined);
     try {
-      const res = await api.admin.syncModels(provider.id);
-      toast.info(`${res.added} nya modeller, ${res.existing} fanns redan. Nya modeller har priset 0 – sätt priserna.`);
+      const res = await api.admin.syncModels(provider.id, family);
+      if (family) {
+        setClaudeIds(new Set(res.models.map(m => m.id)));
+        if (res.added) {
+          toast.info(`${res.added} ${res.added === 1 ? "ny Claude-modell" : "nya Claude-modeller"}. Ange priserna för att följa kostnaden.`);
+        } else if (res.existing) {
+          toast.info("Alla tillgängliga Claude-modeller finns redan i listan.");
+        }
+      } else {
+        toast.info(`${res.added} nya modeller, ${res.existing} fanns redan. Nya modeller har priset 0 – sätt priserna.`);
+      }
       refresh();
     } catch (err) {
       toast.error(err);
     } finally {
-      setSyncing(false);
+      setSyncing(null);
     }
   };
 
@@ -374,7 +394,7 @@ function ProviderCard({ provider, models }: { provider: Provider; models: Model[
         <Switch
           label={`${provider.name} aktiv`}
           checked={provider.enabled}
-          disabled={builtIn}
+          disabled={builtIn || !!syncing}
           onCheckedChange={(v) =>
             void api.admin
               .updateProvider(provider.id, { enabled: v })
@@ -385,16 +405,23 @@ function ProviderCard({ provider, models }: { provider: Provider; models: Model[
       </div>
       {!builtIn && !editing && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setEditing(true)}>
+          <Button size="sm" onClick={() => { setClaudeIds(undefined); setEditing(true); }} disabled={!!syncing}>
             Ändra
           </Button>
-          <Button size="sm" onClick={() => void sync()} disabled={syncing}>
-            {syncing ? <Spinner className="size-3" /> : <RefreshCw className="size-3" aria-hidden />}
+          <Button size="sm" onClick={() => void sync()} disabled={!!syncing}>
+            {syncing === "all" ? <Spinner className="size-3" /> : <RefreshCw className="size-3" aria-hidden />}
             Hämta modeller
           </Button>
+          {cliProxy && (
+            <Button size="sm" onClick={() => void sync("claude")} disabled={!provider.enabled || !!syncing}
+              title="Lägg bara till Claude-modeller som saknas. Dina befintliga inställningar behålls.">
+              {syncing === "claude" ? <Spinner className="size-3" /> : <Plus className="size-3" aria-hidden />}
+              Hämta Claude
+            </Button>
+          )}
           {confirmDelete ? (
             <>
-              <Button size="sm" variant="danger" onClick={() => void remove()}>
+              <Button size="sm" variant="danger" onClick={() => void remove()} disabled={!!syncing}>
                 Ta bort leverantören och dess modeller
               </Button>
               <Button size="sm" onClick={() => setConfirmDelete(false)}>
@@ -407,6 +434,9 @@ function ProviderCard({ provider, models }: { provider: Provider; models: Model[
             </Button>
           )}
         </div>
+      )}
+      {cliProxy && !editing && claudeHelp && (
+        <p role="status" className="mt-2 text-[13px] text-text-2">{claudeHelp}</p>
       )}
       {editing && (
         <div className="mt-3">

@@ -1,11 +1,14 @@
 "use client";
 
-import type { Bot, ModelTier, SelfCheckMode, UpdateBotRequest } from "@redaktionen/shared";
+import {
+  eligibleForClaudeFallback, isGptProxyModel, modelDisplayName,
+  type Bot, type Model, type ModelTier, type SelfCheckMode, type UpdateBotRequest,
+} from "@redaktionen/shared";
 import { useState } from "react";
 import { errorMessage } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { SELF_CHECK_MODE_HINTS, SELF_CHECK_MODE_LABELS, TIER_HINTS, TIER_LABELS, TIER_ORDER } from "@/lib/labels";
-import { useModels, useUpdateBot } from "@/lib/queries";
+import { useModels, useSettings, useUpdateBot } from "@/lib/queries";
 import { AvatarPicker } from "../ui/avatar-picker";
 import { Button } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
@@ -14,7 +17,7 @@ import { Spinner } from "../ui/spinner";
 import { useSyncedDraft } from "./use-synced-draft";
 
 function priceText(input: number, output: number): string {
-  if (input === 0 && output === 0) return "gratis";
+  if (input === 0 && output === 0) return "inget pris angivet";
   return `${input.toLocaleString("sv-SE")} $ in / ${output.toLocaleString("sv-SE")} $ ut per miljon tokens`;
 }
 
@@ -91,7 +94,7 @@ function ModelOptions({ models }: { models: ModelList }) {
     <>
       {models.map((m) => (
         <option key={m.id} value={m.id}>
-          {m.displayName} – {m.providerName}
+          {modelDisplayName(m)} – {m.providerName}
         </option>
       ))}
     </>
@@ -109,14 +112,35 @@ const FALLBACK_FIELD: Record<ModelTier, "lightFallbackModelId" | "standardFallba
   heavy: "heavyFallbackModelId",
 };
 
+type SharedReserve = { id: string | null; model?: Model };
+
 /** B-06/B-07: a model and a fallback model per tier. */
-function TierRow({ bot, tier, models, update }: { bot: Bot; tier: ModelTier; models: ModelList; update: ReturnType<typeof useUpdateBot> }) {
+function TierRow({ bot, tier, models, update, shared }: {
+  bot: Bot; tier: ModelTier; models: ModelList; update: ReturnType<typeof useUpdateBot>; shared?: SharedReserve;
+}) {
   const modelId = bot[MODEL_FIELD[tier]];
   const fallbackId = bot[FALLBACK_FIELD[tier]];
   const known = (id: string | null) => id === null || models.some((m) => m.id === id);
   const current = models.find((m) => m.id === modelId);
   const isStandard = tier === "standard";
   const id = isStandard ? "bot-model" : `bot-model-${tier}`;
+  // The tier can inherit the primary model as well as a manually selected reserve.
+  // The shared reserve only applies to the actual model used on this tier.
+  const primary = modelId ? current : models.find(m => m.id === bot.modelId);
+  const eligible = shared?.model && eligibleForClaudeFallback(primary, shared.model) ? shared.model : undefined;
+  const optOut = isStandard && shared && bot.useDefaultFallback === false;
+  let inherited = isStandard ? "Ingen reserv" : "Samma reserv som Standard";
+  if (shared && (isStandard || (!bot.standardFallbackModelId && bot.useDefaultFallback !== false))) {
+    if (eligible) inherited = "Gemensam · " + modelDisplayName(eligible);
+    else if (!isStandard) inherited = "Ingen gemensam reserv för nivån";
+    else if (!isGptProxyModel(primary)) inherited = "Följ gemensamt val på GPT-nivåer";
+    else inherited = shared.id ? "Gemensam · inte tillgänglig" : "Gemensam · ingen vald";
+  }
+  const chooseFallback = (value: string) => {
+    if (!isStandard) return update.mutate({ [FALLBACK_FIELD[tier]]: value || null });
+    const none = value === "none" || (!value && !shared);
+    update.mutate({ standardFallbackModelId: none ? null : value || null, useDefaultFallback: !none });
+  };
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line p-3" data-testid="tier-row" data-tier={tier}>
       <div>
@@ -151,16 +175,24 @@ function TierRow({ bot, tier, models, update }: { bot: Bot; tier: ModelTier; mod
           Reservmodell
           <Select
             id={`${id}-fallback`}
-            value={fallbackId ?? ""}
+            value={fallbackId ?? (optOut ? "none" : "")}
             disabled={update.isPending}
-            onChange={(e) => update.mutate({ [FALLBACK_FIELD[tier]]: e.target.value || null })}
+            onChange={(e) => chooseFallback(e.target.value)}
             data-testid="tier-fallback"
           >
-            <option value="">{isStandard ? "Ingen reserv" : "Samma reserv som Standard"}</option>
-            {!known(fallbackId) && <option value={fallbackId ?? ""}>Modellen är inte längre tillgänglig</option>}
+            <option value="">{inherited}</option>
+            {isStandard && shared && <option value="none">Ingen reserv</option>}
+            {!known(fallbackId) && <option disabled value={fallbackId ?? ""}>Modellen är inte längre tillgänglig</option>}
             <ModelOptions models={models} />
           </Select>
         </label>
+        {isStandard && shared && !fallbackId && !optOut && !eligible && (
+          <p className="text-xs text-text-3">
+            {!shared.id
+              ? "En administratör kan välja Gemensam reserv för GPT under Inställningar → Admin."
+              : "Den gemensamma reserven gäller bara GPT-modeller på samma aktiva CLIProxy-anslutning."}
+          </p>
+        )}
       </div>
       {current && (
         <p className="text-xs text-text-3">
@@ -230,7 +262,7 @@ function LockPicker({ bot, models, update }: { bot: Bot; models: ModelList; upda
           ? "Boten väljer nivå efter uppgiften: Lätt för enkla frågor, Tung för svåra. Du kan välja nivå för ett enskilt meddelande."
           : kind === "tier"
             ? "Alla uppgifter körs på den här nivån, utom när du väljer en annan för ett enskilt meddelande eller en rutin."
-            : "Alla uppgifter körs på den här modellen, oavsett nivå. Reservmodellen för Standard används om den inte svarar."}
+            : "Boten använder den låsta modellen. Ta bort modellåset för att tillåta en reservmodell."}
       </p>
     </div>
   );
@@ -258,6 +290,7 @@ function SelfCheckPicker({ bot, update }: { bot: Bot; update: ReturnType<typeof 
 
 export function ModelSettings({ bot }: { bot: Bot }) {
   const models = useModels();
+  const settings = useSettings();
   const update = useUpdateBot(bot.id);
   if (models.isPending) return <Spinner className="size-4 text-text-3" label="Laddar modeller" />;
   if (models.error)
@@ -266,11 +299,16 @@ export function ModelSettings({ bot }: { bot: Bot }) {
         {errorMessage(models.error)}
       </p>
     );
+  const defaultId = settings.data?.defaultFallbackModelId;
+  const hasGpt = [bot.modelId, bot.lightModelId, bot.heavyModelId].some(id => isGptProxyModel(models.data.find(m => m.id === id)));
+  const shared = hasGpt && !bot.lockedModelId && defaultId !== undefined
+    ? { id: defaultId, model: models.data.find(m => m.id === defaultId) }
+    : undefined;
   return (
     <div className="flex flex-col gap-4" data-testid="model-settings">
       <p className="text-[13px] text-text-3">Reservmodellen tar över om nivåns modell inte svarar.</p>
       {TIER_ORDER.map((t) => (
-        <TierRow key={t} bot={bot} tier={t} models={models.data} update={update} />
+        <TierRow key={t} bot={bot} tier={t} models={models.data} update={update} shared={shared} />
       ))}
       <LockPicker bot={bot} models={models.data} update={update} />
       <SelfCheckPicker bot={bot} update={update} />

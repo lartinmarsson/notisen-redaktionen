@@ -354,6 +354,7 @@ export async function createBot(
           lightFallbackModelId: input.lightFallbackModelId ?? null,
           standardFallbackModelId: input.standardFallbackModelId ?? null,
           heavyFallbackModelId: input.heavyFallbackModelId ?? null,
+          useDefaultFallback: input.useDefaultFallback ?? null,
           lockedTier: input.lockedTier ?? null,
           lockedModelId: input.lockedModelId ?? null,
           selfCheck: input.selfCheck ?? "scheduled",

@@ -254,6 +254,8 @@ export const bots = pgTable(
     lightFallbackModelId: uuid("light_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
     standardFallbackModelId: uuid("standard_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
     heavyFallbackModelId: uuid("heavy_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
+    /** Null inherits the shared reserve. Only false opts out. */
+    useDefaultFallback: boolean("use_default_fallback"),
     /** Lock (B-08): a tier or one model for every task. */
     lockedTier: text("locked_tier").$type<ModelTier>(),
     lockedModelId: uuid("locked_model_id").references(() => models.id, { onDelete: "set null" }),

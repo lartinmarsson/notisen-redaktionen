@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: Settings = {
   botCapPerUser: 20,
   emergencyStop: false,
   defaultModelId: null,
+  defaultFallbackModelId: null,
   defaultReviewModelId: null,
   imageModelId: null,
 };

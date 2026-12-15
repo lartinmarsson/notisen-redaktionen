@@ -634,7 +634,7 @@ export const api = {
     updateProvider: (id: string, body: UpdateProviderRequest) =>
       patch<ProviderResponse>(`/admin/providers/${id}`, body),
     deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
-    syncModels: (id: string) => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models`),
+    syncModels: (id: string, family?: "claude") => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models${qs({ family })}`),
     models: () => get<ModelsResponse>("/admin/models"),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),

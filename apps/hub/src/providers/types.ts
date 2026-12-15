@@ -104,6 +104,7 @@ export class ProviderError extends Error {
  */
 export function isTransientProviderError(err: unknown): err is ProviderError {
   if (!(err instanceof ProviderError)) return false;
+  if (err.status !== undefined && err.status >= 400 && err.status < 500 && err.status !== 429) return false;
   if (err.kind === "network" || err.kind === "stream_cut" || err.kind === "stream_error") return true;
   return err.kind === "http" && err.status !== undefined && (err.status >= 500 || err.status === 429);
 }

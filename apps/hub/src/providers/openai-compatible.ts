@@ -167,8 +167,10 @@ function httpError(status: number, detail: string, retryAfter?: string | null): 
 async function errorDetail(res: Response): Promise<string> {
   const body = await res.text().catch(() => "");
   try {
-    const parsed = JSON.parse(body) as { error?: { message?: string } | string };
+    const parsed = JSON.parse(body) as { error?: { message?: string; code?: string } | string };
     const msg = typeof parsed.error === "string" ? parsed.error : parsed.error?.message;
+    const code = typeof parsed.error === "object" ? parsed.error?.code : undefined;
+    if (code === "auth_unavailable" || code === "server_is_overloaded") return code;
     if (msg) return msg.slice(0, 200);
   } catch {
     // not JSON
@@ -464,6 +466,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     try {
       res = await fetch(joinUrl(this.opts.baseUrl, "/models"), {
         headers: this.headers(),
+        redirect: "error",
         signal: signal ?? AbortSignal.timeout(15000),
       });
     } catch {
@@ -474,6 +477,6 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (!json || !Array.isArray(json.data)) {
       throw new ProviderError("bad_response", "Leverantörens modellista hade ett okänt format.");
     }
-    return json.data.map((m) => m.id).filter((id): id is string => typeof id === "string");
+    return json.data.map((m) => m?.id).filter((id): id is string => typeof id === "string" && !!id.trim());
   }
 }

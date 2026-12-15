@@ -1,4 +1,4 @@
-import type { CreateModelRequest, Model, ModelPurpose, UpdateModelRequest } from "@redaktionen/shared";
+import { isClaudeChatModel, isCliProxy, type CreateModelRequest, type Model, type ModelPurpose, type UpdateModelRequest } from "@redaktionen/shared";
 import { asc, eq } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -95,27 +95,39 @@ export async function updateModel(db: DbOrTx, id: string, patch: UpdateModelRequ
 }
 
 /** Calls the provider's GET /models and adds the models we do not have yet (prices 0). */
-export async function syncModels(ctx: AppContext, providerId: string) {
+export async function syncModels(ctx: AppContext, providerId: string, family?: "claude") {
   const provider = await loadProvider(ctx.db, providerId);
   if (provider.kind !== "openai-compatible") {
     throw new AppError(400, "bad_request", "Den inbyggda demoleverantören har inga modeller att hämta.");
+  }
+  if (family === "claude") {
+    if (!isCliProxy(provider.name)) throw new AppError(400, "bad_request", "Hämta Claude är tillgängligt för CLIProxy.");
+    if (!provider.enabled) throw new AppError(400, "bad_request", "Aktivera leverantören innan du hämtar Claude.");
   }
   let names: string[];
   try {
     names = await ctx.providers.openAICompatible(provider).listModels();
   } catch (err) {
+    if (family && err instanceof ProviderError) {
+      // The upstream error body may echo the caller's credentials.
+      throw new AppError(502, "provider_error", err.kind === "auth"
+        ? "CLIProxy nekade åtkomst. Kontrollera leverantörens API-nyckel."
+        : "Kunde inte hämta modeller från CLIProxy. Försök igen om en stund.");
+    }
     if (err instanceof ProviderError) throw new AppError(502, "provider_error", err.message);
     throw err;
   }
-  const existing = new Set(
-    (await ctx.db.select({ name: models.name }).from(models).where(eq(models.providerId, provider.id))).map((m) => m.name),
-  );
+  const offered = new Set(family ? names.filter(isClaudeChatModel) : names);
+  if (family && !offered.size) return { added: 0, existing: 0, models: [] };
+  // A concurrent sync may already have registered a model.
+  // Count actual inserts, never change an existing model's prices, purpose or enabled flag.
+  const entries = [...offered].map(name => ({ providerId, name, displayName: name, purpose: guessPurpose(name) }));
   let added = 0;
-  for (const name of names) {
-    if (existing.has(name)) continue;
-    await ctx.db.insert(models).values({ providerId: provider.id, name, displayName: name, purpose: guessPurpose(name) }).onConflictDoNothing();
-    added += 1;
+  for (let i = 0; i < entries.length; i += 500) {
+    const inserted = await ctx.db.insert(models).values(entries.slice(i, i + 500)).onConflictDoNothing().returning({ id: models.id });
+    added += inserted.length;
   }
-  const all = (await listModels(ctx.db, { onlyUsable: false })).filter((m) => m.providerId === provider.id);
-  return { added, existing: names.length - added, models: all };
+  const rows = await ctx.db.select().from(models).where(eq(models.providerId, providerId)).orderBy(asc(models.displayName));
+  const synced = rows.filter(m => !family || offered.has(m.name)).map(m => toModel(m, provider.name));
+  return { added, existing: offered.size - added, models: synced };
 }
