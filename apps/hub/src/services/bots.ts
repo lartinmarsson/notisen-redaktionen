@@ -1,5 +1,5 @@
 import type { Avatar, Bot, BotStatus, CreateBotRequest, ModelPurpose, UpdateBotRequest } from "@redaktionen/shared";
-import { watchRoles } from "@redaktionen/shared";
+import { ACCESSORY_COLORS, watchRoles } from "@redaktionen/shared";
 import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
@@ -321,7 +321,9 @@ export async function createBot(
     const bot = await ctx.db.transaction(async (tx) => {
       let avatar: Avatar;
       if (input.avatar?.color) avatar = input.avatar as Avatar;
-      else {
+      else if (input.avatar?.kind === "shape" && input.avatar.accessory) {
+        avatar = { ...input.avatar, color: ACCESSORY_COLORS[input.avatar.accessory] };
+      } else {
         await tx.select({ id: users.id }).from(users).where(eq(users.id, owner.id)).for("update");
         const color = await freeAvatarColor(tx, owner.id);
         avatar = input.avatar ? ({ ...input.avatar, color } as Avatar) : defaultAvatar(name, color);

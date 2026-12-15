@@ -3,6 +3,7 @@
 import { Menu } from "lucide-react";
 import { useInbox } from "@/lib/queries";
 import { IconButton } from "../ui/button";
+import { StringerMark } from "../ui/stringer-mark";
 import { useShell } from "./shell-context";
 
 /** Opens the sidebar drawer on small screens; shows how many things wait for you (the count is otherwise only in the drawer). */
@@ -34,7 +35,10 @@ export function MobileTopBar({ title }: { title: string }) {
   return (
     <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 md:hidden">
       <MenuButton />
-      <span className="text-[15px] font-semibold">{title}</span>
+      <span className="flex items-center gap-2 text-[15px] font-semibold">
+        {title === "Stringer" && <StringerMark size={22} />}
+        {title}
+      </span>
     </div>
   );
 }

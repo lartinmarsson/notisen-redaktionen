@@ -12,12 +12,18 @@ Vid varje ändring kör vi först sparade typfall med ett känt facit. Vi följe
 
 ### Skapa en färdig eller egen bot
 
-1. Öppna **+ Ny bot**. Börja med **Egen bot** eller välj **Nyhetsredaktör**, **Tipsredaktör**, **Grävande reporter**, **Nyhetsbevakare** eller **Operativ chef**. En mall fyller i namn, område, uppdrag och en kompetens. Varje val har ett eget utkast medan dialogen är öppen. Avbryt rensar utkasten.
-2. Anpassa fälten och bocka i valfria kompetenser. Området är synligt för teamet. Håll känsliga uppgifter utanför det fältet. Uppdraget sparas som redigerbara instruktioner. Att ta bort en kompetens senare skriver inte om instruktionerna.
+1. Öppna **+ Ny bot**. **Egen bot** är förvalt. Tryck på **Urval +** för att visa **Nyhetsredaktör**, **Tipsredaktör**, **Grävande reporter**, **Nyhetsbevakare** och **Operativ chef**. En mall föreslår namn, område, uppdrag, kompetens och avatar. Varje val har ett eget utkast medan dialogen är öppen. Avbryt rensar utkasten.
+2. Anpassa fälten och välj en eller flera kompetenser. För en egen bot öppnar du listan med **Kompetenser**. Området är synligt för teamet. Håll känsliga uppgifter utanför det fältet. Uppdraget sparas som redigerbara instruktioner. Att ta bort en kompetens senare skriver inte om instruktionerna.
 3. Välj **Skapa**. I den tomma chatten kan du välja ett första uppdrag, till exempel **Bedöm ett tips**. Det fyller i ett utkast som du kan ändra eller ta bort. Du väljer själv när det ska skickas.
 4. Ändra kompetenser under **Automatik → Genomsökning**. De påverkar både chatt och bevakning. Spara bevakning och aktivera schema är separata steg. En befintlig bot med en roll visar den rollen förbockad.
 
 En mall och en egen bot med valda kompetenser startar utan ärvda appar. För mejltips behövs läsåtkomst och för automatisk webbevakning behöver du välja källor och schema. En helt egen bot utan kompetenser följer som tidigare teamets inställning för appar. Anslutning eller återanslutning av en app senare följer teamets ordinarie åtkomstregler. Ingen av mallarna aktiverar webbläsaren eller ger huvudbotsbehörighet.
+
+### Utseende och sektioner
+
+I **Byt namn och utseende** eller botens profil kan du välja glasögon, headset, förstoringsglas, antenn, skyddshjälm, kamera eller slips. Det är bara utseendet som ändras. Alla tidigare former och initialer finns kvar.
+
+Öppna sidomenyn på mobilen och tryck på mappen med ett plus bredvid **Appar**. Skriv ett namn och spara. Den nya sektionen visas direkt i menyn.
 
 ### Funktioner och begränsningar
 

@@ -9,6 +9,7 @@ import { useBots, useColleagueBots, useGroups, useInbox, useSections } from "@/l
 import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { StringerMark } from "../ui/stringer-mark";
 import { AccountMenu } from "./account-menu";
 import { NotificationBell } from "./notification-bell";
 import { QuickSwitch } from "./quick-switch";
@@ -93,7 +94,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex h-full w-full flex-col">
       <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2.5 lg:px-4">
         <span className="flex items-center gap-2 pl-1 text-[19px] font-bold tracking-[-0.045em]">
-          <img src="/icons/icon-192.png" alt="" width="26" height="26" className="rounded-lg" />
+          <StringerMark />
           Stringer
         </span>
         <NotificationBell onNavigate={onNavigate} />

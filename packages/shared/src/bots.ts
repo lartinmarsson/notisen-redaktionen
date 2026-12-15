@@ -30,19 +30,26 @@ export type ToolLoading = z.infer<typeof ToolLoadingSchema>;
 
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Färgen måste anges som #rrggbb");
 
-/** Avatar: either a shape or an initial, always with a colour. No image upload yet. */
-export const AvatarSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("shape"),
-    shape: z.enum(["circle", "square", "triangle", "hexagon", "star", "diamond"]),
-    color: ColorSchema,
-  }),
-  z.object({
-    kind: z.literal("initial"),
-    initial: z.string().min(1).max(2),
-    color: ColorSchema,
-  }),
-]);
+/** An optional detail on a circle. Older clients still see a normal circle. */
+export const AvatarAccessorySchema = z.enum(["glasses", "headset", "magnifier", "antenna", "hardhat", "camera", "tie"]);
+export type AvatarAccessory = z.infer<typeof AvatarAccessorySchema>;
+export const ACCESSORY_COLORS: Record<AvatarAccessory, string> = {
+  glasses: "#FFD276", headset: "#FFA58D", magnifier: "#C5B0FF", antenna: "#8EDBC0",
+  hardhat: "#94D3FF", camera: "#F4A8CE", tie: "#AEBCFF",
+};
+
+function avatarSchema<T extends typeof ColorSchema | z.ZodOptional<typeof ColorSchema>>(color: T) {
+  return z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("shape"),
+      shape: z.enum(["circle", "square", "triangle", "hexagon", "star", "diamond"]),
+      accessory: AvatarAccessorySchema.optional(),
+      color,
+    }).refine((a) => !a.accessory || a.shape === "circle", "Yrkesdetaljer kan bara användas på en cirkel."),
+    z.object({ kind: z.literal("initial"), initial: z.string().min(1).max(2), color }),
+  ]);
+}
+export const AvatarSchema = avatarSchema(ColorSchema);
 export type Avatar = z.infer<typeof AvatarSchema>;
 
 /**
@@ -50,18 +57,7 @@ export type Avatar = z.infer<typeof AvatarSchema>;
  * (or without an avatar) the hub picks the first palette colour none of the person's other active
  * bots uses, else the least used one, so a person's bots tell apart.
  */
-export const AvatarInputSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("shape"),
-    shape: z.enum(["circle", "square", "triangle", "hexagon", "star", "diamond"]),
-    color: ColorSchema.optional(),
-  }),
-  z.object({
-    kind: z.literal("initial"),
-    initial: z.string().min(1).max(2),
-    color: ColorSchema.optional(),
-  }),
-]);
+export const AvatarInputSchema = avatarSchema(ColorSchema.optional());
 export type AvatarInput = z.infer<typeof AvatarInputSchema>;
 
 export const BotNameSchema = z.string().trim().min(2, "Namnet måste ha minst 2 tecken").max(30, "Namnet får ha högst 30 tecken");

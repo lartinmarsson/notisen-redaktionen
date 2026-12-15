@@ -227,6 +227,16 @@ body {
   to { transform: rotate(360deg); }
 }
 .figure-turn { animation: figure-turn 2.6s linear infinite; }
+.avatar-progress {
+  position: absolute;
+  inset: -1px;
+  border: 2px solid transparent;
+  border-top-color: var(--ok);
+  border-right-color: var(--ok);
+  border-radius: 50%;
+  animation: figure-turn 1.65s linear infinite;
+  pointer-events: none;
+}
 
 /*
  * /logga-in: the layer with the moving dots. It is a layer of its own, so the lines and nodes under and over
@@ -240,6 +250,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-caret::after { animation: none; }
   .figure-turn { animation: pulse-dot 1.8s ease-in-out infinite; }
+  .avatar-progress { animation: none; }
   .typing-dots > span { animation: pulse-dot 1.4s ease-in-out infinite; }
   .flow-motion { display: none; }
 }

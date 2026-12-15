@@ -47,14 +47,15 @@ export const botTemplates = {
   },
 } as const;
 
-export function CompetencyPicker({ value, onChange, disabled }: {
+export function CompetencyPicker({ value, onChange, disabled, hideLegend }: {
   value: BotCompetency[];
   onChange: (selected: BotCompetency[]) => void;
   disabled?: boolean;
+  hideLegend?: boolean;
 }) {
   return (
     <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-1.5 text-[13.5px] font-medium">
+      <legend className={hideLegend ? "sr-only" : "mb-1.5 text-[13.5px] font-medium"}>
         Kompetenser <span className="ml-1 text-xs font-normal text-text-3">{value.length ? (value.length === 1 ? "1 vald" : value.length + " valda") : "Valfritt"}</span>
       </legend>
       <div className="divide-y divide-line rounded-xl border border-line">

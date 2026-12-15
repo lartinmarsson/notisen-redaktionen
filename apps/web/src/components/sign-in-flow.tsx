@@ -1,9 +1,11 @@
+import { STRINGER_MARK } from "./ui/stringer-mark";
+
 /**
  * The picture beside the sign-in box: what comes in (mail, calendar, the web …), the bots that work
  * on it, the people who decide and what goes out, with dots travelling along the lines.
  *
- * Kept light on purpose. It is a server component: plain SVG in the page's HTML, no script and no
- * outside files. The lines and the nodes stand still; only the dots move (SMIL), in a layer of
+ * Server-rendered SVG reuses the sign-in card's local mark. The lines and the nodes
+ * stand still; only the dots move (SMIL), in a layer of
  * their own. They stand still for people who asked for less motion and stop by themselves after
  * three minutes (see .flow-motion in globals.css). On small screens the picture is not shown.
  */
@@ -280,12 +282,9 @@ export function SignInFlow() {
           </g>
         ))}
         <circle cx={664} cy={369} r={54} fill="none" stroke={BRONZE} strokeOpacity={0.16} />
-        <circle cx={664} cy={369} r={36} fill={PAPER} />
-        <text x={664} y={381} textAnchor="middle" fontSize={32} fontWeight={600} fill="#1b1a17">
-          R
-        </text>
+        <image href={STRINGER_MARK} x={628} y={333} width={72} height={72} />
         <text x={664} y={441} textAnchor="middle" fontSize={10} letterSpacing={1.6} fontWeight={600} fill={PAPER} fillOpacity={0.7}>
-          REDAKTIONEN
+          STRINGER
         </text>
       </svg>
 

@@ -10,6 +10,7 @@ import { safeReturnTo } from "@/lib/return-to";
 import { Button } from "./ui/button";
 import { ErrorText } from "./ui/field";
 import { Spinner } from "./ui/spinner";
+import { StringerMark } from "./ui/stringer-mark";
 
 /**
  * /logga-in. Works signed out (the hub's refusal page links here). GET /auth/config says how:
@@ -66,7 +67,12 @@ export function SignIn() {
 }
 
 function Wordmark() {
-  return <h1 className="text-2xl font-semibold tracking-tight">Stringer</h1>;
+  return (
+    <h1 className="inline-flex items-center gap-2.5 text-2xl font-bold tracking-tight">
+      <StringerMark size={34} />
+      Stringer
+    </h1>
+  );
 }
 
 function GoogleSignIn({ loginUrl, returnTo }: { loginUrl: string; returnTo: string }) {

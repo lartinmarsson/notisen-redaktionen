@@ -29,6 +29,21 @@ describe("chat", () => {
     expect(primary?.modelId).toBe(t.demoModelId);
   });
 
+  it("stores an optional accessory with a circle, preserves custom colours and supports removing it", async () => {
+    const shape = { kind: "shape", shape: "circle" };
+    const bot = await martin.createBot(t, { avatar: { ...shape, accessory: "headset" } });
+    expect(bot.avatar).toEqual({ ...shape, accessory: "headset", color: "#FFA58D" });
+    const path = `/bots/${bot.id}`;
+    const avatar = { ...shape, accessory: "glasses", color: "#C5B0FF" };
+    expect((await martin.patch(path, { avatar })).status).toBe(200);
+    expect((await martin.get(path)).body.bot.avatar).toEqual(avatar);
+    for (const invalid of [{ ...avatar, shape: "star" }, { ...avatar, accessory: "unknown" }]) {
+      expect((await martin.patch(path, { avatar: invalid })).status).toBe(400);
+    }
+    const plain = { ...shape, color: "#00DDFF" };
+    expect((await martin.patch(path, { avatar: plain })).body.bot.avatar).toEqual(plain);
+  });
+
   it("gives a person's bots distinct colours when none is chosen; a chosen colour is kept", async () => {
     const PALETTE = ["#2563eb", "#16a34a", "#db2777", "#ea580c", "#7c3aed", "#0891b2", "#ca8a04", "#dc2626"];
     const fredrik = await t.login("Fredrik");

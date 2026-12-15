@@ -3,7 +3,7 @@
  * Nothing else is cached: pages and API answers always come from the network (no stale app).
  * Bump VERSION when this file or offline.html changes; the new worker takes over at once.
  */
-const VERSION = "1";
+const VERSION = "2";
 const OFFLINE_CACHE = `stringer-offline-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
 
@@ -59,8 +59,8 @@ self.addEventListener("push", (event) => {
   const title = data.title || "Stringer";
   const options = {
     body: data.body || "",
-    icon: "/icons/icon-192.png",
-    badge: "/icons/badge-96.png",
+    icon: "/icons/icon-192.png?v=2",
+    badge: "/icons/badge-96.png?v=2",
     tag: data.tag || "stringer",
     renotify: true,
     data: { url: typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/" },

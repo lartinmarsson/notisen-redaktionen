@@ -1,4 +1,5 @@
 import type { Avatar as AvatarData } from "@redaktionen/shared";
+import { ProfessionFace } from "./profession-face";
 
 export const AVATAR_COLORS = [
   "#2F55D4",
@@ -131,7 +132,7 @@ function readableOn(hex: string): string {
 /**
  * A bot's avatar: a figure in the bot's colour. A shape gets its own face; an initial sits on a soft
  * square body. While the bot works the body turns and the face or initial stays still, so the letter
- * on a bot like "R" is always readable. With reduced motion the body breathes instead.
+ * on a bot like "R" is always readable. Circular avatars have a separate progress arc.
  */
 export function BotAvatar({
   avatar,
@@ -148,6 +149,7 @@ export function BotAvatar({
   working?: boolean;
 }) {
   const shape: AvatarShape = avatar.kind === "shape" ? avatar.shape : "square";
+  const accessory = avatar.kind === "shape" ? avatar.accessory : undefined;
   const fig = FIGURES[shape];
   const ink = readableOn(avatar.color);
   return (
@@ -158,23 +160,29 @@ export function BotAvatar({
       className={`relative inline-flex shrink-0 items-center justify-center select-none ${className}`}
       style={{ width: size, height: size }}
       data-avatar-figure={shape}
+      data-avatar-accessory={accessory}
       data-working={working ? "" : undefined}
     >
-      <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="overflow-visible">
-        <g
-          className={working ? "figure-turn" : undefined}
-          style={{ transformBox: "view-box", transformOrigin: `${fig.cx}px ${fig.cy}px` }}
-        >
-          <path
-            d={fig.d}
-            fill={avatar.color}
-            stroke={fig.stroke ? avatar.color : undefined}
-            strokeWidth={fig.stroke ? 3 : undefined}
-            strokeLinejoin="round"
-          />
-        </g>
-        {avatar.kind === "shape" && <Face shape={shape} ink={ink} />}
-      </svg>
+      {accessory ? (
+        <ProfessionFace accessory={accessory} color={avatar.color} size={size} lightInk={ink === "#ffffff"} />
+      ) : (
+        <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="overflow-visible">
+          <g
+            className={working && shape !== "circle" ? "figure-turn" : undefined}
+            style={{ transformBox: "view-box", transformOrigin: `${fig.cx}px ${fig.cy}px` }}
+          >
+            <path
+              d={fig.d}
+              fill={avatar.color}
+              stroke={fig.stroke ? avatar.color : undefined}
+              strokeWidth={fig.stroke ? 3 : undefined}
+              strokeLinejoin="round"
+            />
+          </g>
+          {avatar.kind === "shape" && <Face shape={shape} ink={ink} />}
+        </svg>
+      )}
+      {working && shape === "circle" && <span aria-hidden className="avatar-progress" />}
       {avatar.kind === "initial" && (
         <span
           className="absolute inset-0 flex items-center justify-center font-semibold"
