@@ -13,6 +13,7 @@
     "user": "tsx src/cli/user.ts",
     "secrets:rotate": "tsx src/cli/rotate-secrets.ts",
     "test": "vitest run",
+    "simulate:memory": "node scripts/simulate-memory.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "fake-slack": "tsx src/slack/fake/cli.ts",
     "fake-oidc": "tsx src/auth/fake/cli.ts"

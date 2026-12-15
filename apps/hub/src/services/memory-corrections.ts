@@ -12,7 +12,8 @@ const topics = [
 
 export function editorialCorrection(raw: string) {
   if (raw.length > 100) return;
-  const phrase = raw.trim().toLocaleLowerCase("sv").replace(/^(?:nej,? |gärna )/, "").replace(/(?:,? tack)?[.!]*$/, "");
+  const phrase = raw.normalize("NFC").trim().toLocaleLowerCase("sv").replace(/\p{Zs}+/gu, " ")
+    .replace(/^(?:nej,? |gärna )/, "").replace(/(?:,? tack)?[.!]*$/, "");
   const before = /^(?:(?:skriv|använd|gör|ge mig) )?(kortare|längre) ([a-zåäö]+)$/.exec(phrase);
   const after = /^(?:gör|skriv|håll) ([a-zåäö]+) (kortare|längre)$/.exec(phrase);
   const shorten = /^korta (?:ner |ned )?([a-zåäö]+)$/.exec(phrase);
@@ -42,15 +43,16 @@ type Signal = { runId: string; direction: string; at: number };
 export class CorrectionWindow {
   private readonly threads = new Map<string, Map<string, Signal>>();
 
-  clear(threadId: string) {
-    this.threads.delete(threadId);
+  clear(key: string, topic?: string) {
+    if (topic) this.threads.get(key)?.delete(topic);
+    else this.threads.delete(key);
   }
 
-  repeated(threadId: string, c: Correction, runId: string, createdAt: Date): boolean {
+  repeated(key: string, c: Correction, runId: string, createdAt: Date): boolean {
     const at = createdAt.getTime();
-    const signals = this.threads.get(threadId) ?? new Map<string, Signal>();
-    this.threads.delete(threadId);
-    this.threads.set(threadId, signals);
+    const signals = this.threads.get(key) ?? new Map<string, Signal>();
+    this.threads.delete(key);
+    this.threads.set(key, signals);
     if (this.threads.size > 1024) this.threads.delete(this.threads.keys().next().value!);
     const prior = signals.get(c.topic);
     signals.set(c.topic, { runId, direction: c.direction, at });

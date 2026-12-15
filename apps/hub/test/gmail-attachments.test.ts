@@ -2,17 +2,17 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { connectorConnections, models } from "../src/db/schema.js";
+import { connectorConnections, connectors, models } from "../src/db/schema.js";
 import { attachmentParts, safeAttachmentName } from "../src/gateway/tools/gmail-attachments.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { addConnector, enable } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
-/** The trial tool gmail_get_attachments (GMAIL_REST_ATTACHMENTS): a mail's attachments through Gmail's ordinary API. */
+/** The built-in attachment tool uses the mail account's existing authorization. */
 
 // A 1×1 PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -42,6 +42,7 @@ let mcp: FakeMcpServer;
 let gmail: Server;
 let gmailUrl: string;
 const seen: { url: string; authorization: string | undefined }[] = [];
+const connectorIds: string[] = [];
 
 beforeAll(async () => {
   gmail = createServer((req, res) => {
@@ -67,11 +68,17 @@ beforeAll(async () => {
     .toBuffer();
   AVIF_MESSAGE.payload.parts.push({ mimeType: "image/jpeg", filename: "261214-Panghus.jpg", body: { size: AVIF.length, data: AVIF.toString("base64url") } });
   mcp = await startFakeMcp();
-  t = await startHub({ config: { gmailRestAttachments: true, gmailApiUrl: gmailUrl } });
+  t = await startHub({ config: { gmailApiUrl: gmailUrl } });
   martin = await t.login("Martin");
   fredrik = await t.login("Fredrik");
+  // The Gmail URL below is fixture metadata only. Only the local REST server may receive traffic.
+  const { pool } = t.hub.ctx.connectors;
+  pool.warm = async () => {};
+  pool.listTools = async () => [];
+  pool.callTool = async () => { throw new Error("Unexpected MCP call"); };
 });
 afterAll(async () => {
+  for (const id of connectorIds) await martin.del(`/admin/connectors/${id}`);
   await t.close();
   await mcp.stop();
   await new Promise((resolve) => gmail.close(resolve));
@@ -87,11 +94,13 @@ const images = (on: boolean) => t.hub.ctx.db.update(models).set({ supportsImages
 /** A bot whose owner has a connected app with Gmail's read scope (as the real Gmail app has after sign-in). */
 async function botWithGmail(owner: Client, scope: string | null = "https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.readonly") {
   const connector = await addConnector(martin, mcp, { mode: "user_secret" });
+  connectorIds.push(connector.id);
   const bot = await owner.createBot(t, { selfCheck: "off" });
   await enable(owner, bot.id, connector.id, "read", "en-nyckel");
+  await t.hub.ctx.db.update(connectors).set({ url: "https://gmailmcp.googleapis.com/mcp/v1self", authMode: "oauth" }).where(eq(connectors.id, connector.id));
   await t.hub.ctx.db
     .update(connectorConnections)
-    .set({ scope })
+    .set({ scope, accessTokenEnc: sql`${connectorConnections.secretEnc}`, secretEnc: null })
     .where(and(eq(connectorConnections.connectorId, connector.id), eq(connectorConnections.userId, owner.user.id)));
   return bot;
 }
@@ -185,13 +194,14 @@ describe("gmail_get_attachments", () => {
     const without = await botWithGmail(fredrik, null);
     const result = await call(fredrik, without.id, { messageId: MESSAGE.id });
     expect(result.content).toContain("ingen Gmail-koppling som får läsa mejl");
+    expect(t.script.offered[0]).not.toContain("gmail_get_attachments");
     expect(seen).toHaveLength(0);
   });
 });
 
-describe("without GMAIL_REST_ATTACHMENTS", () => {
-  it("the tool does not exist", async () => {
-    const plain = await startHub();
+describe("GMAIL_REST_ATTACHMENTS", () => {
+  it("enables attachments by default and respects the explicit global opt-out", async () => {
+    const plain = await startHub({ config: { gmailRestAttachments: false } });
     try {
       expect(plain.hub.ctx.tools.get("gmail_get_attachments")).toBeUndefined();
       expect(t.hub.ctx.tools.get("gmail_get_attachments")).toBeDefined();

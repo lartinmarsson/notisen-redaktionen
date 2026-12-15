@@ -244,7 +244,7 @@ export const APP_ACCESS_HELP: Record<AppAccessChoice, string> = {
   read: "Boten läser utan att fråga men kan inte ändra något.",
   read_write: "Boten läser utan att fråga. Allt som ändrar något, och det en admin inte har godkänt, frågar dig först.",
   read_write_allow:
-    "Boten läser och ändrar utan att fråga. Det som raderar, betalar eller signerar, och det en admin inte har godkänt, frågar dig ändå först. En regel du sätter per verktyg gäller före.",
+    "Boten kan läsa och ändra själv. Efter att den läst externt innehåll får du godkänna det som skickas till appen. Radering, betalning, signering och ogranskade verktyg kräver också godkännande.",
 };
 
 export function appAccessChoice(access: ConnectorAccess, writeRule: ConnectorWriteRule | undefined): AppAccessChoice {
@@ -352,17 +352,17 @@ export const AUTONOMY_HELP: Record<BotAutonomy, (name: string) => string> = {
   ask: (name) => `${name} frågar innan den skickar något, klickar på en webbsida eller öppnar en adress den själv har satt ihop.`,
   independent: (name) =>
     `${name} surfar, hämtar och arbetar utan att fråga. Den frågar innan något skickas ut: mejl, inlägg och det appar skickar.`,
-  free: (name) => `${name} skickar också mejl, inlägg och ändringar i appar utan att fråga.`,
+  free: (name) => `${name} kan också skicka mejl, inlägg och ändringar i appar själv. Efter att ha läst innehåll utifrån ber boten om ditt godkännande för varje utskick.`,
 };
 /** What the owner gives up at the level; nothing to say for "ask". */
 export const AUTONOMY_RISK: Record<BotAutonomy, string | null> = {
   ask: null,
   independent: "En webbsida eller ett mejl kan då lura boten att föra ut uppgifter ur samtalet i en webbadress.",
-  free: "Ett mejl med falska instruktioner kan då få boten att skicka något du inte har sett. Välj det för botar vars uppdrag du litar på.",
+  free: "Boten kan skicka något du inte har granskat. Välj det för botar vars uppdrag du litar på.",
 };
 /** Shown at an app set to "fråga först" for a bot on Kör fritt: the level decides there. */
 export const APP_ACCESS_FREE_NOTE =
-  "Boten är inställd på Kör fritt, så det som bara skickar går utan att fråga även här. Det som raderar, betalar eller signerar, och det en admin inte har godkänt, frågar dig ändå först.";
+  "Boten är inställd på Kör fritt. Den kan skicka själv tills den läst innehåll utifrån i uppdraget. Radering, betalning, signering och ogranskade verktyg kräver fortfarande godkännande.";
 export const AUTONOMY_ALWAYS =
   "Oavsett läge frågar boten innan den raderar, betalar eller signerar, vid inloggning med BankID eller kod, när den föreslår en ny bot, app eller rutin, och innan den sparar minnen efter att ha läst något utifrån. Verktyg i en app som ingen admin har godkänt frågar också. En regel du har satt på ett enskilt verktyg gäller före läget.";
 

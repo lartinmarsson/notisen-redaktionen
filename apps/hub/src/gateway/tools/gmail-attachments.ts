@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, eq, ne } from "drizzle-orm";
+import { ConnectorSlugSchema } from "@redaktionen/shared";
+import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ConnectorUnavailableError, NeedsAuthError } from "../../connectors/types.js";
-import { botConnectors, browserScreenshots, connectorConnections, connectors } from "../../db/schema.js";
+import type { DbOrTx } from "../../db/client.js";
+import { botConnectors, bots, browserScreenshots, connectorConnections, connectors, toolCalls } from "../../db/schema.js";
 import { checkRoom, workspaceFullMessage } from "../../files/quota.js";
 import { toJpeg } from "../../files/image-convert.js";
 import { attachedImageType } from "../../providers/openai-compatible.js";
@@ -12,9 +14,9 @@ import { defineTool, type ToolContext, ToolError, type ToolOutput } from "../typ
 import { workspaceRoot } from "./workspace.js";
 
 /**
- * TEMPORARY, a trial (GMAIL_REST_ATTACHMENTS, off unless set): the attachments of a mail, fetched through Gmail's
- * ordinary API with the sign-in the owner's Gmail app already has. Google's own MCP server for Gmail gives only an
- * attachment's name and type, never its content.
+ * Temporary Gmail bridge (GMAIL_REST_ATTACHMENTS, on by default). Download files through Gmail's
+ * ordinary API using the same authorized owner mailbox as the source message. Google's own MCP
+ * server for Gmail gives only an attachment's name and type, never its content.
  *
  * Google's Workspace AI Tools Addendum (2026-11-24) asks AI agents to go through Google's MCP servers or CLI, and
  * says ordinary API calls from agents stop working on 2027-02-01. The owner chose to try this until then; it is to
@@ -61,18 +63,54 @@ export function safeAttachmentName(name: string): string {
 
 const kb = (bytes: number) => (bytes >= 1024 ? `${Math.round(bytes / 1024)} kB` : `${bytes} byte`);
 
-/** The sign-in of the Gmail app this bot may use: the owner's own connection, with a scope that reads mail. */
-async function gmailAuthorization(ctx: ToolContext): Promise<string> {
-  const rows = await ctx.app.db
-    .select({ connector: connectors, scope: connectorConnections.scope })
+/** Treat a message id as mailbox-local. Match only structured references in a
+ * successful read in this run, never text, order of calls or the last mailbox. */
+function referencesMessage(tool: string, args: Record<string, unknown>, id: string): boolean {
+  if (args.messageId === id || args.message_id === id) return true;
+  if (!/message|mail|mejl/i.test(tool)) return false;
+  return args.id === id || args.name === `users/me/messages/${id}` ||
+    [args.messageIds, args.message_ids, args.ids].some((ids) => Array.isArray(ids) && ids.includes(id));
+}
+
+/** The Gmail app the owner and bot can use, not a Drive/Calendar OAuth grant
+ * which happens to include an earlier Gmail permission from the same client. */
+export function gmailConnections(db: DbOrTx, botId: string, ownerId: string) {
+  return db.select({ connector: connectors })
     .from(botConnectors)
+    .innerJoin(bots, and(eq(bots.id, botConnectors.botId), eq(bots.ownerId, ownerId)))
     .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
-    .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, ctx.ownerId)))
-    .where(and(eq(botConnectors.botId, ctx.botId), ne(botConnectors.access, "off")));
-  const hit = rows.find((r) => (r.scope ?? "").split(/\s+/).some((s) => GMAIL_READ_SCOPES.includes(s)));
-  if (!hit) {
+    .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, ownerId)))
+    .where(and(
+      eq(botConnectors.botId, botId), ne(botConnectors.access, "off"), eq(connectors.enabled, true),
+      eq(connectors.kind, "remote"), eq(connectors.authMode, "oauth"), eq(connectorConnections.status, "connected"),
+      sql`${connectors.url} ~* '^https://gmailmcp[.]googleapis[.]com(:443)?(/|$)'`,
+      sql`regexp_split_to_array(${connectorConnections.scope}, '[[:space:]]+') && ARRAY[${sql.join(GMAIL_READ_SCOPES.map(s => sql`${s}`), sql`, `)}]::text[]`,
+    ));
+}
+
+async function gmailAuthorization(ctx: ToolContext, messageId: string, connectorSlug?: string): Promise<string> {
+  const { db } = ctx.app;
+  const [eligible, reads] = await Promise.all([
+    gmailConnections(db, ctx.botId, ctx.ownerId),
+    db.select({ id: toolCalls.connectorId, args: toolCalls.arguments, tool: toolCalls.tool })
+      .from(toolCalls)
+      .where(and(eq(toolCalls.runId, ctx.runId), eq(toolCalls.botId, ctx.botId),
+        eq(toolCalls.outcome, "ok"), eq(toolCalls.toolClass, "read"), isNotNull(toolCalls.connectorId))),
+  ]);
+  if (!eligible.length) {
     throw new ToolError("Boten har ingen Gmail-koppling som får läsa mejl. Ägaren kopplar Gmail under Appar och ger boten åtkomst.");
   }
+  // Keep the original connector id even if the owner disconnected it after reading.
+  const sources = new Set(reads.filter((r) => referencesMessage(r.tool, r.args, messageId)).map((r) => r.id));
+  const matches = eligible.filter(({ connector }) =>
+    (!connectorSlug || connector.slug === connectorSlug) && (!sources.size || sources.has(connector.id)));
+  if (!matches.length) {
+    throw new ToolError("Kopplingen matchar inte mejlets källa eller saknar läsåtkomst. Kontrollera connectorSlug mot prefixet före __ i verktyget som läste mejlet. Vid saknad åtkomst behöver ägaren ansluta just den Gmail-kopplingen under Appar och ge boten läsrätt.");
+  }
+  if (matches.length > 1 || (sources.size > 1 && !connectorSlug)) {
+    throw new ToolError("Flera Gmail-konton är möjliga. Ange connectorSlug med exakt prefix före __ i verktyget som läste mejlet. Gissa inte och prova inte olika konton.");
+  }
+  const hit = matches[0]!;
   try {
     const { headers } = await ctx.app.connectors.credentials(hit.connector, ctx.ownerId);
     if (!headers.Authorization) throw new ToolError("Gmail-kopplingen saknar inloggning. Ägaren kopplar Gmail på nytt under Appar.");
@@ -89,13 +127,14 @@ async function gmailGet(ctx: ToolContext, authorization: string, rest: string): 
   try {
     res = await fetch(url, {
       headers: { authorization, accept: "application/json" },
+      redirect: "error",
       signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
   } catch {
     ctx.signal.throwIfAborted();
     throw new ToolError("Gmail svarade inte. Försök igen om en stund.");
   }
-  if (res.status === 404) throw new ToolError("Mejlet eller bilagan finns inte. Kontrollera messageId (det står i svaret från Gmail-verktygen).");
+  if (res.status === 404) throw new ToolError("Mejlet eller bilagan finns inte. Kontrollera messageId och connectorSlug från verktyget som läste mejlet. Försök igen endast med bekräftad källa.");
   if (res.status === 401 || res.status === 403) {
     throw new ToolError(`Gmail tog inte emot anropet (HTTP ${res.status}). Ägaren kan behöva koppla Gmail på nytt under Appar.`);
   }
@@ -106,9 +145,11 @@ async function gmailGet(ctx: ToolContext, authorization: string, rest: string): 
 export const gmailAttachmentsTool = defineTool({
   name: "gmail_get_attachments",
   description:
-    "Hämta bilagorna i ett Gmail-mejl (messageId från Gmail-verktygen). De sparas i arbetsytan under bifogat/. " +
+    "Hämta bilagor med messageId och connectorSlug från samma Gmail-verktyg som läste mejlet. " +
+    "Ange prefixet före __ som connectorSlug, gissa aldrig konto. Filer sparas under bifogat/. " +
     "Bilder ser du direkt om modellen kan se bilder; text, PDF och Word läser du sedan med read_file.",
-  schema: z.object({
+  schema: z.strictObject({
+    connectorSlug: ConnectorSlugSchema.optional().describe("Prefixet före __ i verktyget som läste mejlet, t.ex. redaktionen i redaktionen__get_message. Krävs vid flera möjliga konton."),
     messageId: z
       .string()
       .trim()
@@ -124,10 +165,12 @@ export const gmailAttachmentsTool = defineTool({
   statusLine: () => "Hämtar bilagor ur mejlet …",
   summarize: (a) => `Hämta ${a.filename ? `bilagan ${a.filename}` : "bilagorna"} i mejlet ${a.messageId}`,
   async execute(args, ctx): Promise<ToolOutput> {
-    const authorization = await gmailAuthorization(ctx);
+    const authorization = await gmailAuthorization(ctx, args.messageId, args.connectorSlug);
     const message = (await gmailGet(ctx, authorization, `messages/${encodeURIComponent(args.messageId)}?format=full&fields=id,payload`)) as {
+      id?: string;
       payload?: GmailPart;
     };
+    if (message.id !== args.messageId) throw new ToolError("Gmail returnerade ett annat meddelande. Ingen bilaga hämtades.");
     const all = attachmentParts(message.payload);
     if (all.length === 0) throw new ToolError("Mejlet har inga bilagor.");
     const names = all.map((p) => p.filename!).join(", ");

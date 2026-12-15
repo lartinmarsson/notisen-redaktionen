@@ -20,6 +20,9 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     DATA_DIR: mkdtempSync(path.join(tmpdir(), "redaktionen-test-")),
     PROVIDERS_FILE: path.join(tmpdir(), "does-not-exist-providers.json"),
     WEB_FETCH_ALLOW_LOOPBACK: "true",
+    // Let the browser suites use an installed Chromium on Windows, with the
+    // same temporary test profiles and local-only fixture origins.
+    BROWSER_EXECUTABLE_PATH: process.env.BROWSER_EXECUTABLE_PATH,
     CONNECTOR_COMMANDS_ENABLED: "true",
     // Tests give access per bot; connector-auto-access.test.ts turns the default on.
     CONNECTOR_AUTO_ACCESS: "false",

@@ -10,7 +10,8 @@ import { botBlockReason } from "./bots.js";
 import { checkBudgetWarning } from "./budget-notify.js";
 import { activeNotesForBot, archiveNote, botCanSee, runMemoryMaintenance, saveNote } from "./memory.js";
 import { memoryIntent } from "./memory-intent.js";
-import { CorrectionWindow, editorialCorrection, groundedPreference, hasStylePreference, preferenceSource } from "./memory-corrections.js";
+import { CorrectionWindow, groundedPreference } from "./memory-corrections.js";
+import { feedbackKey, memoryFeedback } from "./memory-feedback.js";
 import { matchMemoryRule } from "./memory-rules.js";
 import { isSensitive } from "./sensitive.js";
 import { type BotRow, type MemoryRow, type RunRow, toRun } from "./serialize.js";
@@ -100,7 +101,9 @@ export class AutoMemoryService {
    * thread's job due (debounced). Group chats, bot-to-bot runs, routines, Slack and the like never do. Never throws.
    */
   async runCompleted(run: RunRow, bot: BotRow, outer: DbOrTx = this.app.db): Promise<void> {
-    if (!bot.autoMemory || !bot.smartMemory || !this.app.config.autoMemory) this.feedback.clear(run.threadId);
+    if (!bot.autoMemory || !bot.smartMemory || !this.app.config.autoMemory) {
+      this.feedback.clear(feedbackKey(bot.ownerId, bot.id, run.threadId));
+    }
     if (!this.app.config.autoMemory || this.closing) return;
     if (run.trigger !== "message" || run.groupId !== null || run.exchangeId !== null) return;
     try {
@@ -194,7 +197,6 @@ export class AutoMemoryService {
     if (!bot.smartMemory) {
       return { candidates: canSave ? rows.filter(r => r.eligible && r.text.trim()) : [], saved: 0, consumed: rows.length };
     }
-    if (!canSave) this.feedback.clear(threadId);
     const [section] = bot.sectionId
       ? await db.select({ name: botSections.name }).from(botSections)
           .where(and(eq(botSections.id, bot.sectionId), eq(botSections.ownerId, bot.ownerId)))
@@ -209,18 +211,14 @@ export class AutoMemoryService {
       consumed++;
       if (!row.runId || !row.eligible || !row.text.trim()) continue;
       notes ??= await activeNotesForBot(db, bot.ownerId, bot.id);
-      const intent = memoryIntent(row.text, row.createdAt, bot.sectionId, notes, section?.name);
-      const correction = canSave && editorialCorrection(row.text);
-      if (correction) {
-        if (hasStylePreference(correction, notes) ||
-            matchMemoryRule(correction.text, notes.filter(n => n.scope === "bot")).kind !== "new") {
-          this.feedback.clear(threadId);
-          continue;
-        }
-        if (!this.feedback.repeated(threadId, correction, row.runId, row.createdAt)) continue;
+      const intent = memoryFeedback(this.feedback, {
+        ownerId: bot.ownerId, botId: bot.id, threadId, runId: row.runId, text: row.text, createdAt: row.createdAt,
+        canSave, sectionId: bot.sectionId, sectionName: section?.name,
+      }, notes);
+      if (intent.kind === "correction") {
         try {
           const note = await saveNote(this.app, { ownerId: bot.ownerId, botId: bot.id,
-            text: correction.text, sourceMessageId: row.id, createdBy: "auto", scope: "bot" });
+            text: intent.text, sourceMessageId: row.id, createdBy: "auto", scope: "bot" });
           notes.push(note);
           saved++;
         } catch (e) {
@@ -228,12 +226,8 @@ export class AutoMemoryService {
         }
         continue;
       }
-      if (intent.kind === "consider" && canSave && preferenceSource(row.text)) {
-        const match = matchMemoryRule(row.text, notes.filter(n => n.scope === "bot"));
-        if (match.kind === "new" || (match.kind === "replace" && match.note.createdBy === "auto")) candidates.push(row);
-      }
+      if (intent.kind === "consider") candidates.push(row);
       if (intent.kind === "forget" || intent.kind === "review") {
-        this.feedback.clear(threadId);
         // A later withdrawal must not be undone by an earlier suggestion.
         candidates.length = 0;
       }

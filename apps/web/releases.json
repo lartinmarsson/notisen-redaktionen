@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.5",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-15",
+    "title": "Gmail-bilagor från rätt inkorg",
+    "changes": [
+      "Boten kan hämta bilder och andra bilagor från varje anslutet Gmail-konto som den får läsa. Den använder samma inkorg som för mejlet och frågar vid oklarheter.",
+      "Smart minne väljer mer relevanta anteckningar och skiljer bättre på återkommande önskemål, undantag och rättelser.",
+      "När boten har läst innehåll utifrån i uppdraget behöver du godkänna utskick och andra känsliga åtgärder var för sig, även i Kör fritt. Boten kan fortsätta läsa och skriva lokala utkast på egen hand."
+    ]
+  },
+  {
     "version": "0.1.4",
     "desktopVersion": "0.1.3",
     "date": "2026-12-15",

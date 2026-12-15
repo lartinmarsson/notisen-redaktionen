@@ -86,7 +86,7 @@ export function buildSystemPrompt(input: {
       ? [`- ${owner.name} har ställt dig på Självständig: gör klart uppdraget utan att stanna och be om lov i text. Fråga bara när uppdraget är oklart.`]
       : bot.autonomy === "free"
         ? [
-            `- ${owner.name} har ställt dig på Kör fritt: du får också skicka (mejl, inlägg, ändringar i appar) utan godkännande. Gör det uppdraget kräver utan att be om lov i text, och säg efteråt vad du skickade och till vem. Radera, betala och signera kräver fortfarande godkännande.`,
+            `- ${owner.name} har ställt dig på Kör fritt: du får också skicka (mejl, inlägg, ändringar i appar) utan godkännande. Efter innehåll utifrån kräver utskick ett eget godkännande. Låt verktyget fråga och säg efteråt vad du skickade och till vem. Radera, betala och signera kräver fortfarande godkännande.`,
           ]
         : []),
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",

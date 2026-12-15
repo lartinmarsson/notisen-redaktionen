@@ -108,7 +108,7 @@ export async function recallNotes(
   const vector = sql`to_tsvector('swedish', ${memoryNotes.text})`;
   // Words only (letters and digits), so the query has no operators of its own; "or" joins them.
   const tsquery = sql`websearch_to_tsquery('swedish', ${words.join(" or ")})`;
-  const likes = words.filter((w) => w.length >= 5 && !LIKE_STOP.has(w)).map((w) => ilike(memoryNotes.text, `%${w}%`));
+  const likes = words.filter((w) => w.length >= 5 && !/\d/.test(w) && !LIKE_STOP.has(w)).map((w) => ilike(memoryNotes.text, `%${w}%`));
   const ageDays = sql`extract(epoch from (now() - ${memoryNotes.createdAt})) / 86400`;
   return db
     .select()
@@ -164,7 +164,63 @@ const related: [RegExp, string][] = [
 ];
 function taskTerms(query: string) {
   const terms = related.flatMap(([pattern, words]) => pattern.test(query) ? [words] : []);
-  return [query.slice(0, 160), ...terms.slice(0, 2), query].join(" ");
+  return [query.slice(0, 80), ...terms.slice(0, 2), query.slice(-100), query].join(" ");
+}
+
+// Names often come after a long brief. Ordinary task words like "artikel" or
+// "kontakt" shouldn't push the actual subject out of the first 15 results.
+const general = new Set("skriv använd gäller uppgift kolla projekt rapport granska rapportera behöver hämta hitta skapa sök nyhet artikel redaktion redaktionen rubrik notisen crm mejl mail kontakt faktura vilket vilken vilka nästa fråga vill gärna enligt svenska sverige förslag publicera underlag".split(" "));
+export function memorySubjects(query: string): string[] {
+  const bounded = query.length > 4096 ? query.slice(0, 1024) + " " + query.slice(-3072) : query;
+  const words = bounded.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const result = new Set<string>();
+  for (let i = words.length - 1; i >= 0 && result.size < 6; --i) {
+    const word = words[i]!;
+    if (word.length < 4 || word.length > 64 || !/\p{L}/u.test(word)) continue;
+    const lower = word.toLowerCase();
+    if (!/^[\p{L}\p{N}]+$/u.test(lower)) continue;
+    if (general.has(lower) || LIKE_STOP.has(lower)) continue;
+    const afterTopic = /^(om|för|hos|kring|angående|gällande)$/i.test(words[i - 1] ?? "");
+    if (!/^\p{Lu}/u.test(word) && !/\d/.test(word) && !(afterTopic && word.length >= 5)) continue;
+    result.add(lower);
+  }
+  return [...result];
+}
+
+// PostgreSQL's C locale treats Å, Ä and Ö as non-letters, even in ~* and
+// word boundaries. Spell the pairs out instead of changing the DB locale.
+function subjectPattern(terms: string[]) {
+  const words = terms.join("|").replace(/[åäö]/g, c => "[" + c + c.toUpperCase() + "]");
+  const boundary = "[^[:alnum:]åäöÅÄÖ_]";
+  return "(^|" + boundary + ")(" + words + ")s?($|" + boundary + ")";
+}
+
+async function smartMatches(db: DbOrTx, ownerId: string, botId: string, query: string,
+  opts: { exclude: string[]; botOnly: boolean }) {
+  const subjects = memorySubjects(query);
+  if (subjects.length) {
+    // Every alternative consists only of letters and digits. Match whole words,
+    // allowing a Swedish possessive, without treating project 7 as project 71.
+    const terms = subjects.flatMap(s => s.length > 5 && s.endsWith("s") ? [s, s.slice(0, -1)] : [s]);
+    const pattern = subjectPattern(terms);
+    // Narrow the rows before a more expensive word-boundary match. In a C
+    // locale ILIKE only folds ASCII, so filter using the longest ASCII part.
+    const parts = terms.map(s => s.match(/[a-z0-9]+/g)?.sort((a, b) => b.length - a.length)[0] ?? "");
+    const fast = parts.every(s => s.length >= 4) ? or(...[...new Set(parts)].map(s => ilike(memoryNotes.text, "%" + s + "%"))) : undefined;
+    const direct = sql<boolean>`${memoryNotes.text} ~* ${pattern}`;
+    const policyWords = related.filter(([re]) => re.test(query)).slice(0, 2).flatMap(([, s]) => s.split(" "));
+    const policy = policyWords.length ? and(
+      or(inArray(memoryNotes.createdBy, ["request", "manual"]), sql`${memoryNotes.text} ~* '\\m(alltid|aldrig)\\M'`),
+      sql`${memoryNotes.text} ~* ${subjectPattern(policyWords)}`,
+    ) : undefined;
+    const candidates = await db.select({ note: memoryNotes, direct }).from(memoryNotes).where(and(
+      eq(memoryNotes.ownerId, ownerId), active, audience(ownerId, botId, opts.botOnly),
+      opts.exclude.length ? notInArray(memoryNotes.id, opts.exclude) : undefined, or(and(fast, direct), policy),
+    )).orderBy(desc(direct), sql`(${memoryNotes.protected} is true) desc`, desc(memoryNotes.createdAt), desc(memoryNotes.id))
+      .limit(MAX_RECALLED_NOTES);
+    if (candidates.some(c => c.direct)) return candidates.map(c => c.note);
+  }
+  return recallNotes(db, ownerId, botId, taskTerms(query), opts);
 }
 
 // A single hop through a distinctive name in an already relevant shared note.
@@ -212,11 +268,18 @@ async function smartNotesForPrompt(db: DbOrTx, input: {
   for (const n of core) if (n.protected) add(n, maxTokens, profile);
   const reserved = used;
   const profileCap = Math.min(maxTokens, reserved + Math.ceil(maxTokens * 0.18));
-  for (const n of core) if (!n.protected) add(n, profileCap, profile);
+  let background = 0;
+  for (const n of core) {
+    const generic = !n.expiresAt && n.createdBy === "manual" && !/\b(alltid|aldrig|framöver|always|never)\b/i.test(n.text);
+    if (n.protected || (generic && background >= 3)) continue;
+    const size = profile.length;
+    add(n, profileCap, profile);
+    if (generic && profile.length > size) background++;
+  }
   const cap = Math.min(maxTokens, reserved + Math.ceil(maxTokens * 0.4));
   const linkedIds: string[] = [];
   if (used < cap && query.trim()) {
-    const found = await recallNotes(db, ownerId, botId, taskTerms(query), { botOnly, exclude: profile.map(n => n.id) });
+    const found = await smartMatches(db, ownerId, botId, query, { botOnly, exclude: profile.map(n => n.id) });
     // At most two positions, only between competing automatic matches. Skip the
     // lookup entirely when all matches fit, or there is nothing to reorder.
     if (!botOnly && found.filter(n => n.createdBy === "auto").length > 1 &&

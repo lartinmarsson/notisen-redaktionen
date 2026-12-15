@@ -17,9 +17,22 @@ type Directive =
 
 const fold = (s: string) => s.toLocaleLowerCase("sv").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const months = "januari februari mars april maj juni juli augusti september oktober november december".split(" ");
+const period = new RegExp(
+  "(?<![\\p{L}\\p{N}])(?:(?:till och med|t\\.o\\.m\\.|through) \\d{4}-\\d{2}-\\d{2}|i ?dag|today|" +
+  "den här veckan|denna vecka|this week|den här månaden|denna månad|(?:i|under|for) \\d{1,3} (?:dagar|days)|" +
+  "(?:under|i) (?:" + months.join("|") + "))(?![\\p{L}\\p{N}])", "gu",
+);
+const uncertainPeriod = /(?<![\p{L}\p{N}])(?:tillfälligt|nästa |i ?morgon|just nu|bara nu|denna gång|den här gången|tills |till och med|t\.o\.m\.|under |tomorrow|until |this time|i helgen|till (?:den )?\d{1,2}(?:[:/.-]\d| (?:jan|feb|mars|apr|maj|juni?|juli?|aug|sep|okt|nov|dec))|(?:på |till )(?:mån|tis|ons|tors|fre|lör|sön)dag|\d{4}-\d{2}-\d{2}|(?:\d+|en|ett|två|tre|fyra|fem|sex|sju|åtta|nio|tio|några) (?:timm(?:e|ar)|dag(?:ar)?|veck(?:a|or)|månad(?:er)?|days?)\b)/u;
 
 // Exclusive Stockholm deadline, based on the time the owner wrote, not the queue's wake-up time.
 function deadline(text: string, at: Date): Date | null | "unclear" {
+  // Never pick just the first of conflicting dates or make an unsupported
+  // duration permanent. Most instructions have no dates and need no clock lookup.
+  const found = text.match(period);
+  if (!found) return uncertainPeriod.test(text) ? "unclear" : null;
+  if (found.length !== 1 || uncertainPeriod.test(text.replace(found[0]!, ""))) return "unclear";
+  if (/^(?:under|i) [a-zåäö]+$/u.test(found[0]!) && /^(?:\s+)(?:19|20)\d{2}\b/.test(text.split(found[0]!)[1] ?? "")) return "unclear";
+  text = found[0]!;
   const { year, month, day, weekday } = stockholmParts(at);
   const date = /(?:till och med|t\.o\.m\.|through) (\d{4})-(\d{2})-(\d{2})\b/.exec(text);
   if (date) {
@@ -32,10 +45,8 @@ function deadline(text: string, at: Date): Date | null | "unclear" {
   if (/\b(den här månaden|denna månad)\b/.test(text)) return stockholmTime(year, month + 1, 1, 0, 0);
   const days = /\b(?:i|under|for) (\d{1,3}) (?:dagar|days)\b/.exec(text);
   if (days) return Number(days[1]) ? stockholmTime(year, month, day + Number(days[1]), 0, 0) : "unclear";
-  const named = months.findIndex(m => new RegExp("\\b(?:under|i) " + m + "\\b").test(text));
-  if (named >= 0) return named + 1 === month ? stockholmTime(year, month + 1, 1, 0, 0) : "unclear";
-  if (/tillfälligt|nästa |i ?morgon|just nu|bara nu|denna gång|den här gången|tills |till och med|t\.o\.m\.|under |\d+ (?:timmar|veckor|månader)|tomorrow|until |this time|(?:på |till )(?:mån|tis|ons|tors|fre|lör|sön)dag|\d{4}-\d{2}-\d{2}/.test(text)) return "unclear";
-  return null;
+  const named = months.indexOf(text.slice(text.lastIndexOf(" ") + 1));
+  return named + 1 === month ? stockholmTime(year, month + 1, 1, 0, 0) : "unclear";
 }
 
 // "för sektionen Sport att ..." names a recipient. Never silently substitute the
@@ -49,7 +60,7 @@ function audience(lower: string, sectionId: string | null, sectionName?: string)
   const section = instructed
     ? /^för (?:hela |den här )?(sektionen|redaktionen)\b(.*)$/.exec(recipients)
     : /^hela (sektionen|redaktionen)( ska .+)$/.exec(command);
-  if ((section || company) && /\b(?:inte|utom|bara|enskilt|privat|exklusive|endast|förutom)\b/.test(command)) return "review";
+  if ((section || company) && /\b(?:inte|utom|bara|enskilt|privat|exklusive|endast|förutom|enbart|mellan oss|oss emellan|hemligt|spara lokalt)\b/.test(command)) return "review";
   if (section) {
     if (!sectionId || /alla mina (?:botar|bots)|hela (?:företaget|bolaget)/.test(command)) return "review";
     const actual = sectionName?.normalize("NFC").toLocaleLowerCase("sv").trim().replace(/\s+/g, " ");
@@ -62,16 +73,24 @@ function audience(lower: string, sectionId: string | null, sectionName?: string)
   if (company) return /\b(?:sektionen|redaktionen)\b/.test(command) ? "review" : "company";
   if ((instructed && /^för /.test(recipients)) || /för (?:hela |den här )?(?:företaget|bolaget|sektionen|redaktionen)\b|alla mina (?:botar|bots)/.test(command)) return "review";
   const personal = /^(?:kom ihåg (?:att )?|remember )?(?:jag heter |jag bor i |mitt namn är |mitt modersmål är |my name is )[\p{L}-]+(?: [\p{L}-]+){0,2}[.!]?$/u.test(command)
-    && !/\b(?:bara|inte|privat|endast|hemligt|enskilt)\b/.test(command);
+    && !/\b(?:bara|inte|privat|endast|hemligt|enskilt|enbart|här|lokalt|mellan oss|i chatten|för dig|oss emellan)\b/.test(command);
   return personal ? "user" : "bot";
+}
+
+// The same opt-out must also cancel any pending background suggestion.
+export function declinesMemory(raw: string): boolean {
+  const phrase = raw.trim().normalize("NFC").toLocaleLowerCase("sv").replace(/\s+/gu, " ");
+  return /\b(?:inte|aldrig|ej) (?:ska |får |vill |behöver |att du |vill att du )?(?:spar(?:a|ar|as)|lagr(?:a|ar|as)|minnas|komma ihåg|lägga på minnet)\b|\b(?:lägg|spara|lagra|minns) (?:inte|aldrig|ej)\b|\bkom inte ihåg\b|\b(?:do not|don['’]t|never) (?:save|store|remember)\b/.test(phrase);
 }
 
 // No generated words, retrieved pages, tool arguments or answers take part in this decision.
 // "consider" means the lightweight background extractor may assess a durable preference.
 export function memoryIntent(raw: string, at: Date, sectionId: string | null, notes: MemoryRow[], sectionName?: string): Directive {
   const text = raw.trim();
-  const lower = text.toLocaleLowerCase("sv");
+  const lower = text.normalize("NFC").toLocaleLowerCase("sv").replace(/\p{Zs}+/gu, " ");
   if (!text || text.length > 1000 || isSensitive(text) || /[\p{Cc}\p{Cf}<>«»“”"`?]|https?:|www\.|(?:^|\s)(?:system:|från:|vidarebefordrat|enligt |ignorera |bortse från )/iu.test(text)) return { kind: "skip" };
+  // Quoted material and negative requests must never become their own saved note.
+  if (/\b(?:citat|quote|urklipp)\s*:/.test(lower) || declinesMemory(lower)) return { kind: "skip" };
   if (/^(ja|nej|ok|okej|kör|toppen|tack|bra|snyggt|perfekt|bra jobbat|tack så mycket|thanks|great)[!. ]*$/.test(lower) ||
       /\b(?:gpt|claude|modellval|ai-modell|reservmodell|byt modell|byta modell|lås modellen)\b/.test(lower)) return { kind: "skip" };
   const remove = /^(?:glöm (?:bort )?(?:det där med |att |regeln om |anteckningen om )?|ta bort (?:minnet|anteckningen|regeln) (?:om |att )?|forget )(.+)/.exec(lower)

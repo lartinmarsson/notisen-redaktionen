@@ -16,7 +16,7 @@ import {
   type ToolLimit,
   type ToolRule,
 } from "@redaktionen/shared";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, exists, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { approvals, boardPosts, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
@@ -35,6 +35,7 @@ import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
 import { housingSelection } from "./tools/scb-housing.js";
+import { gmailConnections } from "./tools/gmail-attachments.js";
 import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
 import type { ResearchRunner } from "../engine/research.js";
@@ -647,7 +648,13 @@ export class ToolGateway {
     if (opts.noTools) return out;
     const { db } = this.app;
     const [[bot], rows, connectorTools, imageModel, slackOn] = await Promise.all([
-      db.select({ primary: bots.isPrimary, browser: bots.browserEnabled, autonomy: bots.autonomy }).from(bots).where(eq(bots.id, botId)),
+      db.select({
+        primary: bots.isPrimary, browser: bots.browserEnabled, autonomy: bots.autonomy,
+        // Avoid spending prompt tokens on a mailbox tool without a grant. The
+        // same predicate is checked again on execution, including after a revocation.
+        gmail: ownerId && this.app.config.gmailRestAttachments
+          ? exists(gmailConnections(db, botId, ownerId)) : sql<boolean>`false`,
+      }).from(bots).where(eq(bots.id, botId)),
       db.select().from(toolRules).where(eq(toolRules.botId, botId)),
       ownerId ? this.app.connectors.toolsForBot(botId, ownerId) : [],
       this.imageModelChosen(),
@@ -671,6 +678,7 @@ export class ToolGateway {
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
       if (tool.needsSlack && !slackOn) continue;
+      if (tool.name === "gmail_get_attachments" && !bot?.gmail) continue;
       // task_submit / task_verify only while the bot has a task in that role.
       if (tool.needsTaskRole) {
         taskRoles ??= await this.taskRoles(botId);
@@ -919,9 +927,6 @@ export class ToolGateway {
       if (policy.mode === "allow") siteRuleDomain = policy.domain ?? null;
     }
 
-    const needsApproval =
-      siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
-    if (needsApproval && !inv.preApproved) return this.park(inv, tool, args, "rule");
     // "Tillåt inom gränser": as allow while every limit holds, otherwise the rule's card with the broken limit first.
     // ruleAllowed already turned the rule into the default where it may not apply (delete, an unreviewed tool …).
     let withinLimits = false;
@@ -932,6 +937,19 @@ export class ToolGateway {
       }
       withinLimits = true;
     }
+
+    // Outside material is evidence, never authority to release an action. A previous
+    // approval, free mode or a standing rule must not authorize the next such call.
+    // preApproved covers only an exact action selected by the owner on a choice card.
+    if (inv.tainted && !inv.preApproved && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) {
+      return this.park(
+        inv, tool, args, "external_content",
+        "Boten har läst innehåll utifrån, till exempel ett mejl eller en webbsida. Kontrollera åtgärden innan den utförs. Ditt godkännande gäller bara den här gången.",
+      );
+    }
+    const needsApproval =
+      siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
+    if (needsApproval && !inv.preApproved) return this.park(inv, tool, args, "rule");
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);

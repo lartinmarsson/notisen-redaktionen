@@ -107,12 +107,8 @@ const EnvSchema = z.object({
     .refine((v) => ["{z}", "{x}", "{y}"].every((p) => v.includes(p)), { message: "MAP_TILE_URL ska innehålla {z}, {x} och {y}" })
     .default("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
   MAP_GEOCODE_URL: z.url().default("https://nominatim.openstreetmap.org/search"),
-  /**
-   * A trial, off unless set: the tool gmail_get_attachments fetches a mail's attachments through Gmail's ordinary
-   * API with the Gmail app's own sign-in (Google's MCP server gives only their names). Google stops ordinary API
-   * calls from AI agents on 2027-02-01; see gateway/tools/gmail-attachments.ts.
-   */
-  GMAIL_REST_ATTACHMENTS: boolFromEnv,
+  /** Enabled for authorized Gmail connections by default. Set false to disable the attachment adapter globally. */
+  GMAIL_REST_ATTACHMENTS: onByDefault,
   GMAIL_API_URL: z.url().default("https://gmail.googleapis.com"),
   DEV_AUTH_ALLOW_REMOTE: boolFromEnv,
   LOG_LEVEL: z.string().default("info"),
