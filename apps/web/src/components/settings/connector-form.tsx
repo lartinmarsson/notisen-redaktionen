@@ -9,6 +9,7 @@ import type {
   CreateConnectorSync,
   UpdateConnectorRequest,
 } from "@redaktionen/shared";
+import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -77,6 +78,7 @@ function SecretInput({
   value,
   onChange,
   hint,
+  required,
 }: {
   id: string;
   label: string;
@@ -84,18 +86,20 @@ function SecretInput({
   value: string;
   onChange: (v: string) => void;
   hint?: string;
+  required?: boolean;
 }) {
   return (
     <Field
       label={label}
       htmlFor={id}
-      hint={hasValue ? "En hemlighet är inlagd. Skriv en ny för att byta den; lämna tomt för att behålla." : hint}
+      hint={hasValue ? "En hemlighet är inlagd. Lämna tomt för att behålla den." : hint}
     >
       <div className="flex items-center gap-2">
         <TextInput
           id={id}
           type="password"
           autoComplete="off"
+          aria-required={required}
           spellCheck={false}
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -219,6 +223,7 @@ export function ConnectorForm({
   const [scope, setScope] = useState(connector?.auth.oauth?.scope ?? p?.scope ?? "");
   const [clientId, setClientId] = useState(connector?.auth.oauth?.clientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
+  const [googleChoice, setGoogleChoice] = useState<string>();
   const changeAddress = (value: string) => {
     setUrl(value);
     setHint(undefined);
@@ -280,6 +285,25 @@ export function ConnectorForm({
     return {};
   };
   const isCommand = kind === "command";
+  // Base reuse on the actual request. A preset can remain selected after its URL has changed.
+  const endpoint = isCommand ? undefined : presetForAddress(url);
+  const google = mode === "oauth" && endpoint?.group === "Google" && endpoint.url === url.trim() ? endpoint : undefined;
+  const canReuse = !editing && !!google && (!p || p.key === google.key) && scope.trim() === google.scope &&
+    transport === (google.transport ?? "auto") && !headers.length;
+  const workspace = useQuery({
+    queryKey: ["admin", "google-client-sources"],
+    queryFn: () => api.googleWorkspace(),
+    enabled: canReuse,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  });
+  const loadingSources = canReuse && workspace.isPending;
+  const sources = canReuse ? workspace.data?.sources ?? [] : [];
+  const googleSource = googleChoice === undefined && !clientId && !clientSecret
+    ? sources[0]
+    : sources.find((source) => source.id === googleChoice);
+  const hasSavedClientSecret = !clearClientSecret && !!connector?.auth.oauth?.hasClientSecret;
   const argList = () => args.split("\n").map((a) => a.trim()).filter(Boolean);
   const envRecord = (): Record<string, string> | undefined => {
     if (!replaceEnv) return undefined;
@@ -310,8 +334,12 @@ export function ConnectorForm({
         ? {
             oauth: {
               scope: scope.trim() || null,
-              clientId: clientId.trim() || null,
-              ...(clearClientSecret ? { clientSecret: null } : clientSecret ? { clientSecret } : {}),
+              ...(googleSource
+                ? { googleClientSourceId: googleSource.id }
+                : {
+                    clientId: clientId.trim() || null,
+                    ...(clearClientSecret && !google ? { clientSecret: null } : clientSecret ? { clientSecret } : {}),
+                  }),
             },
           }
         : {}),
@@ -320,12 +348,14 @@ export function ConnectorForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (checking || busy) return;
+    if (checking || busy || loadingSources) return;
     setError(null);
     if (!editing && mode === "shared_secret" && !secret) return setError("Ange den delade nyckeln.");
     if (isCommand && !command.trim()) return setError("Ange kommandot som startar servern.");
-    if (p?.needsClient && mode === "oauth" && !clientId.trim())
-      return setError(`${p.name} registrerar inte klienter själv: ange klient-id och klienthemlighet.`);
+    if (google && !googleSource) {
+      if (!clientId.trim()) return setError(`För att ansluta ${google.name} behöver du ange klient-id från Google Cloud.`);
+      if (!hasSavedClientSecret && !clientSecret.trim()) return setError("Du behöver ange klienthemligheten från Google Cloud.");
+    }
     setBusy(true);
     try {
       const h = headerRecord();
@@ -405,7 +435,7 @@ export function ConnectorForm({
   };
 
   // Only simplify an exact, known endpoint. A logo or a preset whose URL was changed isn't enough.
-  const keyPreset = mode === "user_secret" && !isCommand && presetForAddress(url)?.mode === "user_secret";
+  const keyPreset = mode === "user_secret" && endpoint?.mode === "user_secret";
   const customHeaders = !!(headers.length || connector?.headerNames.length ||
     (headerName.trim() && headerName.trim().toLowerCase() !== "authorization") || prefixChoice !== "default");
   const fixedHeaders = !isCommand && (
@@ -474,7 +504,17 @@ export function ConnectorForm({
       aria-label={editing ? `Ändra ${connector.name}` : "Ny koppling"}
       data-preset={p?.key}
     >
-      {p && (
+      {google && !editing ? (
+        <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px] text-text-2" data-testid="preset-hint">
+          Enklast ansluter du {google.name} via{" "}
+          <a href={`/kopplingar?workspace=google&service=${google.key}`} className="font-medium text-accent-text hover:underline">
+            Appar → Google Workspace
+          </a>.{" "}
+          {googleSource
+            ? `Här används Google-inställningarna från ${googleSource.name}. Varje person loggar in med sitt eget konto.`
+            : !loadingSources && (p?.key === google.key ? p.hint : google.hint)}
+        </p>
+      ) : p && p.group !== "Google" && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px] text-text-2" data-testid="preset-hint">
           Ifyllt för {p.name}. {p.hint}
         </p>
@@ -683,30 +723,86 @@ export function ConnectorForm({
         {!keyPreset && keyLabel}
         {mode === "oauth" && (
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[13.5px] font-medium">Omdirigeringsadress</span>
-              <RedirectUri />
-              <p className="text-xs text-text-3">
-                Om tjänsten inte registrerar klienter själv (dynamisk registrering): skapa en OAuth-app hos tjänsten med
-                exakt den här adressen, och fyll i klient-id och hemlighet nedan.
+            {loadingSources && <p role="status" className="text-[13.5px] text-text-2">Hämtar Google-inställningar …</p>}
+            {canReuse && workspace.isError && (
+              <p role="status" className="text-[13.5px] text-text-2">
+                Kunde inte hämta sparade Google-inställningar. Du kan ange dem själv eller försöka igen.
+                {" "}<Button size="sm" onClick={() => void workspace.refetch()}>Försök igen</Button>
               </p>
-            </div>
-            <Field label="Behörigheter (scope, valfritt)" htmlFor={`c-scope-${idp}`}>
+            )}
+            {sources.length > 0 && (
+              <Field
+                label="Google-inställningar"
+                htmlFor={`c-google-source-${idp}`}
+                hint={googleSource ? "Stringer använder den sparade OAuth-klienten. Inga personliga konton delas." : undefined}
+              >
+                <Select
+                  id={`c-google-source-${idp}`}
+                  data-testid="google-client-source"
+                  value={googleSource?.id ?? ""}
+                  onChange={(e) => {
+                    setGoogleChoice(e.target.value);
+                    setError(null);
+                    if (e.target.value) {
+                      setClientId("");
+                      setClientSecret("");
+                    }
+                  }}
+                >
+                  {sources.map((source) => (
+                    <option key={source.id} value={source.id}>Använd Google-inställningarna från {source.name}</option>
+                  ))}
+                  <option value="">Ange en egen OAuth-klient</option>
+                </Select>
+              </Field>
+            )}
+            <Field
+              label={google ? "Behörigheter (scope)" : "Behörigheter (scope, valfritt)"}
+              htmlFor={`c-scope-${idp}`}
+              hint={google && !editing && !canReuse
+                ? "Sparade Google-inställningar kan bara användas med standardadressen, automatiskt transportval, ordinarie behörigheter och utan egna headers."
+                : undefined}
+            >
               <TextInput id={`c-scope-${idp}`} value={scope} onChange={(e) => setScope(e.target.value)} spellCheck={false} />
             </Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Klient-id (valfritt)" htmlFor={`c-cid-${idp}`} hint="Tomt: hubben registrerar sig själv hos tjänsten.">
-                <TextInput id={`c-cid-${idp}`} value={clientId} onChange={(e) => setClientId(e.target.value)} spellCheck={false} />
-              </Field>
-              <SecretInput
-                id={`c-csecret-${idp}`}
-                label="Klienthemlighet (valfritt)"
-                hasValue={!clearClientSecret && editing && (connector.auth.oauth?.hasClientSecret ?? false)}
-                value={clientSecret}
-                onChange={setClientSecret}
-              />
-            </div>
-            {editing && connector.auth.oauth?.hasClientSecret && (
+            {!googleSource && !loadingSources && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[13.5px] font-medium">Omdirigeringsadress</span>
+                  <RedirectUri />
+                  <p className="text-xs text-text-3">
+                    {google
+                      ? "Ange exakt den här omdirigeringsadressen för webbapplikationen i Google Cloud."
+                      : "Om tjänsten saknar dynamisk registrering skapar du en OAuth-app där med den här adressen och fyller i klientuppgifterna nedan."}
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label={google ? "Klient-id" : "Klient-id (valfritt)"}
+                    htmlFor={`c-cid-${idp}`}
+                    hint={google ? "Hämta klient-id från Google Cloud." : "Lämna tomt för dynamisk registrering."}
+                  >
+                    <TextInput
+                      id={`c-cid-${idp}`}
+                      aria-required={!!google}
+                      value={clientId}
+                      onChange={(e) => setClientId(e.target.value)}
+                      spellCheck={false}
+                    />
+                  </Field>
+                  <SecretInput
+                    id={`c-csecret-${idp}`}
+                    label={google ? "Klienthemlighet" : "Klienthemlighet (valfritt)"}
+                    hasValue={hasSavedClientSecret}
+                    required={!!google && !hasSavedClientSecret}
+                    value={clientSecret}
+                    onChange={setClientSecret}
+                    hint={google ? "Ange hemligheten för samma klient i Google Cloud." : undefined}
+                  />
+                </div>
+              </>
+            )}
+            {!google && editing && connector.auth.oauth?.hasClientSecret && (
               <label className="flex items-center gap-2 text-[13.5px]">
                 <input type="checkbox" checked={clearClientSecret} onChange={(e) => setClearClientSecret(e.target.checked)} />
                 Ta bort den inlagda klienthemligheten
@@ -735,7 +831,7 @@ export function ConnectorForm({
       )}
       <ErrorText error={error} />
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" disabled={busy || checking || name.trim().length < 2 || (isCommand ? !command.trim() : !url.trim())}>
+        <Button type="submit" variant="primary" disabled={busy || checking || loadingSources || name.trim().length < 2 || (isCommand ? !command.trim() : !url.trim())}>
           {busy && <Spinner className="size-3.5" />}
           {editing ? "Spara" : "Lägg till koppling"}
         </Button>

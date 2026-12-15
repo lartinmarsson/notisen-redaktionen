@@ -15,23 +15,56 @@ function preload(origin = SITE, isMainFrame = true) {
   ipcRenderer.send = (...args) => { calls.push(args); };
   const api = {};
   const contextBridge = { exposeInMainWorld: (key, value) => { api[key] = value; } };
-  let blocked = false, now = 0, onClick;
+  let blocked = false, now = 0;
+  const events = new EventEmitter();
   const document = { hidden: false, documentElement: { hasAttribute: () => blocked } };
   vm.runInNewContext(source, {
     require: () => ({ ipcRenderer, contextBridge }),
     process: { isMainFrame }, location: { origin }, document,
     performance: { now: () => now },
-    window: { addEventListener(event, fn) { if (event === "click") onClick = fn; } },
+    window: { addEventListener(event, fn) { events.on(event, fn); } },
   });
   return {
-    api, calls, document, ipcRenderer,
+    api, calls, document, ipcRenderer, events,
     block() { blocked = true; },
     advance() { now += 9000; },
     click(target, isTrusted = true) {
-      onClick({ isTrusted, target: { closest: () => ({ dataset: { stringerUpdate: target } }) } });
+      events.emit("click", { isTrusted, target: { closest: () => ({ dataset: { stringerUpdate: target } }) } });
     },
   };
 }
+
+test("direct links require a trusted activation of an external HTTPS anchor in the visible main frame", () => {
+  const view = preload();
+  function activate(v, href, props = {}, download = false) {
+    const link = new URL(href);
+    link.hasAttribute = () => download;
+    let prevented = false;
+    const event = { type: "click", isTrusted: true, cancelable: true, button: 0, ...props,
+      target: { closest: selector => selector === "a[href]" ? link : null },
+      preventDefault() { prevented = true; } };
+    v.events.emit(event.type, event);
+    return prevented;
+  }
+  const url = "https://source.example.org/news";
+  for (const href of [SITE + "/api/doc", SITE + "/logga-in", SITE + "/chat", "https://name:pw@example.org/",
+    "https://example.org/" + "x".repeat(4096), "javascript:alert(1)", "file:///test", "http://example.org", "mailto:test@example.org"]) {
+    assert.equal(activate(view, href), false);
+  }
+  for (const props of [{ isTrusted: false }, { cancelable: false }, { defaultPrevented: true }, { type: "auxclick", button: 2 }]) {
+    assert.equal(activate(view, url, props), false);
+  }
+  assert.equal(activate(view, url, {}, true), false);
+  assert.equal(activate(preload(SITE, false), url), false);
+  assert.equal(activate(preload("https://example.org"), url), false);
+  view.document.hidden = true;
+  assert.equal(activate(view, url), false);
+  view.document.hidden = false;
+  assert.deepEqual(view.calls, []);
+  assert.equal(activate(view, url), true);
+  assert.equal(activate(view, url, { type: "auxclick", button: 1 }), true);
+  assert.deepEqual(view.calls, [["link:activated", url], ["link:activated", url]]);
+});
 
 test("the update bridge exposes no IPC, pairing, installer or frame privileges", () => {
   assert.deepEqual(preload(SITE, false).api, {});

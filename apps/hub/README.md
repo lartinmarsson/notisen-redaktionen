@@ -197,9 +197,10 @@ then ends (`stopped`) with a message that the task is waiting.
 
 | Method | Path | Body → Response | Who |
 |---|---|---|---|
-| GET | `/memory?botId=&scope=` | → `MemoryResponse` | Your active notes (superseded ones hidden). With `botId`: what that bot sees (your `user` notes + its `bot` notes). Each note has `sourceMessageId`, `sourceExcerpt`, `sourceAt`. |
-| PATCH | `/memory/:id` | `UpdateMemoryRequest` → `MemoryNoteResponse` | Owner (404 for anyone else). |
-| DELETE | `/memory/:id` | → `OkResponse` | Owner (404 for anyone else). |
+| GET | `/memory?botId=&scope=&state=` | → `MemoryResponse` | Owner. States are active (default), archived, trash and history. Bot visibility depends on current ownership and section membership. |
+| POST | `/memory` | `CreateMemoryRequest` → `MemoryNoteResponse` | Owner. Select a bot and scope. The server resolves the section. |
+| PATCH | `/memory/:id` | `UpdateMemoryRequest` → `MemoryNoteResponse` | Owner. Supports protection, expiry, text, scope and archive, restore or trash actions. Pass `expectedUpdatedAt` and, for sections, `expectedSectionId` to detect stale edits. |
+| DELETE | `/memory/:id` | → `OkResponse` | Owner. Moves to trash, restorable for 30 days. |
 
 Bots write memory themselves with the `remember` tool — only in runs started by a person's
 message, with that message as the source. `remember` with `replaces` supersedes the old note.
@@ -207,11 +208,10 @@ message, with that message as the source. `remember` with `replaces` supersedes 
 **Outside content never becomes memory silently (M-04, G-07).** Tools that return content from
 outside the system are flagged `returnsExternalContent` (`web_fetch`, `read_file`; future
 connector reads too). Once one has returned successfully in a run, the run is *tainted*
-(`runs.state.tainted`, so it survives a restart). In a tainted run `remember` and `forget`
-always park for the owner's approval — whatever the bot's rule, including `allow` or an
-earlier "allow always" — with `reason: "external_content"` and a card that starts with
-"Uppdraget har läst innehåll utifrån …" and shows the exact note text (for `forget`, the text
-of the note to be forgotten).
+(`runs.state.tainted`, so it survives a restart). Model-derived changes then require a one-time
+owner approval with reason `external_content`. With `smartMemory` enabled, the server can discard
+all model arguments and construct a call from an explicit instruction in the owner's latest private
+message. All tool rules still apply. The pilot and its limits are described in [Smart minne](../../docs/smart-minne.md).
 
 ### Admin (role `admin`, 403 otherwise)
 
@@ -445,8 +445,10 @@ loop guard). Only the person's text runs commands; another bot's message is data
 
 | Tool | Class | Categories | Notes |
 |---|---|---|---|
-| `remember` | write | – | `{text, scope: "user"\|"bot", replaces?}`; writes memory (always asked in a tainted run) |
-| `forget` | write | – | `{noteId}`; writes memory (always asked in a tainted run) |
+| `remember` | write | – | Saves a note with optional replacement and expiry. Scopes are bot, user, section and company. |
+| `forget` | write | – | Archives an accessible, unprotected note by id. |
+| `list_models` | read | – | Owner DM only. Shows current selections and usable chat models. |
+| `configure_models` | write | – | Owner DM only. A single confirmation covers the proposed tiers, reserve and lock of the current bot. |
 | `get_current_time` | read | – | |
 | `web_fetch` | read | – | returns external content (taints the run); http(s) only; private/loopback/link-local refused (also after redirects, DNS pinned); 10 s, 1 MB; `{url, fraga?, del?}`: parts of ~8 000 chars, or a question answered by the Lätt model (see Page reading) |
 | `list_files`, `read_file` | read | – | `read_file` returns external content (taints the run); per-user workspace `DATA_DIR/workspaces/<userId>` shared by the user's bots |

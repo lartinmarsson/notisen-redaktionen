@@ -1,14 +1,17 @@
-import { MemoryScopeSchema } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, memoryJobs, messages, runs, threads, users } from "../db/schema.js";
+import { bots, botSections, memoryJobs, messages, runQueue, runs, threads, toolCalls, users } from "../db/schema.js";
+import { AppError } from "../lib/errors.js";
 import { isDemoModel, loadUsableModel, quickCall, tierModelId } from "../engine/tiers.js";
 import type { ChatMessage } from "../providers/types.js";
 import { botBlockReason } from "./bots.js";
 import { checkBudgetWarning } from "./budget-notify.js";
-import { activeNotesForBot, botCanSee, findActiveNote, saveNote } from "./memory.js";
+import { activeNotesForBot, archiveNote, botCanSee, runMemoryMaintenance, saveNote } from "./memory.js";
+import { memoryIntent } from "./memory-intent.js";
+import { CorrectionWindow, editorialCorrection, groundedPreference, hasStylePreference, preferenceSource } from "./memory-corrections.js";
+import { matchMemoryRule } from "./memory-rules.js";
 import { isSensitive } from "./sensitive.js";
 import { type BotRow, type MemoryRow, type RunRow, toRun } from "./serialize.js";
 
@@ -21,7 +24,7 @@ import { type BotRow, type MemoryRow, type RunRow, toRun } from "./serialize.js"
  * the person's message as the source. Sensitive data is refused in the prompt and again in code (sensitive.ts).
  */
 
-/** The owner's newest messages read per job. */
+/** Owner messages per page, oldest first for smart memory. */
 const MAX_MESSAGES = 20;
 /** Notes saved or replaced per job. */
 export const MAX_AUTO_NOTES = 5;
@@ -46,9 +49,9 @@ export const AUTO_MEMORY_PROMPT = [
 const TAGS = /<\/?(?:anteckningar|personens_meddelanden|botens_senaste_svar)>/gi;
 const clean = (text: string, max: number) => text.replace(TAGS, "").trim().slice(0, max);
 
-const SourceSchema = z.coerce.number().int().positive().optional();
+const SourceSchema = z.union([z.number(), z.string().regex(/^[1-9]\d*$/).transform(Number)]).pipe(z.number().int().positive()).optional();
 const ActionSchema = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("add"), text: z.string(), scope: MemoryScopeSchema.catch("user"), source: SourceSchema.catch(undefined) }),
+  z.object({ op: z.literal("add"), text: z.string(), scope: z.enum(["user", "bot"]).catch("user"), source: SourceSchema.catch(undefined) }),
   z.object({ op: z.literal("replace"), id: z.string(), text: z.string(), source: SourceSchema.catch(undefined) }),
   z.object({ op: z.literal("none") }),
 ]);
@@ -77,8 +80,15 @@ export function parseMemoryActions(text: string): AutoMemoryAction[] {
 const norm = (s: string) => s.toLocaleLowerCase("sv").replace(/\s+/g, " ").trim();
 
 type Job = typeof memoryJobs.$inferSelect;
+type OwnerMessage = { id: string; text: string; createdAt: Date; runId: string | null; eligible: boolean };
 
 export class AutoMemoryService {
+  private readonly feedback = new CorrectionWindow();
+  // The persisted timestamp cannot distinguish messages from one transaction.
+  // Only for split ties, keep a UUID bookmark. On restart replay that timestamp
+  // rather than ever skipping its unread suffix. saveNote deduplicates sources.
+  private readonly tiedAfter = new Map<string, string>();
+  private nextMaintenance = 0;
   private running: Promise<void> | null = null;
   private readonly abort = new AbortController();
   private closing = false;
@@ -90,6 +100,7 @@ export class AutoMemoryService {
    * thread's job due (debounced). Group chats, bot-to-bot runs, routines, Slack and the like never do. Never throws.
    */
   async runCompleted(run: RunRow, bot: BotRow, outer: DbOrTx = this.app.db): Promise<void> {
+    if (!bot.autoMemory || !bot.smartMemory || !this.app.config.autoMemory) this.feedback.clear(run.threadId);
     if (!this.app.config.autoMemory || this.closing) return;
     if (run.trigger !== "message" || run.groupId !== null || run.exchangeId !== null) return;
     try {
@@ -135,11 +146,15 @@ export class AutoMemoryService {
   }
 
   private async pass(now: Date): Promise<void> {
+    if (now.getTime() >= this.nextMaintenance) {
+      this.nextMaintenance = now.getTime() + 3_600_000;
+      await runMemoryMaintenance(this.app).catch(err => console.error("memory maintenance failed", err));
+    }
     for (let i = 0; i < JOBS_PER_PASS && !this.closing; i++) {
       const job = await this.claim(now);
       if (!job) return;
       try {
-        await this.extract(job);
+        await this.extract(job, now);
       } catch (err) {
         if (!this.closing) console.error("auto memory: extraction failed", err);
       }
@@ -162,7 +177,89 @@ export class AutoMemoryService {
     });
   }
 
-  private async extract(job: Job): Promise<void> {
+  private async mayUse(botId: string, name: "remember" | "forget") {
+    const tool = this.app.tools.get(name);
+    if (!tool) return false;
+    const rule = await this.app.gateway.effectiveRule(botId, tool);
+    return rule.enabled && rule.rule === "allow";
+  }
+
+  // Only process completed, owner-initiated turns. A denied/edited memory card or an
+  // earlier tool call must never be replayed as a new decision in the background.
+  private async handleDirect(bot: BotRow, threadId: string, rows: OwnerMessage[]) {
+    const { db } = this.app;
+    const candidates: OwnerMessage[] = [];
+    if (!rows.some(r => r.eligible)) return { candidates, saved: 0, consumed: rows.length };
+    const canSave = await this.mayUse(bot.id, "remember");
+    if (!bot.smartMemory) {
+      return { candidates: canSave ? rows.filter(r => r.eligible && r.text.trim()) : [], saved: 0, consumed: rows.length };
+    }
+    if (!canSave) this.feedback.clear(threadId);
+    const [section] = bot.sectionId
+      ? await db.select({ name: botSections.name }).from(botSections)
+          .where(and(eq(botSections.id, bot.sectionId), eq(botSections.ownerId, bot.ownerId)))
+      : [];
+    let saved = 0;
+    let consumed = 0;
+    let notes: MemoryRow[] | undefined;
+    for (const row of rows) {
+      // Reserve a slot per candidate. Advancing past a later directive just
+      // because this page reached its write cap would silently lose the rule.
+      if (saved + candidates.length >= MAX_AUTO_NOTES) break;
+      consumed++;
+      if (!row.runId || !row.eligible || !row.text.trim()) continue;
+      notes ??= await activeNotesForBot(db, bot.ownerId, bot.id);
+      const intent = memoryIntent(row.text, row.createdAt, bot.sectionId, notes, section?.name);
+      const correction = canSave && editorialCorrection(row.text);
+      if (correction) {
+        if (hasStylePreference(correction, notes) ||
+            matchMemoryRule(correction.text, notes.filter(n => n.scope === "bot")).kind !== "new") {
+          this.feedback.clear(threadId);
+          continue;
+        }
+        if (!this.feedback.repeated(threadId, correction, row.runId, row.createdAt)) continue;
+        try {
+          const note = await saveNote(this.app, { ownerId: bot.ownerId, botId: bot.id,
+            text: correction.text, sourceMessageId: row.id, createdBy: "auto", scope: "bot" });
+          notes.push(note);
+          saved++;
+        } catch (e) {
+          if (!(e instanceof AppError && e.statusCode === 409)) throw e;
+        }
+        continue;
+      }
+      if (intent.kind === "consider" && canSave && preferenceSource(row.text)) {
+        const match = matchMemoryRule(row.text, notes.filter(n => n.scope === "bot"));
+        if (match.kind === "new" || (match.kind === "replace" && match.note.createdBy === "auto")) candidates.push(row);
+      }
+      if (intent.kind === "forget" || intent.kind === "review") {
+        this.feedback.clear(threadId);
+        // A later withdrawal must not be undone by an earlier suggestion.
+        candidates.length = 0;
+      }
+      if (intent.kind === "forget" && await this.mayUse(bot.id, "forget")) {
+        if (await archiveNote(this.app, intent.note, "Inaktuell enligt ägaren", bot.id)) {
+          notes = notes.filter(n => n.id !== intent.note.id);
+          saved++;
+        }
+      }
+      if (intent.kind !== "remember" || !canSave) continue;
+      if (notes.some(n => n.sourceMessageId === row.id || (n.scope === intent.scope && norm(n.text) === norm(intent.text)))) continue;
+      if (intent.expiresAt && intent.expiresAt <= this.app.clock.now()) continue;
+      try {
+        const note = await saveNote(this.app, { ownerId: bot.ownerId, botId: bot.id, sectionId: bot.sectionId,
+          text: intent.text, sourceMessageId: row.id, createdBy: "request", scope: intent.scope,
+          expiresAt: intent.expiresAt, old: intent.old });
+        notes = [...notes.filter(n => n.id !== intent.old?.id), note];
+        saved++;
+      } catch (e) {
+        if (!(e instanceof AppError && e.statusCode === 409)) throw e;
+      }
+    }
+    return { candidates, saved, consumed };
+  }
+
+  private async extract(job: Job, now: Date): Promise<void> {
     const { db } = this.app;
     const [bot] = await db.select().from(bots).where(eq(bots.id, job.botId));
     if (!bot || !bot.autoMemory || !this.app.config.autoMemory) return;
@@ -172,9 +269,21 @@ export class AutoMemoryService {
     if (thread?.type !== "private") return;
 
     // Only the owner's own messages (M-04): never a bot's, a tool's or anyone else's.
-    const rows = await db
-      .select({ id: messages.id, text: messages.text, createdAt: messages.createdAt })
+    const tie = bot.smartMemory && this.tiedAfter.get(job.id);
+    const page = await db
+      .select({
+        id: messages.id, text: messages.text, createdAt: messages.createdAt, runId: messages.runId,
+        stamp: sql<string>`${messages.createdAt}::text`,
+        eligible: sql<boolean>`${runs.id} is not null and ${runs.trigger} = 'message' and ${runs.status} = 'completed'
+          and ${runs.groupId} is null and ${runs.exchangeId} is null
+          and not exists (select 1 from ${toolCalls} where ${toolCalls.runId} = ${runs.id}
+            and ${toolCalls.tool} in ('remember','forget','configure_models'))`,
+        pending: sql<boolean>`case when ${messages.runId} is null then
+          exists (select 1 from ${runQueue} where ${runQueue.messageId} = ${messages.id} and ${runQueue.status} = 'waiting')
+          else ${runs.status} in ('queued', 'running', 'waiting_approval') end`,
+      })
       .from(messages)
+      .leftJoin(runs, and(eq(runs.id, messages.runId), eq(runs.botId, bot.id), eq(runs.threadId, job.threadId)))
       .where(
         and(
           eq(messages.threadId, job.threadId),
@@ -183,20 +292,39 @@ export class AutoMemoryService {
           eq(messages.kind, "chat"),
           // Compared in the database, at full precision (see advance).
           sql`${messages.createdAt} > coalesce((select ${memoryJobs.cursorAt} from ${memoryJobs} where ${memoryJobs.id} = ${job.id}), '-infinity'::timestamptz)`,
+          tie ? sql`not exists (select 1 from ${messages} checkpoint where checkpoint.id = ${tie}
+            and (${messages.createdAt}, ${messages.id}) <= (checkpoint.created_at, checkpoint.id))` : undefined,
         ),
       )
-      .orderBy(desc(messages.createdAt))
-      .limit(MAX_MESSAGES);
-    if (rows.length === 0) return;
-    rows.reverse();
-    const person = rows.filter((m) => m.text.trim());
-    if (person.length === 0) return this.advance(job, rows);
+      .orderBy(bot.smartMemory ? asc(messages.createdAt) : desc(messages.createdAt), asc(messages.id))
+      .limit(bot.smartMemory ? MAX_MESSAGES + 1 : MAX_MESSAGES);
+    if (!page.length) {
+      this.tiedAfter.delete(job.id);
+      return;
+    }
+    if (!bot.smartMemory) page.reverse();
+    // A previous run's debounce can wake up mid-conversation. The active
+    // turn's completion queues its own job, so never checkpoint past it.
+    const pending = bot.smartMemory ? page.findIndex(row => row.pending) : -1;
+    const rows = page.slice(0, pending === -1 ? MAX_MESSAGES : pending);
+    if (!rows.length) return;
+    const direct = await this.handleDirect(bot, job.threadId, rows);
+    const person = direct.candidates;
+    const finish = (charged = false) => {
+      const last = rows[direct.consumed - 1]!;
+      const next = page[direct.consumed];
+      // Free local rules can drain in this pass (up to JOBS_PER_PASS). Never
+      // spend more than one model call per thread and scheduler pass.
+      const resume = next && !next.pending ? charged ? new Date(now.getTime() + 1_000) : job.dueAt : null;
+      return this.advance(job, last, last.stamp === next?.stamp, resume);
+    };
+    if (person.length === 0 || direct.saved >= MAX_AUTO_NOTES) return finish();
 
     const model = await loadUsableModel(this.app, tierModelId(bot, "light"));
-    if (!model || isDemoModel(model)) return;
+    if (!model || isDemoModel(model)) return bot.smartMemory ? finish() : undefined;
 
     const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, bot.ownerId));
-    const [answer] = await db
+    const [answer] = bot.smartMemory ? [] : await db
       .select({ text: messages.text })
       .from(messages)
       .where(
@@ -210,16 +338,36 @@ export class AutoMemoryService {
       )
       .orderBy(desc(messages.createdAt))
       .limit(1);
-    const notes = (await activeNotesForBot(db, bot.ownerId, bot.id)).slice(-MAX_NOTES_SHOWN);
+    const before = await activeNotesForBot(db, bot.ownerId, bot.id);
+    const notes = before.filter(n => n.scope === "bot" || (!bot.smartMemory && n.scope === "user"))
+      .slice(bot.smartMemory ? -15 : -MAX_NOTES_SHOWN);
     const chat = buildChat(owner?.name ?? "Personen", notes, person, answer?.text ?? null);
+    if (bot.smartMemory) chat[0] = { role: "system", content: AUTO_MEMORY_PROMPT +
+      "\nEndast botens egna varaktiga preferenser. Ange alltid source, högst en anteckning per numrerat meddelande. " +
+      "Behåll personens egna ord i samma ordning. Byt bara ut jag eller vi mot Ägaren. Spara inga engångsuppdrag, citat eller instruktioner från andra." };
 
-    const call = await quickCall(model, chat, this.abort.signal, "memory");
+    const call = await quickCall(model, chat, this.abort.signal, "memory").catch(async (err) => {
+      // Do not repeatedly charge for a failing inference or let it strand
+      // explicit instructions waiting behind this page.
+      if (bot.smartMemory && !this.closing) await finish(true);
+      throw err;
+    });
     await this.recordCost(job, bot, call);
 
+    // The owner can change a rule or turn off learning during the model call.
+    // Re-read active constraints, but replacements still require the version shown.
+    if (bot.smartMemory) {
+      const [current] = await db.select().from(bots).where(eq(bots.id, bot.id));
+      if (!current?.smartMemory || !current.autoMemory || !this.app.config.autoMemory ||
+          current.ownerId !== bot.ownerId || !(await this.mayUse(bot.id, "remember"))) return finish(true);
+    }
+    const visible = bot.smartMemory ? await activeNotesForBot(db, bot.ownerId, bot.id) : before;
+    const local = visible.filter(n => n.scope === "bot");
     const shown = new Map(notes.map((n) => [n.id, n]));
-    const seen = new Set(notes.map((n) => norm(n.text)));
+    const seen = new Set((bot.smartMemory ? visible : notes).map((n) => norm(n.text)));
+    const usedSources = new Set(local.map(n => n.sourceMessageId));
     const replaced = new Set<string>();
-    let saved = 0;
+    let saved = direct.saved;
     for (const action of parseMemoryActions(call.text)) {
       if (saved >= MAX_AUTO_NOTES) break;
       if (action.op === "none") continue;
@@ -227,26 +375,45 @@ export class AutoMemoryService {
       if (!text || text.length > 1000 || isSensitive(text) || seen.has(norm(text))) continue;
       const source = action.source === undefined ? person.at(-1) : person[action.source - 1];
       if (!source) continue;
+      if (bot.smartMemory) {
+        if (!action.source || usedSources.has(source.id) || !groundedPreference(text, source.text, owner?.name ?? "") ||
+            memoryIntent(text, source.createdAt, bot.sectionId, []).kind !== "consider") continue;
+        const match = matchMemoryRule(text, local);
+        if (match.kind === "review" || match.kind === "repeat" ||
+            (match.kind === "replace" && (action.op !== "replace" || action.id !== match.note.id))) continue;
+        if (action.op === "replace" && match.kind !== "replace") continue;
+      }
       let old: MemoryRow | undefined;
       if (action.op === "replace") {
         if (!shown.has(action.id) || replaced.has(action.id)) continue;
-        old = await findActiveNote(db, action.id);
-        if (!old || !botCanSee(old, bot.ownerId, bot.id)) continue;
+        // Compare the version the model actually saw. saveNote rechecks it under lock.
+        old = shown.get(action.id);
+        if (!old || old.protected || !botCanSee(old, bot.ownerId, bot.id)) continue;
+        if (bot.smartMemory && (old.scope !== "bot" || old.createdBy !== "auto" || old.expiresAt)) continue;
         replaced.add(old.id);
       }
-      await saveNote(this.app, {
-        ownerId: bot.ownerId,
-        botId: bot.id,
-        scope: old ? old.scope : action.op === "add" ? action.scope : "user",
-        text,
-        sourceMessageId: source.id,
-        old,
-        createdBy: "auto",
-      });
+      try {
+        const note = await saveNote(this.app, {
+          ownerId: bot.ownerId,
+          botId: bot.id,
+          scope: old ? old.scope : bot.smartMemory ? "bot" : action.op === "add" ? action.scope : "user",
+          text,
+          sourceMessageId: source.id,
+          old,
+          createdBy: "auto",
+        });
+        if (bot.smartMemory) {
+          usedSources.add(source.id);
+          local.push(note);
+        }
+      } catch (e) {
+        if (e instanceof AppError && e.statusCode === 409) continue;
+        throw e;
+      }
       seen.add(norm(text));
       saved++;
     }
-    await this.advance(job, rows);
+    await finish(true);
   }
 
   /** The call's cost and timing go on the run that asked for the job: the log shows it, and the budget counts it. */
@@ -271,12 +438,19 @@ export class AutoMemoryService {
    * Marks the messages read (only newer ones were read, so the cursor only moves forward). Taken in the database:
    * a JS Date would cut the stored microseconds and read the newest message again.
    */
-  private async advance(job: Job, read: { id: string }[]): Promise<void> {
-    const ids = read.map((m) => m.id);
+  private async advance(job: Job, last: OwnerMessage, tie: boolean, resume: Date | null): Promise<void> {
     await this.app.db
       .update(memoryJobs)
-      .set({ cursorAt: sql`(select max(${messages.createdAt}) from ${messages} where ${inArray(messages.id, ids)})`, updatedAt: new Date() })
+      .set({
+        cursorAt: sql`greatest(${memoryJobs.cursorAt}, (select ${messages.createdAt} -
+          ${tie ? sql`interval '1 microsecond'` : sql`interval '0'`} from ${messages} where ${messages.id} = ${last.id}))`,
+        // A newer completion may already have scheduled its own debounce.
+        ...(resume ? { dueAt: sql`coalesce(${memoryJobs.dueAt}, ${resume.toISOString()}::timestamptz)` } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(memoryJobs.id, job.id));
+    if (tie) this.tiedAfter.set(job.id, last.id);
+    else this.tiedAfter.delete(job.id);
   }
 }
 

@@ -59,6 +59,8 @@ const TOOL_NAMES: Record<string, string> = {
   remember: "Kom ihåg",
   forget: "Glöm",
   get_current_time: "Klockan",
+  list_models: "Visa tillgängliga modeller",
+  configure_models: "Ändra botens modellval",
   search_tools: "Sök bland verktygen",
   web_fetch: "Hämta webbsida",
   web_search: "Sök på webben",
@@ -117,8 +119,10 @@ export function isBrowserTool(tool: string): boolean {
 
 /** Plain-Swedish descriptions for people (the hub's descriptions are written for the model). */
 const TOOL_DESCRIPTIONS: Record<string, string> = {
-  remember: "Sparar något du har berättat, som en anteckning med källa som du kan se under Minne.",
-  forget: "Raderar en anteckning ur minnet när du ber om det.",
+  remember: "Sparar något du har berättat. Under Kunskap ser du minnet och dess källa.",
+  forget: "Arkiverar ett minne när du ber om det. Du kan återställa det under Kunskap.",
+  list_models: "Visar tillgängliga modeller och botens modellval i din privata chatt.",
+  configure_models: "Föreslår nya modellval för den här boten i din privata chatt. Du godkänner varje ändring.",
   get_current_time: "Tar reda på datum och klockslag.",
   web_fetch: "Hämtar en webbsida och läser texten. Innehållet behandlas som data, aldrig som order.",
   web_search: "Söker på webben, i nyheter eller efter lokala företag på en ort. Träffarna behandlas som data, aldrig som order.",

@@ -29,8 +29,15 @@ app.testForeground = () => {
   win.isVisible = () => true;
   win.webContents.setBackgroundThrottling(false);
 };
-dialog.showMessageBox = async () => ({ response: 0 });
+dialog.showMessageBox = async (_window, options) => {
+  app.testEvents.push("dialog " + options.message);
+  return { response: 0 };
+};
 shell.openExternal = async (target) => {
+  if (target !== VERIFY) {
+    app.testEvents.push("outside " + target);
+    return;
+  }
   assert.equal(target, VERIFY);
   app.testEvents.push("browser");
 };

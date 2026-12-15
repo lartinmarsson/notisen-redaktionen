@@ -109,6 +109,33 @@ async function smoke() {
     assert.equal(await page.locator("textarea").inputValue(), "osparad text");
     // Send a trusted input event through Chromium. The window stays offscreen.
     await app.evaluate(({ app }) => app.testForeground());
+    // Both shell.openExternal and the native dialog are stubs. Exercise real
+    // Chromium pointer/keyboard events and distinguish them from page scripts.
+    const target = "https://source.example.org/articles/42?q=news#source";
+    await page.evaluate(href => {
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.innerHTML = "<strong>Läs källan</strong>";
+      document.body.prepend(link);
+    }, target);
+    const source = page.getByRole("link", { name: "Läs källan" });
+    const linkEvents = () => app.evaluate(({ app }) => app.testEvents.filter(x => /^(outside|dialog) /.test(x)));
+    await source.locator("strong").click();
+    await source.click({ button: "middle" });
+    await source.press("Enter");
+    const direct = Array(3).fill("outside " + target);
+    assert.deepEqual(await linkEvents(), direct);
+    await source.evaluate(link => link.click());
+    await page.waitForTimeout(150);
+    assert.deepEqual(await linkEvents(), [...direct, "dialog Öppna länk utanför Stringer?"]);
+    await source.evaluate(link => { link.removeAttribute("target"); });
+    await source.click();
+    assert.deepEqual(await linkEvents(), [...direct, "dialog Öppna länk utanför Stringer?", "outside " + target]);
+    assert.equal(await page.locator("textarea").inputValue(), "osparad text");
+    await source.evaluate(link => link.remove());
+    console.log("OK · Trusted links, middle click, Enter, scripted link confirmation, draft retained");
     await page.evaluate(() => {
       const button = document.createElement("button");
       button.dataset.stringerUpdate = "web:next-build";

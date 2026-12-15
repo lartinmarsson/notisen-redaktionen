@@ -3,7 +3,7 @@
 const { dialog, shell } = require("electron");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { GATE, SITE, trusted, classify, webAddress, allowsPermission } = require("./policy.cjs");
+const { GATE, SITE, trusted, classify, webAddress, allowsPermission, topFrameRequest } = require("./policy.cjs");
 
 const localFiles = new Map([
   [GATE, ["gate.html", "text/html; charset=utf-8"]],
@@ -67,6 +67,21 @@ function secureSession(ses, getWindow) {
 function restrictNavigation(win, needLogin) {
   const wc = win.webContents;
   let asking = false;
+  wc.ipc.on("link:activated", ({ sender, senderFrame }, raw) => {
+    if (sender !== wc || win.isDestroyed() || !win.isVisible() || !win.isFocused() || asking) return;
+    const current = wc.getURL();
+    if (classify(current) !== "app" || !topFrameRequest(wc, senderFrame, current)) return;
+    const url = webAddress(raw);
+    if (!url || url.origin === SITE) return;
+    void shell.openExternal(url.href).catch(() => {
+      if (!win.isDestroyed()) void dialog.showMessageBox(win, {
+        type: "error", message: "Det gick inte att öppna länken i webbläsaren.",
+        detail: "Kontrollera att du har valt en standardwebbläsare.", buttons: ["OK"],
+      });
+    });
+  });
+  // Scripted popups and redirects (including app connections) have no trusted
+  // link activation. Keep their existing per-request confirmation.
   async function external(raw) {
     const url = webAddress(raw);
     if (!url || asking || !trusted(wc.getURL())) return;

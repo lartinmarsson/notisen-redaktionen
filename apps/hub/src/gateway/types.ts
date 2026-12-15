@@ -17,6 +17,8 @@ export interface SpecOpts {
   crossOwner?: boolean;
   /** R5: the owner's own task in the bot's thread: delegate_research is offered. */
   research?: boolean;
+  /** Owner DM concerning model selection. Only a hint for offering schemas. */
+  modelSettings?: boolean;
   /** R5: a part of delegate_research: only tools that never need a card (ToolGateway.partAllows). */
   researchPart?: boolean;
 }
@@ -104,7 +106,7 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
    * Once such a tool has returned in a run, the run is tainted (see writesMemory).
    */
   returnsExternalContent?: boolean;
-  /** True for tools that change memory. In a tainted run they always need the owner's approval. */
+  /** Model-derived writes in a tainted run need approval. Owner-only directives are rebuilt from scratch. */
   writesMemory?: boolean;
   /** Short Swedish status line while the tool runs, e.g. "Hämtar sidan …". */
   statusLine(args: z.infer<S>): string;
@@ -134,6 +136,8 @@ export interface ToolDefinition<S extends ArgsSchema> extends BrowserHooks<z.inf
   yieldsLinks?: boolean;
   /** Never in a scan (use_skill). */
   notInScan?: boolean;
+  /** Exclude model configuration tools from ordinary conversation. */
+  onlyInModelSettings?: boolean;
   /** Not offered, and refused, when the run answers or works for another owner's bot (propose_skill). */
   notForOtherOwners?: boolean;
   /**
@@ -222,6 +226,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
   onlyInScan?: boolean;
   /** propose_improvement: offered and allowed only in a weekly reflection (L-04, L-05). */
   onlyInReflection?: boolean;
+  /** Available only when the owner asks about model settings in a private conversation. */
+  onlyInModelSettings?: boolean;
   /** team_overview: offered and allowed only to the person's main bot (B-17). */
   onlyPrimary?: boolean;
   /** See ToolDefinition.alwaysAsk. */
@@ -259,6 +265,7 @@ export function defineTool<S extends ArgsSchema>(def: ToolDefinition<S>): Regist
     ...(def.notInScan ? { notInScan: true } : {}),
     ...(def.notForOtherOwners ? { notForOtherOwners: true } : {}),
     ...(def.ownerPrivate ? { ownerPrivate: true } : {}),
+    ...(def.onlyInModelSettings ? { onlyInModelSettings: true } : {}),
     ...(def.needsImageModel ? { needsImageModel: true } : {}),
     ...(def.needsSearch ? { needsSearch: true } : {}),
     ...(def.needsSlack ? { needsSlack: true } : {}),

@@ -1,4 +1,5 @@
 export * from "./common.js";
+export * from "./google-workspace.js";
 export * from "./users.js";
 export * from "./devices.js";
 export * from "./bots.js";

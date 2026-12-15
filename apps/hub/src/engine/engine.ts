@@ -190,6 +190,7 @@ interface ActiveLoop {
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx {
+  memorySelection?: RunRow["memorySelection"];
   scanHasPosts?: boolean;
   checkedWatch?: BotRow["scanWatch"];
   scanCheck?: BotRow["scanCheck"];
@@ -209,6 +210,8 @@ interface RunCtx {
   switching?: Promise<ResolvedModel | null>;
   /** Refreshed along with the emergency stop, with no extra lookup on successful turns. */
   defaultFallbackModelId?: string | null;
+  /** Immutable during a run. Reuse across tier selection, acknowledgements and recall. */
+  triggerText?: string;
 }
 
 const usd = (n: number) => n.toFixed(2).replace(".", ",");
@@ -1790,9 +1793,10 @@ export class RunEngine implements AgentEngine {
   }
 
   private async taskText(rc: RunCtx): Promise<string> {
+    if (rc.triggerText !== undefined) return rc.triggerText;
     if (rc.run.triggerMessageId) {
       const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, rc.run.triggerMessageId));
-      if (m) return m.text;
+      if (m) return rc.triggerText = m.text;
     }
     const last = [...rc.state.turns].reverse().find((t) => t.role === "user");
     return last && typeof last.content === "string" ? last.content : "";
@@ -1863,7 +1867,7 @@ export class RunEngine implements AgentEngine {
     const slack = rc.state.slack ?? null;
     const ownerHidden = (exchange?.crossOwner && exchange.kind !== "handoff") || (slack && !slack.ownerDm);
     return {
-      ownerNotes: ownerHidden ? null : notes.filter((n) => n.scope === "user").map((n) => n.text),
+      ownerNotes: ownerHidden ? null : notes.filter((n) => n.scope !== "bot").map((n) => n.text),
       botNotes: notes.filter((n) => n.scope === "bot").map((n) => n.text),
     };
   }
@@ -1873,6 +1877,7 @@ export class RunEngine implements AgentEngine {
     const exchange = rc.state.exchange ?? null;
     const slack = rc.state.slack ?? null;
     return notesForPrompt(this.app.db, {
+      smart: rc.bot.smartMemory === true,
       ownerId: rc.owner.id,
       botId: rc.bot.id,
       // A colleague's bot asks: the owner's personal notes ("Om dig") stay out of the context.
@@ -1880,7 +1885,12 @@ export class RunEngine implements AgentEngine {
       // M6 step B: in Slack the owner's personal notes are used only in a DM between the owner and the bot.
       botOnly: (exchange?.crossOwner === true && exchange.kind !== "handoff") || (slack !== null && !slack.ownerDm),
       maxTokens: this.app.config.memoryProfileTokens,
-      query: () => this.taskText(rc),
+      query: async () => {
+        const initial = await this.taskText(rc);
+        if (!rc.bot.smartMemory || rc.state.humanSourceMessageId === rc.run.triggerMessageId) return initial;
+        const latest = rc.state.turns.findLast(t => t.role === "user");
+        return latest?.content ? latest.content + "\n" + initial : initial;
+      },
     });
   }
 
@@ -1889,10 +1899,15 @@ export class RunEngine implements AgentEngine {
     let { model } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
-    const notes = await this.promptNotes(rc);
     const slack = rc.state.slack ?? null;
+    const privateTask = researchApplies(rc.run, rc.state);
+    // Keep the configuration schemas out of ordinary work. Look back one user turn
+    // for follow-ups such as "Ja, byt till den". Authorisation is enforced separately.
+    const modelTopic = /modell|model\b|fallback|reserv|claude|sonnet|haiku|opus|gpt|gemini|codex|mistral|deepseek|grok|llama|byt ai|billigare|lå[sä] (?:upp |dig )?(?:nivå|till)|tung nivå|lätt nivå|autoläge/i;
+    const modelSettings = privateTask && (rc.state.turns.some(t => t.role === "user" && modelTopic.test(t.content)) ||
+      modelTopic.test(rc.state.history.findLast(t => t.role === "user")?.content ?? ""));
     // M7 step B: with many connector tools they are loaded on demand (search_tools); found ones stay for the run.
-    const runTools = await this.app.gateway.toolsForRun(rc.bot.id, rc.owner.id, {
+    const [notes, runTools] = await Promise.all([this.promptNotes(rc), this.app.gateway.toolsForRun(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null || slack?.crossOwner === true,
       memoryBlocked: rc.state.memoryBlocked === true,
       handoff: exchange?.kind === "handoff",
@@ -1901,8 +1916,17 @@ export class RunEngine implements AgentEngine {
       noTools: rc.run.trigger === "brief",
       crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
       foundTools: rc.state.foundTools ?? [],
-      research: researchApplies(rc.run, rc.state),
-    });
+      research: privateTask,
+      modelSettings,
+    })]);
+    if (rc.bot.smartMemory && rc.run.trigger === "message" && !rc.run.groupId && !rc.run.exchangeId) {
+      rc.memorySelection = notes.profile.length || notes.recalled.length ? {
+        ownerId: rc.owner.id,
+        profile: notes.profile.map(n => n.id),
+        recalled: notes.recalled.map(n => n.id),
+        linked: notes.linkedIds ?? [],
+      } : null;
+    }
     const tools = runTools.specs;
     rc.state.toolSearch = runTools.search;
     // Recorded on the run (it outlives the run's state) so the app and debugging see which mode was used.
@@ -1935,6 +1959,7 @@ export class RunEngine implements AgentEngine {
       webSearch: tools.some((t) => t.name === "web_search"),
       hasApps: runTools.search || tools.some((t) => !this.app.tools.get(t.name)),
       research: tools.some((t) => t.name === "delegate_research"),
+      modelSettings: tools.some(t => t.name === "configure_models"),
       areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
       workFiles: await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
@@ -2451,7 +2476,8 @@ export class RunEngine implements AgentEngine {
       if (waiting.some((m) => !rc.state.injectedMessageIds.includes(m.id))) return null;
       const [row] = await tx
         .update(runs)
-        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true })
+        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true,
+          memorySelection: rc.memorySelection })
         .where(eq(runs.id, rc.run.id))
         .returning();
       // The bot's status changes in the same commit as the run's end.

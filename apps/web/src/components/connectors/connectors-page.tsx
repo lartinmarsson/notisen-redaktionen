@@ -1,6 +1,6 @@
 "use client";
 
-import type { Connector } from "@redaktionen/shared";
+import { GOOGLE_WORKSPACE_SERVICES, type Connector, type GoogleWorkspaceKey } from "@redaktionen/shared";
 import { CheckCircle2, ChevronRight, CircleAlert, Plug, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -10,7 +10,7 @@ import { type App, appAccount, appStatus, canChooseSignIn, freeSlot, groupApps, 
 import { cn } from "@/lib/cn";
 import type { ConnectorPreset } from "@/lib/connector-presets";
 import { OAUTH_ERROR_LABELS } from "@/lib/labels";
-import { presetsNotAdded } from "@/lib/preset-match";
+import { presetForHost, presetsNotAdded } from "@/lib/preset-match";
 import { useConnectors } from "@/lib/queries";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
@@ -19,9 +19,16 @@ import { ErrorText, TextInput } from "../ui/field";
 import { Spinner } from "../ui/spinner";
 import { ConnectionStatusBadge } from "./connection-status";
 import { ConnectorIcon } from "./connector-icon";
+import { GoogleWorkspaceDialog, GoogleWorkspaceRow, googleMatches, googleOffer } from "./google-workspace";
 import { useConnectActions } from "./use-connect";
 
 type Notice = { tone: "ok" | "error"; text: string };
+
+const GOOGLE_ERRORS: Record<string, string> = {
+  incomplete_scopes: "Google gav inte alla behörigheter. Välj färre tjänster eller ge åtkomst till alla du valt.",
+  workspace_changed: "Google-inställningarna ändrades under inloggningen. Öppna Google Workspace igen och välj tjänster.",
+  google_setup: "Be en admin kontrollera klienten, omdirigeringsadressen och tjänsternas API:er i Google Cloud.",
+};
 
 /** The result of an OAuth sign-in, from the URL the hub sends the browser back to. Cleans the URL. */
 function useReturnNotice(connectors: Connector[] | undefined): [Notice | null, () => void] {
@@ -31,19 +38,22 @@ function useReturnNotice(connectors: Connector[] | undefined): [Notice | null, (
   const connectorId = params.get("connector");
   const result = params.get("connection");
   const reason = params.get("reason");
+  const google = params.get("workspace") === "google";
 
   useEffect(() => {
-    if (!connectorId || !result) return;
+    if ((!connectorId && !google) || !result) return;
     if (connectors === undefined) return; // wait for the name
-    const name = connectors.find((c) => c.id === connectorId)?.name ?? "Appen";
+    const name = google ? "Google Workspace" : connectors.find((c) => c.id === connectorId)?.name ?? "Appen";
     if (result === "connected") {
-      setNotice({ tone: "ok", text: `${name} är ansluten. Dina bots kan använda den direkt.` });
+      setNotice({ tone: "ok", text: google ? "Google Workspace är anslutet. Du hittar tjänsterna under Dina appar."
+        : `${name} är ansluten. Dina bots kan använda den direkt.` });
     } else {
-      const why = (reason && OAUTH_ERROR_LABELS[reason]) ?? "Inloggningen misslyckades. Försök igen.";
+      const why = (reason && ((google && Object.hasOwn(GOOGLE_ERRORS, reason) && GOOGLE_ERRORS[reason]) ||
+        (Object.hasOwn(OAUTH_ERROR_LABELS, reason) && OAUTH_ERROR_LABELS[reason]))) || "Inloggningen misslyckades. Försök igen.";
       setNotice({ tone: "error", text: `${name} kunde inte anslutas. ${why}` });
     }
     router.replace("/kopplingar");
-  }, [connectorId, result, reason, connectors, router]);
+  }, [connectorId, result, reason, connectors, router, google]);
 
   return [notice, () => setNotice(null)];
 }
@@ -164,11 +174,21 @@ function AppList() {
   const { me, openSettings } = useShell();
   const isAdmin = me.role === "admin";
   const [search, setSearch] = useState("");
+  const params = useSearchParams();
+  const router = useRouter();
+  const [workspace, setWorkspace] = useState<{ preferred?: GoogleWorkspaceKey } | null>(null);
+  useEffect(() => {
+    if (params.get("workspace") !== "google" || params.has("connection")) return;
+    const preferred = GOOGLE_WORKSPACE_SERVICES.find((s) => s.key === params.get("service"))?.key;
+    setWorkspace({ preferred });
+    router.replace("/kopplingar");
+  }, [params, router]);
   const apps = groupApps(connectors.data ?? []).sort((a, b) => a.first.name.localeCompare(b.first.name, "sv"));
-  const shown = apps.filter((a) => matchesSearch(a, search));
+  const shown = apps.filter((a) => matchesSearch(a, search) || googleMatches(presetForHost(a.first.host)?.key, search));
   // Ready-made apps whose server no connector is on yet (on or off), in the presets' order.
   const addable = presetsNotAdded((connectors.data ?? []).map((c) => c.host));
-  const addableShown = addable.filter((p) => presetMatches(p, search));
+  const addableShown = addable.filter((p) => p.group !== "Google" && presetMatches(p, search));
+  const google = googleOffer(addable, connectors.data ?? [], search);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4 px-3 py-5 sm:px-6">
@@ -222,11 +242,6 @@ function AppList() {
             />
           </label>
           <div className="flex flex-col gap-5" data-testid="connector-list">
-            {apps.length === 0 && !search.trim() && (
-              <p className="text-[14px] text-text-3">
-                Inga appar att ansluta än. När en admin lägger till en app dyker den upp här.
-              </p>
-            )}
             {GROUPS.map((g) => {
               const list = shown.filter((a) => groupOf(a) === g.key);
               if (list.length === 0) return null;
@@ -243,19 +258,20 @@ function AppList() {
                 </section>
               );
             })}
-            {addableShown.length > 0 && (
+            {(google || addableShown.length > 0) && (
               <section aria-labelledby="appar-add" data-testid="app-group" data-group="add">
                 <h2 id="appar-add" className="mb-2 text-[13px] font-semibold text-text-3">
                   Kan läggas till
                 </h2>
                 <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {google && <GoogleWorkspaceRow preferred={google.preferred} onOpen={() => setWorkspace(google)} />}
                   {addableShown.map((p) => (
                     <PresetRow key={p.key} preset={p} isAdmin={isAdmin} onAdd={() => openSettings("connectors", p.key)} />
                   ))}
                 </ul>
               </section>
             )}
-            {search.trim() !== "" && shown.length === 0 && addableShown.length === 0 && (
+            {search.trim() !== "" && !google && shown.length === 0 && addableShown.length === 0 && (
               <p className="py-8 text-center text-[14px] text-text-3" data-testid="app-search-empty">
                 Ingen app matchar sökningen.
               </p>
@@ -263,6 +279,7 @@ function AppList() {
           </div>
         </>
       )}
+      {workspace && <GoogleWorkspaceDialog preferred={workspace.preferred} isAdmin={isAdmin} onClose={() => setWorkspace(null)} />}
     </div>
   );
 }

@@ -171,7 +171,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ShellContext.Provider value={shell}>
       {/* Safe areas: the installed app on a phone with a notch or home bar (viewport-fit=cover). */}
-      <div className="flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+      <div className="relative flex h-dvh flex-col overflow-clip pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         <PendingTitle />
         <EmergencyBanner />
         <ConnectionBanner state={connection} />

@@ -13,6 +13,10 @@ Tryck **Ctrl + Skift + K** på Windows eller **⌘ + Skift + K** på Mac för at
 
 Under **Inställningar → Allmänt → Kopplade datorer** i webbläsaren kan du logga ut en dator på distans. Den får en egen session med högst samma återstående giltighetstid som webbläsarsessionen vid kopplingen.
 
+## Länkar
+
+Från datorversion 0.1.3 öppnas externa HTTPS-länkar direkt i din standardwebbläsare när du klickar, använder mittenknappen eller trycker på Retur på en markerad länk. Chatten ligger kvar. En automatisk omdirigering, till exempel vid anslutning av en app, kan fortfarande kräva ett godkännande.
+
 ## Uppdateringar
 
 - **Botar och tjänster** körs på den gemensamma servern.

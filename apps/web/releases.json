@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.4",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-15",
+    "title": "Smart minne, modellval och Google Workspace",
+    "changes": [
+      "Slå på Smart minne per bot under Kunskap. Boten kan lära sig av återkommande rättelser. Öppna ett minnes källa för att se hur ofta det funnits med i svaren.",
+      "Be boten visa tillgängliga AI-modeller eller ändra sitt modellval i den privata chatten.",
+      "Välj flera tjänster i Appar → Google Workspace och anslut dem tillsammans. Stringer kan återanvända inställningarna från Gmail.",
+      "Sök på Sheets, Docs eller Slides för att hitta Kalkylark, Dokument och Presentationer.",
+      "Botlistan och chatten går att scrolla var för sig. Skrivfältet och menyn ligger kvar även när du har många bots.",
+      "I datorappen 0.1.3 öppnas externa HTTPS-länkar direkt i din standardwebbläsare när du klickar på dem.",
+      "Länkar som öppnas automatiskt kräver fortfarande godkännande. Hämta den nya datorappen för att få ändringen."
+    ]
+  },
+  {
     "version": "0.1.3",
     "desktopVersion": "0.1.2",
     "date": "2026-12-15",

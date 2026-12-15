@@ -16,6 +16,22 @@ if (process.isMainFrame && location.href === "stringer-shell://ui/") {
   });
 } else if (process.isMainFrame && location.origin === "https://stringer.notisenmedia.se") {
   const { contextBridge, ipcRenderer, webFrame } = require("electron");
+  // Only an actual anchor activation in this isolated main frame can request a
+  // direct handoff. No browser-opening method or reusable permission on window.
+  function openLink(event) {
+    if (!event.isTrusted || !event.cancelable || event.defaultPrevented || document.hidden) return;
+    if (event.button !== (event.type === "auxclick" ? 1 : 0)) return;
+    const link = event.target?.closest?.("a[href]");
+    if (!link || link.hasAttribute("download") || link.protocol !== "https:" ||
+        link.username || link.password || link.href.length > 4096) return;
+    // Keep internal routing, sign-in and attachment handling in the main window.
+    if (link.origin === location.origin) return;
+    event.preventDefault();
+    ipcRenderer.send("link:activated", link.href);
+  }
+  window.addEventListener("click", openLink, true);
+  window.addEventListener("auxclick", openLink, true);
+
   // Bind an update to a real button activation (keyboard or pointer), even
   // when the web app spends a few seconds rechecking the deployment.
   let click;

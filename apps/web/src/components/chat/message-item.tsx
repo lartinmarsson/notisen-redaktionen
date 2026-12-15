@@ -51,6 +51,7 @@ function FeedbackControls({ message, threadKey }: { message: Message; threadKey:
     try {
       const res = await api.feedback(message.id, { rating: r, comment: text?.trim() ? text.trim() : null });
       upsertMessageIn(qc, threadKey, res.message);
+      if (message.senderBotId) void qc.invalidateQueries({ queryKey: ["memory", message.senderBotId] });
       if (res.followUp) upsertMessageIn(qc, threadKey, res.followUp);
       setCommenting(false);
       setComment("");

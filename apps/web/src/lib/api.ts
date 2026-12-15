@@ -84,6 +84,8 @@ import type {
   ConnectorToolsResponse,
   ConnectRequest,
   ConnectResponse,
+  GoogleWorkspaceConnect,
+  GoogleWorkspaceStatus,
   CreateConnectorRequest,
   ReviewConnectorToolRequest,
   SyncConnectorResponse,
@@ -105,9 +107,12 @@ import type {
   FeedbackRequest,
   FeedbackResponse,
   ImportMemoryResponse,
+  CreateMemoryRequest,
+  UpdateMemoryRequest,
   MemoryNoteResponse,
   MemoryResponse,
   MemoryScope,
+  MemoryState,
   MeResponse,
   MessagesResponse,
   ModelResponse,
@@ -426,6 +431,9 @@ export const api = {
 
   // connectors ("Koppla appar"): every connector with your own status
   connectors: () => get<ConnectorsResponse>("/connectors"),
+  googleWorkspace: () => get<GoogleWorkspaceStatus>("/connectors/google-workspace"),
+  connectGoogleWorkspace: (body: GoogleWorkspaceConnect) =>
+    post<{ authorizationUrl: string }>("/connectors/google-workspace/connect", body),
   connect: (id: string, body: ConnectRequest = {}) => post<ConnectResponse>(`/connectors/${id}/connect`, body),
   disconnect: (id: string) => del<ConnectorResponse>(`/connectors/${id}/connection`),
   /** Your own name for the account you connected; null clears it. */
@@ -584,8 +592,9 @@ export const api = {
   setMySlack: (slackMemberId: string | null) => put<SlackIdentityResponse>("/me/slack", { slackMemberId }),
 
   // memory
-  memory: (params: { botId?: string; scope?: MemoryScope }) => get<MemoryResponse>(`/memory${qs(params)}`),
-  updateMemory: (id: string, text: string) => patch<MemoryNoteResponse>(`/memory/${id}`, { text }),
+  memory: (params: { botId?: string; scope?: MemoryScope; state?: MemoryState }) => get<MemoryResponse>(`/memory${qs(params)}`),
+  createMemory: (body: CreateMemoryRequest) => post<MemoryNoteResponse>("/memory", body),
+  updateMemory: (id: string, body: UpdateMemoryRequest) => patch<MemoryNoteResponse>(`/memory/${id}`, body),
   deleteMemory: (id: string) => del<OkResponse>(`/memory/${id}`),
   importMemory: (text: string) => post<ImportMemoryResponse>("/memory/import", { text }),
 

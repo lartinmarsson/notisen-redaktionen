@@ -8,6 +8,7 @@ import { handoffAcceptTool, handoffDeclineTool, handOffTool } from "./handoff.js
 import { sendEmailTool } from "./email.js";
 import { slackPostTool, slackReadTool } from "./slack.js";
 import { forgetTool, rememberTool } from "./memory.js";
+import { configureModelsTool, listModelsTool } from "./model-settings.js";
 import { searchConversationsTool } from "./conversations.js";
 import { getCurrentTimeTool } from "./time.js";
 import { proposeRoutineTool } from "./routine.js";
@@ -33,6 +34,8 @@ export function builtinTools(): RegisteredTool[] {
   return [
     rememberTool,
     forgetTool,
+    listModelsTool,
+    configureModelsTool,
     searchConversationsTool,
     getCurrentTimeTool,
     webFetchTool,

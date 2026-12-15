@@ -172,6 +172,8 @@ const AuthInputSchema = z.object({
       clientId: z.string().trim().min(1).max(500).nullable().optional(),
       /** Omit on update to keep the stored one; null clears it. */
       clientSecret: z.string().min(1).max(2000).nullable().optional(),
+      /** Create only, for an exact Google Workspace preset. Resolved entirely on the hub. */
+      googleClientSourceId: IdSchema.optional(),
     })
     .optional(),
 });

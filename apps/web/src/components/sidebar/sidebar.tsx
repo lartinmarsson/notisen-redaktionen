@@ -104,7 +104,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <QuickSwitch onNavigate={onNavigate} />
-      <nav className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
+      {/* Keep absolutely positioned status labels (sr-only) inside the scrolling list. */}
+      <nav className="scroll-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
         <Link
           href="/vantar"
           onClick={onNavigate}

@@ -19,7 +19,7 @@ import { Spinner } from "../ui/spinner";
 import { AppAcceptLabels } from "../settings/accept-labels";
 import { ConnectionStatusBadge } from "./connection-status";
 import { ConnectorIcon } from "./connector-icon";
-import { useConnectActions } from "./use-connect";
+import { openGoogleAccountInBrowser, useConnectActions } from "./use-connect";
 
 /** The key a person enters for an app with a key of their own. Write-only: never shown again. */
 function SecretForm({
@@ -393,6 +393,11 @@ function NewSlotForm({ app, onCreated }: { app: App; onCreated: (connectorId: st
       void qc.invalidateQueries({ queryKey: qk.admin.connectors });
       await qc.invalidateQueries({ queryKey: qk.connectors });
       if (app.first.authMode === "oauth") {
+        if (openGoogleAccountInBrowser(app.first, res.connector.id)) {
+          setBusy(false);
+          setOpen(false);
+          return;
+        }
         const started = await api.connect(res.connector.id);
         if (started.authorizationUrl) {
           window.location.assign(started.authorizationUrl);

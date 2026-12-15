@@ -14,6 +14,8 @@ import type {
   ConnectorTool,
   ConnectorUsageResponse,
   CreateConnectorRequest,
+  GoogleWorkspaceConnect,
+  GoogleWorkspaceStatus,
   ReviewConnectorToolRequest,
   ToolCallErrorCode,
   UpdateConnectorRequest,
@@ -75,6 +77,10 @@ import {
   NeedsAuthError,
 } from "./types.js";
 import { isForbidden } from "../gateway/rules.js";
+import {
+  googleClient, googleOAuth, googleService, otherGoogleConnection, prepareWorkspace, scopeFor,
+  validSelection, withGoogleClient, workspaceCatalog,
+} from "./google-workspace.js";
 
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 /** Refresh this long before the access token expires. */
@@ -324,6 +330,8 @@ export class ConnectorService {
   // ---------------------------------------------------------------- admin: create / update / delete
 
   async create(user: UserRow, input: CreateConnectorRequest): Promise<ConnectorRow> {
+    const sourceId = input.auth.oauth?.googleClientSourceId;
+    if (sourceId) input = withGoogleClient(input, await this.load(sourceId), this.key);
     const slug = input.slug ?? slugFromName(input.name);
     await this.validateConfig(
       {
@@ -380,6 +388,11 @@ export class ConnectorService {
 
   async update(user: UserRow, id: string, input: UpdateConnectorRequest): Promise<ConnectorRow> {
     const row = await this.load(id);
+    if (input.auth?.oauth?.googleClientSourceId) throw badRequest("Välj Google-klient när du skapar kopplingen.");
+    if (googleService(row.url) && input.url !== undefined && input.url !== row.url &&
+        input.auth?.oauth?.clientSecret === undefined && this.secrets(row).clientSecret && (input.auth?.mode ?? row.authMode) === "oauth") {
+      throw badRequest("En sparad Google-hemlighet kan inte flyttas till en annan adress. Skapa en ny koppling.");
+    }
     const secrets = this.secrets(row);
     const authMode = input.auth?.mode ?? row.authMode;
     const authModeChanged = authMode !== row.authMode;
@@ -626,6 +639,9 @@ export class ConnectorService {
       }
     }
     if (c.authMode === "shared_secret" && !s.sharedSecret) throw badRequest("Ange den delade nyckeln (auth.secret).");
+    if (c.authMode === "oauth" && googleService(c.url) && (!c.clientId || !s.clientSecret?.trim())) {
+      throw badRequest("Välj Google Workspace under Appar eller ange både klient-id och klienthemlighet från Google Cloud.");
+    }
     if (c.authMode === "oauth" && s.clientSecret && !c.clientId) throw badRequest("En klienthemlighet kräver ett klient-id.");
     return true;
   }
@@ -751,7 +767,8 @@ export class ConnectorService {
     }
     const conn = await this.connection(row.id, user.id);
     await this.pool.close({ connectorId: row.id, userId: user.id });
-    if (conn && row.authMode === "oauth" && (conn.refreshTokenEnc || conn.accessTokenEnc)) {
+    if (conn && row.authMode === "oauth" && (conn.refreshTokenEnc || conn.accessTokenEnc) &&
+        !(await otherGoogleConnection(this.app.db, row, user.id))) {
       try {
         const o = await this.oauthFor(row);
         if (conn.refreshTokenEnc) await revokeToken(o, decryptSecret(conn.refreshTokenEnc, this.key), "refresh_token");
@@ -834,6 +851,8 @@ export class ConnectorService {
   // ---------------------------------------------------------------- OAuth
 
   private async oauthFor(row: ConnectorRow, fresh = false) {
+    const client = googleClient(row, this.key);
+    if (client) return googleOAuth(client, this.net);
     const o = await resolveOAuth(row, {
       key: this.key,
       redirectUri: this.app.config.connectors.oauthRedirectUri,
@@ -846,6 +865,42 @@ export class ConnectorService {
       row.oauthState = o.state;
     }
     return o;
+  }
+
+  async googleWorkspace(user: UserRow): Promise<GoogleWorkspaceStatus> {
+    return (await workspaceCatalog(this.app.db, user.id, this.key, this.app.config.connectors.oauthRedirectUri)).status;
+  }
+
+  async startWorkspace(user: UserRow, input: GoogleWorkspaceConnect, sessionToken: string): Promise<string> {
+    const redirectUri = this.app.config.connectors.oauthRedirectUri;
+    const state = randomToken(32);
+    const result = await this.app.db.transaction(async (tx) => {
+      const { targets, created, client } = await prepareWorkspace(tx, user, input, this.key, redirectUri);
+      for (const row of created) {
+        await this.log({ type: "user", user }, "connector.created", row, { kind: row.kind, authMode: row.authMode }, tx);
+      }
+      const { authorizationUrl, codeVerifier } = await buildAuthorizationUrl(googleOAuth(client, this.net), {
+        redirectUri, scope: scopeFor(targets), state,
+      });
+      // One PKCE challenge for the whole selection. Each app has its own pending
+      // marker so disconnecting or restarting any of them invalidates the batch.
+      const ids = targets.map((r) => r.id);
+      const proof = encryptSecret("workspace:" + JSON.stringify({
+        codeVerifier, targets: targets.map((r) => ({ id: r.id, version: r.configVersion })),
+      }), this.key);
+      await tx.delete(connectorOAuthStates).where(and(eq(connectorOAuthStates.userId, user.id),
+        inArray(connectorOAuthStates.connectorId, ids)));
+      await tx.insert(connectorOAuthStates).values(ids.map((id, i) => ({
+        stateHash: sha256(i === 0 ? state : randomToken(32)), connectorId: id,
+        userId: user.id, sessionHash: sha256(sessionToken), codeVerifierEnc: proof,
+        redirectUri, expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+      })));
+      return { created, authorizationUrl };
+    });
+    for (const row of result.created) {
+      this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
+    }
+    return result.authorizationUrl.toString();
   }
 
   private async startOAuth(user: UserRow, row: ConnectorRow, sessionToken: string): Promise<string> {
@@ -888,7 +943,7 @@ export class ConnectorService {
     q: { state?: string; code?: string; error?: string },
     user: UserRow | null,
     sessionToken: string | undefined,
-  ): Promise<{ connectorId: string | null; ok: boolean; reason: string | null }> {
+  ): Promise<{ connectorId: string | null; ok: boolean; reason: string | null; workspace?: boolean }> {
     if (!q.state) return { connectorId: null, ok: false, reason: "missing_state" };
     const [st] = await this.app.db
       .delete(connectorOAuthStates)
@@ -898,6 +953,10 @@ export class ConnectorService {
     if (st.expiresAt.getTime() < Date.now()) return { connectorId: st.connectorId, ok: false, reason: "expired" };
     if (!user || !sessionToken || user.id !== st.userId || sha256(sessionToken) !== st.sessionHash) {
       return { connectorId: st.connectorId, ok: false, reason: "wrong_session" };
+    }
+    const verifier = decryptSecret(st.codeVerifierEnc, this.key);
+    if (verifier.startsWith("workspace:")) {
+      return this.finishWorkspace(user, st, verifier.slice("workspace:".length), q);
     }
     const row = await this.load(st.connectorId);
     if (q.error || !q.code) {
@@ -909,7 +968,7 @@ export class ConnectorService {
       const o = await this.oauthFor(row);
       tokens = await exchangeCode(o, {
         code: q.code,
-        codeVerifier: decryptSecret(st.codeVerifierEnc, this.key),
+        codeVerifier: verifier,
         redirectUri: st.redirectUri,
       });
     } catch (err) {
@@ -921,6 +980,63 @@ export class ConnectorService {
     await this.connected(row, user);
     if (!row.lastSyncAt) void this.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
     return { connectorId: row.id, ok: true, reason: null };
+  }
+
+  private async finishWorkspace(
+    user: UserRow,
+    state: typeof connectorOAuthStates.$inferSelect,
+    proof: string,
+    q: { code?: string; error?: string },
+  ) {
+    const result = (reason: string | null) => ({ connectorId: state.connectorId, workspace: true, ok: !reason, reason });
+    const { targets, codeVerifier } = JSON.parse(proof) as {
+      targets: { id: string; version: number }[]; codeVerifier: string;
+    };
+    const ids = targets.map((t) => t.id);
+    const rest = await this.app.db.delete(connectorOAuthStates).where(and(
+      eq(connectorOAuthStates.userId, user.id), eq(connectorOAuthStates.codeVerifierEnc, state.codeVerifierEnc),
+    )).returning({ id: connectorOAuthStates.connectorId });
+    if (q.error || !q.code) return result(q.error === "access_denied" ? "denied" : "google_setup");
+    if (ids[0] !== state.connectorId || rest.length !== ids.length - 1) return result("workspace_changed");
+    const rows = await this.app.db.select().from(connectors).where(inArray(connectors.id, ids));
+    const unchanged = (items: ConnectorRow[]) => items.length === targets.length &&
+      items.every((r) => r.enabled && targets.some((t) => t.id === r.id && t.version === r.configVersion));
+    if (!unchanged(rows)) return result("workspace_changed");
+    const client = googleClient(rows[0]!, this.key);
+    if (!client || !validSelection(rows, client, this.key)) return result("workspace_changed");
+    let tokens;
+    try {
+      tokens = await exchangeCode(googleOAuth(client, this.net), {
+        code: q.code, codeVerifier, redirectUri: state.redirectUri,
+      });
+    } catch {
+      return result("google_setup");
+    }
+    // Google's granular consent can return only some requested permissions.
+    // Do not report a service as connected without evidence of every requested scope.
+    const granted = new Set(tokens.scope?.split(/\s+/));
+    if (scopeFor(rows).split(" ").some((s) => !granted.has(s))) return result("incomplete_scopes");
+    if (!tokens.refresh_token) return result("google_setup");
+    try {
+      await this.app.db.transaction(async (tx) => {
+        const current = await tx.select().from(connectors).where(inArray(connectors.id, ids)).for("update");
+        if (!unchanged(current)) throw conflict("Google-inställningarna ändrades.");
+        // A parallel sign-in must never replace a previously connected account.
+        const inserted = await tx.insert(connectorConnections).values(rows.map((row) => ({
+          connectorId: row.id, userId: user.id, status: "connected" as const, connectedAt: new Date(),
+          ...this.tokenColumns(tokens, null),
+        }))).onConflictDoNothing().returning({ id: connectorConnections.connectorId });
+        if (inserted.length !== rows.length) throw conflict("Kontot har redan anslutits.");
+      });
+    } catch (err) {
+      if (err instanceof AppError && err.statusCode === 409) return result("workspace_changed");
+      throw err;
+    }
+    for (const row of rows) {
+      await this.connected(row, user);
+      if (!row.lastSyncAt) void this.sync(row.id, user.id, { type: "user", user }).catch(() => undefined);
+    }
+    return result(null);
   }
 
   private tokenColumns(

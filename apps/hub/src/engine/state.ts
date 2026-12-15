@@ -72,7 +72,8 @@ export interface RunState {
   approvedOnceTools: string[];
   /**
    * True once a tool returning outside content (web page, file, …) has returned in this run.
-   * From then on memory writes always need the owner's approval.
+   * From then on model-generated memory writes need approval. The gateway may instead
+   * reconstruct an explicit owner directive without using a single model argument.
    */
   tainted: boolean;
   pending: PendingToolBatch | null;

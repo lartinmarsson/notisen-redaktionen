@@ -15,6 +15,7 @@ import {
   type CreateConnectorResponse,
   type CreateConnectorSync,
   DuplicateConnectorRequestSchema,
+  GoogleWorkspaceConnectSchema,
   type OkResponse,
   ReviewConnectorToolRequestSchema,
   type SyncConnectorResponse,
@@ -148,6 +149,7 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
     );
     const target = new URL(ctx.config.connectors.returnUrl);
     if (out.connectorId) target.searchParams.set("connector", out.connectorId);
+    if (out.workspace) target.searchParams.set("workspace", "google");
     target.searchParams.set("connection", out.ok ? "connected" : "error");
     if (out.reason) target.searchParams.set("reason", out.reason);
     return reply.redirect(target.toString(), 302);
@@ -156,6 +158,16 @@ export function registerConnectorRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get("/connectors", async (req): Promise<ConnectorsResponse> => {
     const user = requireUser(req);
     return { connectors: await svc.listPersonal(user.id) };
+  });
+
+  app.get("/connectors/google-workspace", async (req) => svc.googleWorkspace(requireUser(req)));
+
+  app.post("/connectors/google-workspace/connect", async (req) => {
+    const user = requireUser(req);
+    const token = sessionToken(ctx, req);
+    if (!token) throw new AppError(401, "unauthorized", "Du är inte inloggad.");
+    const input = parse(GoogleWorkspaceConnectSchema, req.body);
+    return { authorizationUrl: await svc.startWorkspace(user, input, token) };
   });
 
   app.get("/connectors/:id", async (req): Promise<ConnectorResponse> => {

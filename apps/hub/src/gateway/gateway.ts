@@ -40,6 +40,8 @@ import { wrapToolResult } from "./wrap.js";
 import type { ResearchRunner } from "../engine/research.js";
 import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
 import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
+import { ownerMemoryCall } from "../services/memory-intent.js";
+import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
   webReads?: ToolContext["webReads"];
@@ -339,6 +341,7 @@ export class ToolGateway {
       !tool.needsTaskRole &&
       !tool.onlyInScan &&
       !tool.onlyInReflection &&
+      !tool.onlyInModelSettings &&
       !tool.onlyInToolSearch &&
       (!tool.onlyPrimary || (await this.isPrimary(botId))) &&
       !browserOff &&
@@ -675,6 +678,7 @@ export class ToolGateway {
       }
       // Answering another bot there is no person's message to write memory from (M-04).
       if ((opts.exchange || opts.memoryBlocked) && tool.writesMemory) continue;
+      if (tool.onlyInModelSettings && (!opts.modelSettings || !opts.research || opts.researchPart)) continue;
       // handoff_accept / handoff_decline only while handling a hand-over.
       if (tool.onlyInHandoff && !opts.handoff) continue;
       // create_suggestion only in a scan; team_overview only for the main bot.
@@ -776,7 +780,7 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, rawArgs, "error", msg, "invalid_arguments");
       return result(tool.name, `Fel: ${msg}`);
     }
-    const args = parsed.data;
+    let args = parsed.data;
 
     // M-04: a run answering another bot, or started by a hand-over or board post, has no
     // person's message to write memory from. Refused, no card.
@@ -833,8 +837,27 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
     }
     if (tool.asksOwner) return this.askOwner(inv, tool, args as AskOwnerArgs);
-    // M-04/G-07: after outside content has entered the run, memory changes always need the owner.
-    if (tool.writesMemory && inv.tainted) return this.park(inv, tool, args, "external_content");
+    // A trusted owner directive replaces every model-supplied argument. Ordinary rules still apply.
+    if (tool.writesMemory) {
+      try {
+        const direct = await ownerMemoryCall(this.app, inv, tool.name);
+        // A trusted owner repeat needs no write. Record the no-op so extraction
+        // never replays it, without storing any model-proposed replacement.
+        if (direct?.alreadyRemembered) {
+          await this.recordImmediate(inv, tool, { alreadyRemembered: direct.alreadyRemembered }, "ok", null, null);
+          return result(tool.name, "Redan sparat i minnet. Ingen ändring behövdes.");
+        }
+        const prepared = await prepareMemoryCall(this.toolContext(inv), tool.name, direct ?? args);
+        args = prepared.args;
+        if (prepared.shared && (!inv.research || inv.researchPart || inv.slack || inv.exchange))
+          throw new ToolRefusal("Ändra delade minnen i den privata chatten med ägaren.");
+        if (!direct && inv.tainted) return this.park(inv, tool, args, "external_content");
+        if (!direct && (direct === null || prepared.shared))
+          return this.park(inv, tool, args, "confirm", "Kontrollera vad som ska sparas eller arkiveras och vilka botar som berörs.");
+      } catch (e) {
+        return this.failEarly(inv, tool, args, e);
+      }
+    }
     // S-12: answering a colleague's bot, every write and every action in an approval category is
     // asked — whatever the rule — so a colleague's bot cannot make mine change anything unseen.
     if (
@@ -1369,7 +1392,7 @@ export class ToolGateway {
               ? `${askedInSlackNote(inv.slack)}\n\n${prepared?.summary ?? tool.summarize(args)}`
               : note
                 ? `${note}\n\n${prepared?.summary ?? tool.summarize(args)}`
-                : (prepared?.summary ?? tool.summarize(args));
+                : (prepared?.summary ?? (tool.writesMemory ? await tool.describeForApproval(args, this.toolContext(inv)) : tool.summarize(args)));
     // A turn in a group chat: the card belongs to the group (the app links it there).
     const [runRow] = await db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, inv.runId));
     // M7 step A2: a card from a Slack conversation says where it came from.
@@ -1626,14 +1649,14 @@ export class ToolGateway {
     });
   }
 
-  /** Records a call that never executed (refused or invalid). */
+  /** Records a call that never executed (refused, invalid or already satisfied). */
   private async recordImmediate(
     inv: Invocation,
     tool: RegisteredTool | null,
     args: Record<string, unknown>,
     outcome: ToolCallOutcome,
-    error: string,
-    errorCode: ToolCallErrorCode,
+    error: string | null,
+    errorCode: ToolCallErrorCode | null,
   ): Promise<void> {
     const [row] = await this.app.db
       .insert(toolCalls)

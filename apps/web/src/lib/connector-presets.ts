@@ -1,8 +1,8 @@
-import type { ConnectorAuthMode, ConnectorTransport } from "@redaktionen/shared";
+import { GOOGLE_WORKSPACE_SERVICES, type ConnectorAuthMode, type ConnectorTransport } from "@redaktionen/shared";
 
 /**
  * Ready-made connectors for Inställningar → Kopplingar: one click fills the form, the admin
- * checks it and saves. Addresses checked 2026-12-07 (each answers with MCP or OAuth metadata).
+ * checks it and saves. Keep Google's endpoints and permissions in sync with the hub.
  */
 export interface ConnectorPreset {
   key: string;
@@ -24,76 +24,13 @@ export interface ConnectorPreset {
   hint: string;
 }
 
-const G = "https://www.googleapis.com/auth/";
 const GOOGLE_HINT =
-  "Google registrerar inte klienter själv. I Google Cloud: slå på både tjänstens API och dess MCP-API, lägg in behörigheterna nedan under Data Access, och skapa en klient av typen Webbapplikation med omdirigeringsadressen nedan och rutan »Use this client for an AI-powered agent« ikryssad. Fyll sedan i klient-id och klienthemlighet. Samma klient fungerar för alla Google-kopplingar.";
+  "Använd en befintlig Google-klient eller ange klient-id och klienthemlighet för en webbapplikation i Google Cloud. Aktivera tjänstens API och MCP-API, lägg till behörigheterna under Data Access och kontrollera omdirigeringsadressen. Markera ”Use this client for an AI-powered agent”.";
 
 export const CONNECTOR_PRESETS: ConnectorPreset[] = [
-  {
-    key: "gmail",
-    group: "Google",
-    name: "Gmail",
-    description: "Läsa, söka och skriva utkast i din Gmail. Att skicka frågar alltid först.",
-    initial: "G",
-    color: "#BE123C",
-    url: "https://gmailmcp.googleapis.com/mcp/v1self",
-    mode: "oauth",
-    scope: `${G}gmail.readonly ${G}gmail.compose`,
-    needsClient: true,
-    hint: GOOGLE_HINT,
-  },
-  {
-    key: "google-calendar",
-    group: "Google",
-    name: "Google Kalender",
-    description: "Se och boka händelser i dina kalendrar.",
-    initial: "K",
-    color: "#2F55D4",
-    url: "https://calendarmcp.googleapis.com/mcp/v1self",
-    mode: "oauth",
-    scope: `${G}calendar.events ${G}calendar.calendarlist.readonly`,
-    needsClient: true,
-    hint: GOOGLE_HINT,
-  },
-  {
-    key: "google-drive",
-    group: "Google",
-    name: "Google Drive",
-    description: "Söka och läsa filer i din Drive.",
-    initial: "D",
-    color: "#4D7C0F",
-    url: "https://drivemcp.googleapis.com/mcp/v1self",
-    mode: "oauth",
-    scope: `${G}drive.readonly`,
-    needsClient: true,
-    hint: GOOGLE_HINT,
-  },
-  {
-    key: "google-docs",
-    group: "Google",
-    name: "Google Dokument",
-    description: "Läsa och skriva i dina dokument.",
-    initial: "Dk",
-    color: "#2F55D4",
-    url: "https://docsmcp.googleapis.com/mcp/v1self",
-    mode: "oauth",
-    scope: `${G}documents ${G}drive.readonly`,
-    needsClient: true,
-    hint: GOOGLE_HINT,
-  },
-  {
-    key: "google-sheets",
-    group: "Google",
-    name: "Google Kalkylark",
-    description: "Läsa och fylla i dina kalkylark.",
-    initial: "Ka",
-    color: "#0F766E",
-    url: "https://sheetsmcp.googleapis.com/mcp/v1self",
-    mode: "oauth",
-    scope: `${G}spreadsheets ${G}drive.readonly`,
-    needsClient: true,
-    hint: GOOGLE_HINT,
-  },
+  ...GOOGLE_WORKSPACE_SERVICES.map((service): ConnectorPreset => ({
+    ...service, group: "Google", mode: "oauth", needsClient: true, hint: GOOGLE_HINT,
+  })),
   {
     key: "pulse",
     group: "Notisen",

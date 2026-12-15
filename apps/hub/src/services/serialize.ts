@@ -49,6 +49,7 @@ export function toBot(b: BotRow, extra: { threadId: string; spentTodayUsd: numbe
     standardFallbackModelId: b.standardFallbackModelId,
     heavyFallbackModelId: b.heavyFallbackModelId,
     useDefaultFallback: b.useDefaultFallback ?? true,
+    smartMemory: b.smartMemory ?? false,
     lockedTier: b.lockedTier,
     lockedModelId: b.lockedModelId,
     selfCheck: b.selfCheck,
@@ -265,11 +266,19 @@ export function toApproval(a: ApprovalRow): Approval {
   };
 }
 
-export function toMemoryNote(n: MemoryRow, source: { text: string; createdAt: Date } | null): MemoryNote {
+export function toMemoryNote(n: MemoryRow, source: { text: string; createdAt: Date } | null, orphaned = false): MemoryNote {
   return {
     id: n.id,
     scope: n.scope,
+    orphaned,
     botId: n.botId,
+    sectionId: n.sectionId,
+    protected: n.protected ?? false,
+    expiresAt: isoOrNull(n.expiresAt),
+    archivedAt: isoOrNull(n.archivedAt),
+    trashedAt: isoOrNull(n.trashedAt),
+    reason: n.reason,
+    replacedById: n.replacedById,
     createdByBotId: n.createdByBotId,
     text: n.text,
     sourceMessageId: n.sourceMessageId,

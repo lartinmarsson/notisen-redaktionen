@@ -6,6 +6,8 @@ rutiner och förslag på egen hand och frågar alltid innan de gör något som i
 Varje bot kör på valfri modell från en OpenAI-kompatibel leverantör, och minnet ligger i vår egen
 databas med källa och datum för varje anteckning.
 
+[Smart minne och modellval i chatten](docs/smart-minne.md) beskriver hur piloten fungerar, vad som delas och hur vi mäter resultatet.
+
 ## Tre delar
 
 | Del | Vad | Mer |

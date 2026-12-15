@@ -250,7 +250,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     <div
       ref={scroller}
       onScroll={onScroll}
-      className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
       style={{ marginBottom: "var(--stringer-notice-height, 0px)" }}
       data-testid="transcript"
       role="log"

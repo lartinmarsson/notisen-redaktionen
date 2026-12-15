@@ -87,6 +87,15 @@ function fieldErrorsOf(fields: { path: string; message: string }[], keys: string
   return out;
 }
 
+// Older decisions sometimes recorded the requested duration even though the hub stored no rule.
+function displayedStatus(approval: Approval) {
+  if (approval.status === "allowed_always" &&
+      (approval.reason !== "rule" || approval.resolutionNote?.startsWith("Gällde bara den här gången"))) {
+    return "allowed_once";
+  }
+  return approval.status;
+}
+
 function StatusBadge({ approval }: { approval: Approval }) {
   const tone =
     approval.status === "pending"
@@ -103,7 +112,7 @@ function StatusBadge({ approval }: { approval: Approval }) {
       ) : approval.status === "denied" ? (
         <X className="size-3" aria-hidden />
       ) : null}
-      {APPROVAL_STATUS_LABELS[approval.status]}
+      {APPROVAL_STATUS_LABELS[displayedStatus(approval)]}
     </Badge>
   );
 }
@@ -254,7 +263,7 @@ function ClosedByMessageCard({
     <section
       aria-labelledby={titleId}
       data-testid="approval-card"
-      data-status={approval.status}
+      data-status={displayedStatus(approval)}
       data-closed-by-message="true"
       data-approval-id={approval.id}
       className="overflow-hidden rounded-xl border border-dashed border-line bg-surface/60"
@@ -330,6 +339,8 @@ function ApprovalCardView({
   // A proposal (propose_routine): "Tillåt alltid" would only act as once, so it is not offered.
   const confirmOnly = approval.reason === "confirm";
   const isRoutineProposal = approval.tool === "propose_routine";
+  const isModelProposal = approval.tool === "configure_models" && approval.connectorId === null;
+  const isMemoryProposal = approval.connectorId === null && (approval.tool === "remember" || approval.tool === "forget");
   // Browser cards (W-07): the page, the action in words and the site. "Tillåt alltid" means on
   // this site (a site rule), and a vault fill asks every time (A-02).
   const browser = approval.browser;
@@ -351,10 +362,12 @@ function ApprovalCardView({
   const botTool = findBotTool(tools.data, approval.tool);
   const unreviewed = approval.connectorId !== null && botTool?.reviewed === false;
   const noAlways =
-    asSubstitute || askedByOther || confirmOnly || skillAsk || addressGuard || isSkillProposal || strongLogin || outsideLimits || unreviewed;
+    asSubstitute || approval.reason !== "rule" || isSkillProposal || outsideLimits || unreviewed || browser?.action === "fill_login";
   const split = noteFirst ? approval.summary.indexOf("\n\n") : -1;
   const note = split === -1 ? null : approval.summary.slice(0, split);
   const [headline, ...rest] = (split === -1 ? approval.summary : approval.summary.slice(split + 2)).split("\n");
+  // The hub describes the actual note being replaced/archived, or the model names behind the IDs.
+  const showSummary = (isModelProposal || isMemoryProposal) && rest.length > 0 && !approval.editedArguments;
   const outcome = outcomeText(toolCall);
   // The skill's name comes with the run (the note is written here, with the tool's title).
   const skillRun = useRunDetail(skillAsk && !asSubstitute ? approval.runId : null);
@@ -363,7 +376,11 @@ function ApprovalCardView({
 
   const startEdit = () => {
     const d: Record<string, string> = {};
-    for (const [k, v] of orderedEntries(approval.arguments)) d[k] = displayValue(v);
+    for (const [k, v] of orderedEntries(approval.arguments)) {
+      // The hub binds the approved audience, previous revision and expiry to the card.
+      if (isMemoryProposal && k !== "text") continue;
+      d[k] = displayValue(v);
+    }
     setDrafts(d);
     setError(null);
     setFieldErrors({});
@@ -423,7 +440,7 @@ function ApprovalCardView({
     <section
       aria-labelledby={titleId}
       data-testid="approval-card"
-      data-status={approval.status}
+      data-status={displayedStatus(approval)}
       data-approval-id={approval.id}
       className={`overflow-hidden rounded-xl border bg-surface ${
         pending ? "border-attention-line/70 shadow-card" : "border-line"
@@ -514,7 +531,7 @@ function ApprovalCardView({
               </Badge>
             ))}
           </div>
-          {rest.length > 0 && !isRoutineProposal && !isSkillProposal && !browser && <span className="sr-only">{rest.join(" ")}</span>}
+          {rest.length > 0 && !isRoutineProposal && !isSkillProposal && !showSummary && !browser && <span className="sr-only">{rest.join(" ")}</span>}
         </div>
 
         {editing ? (
@@ -568,6 +585,11 @@ function ApprovalCardView({
           <BrowserApprovalView browser={browser} botName={botName} />
         ) : isRoutineProposal && rest.length > 0 ? (
           <RoutineProposalView lines={rest} />
+        ) : showSummary ? (
+          <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
+            data-testid={isModelProposal ? "model-proposal" : "memory-proposal"}>{rest.join("\n")}</p>
+        ) : isMemoryProposal && approval.tool === "remember" && approval.editedArguments ? (
+          <ArgumentsView args={{ text: executedArgs.text }} previous={{ text: approval.arguments.text }} />
         ) : isSkillProposal ? (
           <SkillProposalView botId={approval.botId} args={pending ? approval.arguments : executedArgs} unknownTools={unknownAsk} />
         ) : (
@@ -578,7 +600,7 @@ function ApprovalCardView({
           <div className="flex flex-col gap-0.5 text-[13px] text-text-2">
             {approval.decidedAt && (
               <span>
-                {APPROVAL_STATUS_LABELS[approval.status]}
+                {APPROVAL_STATUS_LABELS[displayedStatus(approval)]}
                 {approval.decidedAsSubstitute && approval.decidedByName ? (
                   <span data-testid="approval-decided-by"> av {approval.decidedByName} (ersättare)</span>
                 ) : null}{" "}
@@ -630,7 +652,7 @@ function ApprovalCardView({
               </Button>
             )}
             {/* A browser card is approved exactly as shown (page, element, text): nothing to edit. */}
-            {!browser && (
+            {!browser && !isModelProposal && !(isMemoryProposal && approval.tool === "forget") && (
               <Button className={`h-12 sm:h-9 ${noAlways ? "col-span-2 sm:col-span-1" : ""}`} variant="ghost" disabled={busy !== null} onClick={startEdit}>
                 <Pencil className="size-4" aria-hidden />
                 Ändra
@@ -644,15 +666,21 @@ function ApprovalCardView({
               ? `Du beslutar som ersättare för ${substituteFor.ownerName}. Du kan tillåta en gång eller neka, men inte ”Tillåt alltid”: sådana regler bestämmer ${substituteFor.ownerName} själv.`
               : isSkillProposal
               ? "Färdigheten sparas först när du tillåter den, och bara så som den står här. Du kan ändra den under Kunskap efteråt."
+              : isModelProposal
+              ? "Modellvalen gäller den här boten från nästa uppdrag. Du kan ändra dem i botens inställningar."
               : skillAsk
                 ? "Färdigheten kräver att boten frågar varje gång, så det finns ingen ”Tillåt alltid”."
                 : addressGuard
                   ? "Godkänn bara om du känner igen adressen. Ett godkännande gäller bara den här adressen, den här gången."
+                  : approval.reason === "external_content"
+                    ? isMemoryProposal
+                      ? "Boten har läst innehåll utifrån. Ditt godkännande gäller bara den här ändringen i minnet."
+                      : "Boten har läst innehåll utifrån. Ditt godkännande gäller bara den här gången."
                   : strongLogin
                     ? `${browser?.strongLogin?.note ?? "Någon har loggat in på sajten åt boten – varje handling frågar."} Det finns ingen ”Tillåt alltid” så länge inloggningen finns kvar.`
                   : browser?.action === "fill_login"
               ? "Inloggningen är inställd på att fråga varje gång, så det finns ingen ”Tillåt alltid”. Du ändrar det under Valv i inställningarna."
-              : browser && !confirmOnly && !askedByOther
+              : browser && !noAlways
                 ? `”Tillåt alltid på ${browser.domain}” låter ${botName} klicka, skriva och trycka tangenter på ${browser.domain} utan att fråga igen. Du tar bort sajten under Inställningar → Webbläsare i botens panel.`
                 : confirmOnly
               ? isRoutineProposal

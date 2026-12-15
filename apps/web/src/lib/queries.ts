@@ -37,6 +37,7 @@ import {
   type InboxItem,
   type InboxResponse,
   type Message,
+  type MemoryState,
   type MessagesResponse,
   type Run,
   type RunDetailResponse,
@@ -109,7 +110,8 @@ export const qk = {
     ["exchanges", botId, direction, kind] as const,
   askAccess: (botId: string) => ["askAccess", botId] as const,
   tools: (botId: string) => ["tools", botId] as const,
-  memory: (botId: string | null) => ["memory", botId ?? "user"] as const,
+  memory: (botId: string | null, state: MemoryState = "active", sectionId?: string | null) =>
+    ["memory", botId ?? "user", state, sectionId ?? null] as const,
   events: (botId: string) => ["events", botId] as const,
   outbox: ["outbox"] as const,
   connectors: ["connectors"] as const,
@@ -518,11 +520,20 @@ export function upsertConnector(qc: QueryClient, connector: Connector): void {
   );
 }
 
-export function useMemory(botId: string | null) {
+export function useMemory(botId: string | null, state: MemoryState = "active", sectionId?: string | null) {
   return useQuery({
-    queryKey: qk.memory(botId),
-    queryFn: () => (botId ? api.memory({ botId }) : api.memory({ scope: "user" })),
+    queryKey: qk.memory(botId, state, sectionId),
+    queryFn: () => (botId ? api.memory({ botId, state }) : api.memory({ scope: "user", state })),
     select: (d) => d.notes,
+  });
+}
+
+/** Unassigned notes have no current bot audience. Fetch only in the owner's recovery view. */
+export function useOrphanedMemory(state: Exclude<MemoryState, "active">) {
+  return useQuery({
+    queryKey: ["memory", "unassigned", state],
+    queryFn: () => api.memory({ state }),
+    select: (data) => data.notes.filter((note) => note.orphaned),
   });
 }
 

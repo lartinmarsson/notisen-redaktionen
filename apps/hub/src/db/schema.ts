@@ -256,6 +256,7 @@ export const bots = pgTable(
     heavyFallbackModelId: uuid("heavy_fallback_model_id").references(() => models.id, { onDelete: "set null" }),
     /** Null inherits the shared reserve. Only false opts out. */
     useDefaultFallback: boolean("use_default_fallback"),
+    smartMemory: boolean("smart_memory"),
     /** Lock (B-08): a tier or one model for every task. */
     lockedTier: text("locked_tier").$type<ModelTier>(),
     lockedModelId: uuid("locked_model_id").references(() => models.id, { onDelete: "set null" }),
@@ -463,6 +464,8 @@ export const runs = pgTable(
     costEstimated: boolean("cost_estimated").notNull().default(false),
     /** Persisted loop state so a parked run can resume after a restart. */
     state: jsonb("state").$type<RunState>(),
+    /** Last prompt in a completed private chat. Only identifiers, never note text. */
+    memorySelection: jsonb("memory_selection").$type<{ ownerId: string; profile: string[]; recalled: string[]; linked: string[] }>(),
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
     createdAt: createdAt(),
@@ -690,6 +693,13 @@ export const memoryNotes = pgTable(
     scope: text("scope").$type<MemoryScope>().notNull(),
     /** Set for scope "bot"; deleting the bot deletes its notes. */
     botId: uuid("bot_id").references(() => bots.id, { onDelete: "cascade" }),
+    /** Section membership is checked at read time. A removed section never widens the audience. */
+    sectionId: uuid("section_id"),
+    protected: boolean("protected"),
+    expiresAt: ts("expires_at"),
+    archivedAt: ts("archived_at"),
+    trashedAt: ts("trashed_at"),
+    reason: text("reason"),
     createdByBotId: uuid("created_by_bot_id").references(() => bots.id, { onDelete: "set null" }),
     text: text("text").notNull(),
     sourceMessageId: uuid("source_message_id").references(() => messages.id, {

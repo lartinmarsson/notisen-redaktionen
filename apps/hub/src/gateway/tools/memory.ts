@@ -1,30 +1,88 @@
 import { MemoryScopeSchema } from "@redaktionen/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { memoryNotes } from "../../db/schema.js";
-import { logActivity } from "../../services/activity.js";
-import { botCanSee, findActiveNote, publishMemoryChange, saveNote } from "../../services/memory.js";
-import { defineTool, ToolError, ToolRefusal } from "../types.js";
+import { botSections, bots } from "../../db/schema.js";
+import { AppError } from "../../lib/errors.js";
+import { archiveNote, botCanSee, findActiveNote, saveNote } from "../../services/memory.js";
+import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
+
+const audience = { user: "om dig, delas av dina bots", bot: "bara den här boten", section: "dina bots i sektionen", company: "företaget, alla dina bots" };
+
+async function ownedSection(ctx: ToolContext) {
+  const [section] = await ctx.app.db.select({ id: botSections.id, name: botSections.name })
+    .from(bots).innerJoin(botSections, and(eq(botSections.id, bots.sectionId), eq(botSections.ownerId, bots.ownerId)))
+    .where(and(eq(bots.id, ctx.botId), eq(bots.ownerId, ctx.ownerId)));
+  return section;
+}
+
+async function visibleNote(ctx: ToolContext, id: string) {
+  const note = await findActiveNote(ctx.app.db, id);
+  if (!note) return;
+  const section = note.scope === "section" ? await ownedSection(ctx) : undefined;
+  return botCanSee(note, ctx.ownerId, ctx.botId, section?.id) ? note : undefined;
+}
+
+const changed = "Anteckningen saknas, har ändrats eller är skyddad. Kontrollera minnet och försök igen.";
+
+/** Bind the approval to the visible revision and audience before any card can be created. */
+export async function prepareMemoryCall(ctx: ToolContext, tool: string, args: Record<string, unknown>) {
+  const forget = tool === "forget";
+  const id = forget ? args.noteId : args.replaces;
+  const prepared = { ...args };
+  // Never carry an unverified model-supplied stamp into the approval card.
+  delete prepared.expectedUpdatedAt;
+  delete prepared.sectionId;
+  let shared = !forget && (args.scope === "section" || args.scope === "company");
+  if (typeof id === "string") {
+    const note = await visibleNote(ctx, id);
+    if (!note || note.protected || (!forget && note.scope !== args.scope)) throw new ToolError(changed);
+    const revision = note.updatedAt.toISOString();
+    if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== revision) throw new ToolError(changed);
+    prepared.expectedUpdatedAt = revision;
+    if (forget) shared = note.scope !== "bot";
+    if (note.scope === "section") {
+      if (args.sectionId !== undefined && args.sectionId !== note.sectionId) throw new ToolError(changed);
+      // visibleNote has already checked membership of this exact section.
+      prepared.sectionId = note.sectionId;
+    }
+  }
+  if (!forget && args.scope === "section" && !prepared.sectionId) {
+    const section = await ownedSection(ctx);
+    if (!section || (args.sectionId !== undefined && args.sectionId !== section.id)) {
+      throw new ToolError("Boten saknar sektion eller har bytt sektion. Kontrollera var minnet ska sparas.");
+    }
+    prepared.sectionId = section.id;
+  }
+  return { args: prepared, shared };
+}
 
 export const rememberTool = defineTool({
   name: "remember",
   description:
-    'Spara en anteckning i minnet. scope "user": fakta om ägaren (delas av ägarens bots), "bot": bara du. replaces: id för en anteckning som ersätts.',
+    'Spara ägarens instruktion. bot är privat, user gäller personen. Bara på uttrycklig begäran delas section inom sektionen eller company med alla ägarens bots.',
   schema: z.object({
     text: z.string().trim().min(1).max(1000).describe("Kort och självständig."),
     scope: MemoryScopeSchema.default("bot"),
+    expiresAt: z.iso.datetime().optional().describe("Sluttid i UTC för tidsbegränsad anteckning."),
+    sectionId: z.uuid().optional(),
     replaces: z.uuid().optional().describe("Id för anteckningen som ersätts."),
+    expectedUpdatedAt: z.iso.datetime().optional(),
   }),
   toolClass: "write",
   categories: [],
   writesMemory: true,
   statusLine: () => "Sparar i minnet …",
-  summarize: (a) => `Spara i minnet (${a.scope === "user" ? "om dig" : "botens eget"}): ${a.text}`,
+  summarize: (a) => `Spara i minnet (${audience[a.scope]}): ${a.text}`,
   async describeForApproval(a, ctx) {
-    const lines = [`Spara i minnet (${a.scope === "user" ? "om dig, delas av alla dina bots" : "botens eget"}):`, `"${a.text}"`];
+    const lines = [`Spara i minnet (${audience[a.scope]}):`, `"${a.text}"`];
+    if (a.scope === "section") {
+      const section = await ownedSection(ctx);
+      if (section && section.id === a.sectionId) lines.push("Sektion: " + section.name);
+    }
+    if (a.expiresAt) lines.push("Gäller fram till " + new Date(a.expiresAt).toLocaleString("sv-SE", { timeZone: "Europe/Stockholm" }));
     if (a.replaces) {
-      const old = await findActiveNote(ctx.app.db, a.replaces);
-      if (old && botCanSee(old, ctx.ownerId, ctx.botId)) lines.push("", `Ersätter: "${old.text}"`);
+      const old = await visibleNote(ctx, a.replaces);
+      if (old) lines.push("", `Ersätter: "${old.text}"`);
     }
     return lines.join("\n");
   },
@@ -35,19 +93,23 @@ export const rememberTool = defineTool({
         "Minne får bara sparas i ett uppdrag som en person har startat med ett eget meddelande. Inget sparades.",
       );
     }
-    const db = ctx.app.db;
-    const old = args.replaces ? await findActiveNote(db, args.replaces) : undefined;
-    if (args.replaces && (!old || !botCanSee(old, ctx.ownerId, ctx.botId))) {
-      throw new ToolError(`Det finns ingen aktiv anteckning med id ${args.replaces} som du kan ersätta.`);
-    }
+    const old = args.replaces ? await visibleNote(ctx, args.replaces) : undefined;
+    if (args.scope === "section" && !args.sectionId) throw new ToolError("Bekräfta sektionen på nytt.");
+    if (args.replaces && (!old || old.protected || old.scope !== args.scope ||
+      old.updatedAt.toISOString() !== args.expectedUpdatedAt)) throw new ToolError(changed);
+    const expiresAt = args.expiresAt ? new Date(args.expiresAt) : undefined;
+    if (expiresAt && expiresAt <= ctx.app.clock.now()) throw new ToolError("Sluttiden har passerat.");
     const note = await saveNote(ctx.app, {
       ownerId: ctx.ownerId,
       botId: ctx.botId,
       scope: args.scope,
       text: args.text,
       sourceMessageId: ctx.humanSourceMessageId,
-      old,
+      old, expiresAt, sectionId: args.sectionId,
       createdBy: "request",
+    }).catch(e => {
+      if (e instanceof AppError) throw new ToolError(e.message);
+      throw e;
     });
     return old
       ? `Sparat. Anteckning ${old.id} ersattes av ${note.id}.`
@@ -57,39 +119,30 @@ export const rememberTool = defineTool({
 
 export const forgetTool = defineTool({
   name: "forget",
-  description: "Glöm (radera) en anteckning i minnet.",
-  schema: z.object({ noteId: z.uuid().describe("Anteckningens id.") }),
+  description: "Arkivera en inaktuell anteckning på begäran. Kan återställas under Kunskap.",
+  schema: z.object({
+    noteId: z.uuid().describe("Anteckningens id."),
+    expectedUpdatedAt: z.iso.datetime().optional(),
+    sectionId: z.uuid().optional(),
+  }),
   toolClass: "write",
   categories: [],
   writesMemory: true,
   statusLine: () => "Glömmer …",
   summarize: (a) => `Glöm anteckningen ${a.noteId}`,
   async describeForApproval(a, ctx) {
-    const note = await findActiveNote(ctx.app.db, a.noteId);
-    return note && botCanSee(note, ctx.ownerId, ctx.botId)
-      ? `Glömma (radera) anteckningen:\n"${note.text}"`
+    const note = await visibleNote(ctx, a.noteId);
+    return note
+      ? `Arkivera anteckningen (${audience[note.scope]}):\n"${note.text}"`
       : `Glömma anteckningen ${a.noteId} (den finns inte eller är inte botens).`;
   },
   async execute(args, ctx) {
-    const db = ctx.app.db;
-    const note = await findActiveNote(db, args.noteId);
-    if (!note || !botCanSee(note, ctx.ownerId, ctx.botId)) {
-      throw new ToolError(`Det finns ingen aktiv anteckning med id ${args.noteId}.`);
+    const note = await visibleNote(ctx, args.noteId);
+    if (!note || !ctx.humanSourceMessageId || note.updatedAt.toISOString() !== args.expectedUpdatedAt ||
+        (note.scope === "section" && note.sectionId !== args.sectionId) ||
+        !(await archiveNote(ctx.app, note, "Glömd på begäran", ctx.botId))) {
+      throw new ToolError(changed);
     }
-    await db.transaction(async (tx) => {
-      await tx.delete(memoryNotes).where(eq(memoryNotes.id, note.id));
-      await logActivity(tx, {
-        actorType: "bot",
-        actorId: ctx.botId,
-        type: "memory.deleted",
-        objectType: "memory_note",
-        objectId: note.id,
-        botId: ctx.botId,
-        ownerId: ctx.ownerId,
-        payload: { scope: note.scope },
-      });
-    });
-    publishMemoryChange(ctx.app, ctx.ownerId, "deleted", note);
-    return `Anteckning ${note.id} är glömd.`;
+    return `Anteckning ${note.id} är arkiverad. Den går att återställa under Kunskap.`;
   },
 });

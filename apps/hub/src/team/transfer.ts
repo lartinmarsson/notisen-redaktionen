@@ -226,6 +226,7 @@ export class TransferService {
           .update(bots)
           // Fri surfning and the level risk the owner's own data: the new owner sets them if they want them.
           .set({ ownerId: to.id, name, isPrimary: false, paused: wasPaused, freeBrowsing: false, autonomy: "ask",
+            sectionId: null, smartMemory: false,
             scanWatch: null, scanCheck: null, ...(locked.scanWatch ? { scanEnabled: false, scanNextAt: null } : {}), updatedAt: new Date() })
           .where(eq(bots.id, bot.id))
           .returning();
@@ -242,7 +243,12 @@ export class TransferService {
         await tx
           .update(memoryNotes)
           .set(own)
-          .where(and(eq(memoryNotes.botId, bot.id), eq(memoryNotes.scope, "bot")));
+          .where(and(eq(memoryNotes.botId, bot.id), eq(memoryNotes.ownerId, from.id), eq(memoryNotes.scope, "bot"),
+            isNull(memoryNotes.archivedAt), isNull(memoryNotes.trashedAt), isNull(memoryNotes.replacedById),
+            or(isNull(memoryNotes.expiresAt), sql`${memoryNotes.expiresAt} > now()`)));
+        // Keep private history off the new owner's bot, including a later cascade delete.
+        await tx.update(memoryNotes).set({ botId: null })
+          .where(and(eq(memoryNotes.ownerId, from.id), eq(memoryNotes.scope, "bot"), eq(memoryNotes.botId, bot.id)));
         // Its DM: the new owner is the person in it; the history counts as read up to the move.
         await tx
           .update(threadParticipants)

@@ -355,6 +355,7 @@ export async function createBot(
           standardFallbackModelId: input.standardFallbackModelId ?? null,
           heavyFallbackModelId: input.heavyFallbackModelId ?? null,
           useDefaultFallback: input.useDefaultFallback ?? null,
+          smartMemory: input.smartMemory ?? null,
           lockedTier: input.lockedTier ?? null,
           lockedModelId: input.lockedModelId ?? null,
           selfCheck: input.selfCheck ?? "scheduled",
@@ -423,8 +424,9 @@ export async function updateBot(
       const [row] = await tx
         .update(bots)
         .set({ ...rest, ...(input.name ? { name: input.name.trim() } : {}), updatedAt: new Date() })
-        .where(eq(bots.id, bot.id))
+        .where(and(eq(bots.id, bot.id), eq(bots.ownerId, bot.ownerId)))
         .returning();
+      if (!row) throw notFound("Boten");
       return row!;
     });
   } catch (err) {

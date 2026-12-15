@@ -11,8 +11,8 @@ import { type ApprovalRow, toApproval, type UserRow } from "../services/serializ
 
 export type SubstituteRow = typeof approvalSubstitutes.$inferSelect;
 
-/** Tools whose cards are about the owner's own memory: never decided by a substitute. */
-const MEMORY_TOOLS = new Set(["remember", "forget"]);
+/** Personal memory and model settings are never sent to or decided by a substitute. */
+const OWNER_ONLY_TOOLS = new Set(["remember", "forget", "configure_models"]);
 
 /**
  * G-04 (milestone 8 step A): an owner names a substitute who may decide their approval cards — for all their bots
@@ -48,9 +48,9 @@ export class SubstituteService {
     return rows.find((r) => r.botId === botId) ?? rows.find((r) => r.botId === null) ?? null;
   }
 
-  /** A card a substitute may ever see: not a browser or vault card, not about memory. */
+  /** Applies to the inbox, real-time events, notifications and individual decisions. */
   eligible(a: Pick<ApprovalRow, "browser" | "tool">): boolean {
-    return !a.browser && !MEMORY_TOOLS.has(a.tool);
+    return !a.browser && !OWNER_ONLY_TOOLS.has(a.tool);
   }
 
   /** The person who substitutes for the owner of this bot right now (active, in period), or null. */

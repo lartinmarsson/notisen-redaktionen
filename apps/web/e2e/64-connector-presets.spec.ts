@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { GoogleWorkspaceStatus } from "@redaktionen/shared";
 import { openConnectorsAdmin } from "./connector-helpers";
 import { newSignedInPage, signIn } from "./helpers";
 
@@ -16,7 +17,7 @@ test("a ready-made connector fills the form; Google needs a client id before it 
   await expect(form.getByLabel("Namn", { exact: true })).toHaveValue("Gmail");
   await expect(form.getByLabel("Serverns adress (MCP)")).toHaveValue("https://gmailmcp.googleapis.com/mcp/v1self");
   await expect(form.getByTestId("auth-mode")).toHaveValue("oauth");
-  await expect(form.getByLabel("Behörigheter (scope, valfritt)")).toHaveValue(/gmail\.readonly/);
+  await expect(form.getByLabel("Behörigheter (scope)")).toHaveValue(/gmail\.readonly/);
   // The picker is hidden while the form is open.
   await expect(presets).toHaveCount(0);
 
@@ -86,19 +87,25 @@ test("Appar lists the ready-made apps not added yet; an admin adds one from ther
     await expect(linear.locator("[data-brand-icon]")).toHaveCount(1);
 
     // Search covers the ready-made ones too.
-    const gmail = addable.locator('[data-preset="gmail"]');
-    await expect(gmail.locator("[data-brand-icon]")).toHaveCount(1);
+    const workspace = addable.getByTestId("google-workspace");
+    await expect(workspace.locator("[data-brand-icon]")).toHaveCount(1);
+    await expect(addable.locator('[data-preset="gmail"]')).toHaveCount(0);
     await page.getByTestId("app-search").fill("gmail");
     await expect(page.getByTestId("preset-card")).toHaveCount(1);
-    await expect(gmail).toBeVisible();
+    await expect(workspace).toBeVisible();
+    await workspace.click();
+    const chooser = page.getByRole("dialog", { name: "Google Workspace" });
+    await expect(chooser.getByTestId("google-service-gmail")).toBeChecked();
+    await expect(chooser.getByTestId("google-service-google-drive")).not.toBeChecked();
+    await page.keyboard.press("Escape");
     await page.getByTestId("app-search").fill("");
 
     // An admin's "Lägg till" opens Inställningar → Kopplingar with the form filled in.
-    await gmail.getByTestId("add-preset").click();
+    await addable.locator('[data-preset="pulse"]').getByTestId("add-preset").click();
     const settings = page.getByTestId("settings-dialog");
     const form = settings.getByTestId("connector-form");
-    await expect(form).toHaveAttribute("data-preset", "gmail");
-    await expect(form.getByLabel("Serverns adress (MCP)")).toHaveValue("https://gmailmcp.googleapis.com/mcp/v1self");
+    await expect(form).toHaveAttribute("data-preset", "pulse");
+    await expect(form.getByLabel("Serverns adress (MCP)")).toHaveValue("https://adsdata.notisen.se/api/mcp");
     await form.getByRole("button", { name: "Avbryt" }).click();
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
@@ -111,7 +118,7 @@ test("Appar lists the ready-made apps not added yet; an admin adds one from ther
     const { context, page: fredrik } = await newSignedInPage(browser, "Fredrik");
     try {
       await fredrik.goto("/kopplingar");
-      const card = fredrik.locator('[data-testid="preset-card"][data-preset="gmail"]');
+      const card = fredrik.locator('[data-testid="preset-card"][data-preset="pulse"]');
       await expect(card).toContainText("En admin kan lägga till den");
       await expect(card.getByTestId("add-preset")).toHaveCount(0);
       await expect(fredrik.locator('[data-testid="preset-card"][data-preset="linear"]')).toHaveCount(0);
@@ -121,6 +128,43 @@ test("Appar lists the ready-made apps not added yet; an admin adds one from ther
   } finally {
     expect((await page.request.delete(`/api/admin/connectors/${connector.id}`)).ok()).toBe(true);
   }
+});
+
+test("Workspace opens on the requested service, respects each client and keeps other connections unchanged", async ({ page }) => {
+  await signIn(page, "Martin");
+  const catalog: GoogleWorkspaceStatus = {
+    redirectUri: "https://example.invalid/redirect",
+    sources: [{ id: "one", name: "Gmail" }, { id: "two", name: "Kalender" }],
+    services: [
+      { key: "gmail", connectorId: "a", sourceId: "one", status: "connected" },
+      { key: "google-drive", connectorId: "b", sourceId: null, status: "disabled" },
+      { key: "google-sheets", connectorId: null, sourceId: null, status: "available" },
+      { key: "google-docs", connectorId: "d", sourceId: "one", status: "custom" },
+      { key: "google-calendar", connectorId: "e", sourceId: "two", status: "not_connected" },
+      { key: "google-slides", connectorId: "f", sourceId: "one", status: "needs_auth" },
+    ],
+  };
+  await page.route("**/api/connectors/google-workspace", (route) => route.fulfill({ json: catalog }));
+  await page.goto("/kopplingar?workspace=google&service=google-calendar");
+  const dialog = page.getByRole("dialog", { name: "Google Workspace" });
+  const choice = (key: string) => dialog.getByTestId("google-service-" + key);
+  await expect(dialog.getByTestId("google-source")).toHaveValue("two");
+  await expect(choice("google-calendar")).toBeChecked();
+  for (const key of ["gmail", "google-drive", "google-docs", "google-slides"]) {
+    await expect(choice(key)).toBeDisabled();
+    await expect(choice(key)).not.toBeChecked();
+  }
+  await dialog.getByTestId("google-source").selectOption("one");
+  await expect(choice("google-calendar")).toBeDisabled();
+  await expect(choice("google-calendar")).not.toBeChecked();
+  await expect(dialog.getByTestId("google-connect")).toBeDisabled();
+  await choice("google-sheets").check();
+  await expect(dialog.getByTestId("google-connect")).toBeEnabled();
+  await page.goto("/kopplingar?workspace=google&connection=error&reason=incomplete_scopes");
+  await expect(page.getByTestId("connect-notice")).toContainText("Google gav inte alla behörigheter");
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/kopplingar?workspace=google&connection=connected&connector=a");
+  await expect(page.getByTestId("connect-notice")).toContainText("Google Workspace är anslutet");
 });
 
 test("pasting a known endpoint fills auth locally, only the explicit button checks an unknown endpoint", async ({ page }) => {

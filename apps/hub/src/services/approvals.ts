@@ -83,9 +83,21 @@ export async function decideApproval(
   let edited: Record<string, unknown> | null = null;
   if (req.arguments !== undefined) {
     if (req.decision === "deny") throw badRequest("Ändrade argument kan bara skickas med när du tillåter.");
+    if (approval.tool === "forget" || approval.tool === "configure_models") {
+      throw badRequest("Förslaget kan bara godkännas eller nekas.");
+    }
+    let args = req.arguments;
+    if (approval.tool === "remember") {
+      // Clients may post the edited text alone or echo the other, unchanged fields.
+      // The card is authoritative for the target, scope, revision and expiry.
+      if (Object.entries(args).some(([key, value]) => key !== "text" && approval.arguments[key] !== value)) {
+        throw badRequest("Bara anteckningens text kan ändras här.");
+      }
+      args = { ...approval.arguments, text: args.text };
+    }
     const tool = await ctx.gateway.lookupTool(approval.tool);
     if (!tool) throw new AppError(500, "internal_error", "Verktyget finns inte längre.");
-    const parsed = validateToolArgs(tool, req.arguments);
+    const parsed = validateToolArgs(tool, args);
     if (!parsed.ok) {
       throw new AppError(
         400,
@@ -97,8 +109,6 @@ export async function decideApproval(
     edited = parsed.data;
   }
 
-  const status: ApprovalStatus =
-    req.decision === "allow_once" ? "allowed_once" : req.decision === "allow_always" ? "allowed_always" : "denied";
   // A memory write after outside content, or an action for a colleague's bot (asked_by_other),
   // is always asked: "allow always" covers this call only.
   // Never a rule from a card outside the limits ("Tillåt inom gränser" would become allow without limits),
@@ -109,6 +119,8 @@ export async function decideApproval(
       ? await ctx.gateway.lookupTool(approval.tool).then((t) => !t || (!!t.connector && t.reviewed !== true))
       : false;
   const storesRule = req.decision === "allow_always" && approval.reason === "rule" && !outsideLimits && !unreviewed;
+  const status: ApprovalStatus = storesRule ? "allowed_always"
+    : req.decision === "allow_once" || req.decision === "allow_always" ? "allowed_once" : "denied";
   // W-07: on a browser card "allow always" means "on this site": a site rule for bot + domain,
   // never a tool rule that would let the bot click anywhere.
   const siteRule = storesRule && approval.browser && approval.browser.action !== "fill_login" ? approval.browser.domain : null;
