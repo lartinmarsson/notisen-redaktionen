@@ -123,9 +123,10 @@ async function smoke() {
     const source = page.getByRole("link", { name: "Läs källan" });
     const linkEvents = () => app.evaluate(({ app }) => app.testEvents.filter(x => /^(outside|dialog) /.test(x)));
     await source.locator("strong").click();
+    await source.click({ modifiers: ["ControlOrMeta"] });
     await source.click({ button: "middle" });
     await source.press("Enter");
-    const direct = Array(3).fill("outside " + target);
+    const direct = Array(4).fill("outside " + target);
     assert.deepEqual(await linkEvents(), direct);
     await source.evaluate(link => link.click());
     await page.waitForTimeout(150);
@@ -135,7 +136,7 @@ async function smoke() {
     assert.deepEqual(await linkEvents(), [...direct, "dialog Öppna länk utanför Stringer?", "outside " + target]);
     assert.equal(await page.locator("textarea").inputValue(), "osparad text");
     await source.evaluate(link => link.remove());
-    console.log("OK · Trusted links, middle click, Enter, scripted link confirmation, draft retained");
+    console.log("OK · Trusted links, Ctrl/Cmd-click, middle click, Enter, scripted link confirmation, draft retained");
     await page.evaluate(() => {
       const button = document.createElement("button");
       button.dataset.stringerUpdate = "web:next-build";

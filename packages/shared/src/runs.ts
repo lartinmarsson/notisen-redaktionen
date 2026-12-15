@@ -228,6 +228,7 @@ export const ToolCallErrorCodeSchema = z.enum([
   "ask_failed",
   /** remember/forget in a run answering another bot: memory is only written from what a person wrote (M-04). */
   "memory_in_exchange",
+  "memory_deferred",
   /** hand_off: a file path is outside the workspace, missing, not a file, or over the limits. */
   "handoff_bad_file",
   /** handoff_accept / handoff_decline outside a hand-over run, or the hand-over is no longer open. */

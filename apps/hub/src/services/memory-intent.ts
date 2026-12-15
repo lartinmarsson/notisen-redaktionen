@@ -122,17 +122,24 @@ export function memoryIntent(raw: string, at: Date, sectionId: string | null, no
   return { kind: "remember", text, scope, expiresAt: until, ...(match.kind === "replace" ? { old: match.note } : {}) };
 }
 
+// Free bots need the same source checks for writes even when smart retrieval
+// is off. This does not enable automatic learning for bots that opted out.
+export function ownerOnlyWrites(bot: { smartMemory: boolean | null; autoMemory: boolean; autonomy: string }) {
+  return bot.smartMemory === true || (bot.autoMemory && bot.autonomy === "free");
+}
+
 /** Rebuild the entire call from the latest private owner message, or defer to approval policy. */
 export async function ownerMemoryCall(app: AppContext, inv: Invocation, tool: string) {
   if (!inv.humanSourceMessageId || inv.slack || inv.exchange || inv.preApproved || inv.researchPart || inv.memoryBlocked) return;
-  const [m] = await app.db.select({ text: messages.text, at: messages.createdAt, sectionId: botSections.id, sectionName: botSections.name })
+  const [m] = await app.db.select({ text: messages.text, at: messages.createdAt, sectionId: botSections.id, sectionName: botSections.name,
+    smartMemory: bots.smartMemory, autoMemory: bots.autoMemory, autonomy: bots.autonomy })
     .from(messages).innerJoin(threads, eq(messages.threadId, threads.id))
     .innerJoin(runs, eq(runs.threadId, threads.id)).innerJoin(bots, eq(bots.id, runs.botId))
     .leftJoin(botSections, and(eq(botSections.id, bots.sectionId), eq(botSections.ownerId, bots.ownerId)))
     .where(and(eq(threads.id, inv.threadId), eq(threads.type, "private"), eq(runs.id, inv.runId), eq(runs.trigger, "message"),
       eq(messages.id, inv.humanSourceMessageId), eq(messages.runId, inv.runId), eq(messages.senderUserId, inv.ownerId), eq(messages.senderType, "user"),
-      eq(messages.kind, "chat"), eq(bots.id, inv.botId), eq(bots.ownerId, inv.ownerId), eq(bots.smartMemory, true)));
-  if (!m) return;
+      eq(messages.kind, "chat"), eq(bots.id, inv.botId), eq(bots.ownerId, inv.ownerId)));
+  if (!m || !ownerOnlyWrites(m)) return;
   const notes = await activeNotesForBot(app.db, inv.ownerId, inv.botId);
   const d = memoryIntent(m.text, m.at, m.sectionId, notes, m.sectionName ?? undefined);
   if (d.kind === "repeat" && tool === "remember") return { alreadyRemembered: d.note.id };
@@ -142,5 +149,8 @@ export async function ownerMemoryCall(app: AppContext, inv: Invocation, tool: st
     ...(d.scope === "section" ? { sectionId: m.sectionId } : {}),
     ...(d.expiresAt ? { expiresAt: d.expiresAt.toISOString() } : {}),
   };
+  if (tool === "remember" && m.autonomy === "free" && m.autoMemory && app.config.autoMemory) {
+    return { deferToAutoMemory: true } as const;
+  }
   return null;
 }

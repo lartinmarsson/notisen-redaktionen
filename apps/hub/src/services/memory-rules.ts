@@ -25,7 +25,7 @@ function instruction(text: string) {
 const author = /^(?:sätt|ange|välj|skriv|använd|ha|vi använder|använder vi|vi ska använda|du ska använda) (.+?) som (?:skribent|byline|författarnamn)(?: (.+))?$/;
 const byline = /^(?:skribent(?:en)?|byline|författarnamn(?:et)?)(?: ska vara | är |: *)(.+?)(?: ((?:på|för|i|hos) .+))?$/;
 const maximum = /(?<!\S)(?:på |med )?(?:högst|max(?:\.|imalt)?|som mest|inte längre än) (\d{1,4}) tecken(?!\S)/g;
-const preference = /^(?:(?:ägaren|användaren|jag) (?:föredrar|vill ha)|skriv|använd|ge) (korta(?:re)?|långa|längre) (rubriker|svar|ingresser|stycken|meningar)(?: (.+))?$/;
+const preference = /^(?:(?:ägaren|användaren|jag) (?:föredrar|vill ha)|skriv|använd|ge) (korta(?:re)?|långa|längre) (lokalartiklar|artiklar|rubriker|svar|ingresser|stycken|meningar)(?: (.+))?$/;
 const linkType = /(?<!\S)(no|do)-?follow(?!\S)/g;
 const authorMention = /(?<!\S)(?:skribent(?:en)?|byline|författarnamn(?:et)?)(?=[:\s]|$)/g;
 

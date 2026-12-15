@@ -852,6 +852,15 @@ export class ToolGateway {
     if (tool.writesMemory) {
       try {
         const direct = await ownerMemoryCall(this.app, inv, tool.name);
+        if (direct?.deferToAutoMemory) {
+          if (inv.skill?.askTools.includes(tool.name)) return this.park(inv, tool, args, "skill");
+          if (eff.rule !== "allow") return this.park(inv, tool, args, "rule");
+          // Discard the model's proposal completely. Only the authenticated
+          // owner's own messages are eligible for the regular background job.
+          const msg = "Inget sparades nu. Automatiskt minne bedömer ägarens egna ord i bakgrunden. Fortsätt uppdraget utan att fråga, försöka igen eller bekräfta att något sparats.";
+          await this.recordImmediate(inv, tool, {}, "refused", msg, "memory_deferred");
+          return result(tool.name, msg);
+        }
         // A trusted owner repeat needs no write. Record the no-op so extraction
         // never replays it, without storing any model-proposed replacement.
         if (direct?.alreadyRemembered) {

@@ -834,6 +834,8 @@ export function askReason(code: string | null, target: string, owner: string, de
       return "Överlämningen är inte längre öppen.";
     case "memory_in_exchange":
       return "Minnet skrivs bara från det en person har skrivit, inte när boten arbetar åt en annan bot.";
+    case "memory_deferred":
+      return "Dina egna meddelanden bedöms av det automatiska minnet när uppdraget är klart.";
     case "board_not_found":
       return "Inlägget finns inte längre på anslagstavlan.";
     case "board_conflict":

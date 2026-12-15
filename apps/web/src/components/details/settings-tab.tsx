@@ -151,8 +151,11 @@ function AutoMemorySettings({ bot }: { bot: Bot }) {
         />
       </div>
       <p className="text-xs text-text-3">
-        En stund efter att du har skrivit till {bot.name} sparas det som är värt att minnas länge, bara ur det du själv har skrivit.
-        Känsliga uppgifter sparas aldrig. Av: {bot.name} sparar bara när du ber om det.
+        {!bot.autoMemory
+          ? <>Automatiskt sparande är avstängt. Be {bot.name} komma ihåg något när du vill spara det.</>
+          : bot.autonomy === "free"
+            ? <>{bot.name} kan minnas tydliga instruktioner och återkommande önskemål från dina egna meddelanden utan att fråga. Skrivråd stannar hos {bot.name} om du inte ber om delning. Du kan ändra eller ta bort minnen under Kunskap.</>
+            : <>Efter uppdraget kan {bot.name} spara varaktiga önskemål från dina egna meddelanden. Om boten använder Kom ihåg under arbetet kan dina regler kräva godkännande.</>}
       </p>
       <ErrorText error={update.error ? errorMessage(update.error) : null} />
     </div>

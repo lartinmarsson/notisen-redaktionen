@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.7",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-15",
+    "title": "Automatiskt minne i Kör fritt",
+    "changes": [
+      "Boten kan spara tydliga skrivregler från dig utan att avbryta arbetet, även efter att ha läst en webbsida eller ett mejl.",
+      "Återkommande önskemål om till exempel längre lokalartiklar kan bli ett minne hos just den boten. En enstaka fråga blir ingen gemensam regel.",
+      "Du kan granska, ändra och ta bort botens minnen under Kunskap."
+    ]
+  },
+  {
     "version": "0.1.6",
     "desktopVersion": "0.1.3",
     "date": "2026-12-15",

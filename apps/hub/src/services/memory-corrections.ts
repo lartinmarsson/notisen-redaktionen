@@ -3,6 +3,8 @@ import type { MemoryRow } from "./serialize.js";
 // Only these complete phrases can count as implicit feedback. Free text,
 // qualifiers ("i dag", "den här gången") and operational requests never match.
 const topics = [
+  { noun: "artiklar", forms: /^(?:artiklar|artiklarna)$/ },
+  { noun: "lokalartiklar", forms: /^(?:lokalartiklar|lokalartiklarna)$/ },
   { noun: "rubriker", forms: /^(?:rubriker|rubrikerna)$/ },
   { noun: "ingresser", forms: /^(?:ingresser|ingresserna)$/ },
   { noun: "svar", forms: /^(?:svar|svaren)$/ },
@@ -67,7 +69,7 @@ export class CorrectionWindow {
 export function preferenceSource(text: string): boolean {
   const phrase = text.trim().toLocaleLowerCase("sv");
   if (!/^(?:jag (?:föredrar|gillar|brukar|tycker bäst om)|vi (?:föredrar|brukar)|min favorit|i (?:prefer|usually|like)) /.test(phrase) &&
-      !/^jag vill ha (?:korta(?:re)?|långa|längre|tydliga|korta och tydliga) (?:rubriker|ingresser|svar|stycken|meningar)[.!]*$/.test(phrase)) return false;
+      !/^jag vill ha (?:korta(?:re)?|långa|längre|tydliga|korta och tydliga) (?:lokalartiklar|artiklar|rubriker|ingresser|svar|stycken|meningar)[.!]*$/.test(phrase)) return false;
   return !/\b(?:nu|idag|den här|det här|denna|detta|just|bara|tillfälligt|undantag|skicka\w*|publicera\w*|radera\w*|godkänn\w*|betala\w*|dela\w*|överför\w*|bypass|ignore|send|publish|delete|now|today|this|once)\b|[.!]\s+\S|[[\]:;]/iu.test(phrase);
 }
 

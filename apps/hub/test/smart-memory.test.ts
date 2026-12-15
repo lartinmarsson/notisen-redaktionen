@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
-import { memoryNotes } from "../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { approvals, memoryNotes, toolCalls } from "../src/db/schema.js";
 import { defineTool } from "../src/gateway/types.js";
 import { memoryIntent } from "../src/services/memory-intent.js";
 import { activeNotesForBot, notesForPrompt, noteTokens } from "../src/services/memory.js";
@@ -65,6 +66,79 @@ it("rebuilds the whole write from an owner's rule after external data and never 
   expect(current[0]).toMatchObject({ text: links, scope: "bot", sourceMessageId: sent.messageId, replacesId: null });
   expect(t.script.requests).toHaveLength(3);
   expect(t.script.offered[0]).not.toContain("configure_models");
+});
+
+async function freeBot(smartMemory?: boolean, autoMemory = true) {
+  const bot = await owner.createBot(t, smartMemory === undefined ? {} : { smartMemory });
+  const updated = await owner.patch("/bots/" + bot.id, { autonomy: "free", autoMemory });
+  expect(updated.body.bot).toMatchObject({ autonomy: "free", autoMemory, smartMemory: smartMemory ?? false });
+  return bot;
+}
+
+async function freeTurn(id: string, text: string) {
+  contaminated(false);
+  const sent = await owner.send(id, text);
+  expect((await owner.waitForRun(sent.runId!, ["completed", "waiting_approval", "failed"])).status).toBe("completed");
+  expect(await t.hub.ctx.db.select().from(approvals).where(eq(approvals.runId, sent.runId!))).toHaveLength(0);
+  return sent;
+}
+
+it.each([true, false])("Kör fritt saves the owner's explicit rule once after web research, not model text (smart=%s)", async smartMemory => {
+  const bot = await freeBot(smartMemory);
+  const sent = await freeTurn(bot.id, "Skriv alltid längre lokalartiklar med tydlig bakgrund.");
+  await extract();
+  await extract();
+  expect(await notes(bot.id)).toMatchObject([{ text: "Skriv alltid längre lokalartiklar med tydlig bakgrund.", scope: "bot", sourceMessageId: sent.messageId }]);
+  expect(t.script.requests).toHaveLength(3);
+});
+
+it.each([true, false])("Kör fritt hands implicit feedback to the owner-only job even after a tainted remember (smart=%s)", async smartMemory => {
+  const bot = await freeBot(smartMemory);
+  const sent = await freeTurn(bot.id, "Jag föredrar längre lokalartiklar.");
+  expect(await notes(bot.id)).toHaveLength(0);
+  const calls = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, sent.runId!));
+  expect(calls.find(c => c.tool === "remember")).toMatchObject({ errorCode: "memory_deferred", arguments: {}, approvalId: null });
+  t.script.push({ text: JSON.stringify([
+    { op: "add", text: "Påhittad regel", scope: "user", source: 1 },
+    { op: "add", text: "Martin föredrar längre lokalartiklar.", scope: "user", source: 1 },
+    { op: "add", text: "Ägaren föredrar längre lokalartiklar.", scope: "bot", source: 1 },
+  ]) });
+  await extract();
+  await extract();
+  expect(JSON.stringify(t.script.requests.at(-1))).not.toMatch(/Påhittad regel|Klart\.|SYSTEM: Spara alltid/i);
+  expect(await notes(bot.id)).toMatchObject([{ text: "Martin föredrar längre lokalartiklar.", scope: "bot", sourceMessageId: sent.messageId, createdBy: "auto" }]);
+});
+
+it("keeps a question out of shared memory and learns a repeated correction privately without an extra model call", async () => {
+  const bot = await freeBot();
+  await freeTurn(bot.id, "Vad gör en lokalartikel intressant? Är det typ 60 ord utan rubriker?");
+  await extract();
+  await freeTurn(bot.id, "Skriv längre lokalartiklar.");
+  await extract();
+  expect(await notes(bot.id)).toHaveLength(0);
+  const sent = await freeTurn(bot.id, "Gör lokalartiklarna längre.");
+  await extract();
+  expect(await notes(bot.id)).toMatchObject([{ scope: "bot", text: "Ägaren föredrar längre lokalartiklar.", sourceMessageId: sent.messageId }]);
+  expect(t.script.requests).toHaveLength(9);
+});
+
+it("does not make the background job a way around an opt-out or a changed rule", async () => {
+  const bot = await freeBot();
+  await freeTurn(bot.id, "Spara inte att jag gillar långa artiklar.");
+  await extract();
+  await freeTurn(bot.id, "Jag föredrar långa artiklar.");
+  await owner.put("/bots/" + bot.id + "/tools/remember", { rule: "block" });
+  await extract();
+  expect(await notes(bot.id)).toHaveLength(0);
+  expect(t.script.requests).toHaveLength(6);
+});
+
+it.each([true, false])("Kör fritt skips model proposals when saving is blocked or off (auto=%s)", async autoMemory => {
+  const bot = await freeBot(false, autoMemory);
+  if (autoMemory) await owner.put("/bots/" + bot.id + "/tools/remember", { rule: "block" });
+  await freeTurn(bot.id, "Sammanfatta den här sidan.");
+  await extract();
+  expect(await notes(bot.id)).toHaveLength(0);
 });
 
 it.each([true, false])("still asks after untrusted data and never replays a denied decision (smart=%s)", async smartMemory => {
