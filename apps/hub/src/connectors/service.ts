@@ -95,6 +95,13 @@ class RefreshRejected extends Error {}
 const WARM_INTERVAL_MS = 60_000;
 const WARM_MAX_CONCURRENT = 4;
 
+/** Notisen Relay personal keys are assigned explicitly per bot, even with auto-access on. */
+function autoAccessEligible(row: Pick<ConnectorRow, "kind" | "authMode" | "url">): boolean {
+  if (row.kind !== "remote" || row.authMode !== "user_secret" || !row.url) return true;
+  const href = URL.parse(row.url)?.href;
+  return href !== "https://relay.notisen.se/mcp" && href !== "https://relay.notisen.se/mcp/";
+}
+
 /**
  * Connectors: admin configuration, each person's connection (keys and OAuth tokens), tool
  * sync and review, per-bot access, and the connector tools handed to the gateway.
@@ -691,9 +698,11 @@ export class ConnectorService {
    * already stored for a bot, "Av" included, is never changed. Nothing is loosened by this: a tool no admin
    * has reviewed still asks on a card before every call, and a reviewed one follows its class and categories.
    */
-  private async turnOn(connectorIds: string[], botIds: string[]): Promise<void> {
+  private async turnOn(rows: Pick<ConnectorRow, "id" | "kind" | "authMode" | "url">[], botIds: string[]): Promise<void> {
     // CONNECTOR_AUTO_ACCESS=false: access is given per bot only.
-    if (!this.app.config.connectors.autoAccess || !connectorIds.length || !botIds.length) return;
+    if (!this.app.config.connectors.autoAccess || !botIds.length) return;
+    const connectorIds = rows.filter(autoAccessEligible).map((r) => r.id);
+    if (!connectorIds.length) return;
     await this.app.db
       .insert(botConnectors)
       .values(connectorIds.flatMap((connectorId) => botIds.map((botId) => ({ botId, connectorId, access: "read_write" as const }))))
@@ -703,14 +712,11 @@ export class ConnectorService {
   /** A new bot gets the apps its owner has connected, as the owner's other bots did when they were connected. */
   async turnOnConnectedFor(bot: { id: string; ownerId: string }): Promise<void> {
     const rows = await this.app.db
-      .select({ id: connectors.id })
+      .select({ id: connectors.id, kind: connectors.kind, authMode: connectors.authMode, url: connectors.url })
       .from(connectorConnections)
       .innerJoin(connectors, eq(connectors.id, connectorConnections.connectorId))
       .where(and(eq(connectorConnections.userId, bot.ownerId), eq(connectorConnections.status, "connected")));
-    await this.turnOn(
-      rows.map((r) => r.id),
-      [bot.id],
-    );
+    await this.turnOn(rows, [bot.id]);
   }
 
   private async saveConnection(row: ConnectorRow, userId: string, patch: Partial<typeof connectorConnections.$inferInsert>) {
@@ -731,7 +737,7 @@ export class ConnectorService {
       .from(bots)
       .where(and(eq(bots.ownerId, user.id), eq(bots.archived, false)));
     await this.turnOn(
-      [row.id],
+      [row],
       owned.map((b) => b.id),
     );
     this.publishConnection(row, user.id, "connected", null);

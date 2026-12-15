@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useContext, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { type App, appStatus, freeSlot, groupApps, isShared } from "@/lib/apps";
+import { type App, appAccount, appStatus, canChooseSignIn, freeSlot, groupApps, isShared } from "@/lib/apps";
 import { formatWhen } from "@/lib/format";
 import { APP_ACCESS_CHOICES, APP_ACCESS_LABELS, type AppAccessChoice, appAccessChoice, appAccessRequest } from "@/lib/labels";
 import { qk, refresh, upsertConnector, useBots, useConnectors, useMe } from "@/lib/queries";
@@ -36,6 +36,7 @@ function SecretForm({
   const [secret, setSecret] = useState("");
   const label = connector.secretLabel ?? "API-nyckel";
   const id = `secret-${connector.id}`;
+  const isRelay = connector.host === "relay.notisen.se";
   return (
     <form
       className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3"
@@ -47,9 +48,16 @@ function SecretForm({
       <label htmlFor={id} className="text-[13.5px] font-medium">
         {label}
       </label>
+      {isRelay && (
+        <p className="text-[13px] text-text-2">
+          I Relay → Inställningar → API-nycklar skapar du en nyckel för boten. Klistra in den här utan Bearer.
+          Välj sedan vilken bot som får använda kontot.
+        </p>
+      )}
       <TextInput
         id={id}
         type="password"
+        placeholder={isRelay ? "nr_live_…" : "Klistra in din nyckel"}
         autoComplete="off"
         spellCheck={false}
         autoFocus
@@ -58,6 +66,7 @@ function SecretForm({
         onChange={(e) => setSecret(e.target.value)}
       />
       <p className="text-xs text-text-3">
+        {connector.host === "hub.notisen.se" && "Klistra bara in själva nyckeln, utan Bearer. "}
         Nyckeln sparas krypterad och visas aldrig igen. Den används bara när dina egna bots använder {connector.name}.
       </p>
       <div className="flex gap-2">
@@ -204,9 +213,9 @@ function AccountLabel({ slot }: { slot: Connector }) {
 }
 
 /** One of your accounts in the app: its name, status, Koppla om / Koppla från and what each bot may use. */
-function AccountRow({ slot, showSlotName }: { slot: Connector; showSlotName: boolean }) {
+function AccountRow({ slot, showSlotName, openKey }: { slot: Connector; showSlotName: boolean; openKey?: boolean }) {
   const { connect, disconnect, busy, error } = useConnectActions(slot);
-  const [askSecret, setAskSecret] = useState(false);
+  const [askSecret, setAskSecret] = useState(!!openKey && slot.status === "needs_auth" && slot.authMode === "user_secret");
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const { status } = slot;
   const reconnect = () => {
@@ -353,7 +362,7 @@ function ConnectSlot({
           disabled={busy !== null}
           data-testid={testId}
         >
-          {busy === "connect" ? <Spinner className="size-3.5" /> : primary ? <Plug className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}
+          {busy === "connect" ? <Spinner className="size-3.5" /> : byKey ? <KeyRound className="size-4" aria-hidden /> : primary ? <Plug className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}
           {label}
         </Button>
       )}
@@ -443,20 +452,50 @@ function NewSlotForm({ app, onCreated }: { app: App; onCreated: (connectorId: st
   );
 }
 
+type AccountOptions = { app: App; requestedId: string | null; onConnected: () => void };
+
+/** A link to a specific slot must never submit a key to another one, even at the same URL. */
+function SignInOptions({ app, requestedId, primary, onConnected }: AccountOptions & { primary: boolean }) {
+  const requested = app.slots.find((s) => s.id === requestedId && s.status === "not_connected" && !isShared(s));
+  const choose = canChooseSignIn(app);
+  const key = requested?.authMode === "user_secret" ? requested : freeSlot(app, "user_secret");
+  const oauth = requested?.authMode === "oauth" ? requested : freeSlot(app, "oauth");
+  const options = choose ? [key, oauth] : [requested ?? freeSlot(app)];
+  return (
+    <div className="flex flex-col gap-2.5">
+      {options.map((slot) => {
+        if (!slot) return null;
+        const byKey = slot.authMode === "user_secret";
+        const label = choose ? (byKey ? "Anslut med API-nyckel" : "Logga in med OAuth")
+          : primary ? "Anslut" : "Anslut ett annat konto";
+        return (
+          <ConnectSlot
+            key={slot.id}
+            slot={slot}
+            label={label}
+            primary={primary && (!choose || byKey)}
+            testId={choose && !byKey ? "connect-oauth" : primary ? "connect" : "add-account"}
+            openForm={byKey && requested?.id === slot.id}
+            onConnected={onConnected}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 /** "Anslut ett annat konto": into a free slot when there is one, otherwise an admin makes room. */
-function AddAccount({ app }: { app: App }) {
+function AddAccount({ app, requestedId, onConnected }: AccountOptions) {
   const me = useMe().data?.user;
   const [createdId, setCreatedId] = useState<string | null>(null);
   const free = freeSlot(app);
   if (free) {
     return (
-      <ConnectSlot
-        key={free.id}
-        slot={free}
-        label="Anslut ett annat konto"
-        testId="add-account"
-        openForm={free.id === createdId}
-        onConnected={() => setCreatedId(null)}
+      <SignInOptions
+        app={app}
+        primary={false}
+        requestedId={createdId ?? requestedId}
+        onConnected={() => { setCreatedId(null); onConnected(); }}
       />
     );
   }
@@ -476,9 +515,11 @@ function countTools(n: number): string {
   return n === 1 ? "1 verktyg" : `${n} verktyg`;
 }
 
-function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; onConnected: () => void }) {
+function AppView({ app, requestedId, onConnected }: AccountOptions) {
   const status = appStatus(app);
   const { first } = app;
+  const account = appAccount(app);
+  const choose = status === "not_connected" && canChooseSignIn(app);
   const on = app.slots.filter((s) => s.status !== "disabled");
   const shared = on.filter(isShared);
   const personal = on.filter((s) => !isShared(s));
@@ -495,9 +536,9 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-3">
             {/* The accounts below carry their own status. */}
             {accounts.length === 0 && status !== "not_connected" && <ConnectionStatusBadge status={status} />}
-            <span data-testid="app-tool-count">{countTools(first.toolCount)}</span>
-            {first.authMode === "oauth" && <span>Du loggar in hos tjänsten</span>}
-            {first.authMode === "user_secret" && (
+            <span data-testid="app-tool-count">{countTools(account.toolCount)}</span>
+            {!choose && account.authMode === "oauth" && <span>Du loggar in hos tjänsten</span>}
+            {!choose && account.authMode === "user_secret" && (
               <span className="flex items-center gap-1">
                 <KeyRound className="size-3" aria-hidden />
                 Egen nyckel
@@ -528,25 +569,26 @@ function AppView({ app, openForm, onConnected }: { app: App; openForm: boolean; 
       {personal.length > 0 && (
         <section className="flex flex-col gap-3" aria-labelledby="anslutna-konton">
           <h2 id="anslutna-konton" className="text-[14.5px] font-semibold">
-            Anslutna konton
+            {accounts.length ? "Anslutna konton" : choose ? "Välj hur du vill ansluta" : "Anslut ditt konto"}
           </h2>
           {accounts.length === 0 ? (
             <>
               <p className="text-[14px] text-text-2">
-                Du har inget konto anslutet än. När du ansluter kan dina bots använda {first.name} direkt, med ditt konto.
+                {choose ? "Har du en API-nyckel? Då kan du ansluta direkt utan klient-id."
+                  : `När du ansluter kan dina bots använda ${first.name} med ditt konto.`}
               </p>
               {free && (
-                <ConnectSlot key={free.id} slot={free} label="Anslut" primary testId="connect" openForm={openForm} onConnected={onConnected} />
+                <SignInOptions app={app} primary requestedId={requestedId} onConnected={onConnected} />
               )}
             </>
           ) : (
             <>
               <ul className="flex flex-col gap-3">
                 {accounts.map((s) => (
-                  <AccountRow key={s.id} slot={s} showSlotName={app.slots.length > 1} />
+                  <AccountRow key={s.id} slot={s} showSlotName={app.slots.length > 1} openKey={requestedId === s.id} />
                 ))}
               </ul>
-              <AddAccount app={app} />
+              <AddAccount app={app} requestedId={requestedId} onConnected={onConnected} />
             </>
           )}
         </section>
@@ -559,7 +601,7 @@ function AppLoader() {
   const { id } = useParams<{ id: string }>();
   // The plus in the list leads here with ?anslut=1 for an app with a key of your own: the key form is open at once.
   const asked = useSearchParams().get("anslut") === "1";
-  const [openForm, setOpenForm] = useState(asked);
+  const [finishedId, setFinishedId] = useState<string | null>(null);
   const connectors = useConnectors();
   // Any slot's id leads to its app (links from a bot's tools and from notices name the slot).
   const slot = connectors.data?.find((c) => c.id === id);
@@ -591,7 +633,7 @@ function AppLoader() {
         </p>
       ) : (
         <ConnectingContext.Provider value={setConnecting}>
-          <AppView app={app} openForm={openForm} onConnected={() => setOpenForm(false)} />
+          <AppView app={app} requestedId={asked && finishedId !== id ? id : null} onConnected={() => setFinishedId(id)} />
         </ConnectingContext.Provider>
       )}
     </div>

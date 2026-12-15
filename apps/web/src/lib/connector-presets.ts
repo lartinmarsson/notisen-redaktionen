@@ -1,4 +1,4 @@
-import type { ConnectorAuthMode } from "@redaktionen/shared";
+import type { ConnectorAuthMode, ConnectorTransport } from "@redaktionen/shared";
 
 /**
  * Ready-made connectors for Inställningar → Kopplingar: one click fills the form, the admin
@@ -12,6 +12,7 @@ export interface ConnectorPreset {
   initial: string;
   color: string;
   url: string;
+  transport?: ConnectorTransport;
   mode: Extract<ConnectorAuthMode, "oauth" | "user_secret">;
   /** user_secret: what each person is asked for. */
   secretLabel?: string;
@@ -109,13 +110,26 @@ export const CONNECTOR_PRESETS: ConnectorPreset[] = [
     key: "hub",
     group: "Notisen",
     name: "HUB",
-    description: "Artiklar och partnerwidgetar på sajterna.",
+    description: "Artiklar, nyhetstips och partnerwidgetar i Notisen HUB.",
     initial: "H",
     color: "#475569",
     url: "https://hub.notisen.se/api/mcp",
     mode: "user_secret",
     secretLabel: "HUB-nyckel",
-    hint: "Var och en anger sin egen nyckel från HUB när de kopplar.",
+    hint: "Varje person ansluter med sin egen API-nyckel från Notisen HUB. ”HUB-nyckel” är rubriken på det privata nyckelfältet.",
+  },
+  {
+    key: "relay",
+    group: "Notisen",
+    name: "Notisen Relay",
+    description: "Inlägg, kommentarer och statistik för redaktionens sociala kanaler.",
+    initial: "R",
+    color: "#BE123C",
+    url: "https://relay.notisen.se/mcp",
+    transport: "streamable_http",
+    mode: "user_secret",
+    secretLabel: "Relay-nyckel",
+    hint: "Skapa en nyckel per bot i Relay under Inställningar → API-nycklar. Välj read om boten bara ska läsa. Ange nyckeln i nästa steg.",
   },
   {
     key: "krim",

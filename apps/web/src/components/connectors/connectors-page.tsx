@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { errorMessage } from "@/lib/api";
-import { type App, appStatus, freeSlot, groupApps, matchesSearch } from "@/lib/apps";
+import { type App, appAccount, appStatus, canChooseSignIn, freeSlot, groupApps, matchesSearch } from "@/lib/apps";
 import { cn } from "@/lib/cn";
 import type { ConnectorPreset } from "@/lib/connector-presets";
 import { OAUTH_ERROR_LABELS } from "@/lib/labels";
@@ -59,10 +59,13 @@ function AppRow({ app }: { app: App }) {
   const slot = freeSlot(app) ?? app.first;
   const { connect, busy, error } = useConnectActions(slot);
   const href = `/kopplingar/${app.id}`;
-  const { name, icon, description, toolCount } = app.first;
+  const { name, icon, description } = app.first;
+  const { toolCount } = appAccount(app);
+  const choose = canChooseSignIn(app);
   const add = () => {
-    if (slot.authMode === "oauth") void connect();
-    else router.push(`${href}?anslut=1`);
+    if (choose) router.push(href);
+    else if (slot.authMode === "oauth") void connect();
+    else router.push(`/kopplingar/${slot.id}?anslut=1`);
   };
 
   return (
@@ -80,7 +83,8 @@ function AppRow({ app }: { app: App }) {
           <span className="min-w-0 flex-1">
             <span className={cn("block truncate text-[14.5px] font-semibold", status === "disabled" && "text-text-2")}>{name}</span>
             <span className="block truncate text-[13px] text-text-2">
-              {description || (toolCount === 1 ? "1 verktyg" : `${toolCount} verktyg`)}
+              {choose && status === "not_connected" ? "API-nyckel eller OAuth"
+                : description || (toolCount === 1 ? "1 verktyg" : `${toolCount} verktyg`)}
             </span>
           </span>
           {status !== "not_connected" && (

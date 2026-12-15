@@ -41,8 +41,17 @@ export function appStatus(app: App): ConnectionStatus {
 }
 
 /** The slot a new account goes into: the first one that is on and that you have no account in. */
-export function freeSlot(app: App): Connector | undefined {
-  return app.slots.find((s) => s.status === "not_connected" && !isShared(s));
+export function freeSlot(app: App, mode?: Connector["authMode"]): Connector | undefined {
+  return app.slots.find((s) => s.status === "not_connected" && !isShared(s) && (!mode || s.authMode === mode));
+}
+
+/** Slots at the same address can use different credentials and expose different tools. */
+export function appAccount(app: App): Connector {
+  return app.slots.find((s) => s.status === "connected") ?? freeSlot(app) ?? app.first;
+}
+
+export function canChooseSignIn(app: App): boolean {
+  return !!freeSlot(app, "user_secret") && !!freeSlot(app, "oauth");
 }
 
 export function matchesSearch(app: App, search: string): boolean {

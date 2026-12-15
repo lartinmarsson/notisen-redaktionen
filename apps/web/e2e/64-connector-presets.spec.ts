@@ -29,6 +29,11 @@ test("a ready-made connector fills the form; Google needs a client id before it 
   // A per-person key: the label people are asked for comes along.
   await settings.getByTestId("preset-pulse").click();
   await expect(form).toHaveAttribute("data-preset", "pulse");
+  await expect(form.getByTestId("personal-key-next")).toContainText("Ange API-nyckel");
+  await expect(form.getByLabel("Vad personerna ombeds ange")).toBeHidden();
+  await expect(form.getByLabel("Header för nyckeln")).toBeHidden();
+  await form.getByText("Avancerat", { exact: true }).click();
+  await expect(form.getByLabel("Header för nyckeln")).toBeVisible();
   await expect(form.getByTestId("auth-mode")).toHaveValue("user_secret");
   await expect(form.getByLabel("Vad personerna ombeds ange")).toHaveValue(/pulse_/);
   await form.getByRole("button", { name: "Avbryt" }).click();

@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { connectorConnections, connectors } from "../src/db/schema.js";
 import { addConnector, modelName, toolCall } from "./support/connectors.js";
 import { testConfig } from "./support/env.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -34,6 +35,52 @@ async function pendingApprovals(c: Client, botId: string) {
 }
 
 describe("a connected app is on for the person's bots", () => {
+  it("keeps personal Relay keys opt-in for existing and new bots without changing explicit choices or other apps", async () => {
+    const { db, connectors: service } = t.hub.ctx;
+    const before = await fredrik.createBot(t);
+    const selected = await fredrik.createBot(t);
+    const endpoint = "https://relay.notisen.se/mcp";
+    // Seed inert rows without DNS resolution. Stub discovery before simulating a local sign-in.
+    const slot = async (label: string, url: string, authMode: "user_secret" | "oauth" = "user_secret") => {
+      const slug = label + Date.now().toString(36);
+      const [row] = await db.insert(connectors).values({
+        slug, name: slug, iconInitial: "R", iconColor: "#123456", kind: "remote", url, authMode,
+      }).returning();
+      made.push(row!.id);
+      return row!.id;
+    };
+    const relay = await slot("personal", endpoint);
+    const slash = await slot("slash", endpoint + "/");
+    const other = await slot("relay", "https://relay.notisen.se.example.test/mcp");
+    const oauth = await slot("oauth", endpoint, "oauth");
+    const discovery = vi.spyOn(service.pool, "listTools").mockResolvedValue([]);
+    try {
+      const connect = async (id: string) => {
+        expect((await fredrik.post("/connectors/" + id + "/connect", { secret: "local-test-only" })).status).toBe(200);
+      };
+      await connect(relay);
+      await connect(slash);
+      expect(await service.access(before.id, relay)).toBe("off");
+      expect(await service.access(before.id, slash)).toBe("off");
+      expect((await fredrik.put("/bots/" + selected.id + "/connectors/" + relay, { access: "read" })).status).toBe(200);
+      await connect(relay);
+      expect(await service.access(selected.id, relay)).toBe("read");
+      expect(await service.access(before.id, relay)).toBe("off");
+      expect(discovery).toHaveBeenCalledTimes(3);
+
+      await db.insert(connectorConnections).values([other, oauth].map((connectorId) => ({
+        connectorId, userId: fredrik.user.id, status: "connected" as const,
+      })));
+      const after = await fredrik.createBot(t);
+      expect(await service.access(after.id, relay)).toBe("off");
+      expect(await service.access(after.id, slash)).toBe("off");
+      expect(await service.access(after.id, other)).toBe("read_write");
+      expect(await service.access(after.id, oauth)).toBe("read_write");
+    } finally {
+      discovery.mockRestore();
+    }
+  });
+
   it("connecting an app turns it on for the person's bots, never over a stored choice; a new bot gets it too", async () => {
     const connector = await addConnector(martin, keyed, { mode: "user_secret" });
     made.push(connector.id);

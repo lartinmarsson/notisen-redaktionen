@@ -205,9 +205,10 @@ export function ConnectorForm({
   const [url, setUrl] = useState(connector?.url ?? p?.url ?? "");
   const [hint, setHint] = useState<{ address: string; text: string }>();
   const [checking, setChecking] = useState(false);
-  const [transport, setTransport] = useState<ConnectorTransport>(connector?.transport ?? "auto");
+  const [transport, setTransport] = useState<ConnectorTransport>(connector?.transport ?? p?.transport ?? "auto");
   const [replaceHeaders, setReplaceHeaders] = useState(!editing || connector.headerNames.length === 0);
   const [headers, setHeaders] = useState<Row[]>([]);
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [mode, setMode] = useState<ConnectorAuthMode>(connector?.auth.mode ?? p?.mode ?? "none");
   const [headerName, setHeaderName] = useState(connector?.auth.headerName ?? "");
   const initialPrefix = prefixChoiceOf(connector?.auth.prefix ?? null, connector?.auth.headerName ?? null);
@@ -224,6 +225,7 @@ export function ConnectorForm({
     if (editing || preset) return;
     const known = presetForAddress(value);
     if (matched && known?.key !== matched.key) {
+      if (matched.transport && transport === matched.transport) setTransport("auto");
       if (scope === matched.scope) setScope("");
       if (name === matched.name) setName("");
       if (mode === matched.mode) setMode("none");
@@ -232,6 +234,7 @@ export function ConnectorForm({
     }
     if (known && !secret && !clientSecret && !clientId && !headers.length && (mode === "none" || matched)) {
       setMatched(known);
+      if (known.transport && (transport === "auto" || transport === matched?.transport)) setTransport(known.transport);
       if (!name || name === matched?.name) setName(known.name);
       setMode(known.mode);
       setScope(known.scope ?? "");
@@ -401,6 +404,68 @@ export function ConnectorForm({
     }
   };
 
+  // Only simplify an exact, known endpoint. A logo or a preset whose URL was changed isn't enough.
+  const keyPreset = mode === "user_secret" && !isCommand && presetForAddress(url)?.mode === "user_secret";
+  const customHeaders = !!(headers.length || connector?.headerNames.length ||
+    (headerName.trim() && headerName.trim().toLowerCase() !== "authorization") || prefixChoice !== "default");
+  const fixedHeaders = !isCommand && (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1.5 text-[13.5px] font-medium">Fasta headers</legend>
+      {editing && connector.headerNames.length > 0 && !replaceHeaders ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-[13.5px]">
+          {connector.headerNames.map((h) => (
+            <Badge key={h}>
+              {h}: värde inlagt
+            </Badge>
+          ))}
+          <Button size="sm" variant="ghost" onClick={() => setReplaceHeaders(true)}>
+            Ersätt headers
+          </Button>
+        </div>
+      ) : (
+        <>
+          {editing && connector.headerNames.length > 0 && (
+            <p className="text-xs text-text-3">Värdena visas aldrig. De headers du anger här ersätter alla nuvarande.</p>
+          )}
+          <SecretRows rows={headers} onChange={setHeaders} kind="Header" />
+        </>
+      )}
+    </fieldset>
+  );
+  const keyHeaders = (mode === "shared_secret" || mode === "user_secret") && !isCommand && (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Header för nyckeln" htmlFor={`c-hname-${idp}`} hint="Standard: Authorization">
+        <TextInput id={`c-hname-${idp}`} value={headerName} placeholder="Authorization" onChange={(e) => setHeaderName(e.target.value)} />
+      </Field>
+      <Field label="Prefix" htmlFor={`c-prefix-${idp}`} hint="Text som skickas före nyckeln.">
+        <Select
+          id={`c-prefix-${idp}`}
+          value={prefixChoice}
+          onChange={(e) => setPrefixChoice(e.target.value as PrefixChoice)}
+          data-testid="prefix-choice"
+        >
+          <option value="default">Standard (Bearer för Authorization, annars inget)</option>
+          <option value="none">Inget prefix – nyckeln skickas som den är</option>
+          <option value="custom">Eget prefix</option>
+        </Select>
+      </Field>
+      {prefixChoice === "custom" && (
+        <Field label="Eget prefix" htmlFor={`c-prefixtext-${idp}`} hint="Till exempel Token eller Bearer.">
+          <TextInput id={`c-prefixtext-${idp}`} value={prefix} placeholder="Token" onChange={(e) => setPrefix(e.target.value)} />
+        </Field>
+      )}
+    </div>
+  );
+  const keyLabel = mode === "user_secret" && (
+    <Field
+      label="Vad personerna ombeds ange"
+      htmlFor={`c-slabel-${idp}`}
+      hint="Fältets rubrik visas för alla. Skriv aldrig själva nyckeln här."
+    >
+      <TextInput id={`c-slabel-${idp}`} value={secretLabel} placeholder="API-nyckel" onChange={(e) => setSecretLabel(e.target.value)} />
+    </Field>
+  );
+
   return (
     <form
       onSubmit={submit}
@@ -548,30 +613,7 @@ export function ConnectorForm({
         </div>
       )}
 
-      {!isCommand && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 text-[13.5px] font-medium">Fasta headers</legend>
-          {editing && connector.headerNames.length > 0 && !replaceHeaders ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[13.5px]">
-              {connector.headerNames.map((h) => (
-                <Badge key={h}>
-                  {h}: värde inlagt
-                </Badge>
-              ))}
-              <Button size="sm" variant="ghost" onClick={() => setReplaceHeaders(true)}>
-                Ersätt headers
-              </Button>
-            </div>
-          ) : (
-            <>
-              {editing && connector.headerNames.length > 0 && (
-                <p className="text-xs text-text-3">Värdena visas aldrig. De headers du anger här ersätter alla nuvarande.</p>
-              )}
-              <SecretRows rows={headers} onChange={setHeaders} kind="Header" />
-            </>
-          )}
-        </fieldset>
-      )}
+      {!keyPreset && fixedHeaders}
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1.5 text-[13.5px] font-medium">Inloggning</legend>
@@ -598,30 +640,31 @@ export function ConnectorForm({
             </option>
           ))}
         </Select>
-        {(mode === "shared_secret" || mode === "user_secret") && !isCommand && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Header för nyckeln" htmlFor={`c-hname-${idp}`} hint="Standard: Authorization">
-              <TextInput id={`c-hname-${idp}`} value={headerName} placeholder="Authorization" onChange={(e) => setHeaderName(e.target.value)} />
-            </Field>
-            <Field label="Prefix" htmlFor={`c-prefix-${idp}`} hint="Text som skickas före nyckeln.">
-              <Select
-                id={`c-prefix-${idp}`}
-                value={prefixChoice}
-                onChange={(e) => setPrefixChoice(e.target.value as PrefixChoice)}
-                data-testid="prefix-choice"
-              >
-                <option value="default">Standard (Bearer för Authorization, annars inget)</option>
-                <option value="none">Inget prefix – nyckeln skickas som den är</option>
-                <option value="custom">Eget prefix</option>
-              </Select>
-            </Field>
-            {prefixChoice === "custom" && (
-              <Field label="Eget prefix" htmlFor={`c-prefixtext-${idp}`} hint="Till exempel Token eller Bearer.">
-                <TextInput id={`c-prefixtext-${idp}`} value={prefix} placeholder="Token" onChange={(e) => setPrefix(e.target.value)} />
-              </Field>
+        {keyPreset ? (
+          <>
+            {!editing && enabled && (
+              <div className="flex items-start gap-2 rounded-lg bg-surface px-3 py-2 text-[13.5px]" data-testid="personal-key-next">
+                <KeyRound className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />
+                <p>
+                  Välj <strong>Lägg till koppling</strong> och sedan <strong>Ange API-nyckel</strong>.
+                  {" "}Klistra in din personliga nyckel först i det steget.
+                </p>
+              </div>
             )}
-          </div>
-        )}
+            <details
+              className="text-[13.5px]"
+              open={advancedOpen ?? customHeaders}
+              onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+            >
+              <summary className="cursor-pointer font-medium text-text-2 hover:text-text">Avancerat</summary>
+              <div className="mt-3 flex flex-col gap-3">
+                {keyLabel}
+                {keyHeaders}
+                {fixedHeaders}
+              </div>
+            </details>
+          </>
+        ) : keyHeaders}
         {mode === "shared_secret" && (
           <SecretInput
             id={`c-secret-${idp}`}
@@ -637,11 +680,7 @@ export function ConnectorForm({
             <TextInput id={`c-senv-${idp}`} value={userSecretEnv} onChange={(e) => setUserSecretEnv(e.target.value)} spellCheck={false} />
           </Field>
         )}
-        {mode === "user_secret" && (
-          <Field label="Vad personerna ombeds ange" htmlFor={`c-slabel-${idp}`} hint="t.ex. API-nyckel eller Personlig token">
-            <TextInput id={`c-slabel-${idp}`} value={secretLabel} placeholder="API-nyckel" onChange={(e) => setSecretLabel(e.target.value)} />
-          </Field>
-        )}
+        {!keyPreset && keyLabel}
         {mode === "oauth" && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">

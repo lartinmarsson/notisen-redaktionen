@@ -1,15 +1,17 @@
 "use client";
 
-import type { AdminConnector, AdminConnectorsResponse, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
+import type { AdminConnector, AdminConnectorsResponse, ConnectionStatus, CreateConnectorResponse, SyncConnectorResponse } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, MailSearch, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Dialog } from "radix-ui";
 import { api, errorMessage } from "@/lib/api";
 import { CONNECTOR_PRESETS, type ConnectorPreset, PRESET_GROUPS, sameConnectorUrl } from "@/lib/connector-presets";
 import { formatWhen } from "@/lib/format";
 import { AUTH_MODE_LABELS } from "@/lib/labels";
-import { hostOf } from "@/lib/preset-match";
-import { qk, useAdminConnectors } from "@/lib/queries";
+import { hostOf, presetForAddress } from "@/lib/preset-match";
+import { qk, useAdminConnectors, useConnectors } from "@/lib/queries";
 import { ConnectorIcon } from "../connectors/connector-icon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -48,7 +50,10 @@ function syncText(res: SyncConnectorResponse): string {
   return `Verktygen hämtades: ${parts.join(", ")}. ${res.connector.toolCount} verktyg totalt.`;
 }
 
-function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
+function AdminConnectorCard({ connector, status }: { connector: AdminConnector; status?: ConnectionStatus }) {
+  const personal = connector.auth.mode === "user_secret" && connector.enabled;
+  const needsKey = personal && (status === "not_connected" || status === "needs_auth" || (!status && !connector.lastSyncAt));
+  const relay = presetForAddress(connector.url ?? "")?.key === "relay";
   const refresh = useRefresh();
   const [editing, setEditing] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -127,21 +132,30 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
           Senaste hämtningen misslyckades: {connector.lastSyncError}
         </p>
       )}
-      {(connector.auth.mode === "oauth" || connector.auth.mode === "user_secret") && connector.toolCount === 0 && (
+      {needsKey ? (
+        <p className="mt-2 text-[13px] text-text-2">
+          {status === "needs_auth" ? "Anslut ditt konto igen för att hämta verktygen."
+            : relay ? "Hämta botens nyckel i Relay → Inställningar → API-nycklar. Verktygen hämtas när du ansluter."
+            : "Ange din nyckel för att ansluta kontot och hämta verktygen."}
+        </p>
+      ) : connector.auth.mode === "oauth" && connector.toolCount === 0 && status !== "connected" && (
         <p className="mt-2 text-[13px] text-text-3">
-          Verktygen hämtas med ett personligt konto: koppla ditt eget under Appar först, sedan Synka verktyg.
+          {relay
+            ? "Relay använder API-nyckel. Välj Ändra och sedan Egen nyckel per person."
+            : "Koppla ditt eget konto under Appar för att hämta verktygen."}
         </p>
       )}
 
       {!editing && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {needsKey && <KeyLink connector={connector} renew={status === "needs_auth"} />}
           <Button size="sm" onClick={() => setEditing(true)}>
             Ändra
           </Button>
-          <Button size="sm" onClick={() => void sync()} disabled={syncing} data-testid="sync-tools">
+          {!needsKey && <Button size="sm" onClick={() => void sync()} disabled={syncing} data-testid="sync-tools">
             {syncing ? <Spinner className="size-3" /> : <RefreshCw className="size-3" aria-hidden />}
             Synka verktyg
-          </Button>
+          </Button>}
           <Button
             size="sm"
             variant={connector.unreviewedCount > 0 ? "primary" : "secondary"}
@@ -232,8 +246,26 @@ function AdminConnectorCard({ connector }: { connector: AdminConnector }) {
   );
 }
 
+function KeyLink({ connector, renew }: { connector: AdminConnector; renew?: boolean }) {
+  return (
+    <Dialog.Close asChild>
+      <Link href={`/kopplingar/${connector.id}?anslut=1`} className="inline-flex min-h-8 items-center rounded-lg bg-accent px-3 text-[13px] font-medium text-on-accent hover:brightness-110">
+        {renew ? "Anslut igen" : "Ange API-nyckel"}
+      </Link>
+    </Dialog.Close>
+  );
+}
+
 function CreatedNotice({ created }: { created: CreateConnectorResponse }) {
   const { connector, sync } = created;
+  if (connector.enabled && connector.auth.mode === "user_secret" && !sync) {
+    return (
+      <div role="status" data-testid="connector-created" data-tone="ok" className="rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm">
+        <p>{connector.name} är tillagd. Ange din personliga nyckel för att hämta verktygen.</p>
+        <KeyLink connector={connector} />
+      </div>
+    );
+  }
   if (sync && !sync.ok) {
     return (
       <p className="flex items-start gap-1.5 text-[13.5px] text-danger" role="alert" data-testid="connector-created" data-tone="error">
@@ -318,6 +350,8 @@ function PresetPicker({ existing, onPick }: { existing: AdminConnector[]; onPick
  */
 export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | null }) {
   const connectors = useAdminConnectors();
+  const accounts = useConnectors();
+  const statuses = new Map(accounts.data?.map((c) => [c.id, c.status]));
   const refresh = useRefresh();
   const [adding, setAdding] = useState(false);
   const [preset, setPreset] = useState<ConnectorPreset | null>(null);
@@ -396,7 +430,7 @@ export function ConnectorsAdmin({ initialPreset }: { initialPreset?: string | nu
       ) : (
         <ul className="flex flex-col gap-3">
           {connectors.data.map((c) => (
-            <AdminConnectorCard key={c.id} connector={c} />
+            <AdminConnectorCard key={c.id} connector={c} status={statuses.get(c.id)} />
           ))}
         </ul>
       )}
