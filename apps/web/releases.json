@@ -5,6 +5,7 @@
     "date": "2026-12-15",
     "title": "Följ arbetet när du vill",
     "changes": [
+      "Dra en bot till en sektion eller tillbaka till Mina bots. På mobilen drar du i botens avatar.",
       "I en direktchatt kan du öppna … → Visa info medan boten arbetar. Panelen ligger kvar när svaret är klart.",
       "Se hur lång tid uppdraget tog, hur mycket tid som gick till beslut och vilka sökningar som kördes samtidigt.",
       "Under Mätetal kan du följa svarstider och tokenanvändning per bot.",

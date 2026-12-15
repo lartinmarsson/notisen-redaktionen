@@ -17,7 +17,7 @@ function StatusDot({ status }: { status: Bot["status"] }) {
 }
 
 /** One of your own bots in the sidebar. */
-export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean; onNavigate?: () => void }) {
+export function BotRow({ bot, active, movable, onNavigate }: { bot: Bot; active: boolean; movable?: boolean; onNavigate?: () => void }) {
   const intent = useThreadIntent(active ? undefined : bot.id, "bot");
   const unread = bot.unreadCount ?? 0;
   const needsYou = bot.status === "waiting";
@@ -43,12 +43,16 @@ export function BotRow({ bot, active, onNavigate }: { bot: Bot; active: boolean;
           {...intent}
           href={`/bot/${bot.id}`}
           onClick={onNavigate}
+          draggable={movable ? false : undefined}
+          data-drag-bot={movable ? bot.id : undefined}
           aria-current={active ? "page" : undefined}
           aria-label={stateText ? `${bot.name} (${stateText})` : bot.name}
           data-bot-link
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pr-1 pl-2"
+          className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pr-1 pl-2 ${movable ? "select-none active:cursor-grabbing [&_img]:pointer-events-none" : ""}`}
         >
-          <span className="relative">
+          <span className={movable ? "relative cursor-grab touch-none active:cursor-grabbing [-webkit-touch-callout:none]" : "relative"}
+            data-drag-handle={movable || undefined} data-testid={movable ? "bot-drag-handle" : undefined}
+            title={movable ? "Dra till en sektion" : undefined}>
             <BotAvatar avatar={bot.avatar} size={38} working={bot.status === "working"} />
             <StatusDot status={bot.status} />
           </span>

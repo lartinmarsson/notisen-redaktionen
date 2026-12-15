@@ -85,8 +85,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const archived = all.filter((b) => b.archived);
   // Sections: the person's own headings. A bot in none (or in one that is gone) is listed first, without a heading.
   const sections = useSections().data ?? [];
-  const sectionIds = new Set(sections.map((s) => s.id));
-  const unsorted = visible.filter((b) => !b.sectionId || !sectionIds.has(b.sectionId));
   // Follows inbox.updated: approvals, colleagues' questions and apps needing a new sign-in.
   const pendingCount = inbox.data?.count ?? 0;
 
@@ -144,24 +142,15 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
 
         <CreateSectionArea testId="own-bots-area">
-        <h2 className="px-2 pb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
-        {bots.isPending ? (
-          <div className="px-2 py-3 text-text-3">
-            <Spinner label="Laddar bots" />
-          </div>
-        ) : bots.error ? (
-          <p role="alert" className="px-2 text-[13.5px] text-danger">
-            Kunde inte ladda dina bots.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-px" data-testid="own-bots">
-            {unsorted.map((b) => (
-              <BotRow key={b.id} bot={b} active={b.id === activeId} onNavigate={onNavigate} />
-            ))}
-            {visible.length === 0 && <li className="px-2 py-2 text-[13.5px] text-text-3">Inga synliga bots.</li>}
-          </ul>
-        )}
-        {!bots.isPending && !bots.error && <BotSections sections={sections} bots={visible} activeId={activeId} onNavigate={onNavigate} />}
+          {bots.isPending ? (
+            <div className="px-2 py-3 text-text-3">
+              <Spinner label="Laddar bots" />
+            </div>
+          ) : bots.error ? (
+            <p role="alert" className="px-2 text-[13.5px] text-danger">Kunde inte ladda dina bots.</p>
+          ) : (
+            <BotSections sections={sections} bots={visible} activeId={activeId} onNavigate={onNavigate} />
+          )}
         </CreateSectionArea>
 
         <div className="mt-4 flex items-center justify-between pr-1 pl-2">

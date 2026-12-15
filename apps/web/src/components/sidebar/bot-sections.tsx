@@ -10,6 +10,9 @@ import { qk } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { BotRow } from "./bot-row";
+import { NO_SECTION, useSectionDrag } from "./use-section-drag";
+
+const DROP_AREA = "rounded-xl data-[drop-active=true]:bg-accent-soft data-[drop-active=true]:ring-2 data-[drop-active=true]:ring-accent data-[drop-active=true]:ring-offset-2 data-[drop-active=true]:ring-offset-surface";
 
 const CONTENT =
   "z-50 min-w-[190px] rounded-lg border border-line bg-surface p-1 text-[13.5px] shadow-pop focus:outline-none";
@@ -115,6 +118,7 @@ export function BotSectionBlock({
   bots,
   activeId,
   collapsed,
+  highlighted,
   onToggle,
   onNavigate,
 }: {
@@ -123,6 +127,7 @@ export function BotSectionBlock({
   bots: Bot[];
   activeId: string | null;
   collapsed: boolean;
+  highlighted: boolean;
   onToggle: () => void;
   onNavigate?: () => void;
 }) {
@@ -132,7 +137,8 @@ export function BotSectionBlock({
   // Folded: the heading says if something in it wants you.
   const wantsYou = bots.some((b) => b.attention || (b.unreadCount ?? 0) > 0);
   return (
-    <section className="mt-3" data-testid="bot-section" data-section-name={section.name}>
+    <section className={`mt-3 ${DROP_AREA}`} data-testid="bot-section" data-section-name={section.name}
+      data-section-drop={section.id} data-drop-active={highlighted || undefined}>
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div className="group/section flex items-center pr-1">
@@ -190,11 +196,11 @@ export function BotSectionBlock({
       {open && (
         <ul className="flex flex-col gap-px">
           {bots.map((b) => (
-            <BotRow key={b.id} bot={b} active={b.id === activeId} onNavigate={onNavigate} />
+            <BotRow key={b.id} bot={b} active={b.id === activeId} movable onNavigate={onNavigate} />
           ))}
           {bots.length === 0 && (
             <li className="px-2 py-1.5 text-[13px] text-text-3" data-testid="bot-section-empty">
-              Tom. Välj Flytta till sektion i en bots meny.
+              Dra en bot hit eller använd botens meny.
             </li>
           )}
         </ul>
@@ -216,20 +222,37 @@ export function BotSections({
   onNavigate?: () => void;
 }) {
   const [collapsed, toggle] = useCollapsed();
+  const { bindings, preview, visible, target } = useSectionDrag(bots, sections, (id) => {
+    if (collapsed.has(id)) toggle(id);
+  });
+  const ids = new Set(sections.map((s) => s.id));
+  const unsorted = visible.filter((b) => !b.sectionId || !ids.has(b.sectionId));
   return (
-    <>
+    <div {...bindings}>
+      <div className={DROP_AREA} data-testid="unsectioned-bots" data-section-drop={NO_SECTION}
+        data-drop-active={target === NO_SECTION || undefined}>
+        <h2 className="px-2 pb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
+        <ul className="flex flex-col gap-px" data-testid="own-bots">
+          {unsorted.map((b) => (
+            <BotRow key={b.id} bot={b} active={b.id === activeId} movable={sections.length > 0} onNavigate={onNavigate} />
+          ))}
+          {visible.length === 0 && <li className="px-2 py-2 text-[13.5px] text-text-3">Inga synliga bots.</li>}
+        </ul>
+      </div>
       {sections.map((s) => (
         <BotSectionBlock
           key={s.id}
           section={s}
           all={sections}
-          bots={bots.filter((b) => b.sectionId === s.id)}
+          bots={visible.filter((b) => b.sectionId === s.id)}
+          highlighted={target === s.id}
           activeId={activeId}
           collapsed={collapsed.has(s.id)}
           onToggle={() => toggle(s.id)}
           onNavigate={onNavigate}
         />
       ))}
-    </>
+      {preview}
+    </div>
   );
 }
