@@ -410,6 +410,13 @@ export function useActiveRun(botId: string): Run | undefined {
   return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.trigger !== "slack" && r.groupId === null);
 }
 
+/** A socket update can arrive while a detail GET is in flight. Timings only append. */
+function latestRun(a: Run, b: Run): Run {
+  const [fresh, other] = isNewer(a, b) ? [a, b] : [b, a];
+  return (other.timings?.length ?? 0) > (fresh.timings?.length ?? 0)
+    ? { ...fresh, timings: other.timings } : fresh;
+}
+
 /** One run with its tool calls, for the log tab (the transcript gets them with the messages). */
 export function useRunDetail(runId: string | null) {
   const qc = useQueryClient();
@@ -419,7 +426,16 @@ export function useRunDetail(runId: string | null) {
     queryFn: async () => {
       const next = await api.run(runId!);
       const held = qc.getQueryData<RunDetailResponse>(qk.run(runId!));
-      return held && isNewer(held.run, next.run) ? { ...next, run: held.run } : next;
+      if (!held) return next;
+      const merged = { ...next, run: latestRun(held.run, next.run) };
+      if (held.approvalTimes?.length && next.approvalTimes) {
+        const cards = new Map(next.approvalTimes.map((card) => [card.id, card]));
+        for (const card of held.approvalTimes) {
+          if (!cards.get(card.id)?.decidedAt) cards.set(card.id, card);
+        }
+        merged.approvalTimes = [...cards.values()];
+      }
+      return merged;
     },
     enabled: runId !== null,
   });
@@ -707,6 +723,7 @@ export function dmThreadId(qc: QueryClient, botId: string): string | null {
 
 /** A tool call in a DM (botId) or in a group (groupId given: group.tool_call.*). */
 export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCall, groupId: string | null = null): void {
+  refetchIfFirstLoad(qc, qk.run(toolCall.runId));
   const known = qc.getQueryData<RunsResponse>(qk.runs(botId))?.runs.find((r) => r.id === toolCall.runId);
   if (known) noteSlackRun(known);
   updateRunPages(qc, runThreadKey({ botId, groupId, runId: toolCall.runId }), toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
@@ -716,6 +733,14 @@ export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCal
 }
 
 export function upsertApproval(qc: QueryClient, approval: Approval): void {
+  // Only update details a person has already opened. Never put card content into the metrics.
+  refetchIfFirstLoad(qc, qk.run(approval.runId));
+  qc.setQueryData<RunDetailResponse>(qk.run(approval.runId), (old) => {
+    if (!old?.approvalTimes) return old;
+    const { id, createdAt, decidedAt } = approval;
+    if (!decidedAt && old.approvalTimes.some((w) => w.id === id && w.decidedAt)) return old;
+    return { ...old, approvalTimes: replaceById(old.approvalTimes, { id, createdAt, decidedAt }) };
+  });
   if (approval.exchangeId) {
     // A card in an exchange: it belongs to the exchange view, never to the bot's DM.
     qc.setQueryData<ExchangeResponse>(qk.exchange(approval.exchangeId), (old) =>
@@ -767,6 +792,7 @@ export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
+  if (isActiveRun(run)) refetchIfFirstLoad(qc, qk.run(run.id));
   noteSlackRun(run);
   refetchIfFirstLoad(qc, qk.runs(run.botId));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
@@ -778,7 +804,10 @@ export function upsertRun(qc: QueryClient, run: Run): void {
     runs[i] = run;
     return { runs };
   });
-  qc.setQueryData<RunDetailResponse>(qk.run(run.id), (old) => (old && !isNewer(old.run, run) ? { ...old, run } : old));
+  qc.setQueryData<RunDetailResponse>(qk.run(run.id), (old) => {
+    if (!old || isNewer(old.run, run)) return old;
+    return { ...old, run: latestRun(old.run, run) };
+  });
   updateRunPages(qc, runThreadKey({ ...run, runId: run.id }), run.id, (p) => {
     const held = p.runs.find((r) => r.id === run.id);
     return held && isNewer(held, run) ? p : { ...p, runs: replaceById(p.runs, run) };

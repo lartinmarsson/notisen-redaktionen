@@ -66,6 +66,37 @@ describe("public web reads", () => {
     expect(load).toHaveBeenCalledTimes(3);
   });
 
+  it("shares one in-flight reading only for the same public page object, run, question and enabled model", async () => {
+    const web = new WebReads();
+    const page: FetchedPage = { url: "https://firma.test", text: "Kort text", title: null, truncated: false, description: null, contact: null, menuLinks: null, reuse: true };
+    const read = vi.fn(async () => "Citat");
+    const ask = () => web.readQuestion(page, "Lätt", "Vem?", read);
+    await expect(Promise.all([ask(), ask()])).resolves.toEqual(["Citat", "Citat"]);
+    await ask();
+    expect(read).toHaveBeenCalledTimes(1);
+    await web.readQuestion(page, "Lätt", "Var?", read);
+    await web.readQuestion(page, "Standard", "Vem?", read);
+    await web.readQuestion({ ...page }, "Lätt", "Vem?", read); // same URL after an explicit refresh
+    await new WebReads().readQuestion(page, "Lätt", "Vem?", read);
+    expect(read).toHaveBeenCalledTimes(5);
+  });
+
+  it("skips restricted pages and retries failed, empty and oversized readings", async () => {
+    const web = new WebReads();
+    const page: FetchedPage = { url: "https://firma.test", text: "Kort text", title: null, truncated: false, description: null, contact: null, menuLinks: null };
+    const restricted = { ...page, reuse: false };
+    const read = vi.fn(async () => "Citat");
+    await Promise.all([1, 2].map(() => web.readQuestion(restricted, "Lätt", "Vem?", read)));
+    await web.readQuestion(restricted, "Lätt", "Vem?", read);
+    expect(read).toHaveBeenCalledTimes(3);
+    const ask = (fn: () => Promise<string | null>) => web.readQuestion(page, "Lätt", "Vem?", fn);
+    await expect(ask(async () => { throw Error("offline"); })).rejects.toThrow("offline");
+    expect(await ask(async () => null)).toBeNull();
+    expect(await ask(async () => "a".repeat(12_001))).toHaveLength(12_001);
+    expect(await ask(read)).toBe("Citat");
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it("keeps literal contacts, ignores hidden and broken links and offers only relevant same-origin pages", () => {
     const url = "https://firma.test/start";
     const page = extractPage(`<body><nav><a href="/kontakt">Kontakt</a><a href="https://annan.test">Personal</a>

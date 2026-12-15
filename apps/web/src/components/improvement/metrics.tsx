@@ -4,7 +4,7 @@ import type { Bot, BotMetrics, MetricFigures } from "@redaktionen/shared";
 import { Gauge } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/lib/api";
-import { formatUsd } from "@/lib/format";
+import { formatElapsed, formatTokens, formatUsd } from "@/lib/format";
 import { useMetrics } from "@/lib/improvement-queries";
 import { Segmented } from "../ui/segmented";
 import { SideSheet } from "../ui/side-sheet";
@@ -136,6 +136,7 @@ function MetricsBody({ m }: { m: BotMetrics }) {
   return (
     <div className="flex flex-col gap-5" data-testid="metrics-body" data-days={m.days}>
       <FigureGrid m={m} testId="metrics-figures" />
+      {m.performance && <PerformanceSummary p={m.performance} />}
       <section className="flex flex-col gap-1.5">
         <h4 className="text-[13.5px] font-semibold">Det som räknades som rättning</h4>
         <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13.5px]" data-testid="metrics-parts">
@@ -176,6 +177,23 @@ function MetricsBody({ m }: { m: BotMetrics }) {
       )}
       <p className="text-xs text-text-3">Räknar botens egna uppdrag som blev klara eller stoppades av dig. Genomsökningar, veckoreflektioner och morgonbriefer räknas bara i kostnaden.</p>
     </div>
+  );
+}
+
+function PerformanceSummary({ p }: { p: NonNullable<BotMetrics["performance"]> }) {
+  const share = p.totalMs > 0 ? Math.round(100 * p.approvalMs / p.totalMs) : 0;
+  return (
+    <section className="space-y-3 rounded-xl border border-line p-3.5 text-[13px]" data-testid="bot-performance">
+      <h4 className="font-semibold">Prestanda · {p.completed} slutförda uppdrag</h4>
+      <dl className="grid grid-cols-2 gap-3">
+        <div><dt className="text-text-2">Mediantid</dt><dd className="tabular font-medium">{formatElapsed(p.medianMs)}</dd></div>
+        <div><dt className="text-text-2">90 % klara inom</dt><dd className="tabular font-medium">{formatElapsed(p.p90Ms)}</dd></div>
+        <div><dt className="text-text-2">Väntan på beslut</dt><dd className="tabular font-medium">{formatElapsed(p.approvalMs)} · {share} %</dd></div>
+        <div><dt className="text-text-2">Tokens per uppdrag</dt>
+          <dd className="tabular font-medium">{formatTokens(Math.round((p.tokensIn + p.tokensOut) / p.completed))}</dd></div>
+      </dl>
+      <p className="text-xs text-text-3">Tiderna inkluderar väntan på {p.approvals} beslut. Tokens avser indata och svar, inklusive återanvänd indata.</p>
+    </section>
   );
 }
 

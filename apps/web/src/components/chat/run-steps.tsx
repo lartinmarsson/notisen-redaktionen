@@ -5,6 +5,7 @@ import { ApprovalCard } from "./approval-card";
 import { ToolRow } from "./tool-row";
 import type { TimelineItem } from "./use-timeline";
 import { BotAvatar } from "../ui/avatar";
+import { RowMenu } from "../ui/row-menu";
 import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
 
@@ -79,15 +80,20 @@ export function TypingBubble({ label }: { label?: string | null }) {
   );
 }
 
-/** The typing bubble as a row of its own in the chat, before the bot has a message to put it in. */
-export function TypingRow({ bot, label }: { bot: Speaker; label?: string | null }) {
+/** The same menu as a finished answer, while the bot is still at work. */
+export function LiveInfoMenu({ onInfo }: { onInfo: () => void }) {
+  return <RowMenu label="Fler val för uppdraget" items={[{ key: "info", label: "Visa info", onSelect: onInfo }]} />;
+}
+
+export function TypingRow({ bot, label, onInfo }: { bot: Speaker; label?: string | null; onInfo?: () => void }) {
   return (
-    <div className="mt-1 flex gap-3" data-testid="typing-row" data-bot-id={bot.id}>
+    <div className="group mt-1 flex gap-3" data-testid="typing-row" data-bot-id={bot.id}>
       <div className="w-7 shrink-0 pt-0.5">
         <BotAvatar avatar={bot.avatar} size={28} working />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col items-start">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
         <TypingBubble label={label} />
+        {onInfo && <LiveInfoMenu onInfo={onInfo} />}
       </div>
     </div>
   );

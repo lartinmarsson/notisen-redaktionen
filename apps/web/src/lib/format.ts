@@ -52,6 +52,15 @@ export function formatTokens(n: number): string {
   return n.toLocaleString("sv-SE");
 }
 
+/** Human clock for long-running work. Keep sub-second precision for short tasks. */
+export function formatElapsed(ms: number): string {
+  if (ms < 59_950) return formatDuration(Math.round(ms));
+  const sec = Math.round(ms / 1000);
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor(sec / 60) % 60;
+  return [hours ? hours + " tim" : "", minutes ? minutes + " min" : "", sec % 60 ? sec % 60 + " s" : ""].filter(Boolean).join(" ");
+}
+
 export function formatDuration(ms: number | null): string {
   if (ms === null) return "";
   if (ms < 1000) return `${ms} ms`;

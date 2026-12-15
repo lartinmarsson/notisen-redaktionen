@@ -1,7 +1,7 @@
-import type { BotMetrics, MetricFigures } from "@redaktionen/shared";
+import { coveredMs, type BotMetrics, type MetricFigures } from "@redaktionen/shared";
 import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
-import { messageFeedback, messages, runs, suggestions } from "../db/schema.js";
+import { approvals, messageFeedback, messages, runs, suggestions } from "../db/schema.js";
 import { stockholmParts, stockholmTime } from "../automation/schedule.js";
 
 /**
@@ -77,6 +77,10 @@ export async function botMetrics(db: DbOrTx, botId: string, days: number, now: D
     .select({
       id: runs.id,
       createdAt: runs.createdAt,
+      startedAt: runs.startedAt,
+      endedAt: runs.endedAt,
+      tokensIn: runs.tokensIn,
+      tokensOut: runs.tokensOut,
       trigger: runs.trigger,
       status: runs.status,
       stopKind: runs.stopKind,
@@ -88,13 +92,24 @@ export async function botMetrics(db: DbOrTx, botId: string, days: number, now: D
     .where(and(eq(runs.botId, botId), gte(runs.createdAt, from), lt(runs.createdAt, until)));
   const ids = runRows.map((r) => r.id);
   const down = new Set<string>();
+  const waits = new Map<string, [number, number][]>();
   for (let i = 0; i < ids.length; i += 1000) {
     const chunk = ids.slice(i, i + 1000);
-    const rows = await db
+    const [cards, rows] = await Promise.all([
+      db.select({ runId: approvals.runId, start: approvals.createdAt, end: approvals.decidedAt })
+        .from(approvals).where(inArray(approvals.runId, chunk)),
+      db
       .selectDistinct({ runId: messages.runId })
       .from(messageFeedback)
       .innerJoin(messages, eq(messages.id, messageFeedback.messageId))
-      .where(and(inArray(messages.runId, chunk), eq(messageFeedback.rating, "down")));
+      .where(and(inArray(messages.runId, chunk), eq(messageFeedback.rating, "down"))),
+    ]);
+    for (const card of cards) {
+      if (!card.end) continue;
+      const list = waits.get(card.runId) ?? [];
+      list.push([card.start.getTime(), card.end.getTime()]);
+      waits.set(card.runId, list);
+    }
     for (const r of rows) if (r.runId) down.add(r.runId);
   }
   const facts: RunFact[] = runRows.map((r) => ({ ...r, thumbsDown: down.has(r.id) }));
@@ -120,5 +135,27 @@ export async function botMetrics(db: DbOrTx, botId: string, days: number, now: D
       until: wUntil.toISOString(),
     });
   }
-  return { botId, days, from: from.toISOString(), until: until.toISOString(), ...figures(facts, sugg), weeks };
+  // Keep the summary cheap. No transcripts, model context or individual tool results.
+  const elapsed: number[] = [];
+  let totalMs = 0, approvalMs = 0, approvalsCount = 0, tokensIn = 0, tokensOut = 0;
+  for (const row of runRows) {
+    if (row.status !== "completed" || NOT_TASKS.includes(row.trigger) || !row.startedAt || !row.endedAt) continue;
+    const start = row.startedAt.getTime(), end = row.endedAt.getTime();
+    if (end < start) continue;
+    const intervals = waits.get(row.id) ?? [];
+    elapsed.push(end - start);
+    totalMs += end - start;
+    approvalMs += coveredMs(intervals, start, end);
+    approvalsCount += intervals.length;
+    tokensIn += row.tokensIn;
+    tokensOut += row.tokensOut;
+  }
+  elapsed.sort((a, b) => a - b);
+  const n = elapsed.length;
+  const performance = n ? {
+    completed: n, totalMs, approvalMs, approvals: approvalsCount, tokensIn, tokensOut,
+    medianMs: (elapsed[Math.floor((n - 1) / 2)]! + elapsed[Math.floor(n / 2)]!) / 2,
+    p90Ms: elapsed[Math.ceil(n * 0.9) - 1]!,
+  } : undefined;
+  return { botId, days, from: from.toISOString(), until: until.toISOString(), ...figures(facts, sugg), weeks, performance };
 }

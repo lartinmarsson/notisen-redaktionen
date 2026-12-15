@@ -1,7 +1,7 @@
 import type { Bot, Group, RealtimeEvent } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { approvals, runQueue, runs } from "../src/db/schema.js";
 import { PART_REFUSED_RESULT } from "../src/gateway/gateway.js";
 import { RESEARCH_ONLY_RESULT } from "../src/gateway/tools/research.js";
@@ -22,6 +22,7 @@ const slowLookup = defineTool({
   toolClass: "read",
   categories: [],
   returnsExternalContent: true,
+  yieldsLinks: true,
   statusLine: () => "Slår upp …",
   summarize: (a) => `Slå upp ${a.q}`,
   execute: async (a, ctx) => {
@@ -179,6 +180,8 @@ describe("delegate_research (R5)", () => {
     // The main loop is offered the tool, and its standing rules say when to use it.
     expect(t.script.offered[main[0]!.i]).toContain("delegate_research");
     expect(text(main[0]!.r[0])).toContain("dela i 2–5 oberoende delar med delegate_research, slå ihop");
+    expect(text(main[0]!.r[0])).toContain("typ=insamling");
+    expect(text(main[0]!.r[0])).not.toContain("ge en kort plan");
 
     // The main loop's context: the summaries, wrapped as tool data – never the parts' raw pages.
     const final = main[1]!.r;
@@ -215,6 +218,61 @@ describe("delegate_research (R5)", () => {
     expect(lines).toContain("Söker i 3 delar … 1 klar");
     expect(lines).toContain("Söker i 3 delar … 3 klara");
     ws.close();
+  });
+
+  it("trusts a cited URL from a part's lookup but not an invented citation or an uncited link", async () => {
+    const bot = await newBot();
+    planBot(bot, delegate("Kontrollera underlag", ["Källa", "Övrigt"]), { text: "Granskat." });
+    const real = "https://example.test/underlag";
+    partPlan.set("Källa", [
+      { toolCalls: [{ name: "slow_lookup", args: { q: "underlag" } }] },
+      { text: "Källor: " + real + " och https://example.test/pahittad" },
+    ]);
+    partPlan.set("Övrigt", [
+      { toolCalls: [{ name: "slow_lookup", args: { q: "ovrigt" } }] },
+      { text: "Inget mer att tillägga." },
+    ]);
+    // Observe the real gateway's provenance list without following any addresses.
+    const invoke = vi.spyOn(t.hub.ctx.gateway, "invoke");
+    try {
+      const { runId } = await martin.send(bot.id, "Kontrollera underlag");
+      expect((await martin.waitForRun(runId!)).status).toBe("completed");
+      const index = invoke.mock.calls.findIndex(([inv]) => inv.runId === runId && inv.call.name === "delegate_research");
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(await invoke.mock.results[index]!.value).toMatchObject({ kind: "result", links: [real] });
+    } finally {
+      invoke.mockRestore();
+    }
+  });
+
+  it("summarises only a stalled part early, leaving new evidence in the other part alone", async () => {
+    const bot = await newBot();
+    planBot(bot, delegate("Kontrollera underlag", ["Filkontroll", "Faktakoll"]), { text: "Granskat." });
+    const list: ScriptTurn = { toolCalls: [{ name: "list_files", args: {} }] };
+    partPlan.set("Filkontroll", [list, list, list, { text: "Underlag saknas." }]);
+    partPlan.set("Faktakoll", [
+      ...Array.from({ length: 4 }, (_, i) => ({ toolCalls: [{ name: "slow_lookup", args: { q: `ny${i}` } }] })),
+      { text: "Verifierat https://example.test/ny3" },
+    ]);
+    const original = t.hub.ctx.config.researchPartSteps;
+    try {
+      t.hub.ctx.config.researchPartSteps = 8;
+      const { runId } = await martin.send(bot.id, "Kontrollera underlag");
+      expect((await martin.waitForRun(runId!)).status).toBe("completed");
+      const part = partRequests("Filkontroll");
+      expect(part).toHaveLength(4);
+      expect(text(part[2]!.r.at(-1))).toContain("Byt källa");
+      expect(t.script.offered[part[2]!.i]).toContain("list_files");
+      expect(text(part[3]!.r.at(-1))).toContain("Två steg i följd");
+      expect(t.script.offered[part[3]!.i]).toEqual([]);
+      expect((await callsOf(runId!)).filter((c) => c.tool === "list_files")).toHaveLength(3);
+      expect(partRequests("Faktakoll")).toHaveLength(5);
+      const summary = text(mainRequests(bot)[1]!.r.findLast((m) => m.role === "tool"));
+      expect(summary).toContain("Underlag saknas.");
+      expect(summary).toContain("Verifierat https://example.test/ny3");
+    } finally {
+      t.hub.ctx.config.researchPartSteps = original;
+    }
   });
 
   it("a part stops at its step cap: the last step gets no tools and writes the summary", async () => {

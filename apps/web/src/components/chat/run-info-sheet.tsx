@@ -4,10 +4,10 @@ import type { Run, RunTiming, ToolCall } from "@redaktionen/shared";
 import { ArrowUpRight, Ban, Check, CircleAlert, Clock, Cpu, Flag, Info, RefreshCw, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import Link from "next/link";
 import { ApiError, errorMessage } from "@/lib/api";
-import { formatDuration, formatFull, formatTime, formatTokens, formatUsd } from "@/lib/format";
+import { formatDuration, formatElapsed, formatFull, formatTime, formatTokens, formatUsd } from "@/lib/format";
 import { displayToolName, OUTCOME_LABELS, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS, SELF_CHECK_STATUS_LABELS, TOOL_ERROR_LABELS } from "@/lib/labels";
 import { useRunDetail } from "@/lib/queries";
-import { runMetrics } from "@/lib/run-metrics";
+import { RunPerformance } from "./run-performance";
 import { useState } from "react";
 import { RunFacts, skillText, tierModelText, TOOL_SEARCH_TEXT } from "../proactive/run-info";
 import { SideSheet } from "../ui/side-sheet";
@@ -167,9 +167,8 @@ function timingEntry(t: RunTiming, i: number): LogEntry {
 }
 
 /** Everything the run did, in order: the start, each model call, each tool call with its approval, the end. */
-function RunLog({ run }: { run: Run }) {
+function RunLog({ detail }: { detail: ReturnType<typeof useRunDetail> }) {
   const [limit, setLimit] = useState(60);
-  const detail = useRunDetail(run.id);
   if (detail.isPending) return <Spinner className="size-4 text-text-3" label="Laddar loggen" />;
   if (detail.error) {
     // Runs hold tool arguments: owner-only (U-04). Someone else's bot's run is a 404.
@@ -223,27 +222,8 @@ function RunLog({ run }: { run: Run }) {
   }
   // Stable: same time keeps the order above (start, model calls, tools, end).
   const sorted = entries.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at === b.e.at ? a.i - b.i : a.e.at < b.e.at ? -1 : 1));
-  const metrics = runMetrics(r.timings ?? [], detail.data.toolCalls);
-  const maximum = Math.max(1, ...metrics.rows.map((row) => row.ms));
   return (
     <>
-    {metrics.rows.length > 1 && <div className="space-y-2 rounded-xl border border-line p-3 text-[13px]" data-testid="run-metrics">
-      <h4 className="font-medium">Var gick tiden?</h4>
-      {metrics.rows.map((row) => <div key={row.label}>
-        <div className="mb-1 flex flex-wrap items-baseline gap-1">
-          <span>{row.label}</span><span className="tabular text-text-3">· {row.count} anrop</span>
-          {row.errors > 0 && <span className="text-attention">· {row.errors} fel</span>}
-          <span className="tabular ml-auto font-medium">{formatDuration(row.ms)}</span>
-        </div>
-        <div className="h-1 overflow-hidden rounded-full bg-surface-2">
-          <div className="h-full rounded-full bg-accent" style={{ width: `${100 * row.ms / maximum}%` }} />
-        </div>
-      </div>)}
-      {metrics.inputWithCacheData > 0 && <p className="tabular text-text-2">
-        {Math.round(100 * metrics.cached / metrics.inputWithCacheData)} % återanvända indatatokens där modellen redovisar cache.
-      </p>}
-      <p className="text-[12px] text-text-3">Samtidiga anrop räknas en gång per rad. Rader kan överlappa, till exempel när en modell läser en sida.</p>
-    </div>}
     <ol className="relative flex flex-col" data-testid="run-log">
       {sorted.slice(0, limit).map(({ e }, i) => (
         <li key={e.key} className="relative flex gap-3 pb-3 last:pb-0" data-testid="run-log-row" data-kind={e.kind}>
@@ -273,7 +253,7 @@ function RunLog({ run }: { run: Run }) {
  * run's own (GET /runs/:id, owner-only).
  */
 export function RunInfoSheet({
-  run,
+  run: snapshot,
   botName,
   steps,
   open,
@@ -286,13 +266,15 @@ export function RunInfoSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const detail = useRunDetail(open ? snapshot.id : null);
+  const run = detail.data?.run ?? snapshot;
   const text = [tierModelText(run), skillText(run)].filter(Boolean).join(" · ");
   const took = runDuration(run);
   return (
     <SideSheet
       open={open}
       onOpenChange={onOpenChange}
-      title="Om svaret"
+      title={run.endedAt ? "Om svaret" : "Om uppdraget"}
       subtitle={`${botName} · ${formatFull(run.createdAt)}`}
       icon={<Info className="size-4 text-text-2" aria-hidden />}
       testId="run-info-sheet"
@@ -304,9 +286,12 @@ export function RunInfoSheet({
             {run.toolLoading === "search" && <span data-testid="run-info-tool-search"> · {TOOL_SEARCH_TEXT}</span>}
           </p>
           <Marks run={run} />
+          {!run.endedAt && run.statusLine && (
+            <p className="text-[13px] text-text-2 [overflow-wrap:anywhere]" data-testid="run-current-activity">{run.statusLine}</p>
+          )}
         </section>
-        <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Stat label="Tid" value={took === null ? "–" : formatDuration(took)} testId="run-info-duration" />
+        <section className="grid grid-cols-2 gap-2">
+          <Stat label={took === null ? "Status" : "Tid"} value={took === null ? RUN_STATUS_LABELS[run.status] : formatElapsed(took)} testId="run-info-duration" />
           <Stat label="Steg" value={run.steps} />
           <Stat label="Tokens in / ut" value={`${formatTokens(run.tokensIn)} / ${formatTokens(run.tokensOut)}`} />
           <Stat
@@ -315,6 +300,7 @@ export function RunInfoSheet({
             testId="run-info-cost"
           />
         </section>
+        {detail.data && !detail.error && <RunPerformance data={detail.data} />}
         <section className="flex flex-col gap-2">
           <h3 className="text-[13.5px] font-semibold">Så valdes modellen</h3>
           <div className="rounded-xl border border-line px-3.5 py-3">
@@ -329,7 +315,7 @@ export function RunInfoSheet({
         )}
         <section className="flex flex-col gap-3">
           <h3 className="text-[13.5px] font-semibold">Vad boten gjorde</h3>
-          <RunLog run={run} />
+          <RunLog detail={detail} />
         </section>
       </div>
     </SideSheet>

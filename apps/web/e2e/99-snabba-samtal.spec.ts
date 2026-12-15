@@ -134,7 +134,7 @@ async function openAcknowledgementChat(page: Page, withMailQuestion = false) {
   return { label, first, run, messages, questionId };
 }
 
-test("DM acknowledgements follow the triggering message between steps and preserve real statuses", async ({ page }) => {
+test("DM acknowledgements follow the question, keeping tool activity out of the conversation", async ({ page }) => {
   const { label, first, run, questionId } = await openAcknowledgementChat(page, true);
   run.steps = 2;
   await page.reload();
@@ -148,7 +148,9 @@ test("DM acknowledgements follow the triggering message between steps and preser
   await expect(page.getByTestId("bot-message")).toHaveCount(0);
   run.statusLine = "Hämtar sidan …";
   await page.reload();
-  await expect(label).toHaveText("Hämtar sidan …");
+  await expect(label).toContainText("mejl");
+  await expect(page.getByTestId("status-line")).toHaveText("Arbetar");
+  await expect(page.getByTestId("transcript")).not.toContainText("Hämtar sidan");
   run.status = "queued";
   run.statusLine = "I kö";
   await page.reload();

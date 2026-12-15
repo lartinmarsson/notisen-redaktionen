@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot, Message, ModelTier } from "@redaktionen/shared";
+import type { Bot, Message, ModelTier, Run } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -11,6 +11,7 @@ import { DetailsPanel } from "../details/details-panel";
 import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
+import { RunInfoSheet } from "./run-info-sheet";
 import { acknowledgment, canAcknowledge } from "./acknowledgment";
 import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
@@ -133,11 +134,20 @@ function DmView({ bot }: { bot: Bot }) {
   const typingLabel = useMemo(() => {
     if (!activeRun) return null;
     if (activeRun.status === "queued") return "I kö";
-    if (!canAcknowledge(activeRun)) return activeRun.statusLine;
+    if (activeRun.waitingForExchangeId) return activeRun.statusLine;
+    if (activeRun.trigger !== "message") return null;
+    // Keep the colleague's reply steady as tool and research status lines change.
+    // The hub's own quick acknowledgement is available before the first step.
+    if (activeRun.steps === 0 && !canAcknowledge(activeRun)) return activeRun.statusLine;
     // Only the message that started this run, never an unrelated question or a later correction.
     return acknowledgment(activeRun, messages);
   }, [activeRun, messages]);
-  const typing = useMemo(() => (atWork ? { bot, label: typingLabel } : null), [atWork, bot, typingLabel]);
+  // Keep the open sheet mounted when the typing bubble becomes a real answer.
+  const [inspecting, setInspecting] = useState<Run | null>(null);
+  useEffect(() => setInspecting(null), [bot.id]);
+  const typing = useMemo(() => (atWork && activeRun ? {
+    bot, label: typingLabel, onInfo: () => setInspecting(activeRun),
+  } : null), [atWork, activeRun, bot, typingLabel]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -317,6 +327,10 @@ function DmView({ bot }: { bot: Bot }) {
           activeRunIds={activeRunIds}
           typing={typing}
         />
+        {inspecting?.botId === bot.id && (
+          <RunInfoSheet run={activeRun?.id === inspecting.id ? activeRun : inspecting} botName={bot.name}
+            open onOpenChange={(open) => { if (!open) setInspecting(null); }} />
+        )}
         <Composer
           key={bot.id}
           ref={composer}

@@ -57,7 +57,7 @@ type Props = {
   /** Runs still at work: their steps are folded too (the typing bubble says what the bot does). Keep it stable. */
   activeRunIds?: ReadonlySet<string>;
   /** A bot is working on an answer right now: its typing bubble, with what it does. */
-  typing?: { bot: Speaker; label: string | null } | null;
+  typing?: { bot: Speaker; label: string | null; onInfo?: () => void } | null;
 };
 
 const NEAR_BOTTOM_PX = 120;
@@ -330,6 +330,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   run={item.run}
                   steps={item.run ? stepsByRun.get(item.run.id) : undefined}
                   typingLabel={item.message.status === "streaming" ? (typing?.label ?? null) : undefined}
+                  onTypingInfo={item.message.status === "streaming" && item.message.senderBotId === typing?.bot.id ? typing?.onInfo : undefined}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
                   continued={continued}
@@ -358,7 +359,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
         })}
         {typing && typingRow && (
           <div data-item-id="typing">
-            <TypingRow bot={typing.bot} label={typing.label} />
+            <TypingRow bot={typing.bot} label={typing.label} onInfo={typing.onInfo} />
           </div>
         )}
         {hasNewer && (

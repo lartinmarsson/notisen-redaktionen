@@ -34,6 +34,7 @@ import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type T
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
+import { housingSelection } from "./tools/scb-housing.js";
 import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
 import type { ResearchRunner } from "../engine/research.js";
@@ -463,6 +464,10 @@ export class ToolGateway {
    */
   private async addressSeen(inv: Invocation, url: string): Promise<boolean> {
     if (!url) return false;
+    // The built-in fetcher resolves this local query to one hard-coded public file.
+    // No model-supplied address or filter is sent. Ordinary tool rules still apply.
+    if (inv.call.name === "web_fetch" && !inv.scan && !inv.reflection && !inv.exchange && !inv.slack &&
+        inv.humanSourceMessageId && housingSelection(url)) return true;
     if (inv.seenUrls?.includes(url)) return true;
     const [hit] = await this.app.db
       .select({ id: messages.id })
@@ -1545,7 +1550,9 @@ export class ToolGateway {
         ...(out.foundTools ? { foundTools: out.foundTools } : {}),
         ok: true,
         imageIds: out.imageIds,
-        links: tool.yieldsLinks || tool.connector ? extractLinks(text) : [],
+        links: tool.runsResearch
+          ? extractLinks(text).filter((link) => out.sourceLinks?.includes(link))
+          : tool.yieldsLinks || tool.connector ? extractLinks(text) : [],
       };
     } catch (err) {
       const duration = Date.now() - started;

@@ -466,6 +466,58 @@ export function splitParts(text: string, size: number): string[] {
   return parts;
 }
 
+/** Only narrow lookups. Preserve the normal reader for summaries, multiple questions and analysis. */
+export function isFactLookup(question: string): boolean {
+  return question.length <= 200 &&
+    /^(?:när|var|vem|vilk(?:et|en) (?:datum|år|dag|månad|ort|kommun)|hur (?:många|mycket)|when|where|who|how (?:many|much))\s/iu.test(question) &&
+    !/[?!.]\s*\S|[;:\n]|\b(?:och|eller|samt|varför|alla|samtliga|totalt|and|or|why|all|total)\b|sammanfatt|jämför|utveckl|analy[sz]|historik|summari[sz]|compar|kontakt|mejl|mail|telefon/iu.test(question);
+}
+
+/**
+ * For a focused fact in long prose, keep the introduction, every mention of the matching
+ * terms with surrounding paragraphs, and the end (including menu links). Never splice a
+ * sentence or URL. Ambiguous matches, tables and corrections get the regular reading.
+ */
+export function factExcerpt(text: string, question: string): string | null {
+  if (text.length < 16_000 || !isFactLookup(question) || !text.includes("\n\n") ||
+    /^(?:\[|\{|<)|\||--- sida \d+ ---|rättelse|rättad|korriger|förtydlig|correction|clarification/iu.test(text)) return null;
+  const lower = text.toLowerCase();
+  if (lower.length !== text.length) return null;
+  // Keep short place names (Åre), abbreviations and numbers too. A missing qualifier
+  // makes a lexical match unsafe, so leave the surrounding context to the regular reader.
+  const terms = question.match(/[\p{L}\d]+/gu) ?? [];
+  const words = new Set(terms.slice(1).filter((w) => w.length >= 4 || /[\p{Lu}\d]/u.test(w)).map((w) => w.toLowerCase()));
+  let first = text.length;
+  let last = 0;
+  let matches = 0;
+  for (const word of words) {
+    if (/^(?:många|mycket|vilket|vilken|finns|kommer|sidan|enligt|when|where|many|much|does|this|that|will|page)$/.test(word)) continue;
+    const index = lower.indexOf(word);
+    // “Åre” is not “året”, and “2028” may merely be part of a long identifier.
+    if (index < 0 || /[\p{L}\d]/u.test(lower.charAt(index - 1) + lower.charAt(index + word.length))) return null;
+    first = Math.min(first, index);
+    last = Math.max(last, lower.lastIndexOf(word) + word.length);
+    if (last - first > 6_000) return null;
+    matches++;
+  }
+  if (matches < 2) return null;
+
+  const intro = text.indexOf("\n\n", 600);
+  const end = text.lastIndexOf("\n\n", text.length - 600);
+  const start = text.lastIndexOf("\n\n", first - 2_000);
+  const stop = text.indexOf("\n\n", last + 2_000);
+  if (intro < 0 || end < 0) return null;
+  const skipBefore = start > intro;
+  const skipAfter = stop >= 0 && stop < end;
+  if (!skipBefore && !skipAfter) return null;
+  const excerpt = [
+    ...(skipBefore ? [text.slice(0, intro)] : []),
+    text.slice(skipBefore ? start + 2 : 0, skipAfter ? stop : text.length),
+    ...(skipAfter ? [text.slice(end + 2)] : []),
+  ].join("\n\n[…]\n\n");
+  return excerpt.length <= Math.min(12_000, text.length * 0.6) ? excerpt : null;
+}
+
 /** The charset from the content type or the page's own <meta>, decoded; UTF-8 when unknown. */
 export function decodeBody(body: Buffer, contentType: string): string {
   const fromHeader = contentType.match(/charset=["']?([\w-]+)/i)?.[1];

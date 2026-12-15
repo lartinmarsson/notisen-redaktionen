@@ -517,6 +517,12 @@ export type RunsResponse = z.infer<typeof RunsResponseSchema>;
 export const RunDetailResponseSchema = z.object({
   run: RunSchema,
   toolCalls: z.array(ToolCallSchema),
+  // Only for the owner's detail view. Older hubs omit this field.
+  approvalTimes: z.array(z.object({
+    id: IdSchema,
+    createdAt: TimestampSchema,
+    decidedAt: TimestampSchema.nullable(),
+  })).optional(),
 });
 export type RunDetailResponse = z.infer<typeof RunDetailResponseSchema>;
 

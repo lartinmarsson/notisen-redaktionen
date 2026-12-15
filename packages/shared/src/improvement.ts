@@ -325,6 +325,16 @@ export const MetricFiguresSchema = z.object({
 export type MetricFigures = z.infer<typeof MetricFiguresSchema>;
 
 export const BotMetricsSchema = MetricFiguresSchema.extend({
+  performance: z.object({
+    completed: z.number().int().positive(),
+    medianMs: z.number().nonnegative(),
+    p90Ms: z.number().nonnegative(),
+    totalMs: z.number().nonnegative(),
+    approvalMs: z.number().nonnegative(),
+    approvals: z.number().int().nonnegative(),
+    tokensIn: z.number().nonnegative(),
+    tokensOut: z.number().nonnegative(),
+  }).optional(),
   botId: IdSchema,
   days: z.number().int(),
   from: TimestampSchema,

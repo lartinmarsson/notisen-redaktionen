@@ -1,9 +1,9 @@
 import type { GatewayOutcome, Invocation, RunTools, ToolGateway } from "../gateway/gateway.js";
 import { PART_REFUSED_RESULT } from "../gateway/gateway.js";
-import { mergeSeen } from "../gateway/links.js";
+import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelToolCall, type ProviderError } from "../providers/types.js";
-import { type Compactable, compactTurns } from "./compact.js";
+import { ARGS_CUT_NOTE, type Compactable, compactTurns, CUT_NOTE } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
 import { timingOf } from "./model-timing.js";
 import type { RunTiming } from "../db/schema.js";
@@ -28,8 +28,9 @@ export interface ResearchArgs {
   delar: { uppgift: string; typ?: "insamling" | "analys" }[];
 }
 
-/** Runs the parts and returns the text the main loop gets back (the gateway wraps it as outside content). */
-export type ResearchRunner = (args: ResearchArgs, signal: AbortSignal) => Promise<string>;
+/** Source provenance travels separately from the model-written summary. */
+type ResearchResult = { text: string; sourceLinks: string[] };
+export type ResearchRunner = (args: ResearchArgs, signal: AbortSignal) => Promise<ResearchResult>;
 
 /** Only in the owner's own task in the bot's thread (not groups, other bots, Slack, routines or triggers). */
 export function researchApplies(run: Pick<RunRow, "trigger" | "groupId">, state: Pick<RunState, "exchange" | "slack">): boolean {
@@ -69,6 +70,50 @@ export const MAX_SUMMARY_CHARS = 8000;
 export const LAST_STEP_NOTE =
   "[Hubbens anteckning] Stegen för deluppgiften är slut. Skriv sammanfattningen nu, utan verktygsanrop: det du har hittat, med källa, och vad som saknas.";
 
+const REPEAT_NOTE = "[Hubbens anteckning] Uppslagen gav samma svar igen. Byt källa om viktig information saknas, annars sammanfatta nu.";
+const STALLED_NOTE = "[Hubbens anteckning] Två steg i följd gav bara upprepningar. Sammanfatta beläggen med källor och markera öppna frågor för huvuduppdraget.";
+const LAST_PART_NOTE = "[Hubbens anteckning] Övriga delar är klara. Kontrollera målet för din del. Sök vidare bara efter konkreta luckor eller motstridiga uppgifter.";
+
+const RESEARCH_READS = new Set(["web_search", "web_fetch", "list_files", "read_file", "table_read"]);
+
+/**
+ * Fold repeated results only in the outgoing prompt. All calls still go through the gateway
+ * (including access checks, logging and link handling). Keep each part isolated. Rebuild after
+ * compaction so a later copy stays whole if the earlier evidence has been cut.
+ */
+export function partHistory(turns: readonly ChatMessage[]): { messages: ChatMessage[]; repeatedSteps: number } {
+  const messages = [...turns];
+  const seen = new Map<string, { step: number; content: string }>();
+  let step = 0;
+  let repeatedSteps = 0;
+  for (const [i, turn] of turns.entries()) {
+    if (turn.role !== "assistant" || !turn.toolCalls?.length) continue;
+    step++;
+    let onlyRepeats = true;
+    for (const [k, call] of turn.toolCalls.entries()) {
+      // The gateway's parallel group returns results in exactly the requested order.
+      const position = i + k + 1;
+      const result = turns[position];
+      if (!RESEARCH_READS.has(call.name) || result?.role !== "tool" || result.toolCallId !== call.id ||
+          result.content.endsWith(CUT_NOTE) || call.arguments.includes(ARGS_CUT_NOTE)) {
+        onlyRepeats = false;
+        continue;
+      }
+      const key = call.name + "\0" + call.arguments;
+      const previous = seen.get(key);
+      if (!previous || previous.content !== result.content) {
+        onlyRepeats = false;
+        seen.set(key, { step, content: result.content });
+        continue;
+      }
+      const content = wrapToolResult(call.name, `Oförändrat svar på samma uppslag som i steg ${previous.step}.`);
+      if (content.length < result.content.length) messages[position] = { ...result, content };
+    }
+    repeatedSteps = onlyRepeats ? repeatedSteps + 1 : 0;
+  }
+  return { messages, repeatedSteps };
+}
+
 const STOP_TEXT: Record<string, string> = {
   budget: "dagsbudgeten är nådd",
   proactive_budget: "den proaktiva budgeten är nådd",
@@ -86,25 +131,26 @@ export function partTurn(args: ResearchArgs, index: number, maxSteps: number): s
     `[Deluppgift ${index + 1} av ${args.delar.length}] Du gör en del av ett större uppdrag, i en egen kontext. Bara din slutsammanfattning går tillbaka till huvuduppdraget.`,
     `Hela uppdraget: ${args.uppdrag}`,
     `Din del: ${args.delar[index]!.uppgift}`,
-    `- Arbeta bara med din del. Anropa oberoende källor i samma steg. Byt metod vid luckor och sluta när du har belägg. Du har högst ${maxSteps} steg.`,
-    "- Du kan läsa och skriva filer i arbetsytan, inget annat. Behövs något som kräver ägarens godkännande: gör det inte, skriv det i sammanfattningen.",
-    "- Avsluta med ett svar utan verktygsanrop: en kompakt sammanfattning (högst cirka 1 500 tokens) med fynden som fakta eller rader, var och en med sin källadress, och vad som saknas.",
+    `- Lös bara din del. Läs oberoende källor i samma steg. Sluta när du har belägg. Högst ${maxSteps} steg.`,
+    "- Föredra primärkällor. Återanvänd redan lästa uppgifter. Byt metod vid fel. Leta i arbetsytan bara om uppgiften kräver filer.",
+    "- Skriv bara i arbetsytans filer om uppdraget kräver det. Ange källa per fynd, osäkerheter och vad som saknas eller kräver godkännande. Avsluta utan verktygsanrop, högst 1 500 tokens.",
   ].join("\n");
 }
 
 interface PartResult {
   status: string;
   summary: string;
+  sourceLinks?: string[];
 }
 
-export async function runResearch(host: ResearchHost, args: ResearchArgs, signal: AbortSignal): Promise<string> {
+export async function runResearch(host: ResearchHost, args: ResearchArgs, signal: AbortSignal): Promise<ResearchResult> {
   const n = args.delar.length;
   let done = 0;
   const line = () => `Söker i ${n} delar … ${done === 0 ? "" : `${done} ${done === 1 ? "klar" : "klara"}`}`.trimEnd();
   await host.status(line());
   const settled = await Promise.allSettled(
     args.delar.map(async (_, i) => {
-      const out = await runPartSafely(host, args, i, signal);
+      const out = await runPartSafely(host, args, i, signal, () => done === n - 1);
       done++;
       if (!signal.aborted) await host.status(line()).catch(() => undefined);
       return out;
@@ -113,16 +159,17 @@ export async function runResearch(host: ResearchHost, args: ResearchArgs, signal
   // Stopped meanwhile: every part has settled, nothing runs on; the stop goes up as it came.
   signal.throwIfAborted();
   const results = settled.map((s): PartResult => (s.status === "fulfilled" ? s.value : { status: "misslyckades", summary: String(s.reason) }));
-  return [
+  const text = [
     `Sammanfattningar från ${n} deluppgifter. Uppdraget: ${args.uppdrag}`,
-    "Slå ihop dem, jämför med målet och fortsätt med luckorna (nya delar eller egna sökningar).",
+    "Använd belagda fynd direkt och behåll källorna. Kontrollera viktiga luckor och motsägelser utan att upprepa insamlingen.",
     ...results.map((r, i) => `\n### Del ${i + 1}: ${args.delar[i]!.uppgift} (${r.status})\n${r.summary || "(ingen sammanfattning)"}`),
   ].join("\n");
+  return { text, sourceLinks: results.flatMap((r) => r.sourceLinks ?? []) };
 }
 
-async function runPartSafely(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal): Promise<PartResult> {
+async function runPartSafely(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal, lastPart: () => boolean): Promise<PartResult> {
   try {
-    return await runPart(host, args, index, signal);
+    return await runPart(host, args, index, signal, lastPart);
   } catch (err) {
     if (signal.aborted) throw err;
     if (err instanceof StopSignal) return { status: `stoppad: ${STOP_TEXT[err.kind] ?? "uppdraget stoppades"}`, summary: "" };
@@ -130,7 +177,7 @@ async function runPartSafely(host: ResearchHost, args: ResearchArgs, index: numb
   }
 }
 
-async function runPart(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal): Promise<PartResult> {
+async function runPart(host: ResearchHost, args: ResearchArgs, index: number, signal: AbortSignal, lastPart: () => boolean): Promise<PartResult> {
   // The part's own context, cut like the main loop's when it grows (compact.ts).
   const ctx: Compactable = { turns: [{ role: "user", content: partTurn(args, index, host.maxSteps) }] };
   // Only an explicit lookup can use the configured light model. A failed lookup stays
@@ -140,12 +187,20 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
   let tainted = host.base.tainted;
   let seenUrls = [...(host.base.seenUrls ?? [])];
   const foundTools = [...(host.base.foundTools ?? [])];
+  let reminded = false;
   for (let step = 1; ; step++) {
     signal.throwIfAborted();
     await host.checkLimits();
-    const last = step >= host.maxSteps;
-    if (last) turns.push({ role: "user", content: LAST_STEP_NOTE });
     compactTurns(ctx);
+    let history = partHistory(turns);
+    const stalled = history.repeatedSteps >= 2;
+    const last = stalled || step >= host.maxSteps;
+    let note = stalled ? STALLED_NOTE : last ? LAST_STEP_NOTE : history.repeatedSteps ? REPEAT_NOTE : null;
+    // Let the last part finish a hard verification, but remind it once to focus on open questions.
+    if (!note && !reminded && step > host.maxSteps / 2 && lastPart()) {
+      note = LAST_PART_NOTE;
+      reminded = true;
+    }
     const offered: RunTools = last ? { specs: [], search: false } : await host.tools(foundTools);
     let chat: ChatMessage[] = [];
     // Nothing of a part is shown while it runs: the main loop's retries and fallback apply to every call.
@@ -153,7 +208,8 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
     const { value: turn, model: m } = await callWithRetry({
       model: collector ?? host.model(),
       call: (mm) => {
-        chat = [{ role: "system", content: host.system }, ...turns];
+        chat = [{ role: "system", content: host.system }, ...history.messages];
+        if (note) chat.push({ role: "user", content: note });
         return mm.provider.streamTurn({
           model: mm.model.name,
           messages: chat,
@@ -174,7 +230,11 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
         }
         return host.fallback(err, failed);
       },
-      compact: () => compactTurns(ctx, { force: true }),
+      compact: () => {
+        if (!compactTurns(ctx, { force: true })) return false;
+        history = partHistory(turns);
+        return true;
+      },
     });
     const usage = turn.usage ?? {
       inputTokens: estimateMessagesTokens(chat, offered.specs),
@@ -186,10 +246,15 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
     if (last || turn.toolCalls.length === 0) {
       const text = turn.text.trim();
       const summary = text.length > MAX_SUMMARY_CHARS ? `${text.slice(0, MAX_SUMMARY_CHARS)} … (avkortad)` : text;
-      return { status: last ? `stegen tog slut efter ${step}` : `klar efter ${step} steg`, summary };
+      const status = stalled ? `upprepade uppslag efter ${step} steg` : last ? `stegen tog slut efter ${step}` : `klar efter ${step} steg`;
+      // The summary may contain invented addresses. Only exact links this part
+      // actually saw can be passed back as known sources.
+      const sourceLinks = extractLinks(summary).filter((link) => seenUrls.includes(link));
+      return { status, summary, sourceLinks };
     }
     turns.push({ role: "assistant", content: turn.text || null, toolCalls: turn.toolCalls });
     const calls = turn.toolCalls;
+    let argumentsInPart: string[] | undefined;
     for (let i = 0; i < calls.length; ) {
       const base: Omit<Invocation, "call"> = {
         ...host.base,
@@ -214,7 +279,7 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
         const out = resultOf(call, s.value);
         turns.push({ role: "tool", toolCallId: call.id, content: out.content });
         if (out.externalContent) tainted = true;
-        if (out.links?.length) seenUrls = mergeSeen(seenUrls, out.links, modelArgs(turns));
+        if (out.links?.length) seenUrls = mergeSeen(seenUrls, out.links, argumentsInPart ??= modelArgs(turns));
         for (const f of out.foundTools ?? []) if (!foundTools.includes(f)) foundTools.push(f);
       }
       i += outs.length;

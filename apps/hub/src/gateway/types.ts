@@ -51,6 +51,8 @@ export interface ToolContext {
 export interface ToolOutput {
   text: string;
   imageIds: string[];
+  /** delegate_research only. Links found by the gateway and cited by the same part. */
+  sourceLinks?: string[];
   /** use_skill: the run uses this skill from now on (the engine attaches it). */
   skill?: SkillSnapshot;
   /** The result carries outside content although the tool does not always (run_code that read a file). */

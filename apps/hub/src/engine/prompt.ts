@@ -90,7 +90,7 @@ export function buildSystemPrompt(input: {
     "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
-    "- Större uppdrag: ge en kort plan och anropa första verktyget samtidigt. Byt metod vid behov. Ett svar utan verktygsanrop avslutar uppdraget. Fortsätt tills du är klar eller behöver ägarens besked.",
+    "- Börja arbeta direkt. Håll arbetsstegen utanför chatten om ingen ber om dem. Ett svar utan verktygsanrop avslutar uppdraget. Fortsätt tills du är klar eller behöver ägarens besked.",
     "- Hämta sparsamt. Gör oberoende läsningar i samma steg. Återanvänd resultat och hämta bara det som saknas.",
     "- Många poster: spara dem löpande med table_append i samma fil, 5–20 åt gången. Kontrollera med table_read före svar.",
   );
@@ -108,7 +108,7 @@ export function buildSystemPrompt(input: {
     lines.push("- Bolagslistor: läs egna sajter parallellt. Sök vid luckor med antal=3. Efter två resultatlösa försök, gå vidare om uppdraget tillåter det. Räkna granskade, avvisade och bekräftade separat.");
   }
   if (input.research) {
-    lines.push("- Stor research: dela i 2–5 oberoende delar med delegate_research, slå ihop och verifiera. Fördela unika poster.");
+    lines.push("- Stor research: dela i 2–5 oberoende delar med delegate_research, slå ihop och verifiera. Fördela jämnt utan överlapp. Ange typ=insamling för enkla uppslag, annars typ=analys.");
   }
   if (bot.isPrimary) {
     lines.push(

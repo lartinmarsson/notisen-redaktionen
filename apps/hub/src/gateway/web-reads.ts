@@ -17,17 +17,32 @@ export function reusableResponse(headers: IncomingHttpHeaders, now = Date.now())
   return headers.expires === undefined || Date.parse(headers.expires) - now >= PAGE_TTL_MS;
 }
 
+function reusablePage(p: FetchedPage): boolean {
+  return p.reuse !== false && p.text.length + (p.menuLinks?.length ?? 0) + (p.title?.length ?? 0) +
+    (p.contact?.length ?? 0) + (p.description?.length ?? 0) <= 256_000;
+}
+
 /** One active run, including its research parts. Never shared across runs or saved on disk.
- * The gateway still checks every call. Only public web I/O is shared, never an approval or a model answer. */
+ * The gateway still checks every call. Never share an approval, part summary or conversation. */
 export class WebReads {
   /** A scan can select the changed part inside an authorized read, without a second fetch. */
   constructor(readonly selectPart?: (page: FetchedPage, parts: readonly string[]) => number | undefined) {}
 
-  readonly pages = new RecentReads<FetchedPage>(12, PAGE_TTL_MS, (p) =>
-    p.reuse !== false && p.text.length + (p.menuLinks?.length ?? 0) + (p.title?.length ?? 0) +
-      (p.contact?.length ?? 0) + (p.description?.length ?? 0) <= 256_000,
-  );
+  readonly pages = new RecentReads<FetchedPage>(12, PAGE_TTL_MS, reusablePage);
   readonly searches = new RecentReads<string>(32, 30_000, (s) => s.length <= 24_000);
+  private readonly readings = new WeakMap<FetchedPage, RecentReads<string | null>>();
+
+  /** One short, isolated reading per exact question and enabled model. Refreshing or expiring
+   * the page gives a new object; even a matching URL cannot reuse the previous reading. */
+  readQuestion(page: FetchedPage, modelId: string, question: string, read: () => Promise<string | null>): Promise<string | null> {
+    if (!reusablePage(page)) return read();
+    let entries = this.readings.get(page);
+    if (!entries) {
+      entries = new RecentReads<string | null>(4, PAGE_TTL_MS, (s) => !!s && s.length <= 12_000);
+      this.readings.set(page, entries);
+    }
+    return entries.get(modelId + "\0" + question, false, read);
+  }
 }
 
 /** Coalesce identical requests even before the first one finishes. Failures are always retryable. */

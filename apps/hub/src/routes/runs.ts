@@ -10,7 +10,7 @@ import { asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
-import { runs, toolCalls } from "../db/schema.js";
+import { approvals, runs, toolCalls } from "../db/schema.js";
 import { forbidden, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { listActivity } from "../services/activity.js";
@@ -47,8 +47,17 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/runs/:id", async (req): Promise<RunDetailResponse> => {
     const user = requireUser(req);
     const run = await loadOwnRun(user, paramId(req.params, "Uppdraget"));
-    const calls = await db.select().from(toolCalls).where(eq(toolCalls.runId, run.id)).orderBy(asc(toolCalls.createdAt));
-    return { run: toRun(run), toolCalls: calls.map((c) => toToolCall(c)) };
+    const [calls, waits] = await Promise.all([
+      db.select().from(toolCalls).where(eq(toolCalls.runId, run.id)).orderBy(asc(toolCalls.createdAt)),
+      db.select({ id: approvals.id, createdAt: approvals.createdAt, decidedAt: approvals.decidedAt })
+        .from(approvals).where(eq(approvals.runId, run.id)),
+    ]);
+    return {
+      run: toRun(run), toolCalls: calls.map((c) => toToolCall(c)),
+      approvalTimes: waits.map((w) => ({
+        id: w.id, createdAt: w.createdAt.toISOString(), decidedAt: w.decidedAt?.toISOString() ?? null,
+      })),
+    };
   });
 
   app.post("/runs/:id/stop", async (req): Promise<StopRunResponse> => {

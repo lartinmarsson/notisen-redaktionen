@@ -18,7 +18,7 @@ import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { ImportantMark, ReviewLine } from "../review/review-parts";
 import { RunInfoSheet } from "./run-info-sheet";
-import { type StepItem, TypingBubble } from "./run-steps";
+import { LiveInfoMenu, type StepItem, TypingBubble } from "./run-steps";
 import { FileChips } from "../files/file-chips";
 import { RowMenu } from "../ui/row-menu";
 import { useSaveAsSkill } from "../skills/skill-parts";
@@ -194,6 +194,7 @@ type Props = {
   steps?: StepItem[];
   /** While the answer is being written: what the bot does right now, beside the typing dots. */
   typingLabel?: string | null;
+  onTypingInfo?: () => void;
 };
 
 /**
@@ -309,6 +310,7 @@ export const MessageItem = memo(function MessageItem({
   run,
   steps,
   typingLabel,
+  onTypingInfo,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
@@ -402,7 +404,10 @@ export const MessageItem = memo(function MessageItem({
         {/* The answer's text in a bubble, like the person's own messages; cards and tool rows stay outside it.
             Wide tables and code scroll sideways inside it (markdown.tsx, .prose-msg pre). */}
         {streaming ? (
-          <StreamingReply text={message.text} label={typingLabel} />
+          <div className="flex min-w-0 max-w-full items-start gap-1">
+            <StreamingReply text={message.text} label={typingLabel} />
+            {onTypingInfo && <LiveInfoMenu onInfo={onTypingInfo} />}
+          </div>
         ) : (
           <div
             className={replyStyle}

@@ -23,7 +23,7 @@ function variation(messages: readonly Message[], index: number): number {
   return Math.max(choice, 0);
 }
 
-/** Instant local copy until a real tool update, model-written line or answer arrives. */
+/** A short local reply that can stay in place as the bot changes tools. */
 export function acknowledgment(run: Run, messages: readonly Message[]): string | null {
   const index = run.triggerMessageId
     ? messages.findLastIndex((m) => m.id === run.triggerMessageId && m.senderType === "user")
@@ -52,6 +52,12 @@ export function acknowledgment(run: Run, messages: readonly Message[]): string |
     return say("Jag kollar vilka mejl som väntar på svar.", "Jag går igenom inkorgen och letar efter obesvarade mejl.", "Jag ser efter om något mejl är obesvarat.");
   }
   if (/sammanfatt|summera|kortversion/u.test(q)) return say("Jag plockar ut det viktigaste.", "Jag går igenom det och tar fram huvudpunkterna.", "Jag gör en kort sammanfattning.");
+  if (lookup && /kommun(?:en|fullmäktige|styrelsen)|nämnden/u.test(q) && /beslut|beslöt|beslutat/u.test(q)) {
+    return say("Jag kollar vad som beslutades.", "Jag letar upp beslutet.", "Jag ser efter vad de kom fram till.");
+  }
+  if (/artikel|reportage|nyhetstext/u.test(q) && /intressant|vinkel|nyhetsvärde|läsarna/u.test(q)) {
+    return say("Jag tittar på vad som berör läsarna mest.", "Jag letar efter en tydligare nyhetsvinkel.", "Jag ser vad vi kan lyfta fram i texten.");
+  }
   if (/utkast|formulera|skriv (?:ett|en|om|ihop)/u.test(q)) return say("Jag tar fram ett första förslag.", "Jag skissar på en formulering.", "Jag sätter ihop ett utkast.");
   if (/jämför|skillnaden mellan/u.test(q)) return say("Jag jämför dem.", "Jag går igenom vad som skiljer dem åt.", "Jag ser var de skiljer sig.");
   if (/mejladress|mailadress|e-postadress|saknar (?:mejl|mail|e-post)/u.test(q) && /hitta|leta|ta fram|sök|fyll|komplettera/u.test(q)) return say("Jag letar efter rätt mejladress.", "Jag ser vilka kontaktuppgifter jag kan hitta.", "Jag kollar vad som finns publicerat om kontakten.");
