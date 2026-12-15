@@ -13,7 +13,8 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { runQueue, runs, webhookEvents, webhooks } from "../db/schema.js";
 import { decryptSecret, encryptSecret, sha256 } from "../lib/crypto.js";
-import { AppError, notFound } from "../lib/errors.js";
+import { AppError, conflict, notFound } from "../lib/errors.js";
+import { readRelayInbox, relayInboxUrl } from "./relay-inbox.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { botBlockReason, findBot, privateThreadId } from "../services/bots.js";
@@ -58,6 +59,10 @@ export interface DeliveryOutcome {
 
 const unauthorized = (message: string): DeliveryOutcome => ({ statusCode: 401, body: { error: { code: "unauthorized", message } } });
 
+function requireOrdinaryWebhook(row: WebhookRow) {
+  if (row.relayInbox) throw conflict("Den här inkorgen hanteras i Notisen Relay. Du kan pausa aviseringarna i Stringer.");
+}
+
 /**
  * Webhook triggers (R-06, R-07): an outside system POSTs a signed event; the bot works on the
  * owner's task with the event as untrusted data (G-07), in its own thread, trigger "webhook".
@@ -77,10 +82,11 @@ export class WebhookService {
   toWebhook(r: WebhookRow): Webhook {
     return {
       id: r.id,
+      ...(r.relayInbox ? { relayInbox: true } : {}),
       botId: r.botId,
       name: r.name,
       task: r.task,
-      url: `${this.app.config.publicUrl}/hooks/${r.id}`,
+      url: r.relayInbox ? relayInboxUrl(this.app.config.webOrigin, r.id) : `${this.app.config.publicUrl}/hooks/${r.id}`,
       paused: r.paused,
       maxPerHour: r.maxPerHour,
       lastEventAt: isoOrNull(r.lastEventAt),
@@ -192,6 +198,7 @@ export class WebhookService {
   }
 
   async update(row: WebhookRow, input: UpdateWebhookRequest): Promise<Webhook> {
+    requireOrdinaryWebhook(row);
     await this.app.skills.assertOwn(row.botId, input.skillId);
     if (input.slackChannelId) await this.app.slack.assertDeliverable(row.botId);
     const [updated] = await this.app.db
@@ -214,6 +221,7 @@ export class WebhookService {
 
   /** A new secret, shown once; the old one stops working at once. */
   async rotate(row: WebhookRow): Promise<{ webhook: Webhook; secret: string }> {
+    requireOrdinaryWebhook(row);
     const { secret, secretEnc } = this.newSecret();
     const [updated] = await this.app.db
       .update(webhooks)
@@ -237,6 +245,7 @@ export class WebhookService {
   }
 
   async remove(row: WebhookRow): Promise<void> {
+    requireOrdinaryWebhook(row);
     await this.app.db.transaction(async (tx) => {
       const queued = await tx
         .select({ id: webhookEvents.id })
@@ -264,6 +273,7 @@ export class WebhookService {
 
   /** The owner's test event: runs like a real one, without signature or rate limit. */
   async test(row: WebhookRow, payload: Record<string, unknown> | undefined): Promise<WebhookEvent> {
+    requireOrdinaryWebhook(row);
     if (row.paused) throw new AppError(409, "webhook_paused", `Webhooken "${row.name}" är pausad. Återuppta den för att skicka ett testevent.`);
     const body = JSON.stringify(payload ?? { test: true, message: "Testevent från Stringer" });
     const out = await this.accept(row.id, `test-${randomUUID()}`, Buffer.from(body), { test: true });
@@ -311,6 +321,14 @@ export class WebhookService {
         secret = this.dummySecret;
       }
     }
+    if (row?.relayInbox) {
+      const signed = header("x-relay-signature");
+      const relay = readRelayInbox(secret, signed, raw, this.now());
+      if (secret === this.dummySecret || relay.kind === "invalid") return unauthorized("Ogiltig Relay-leverans.");
+      // Test and non-inbox events do not create a chat message or consume an event slot.
+      if (relay.kind !== "message") return { statusCode: 200, body: { status: "skipped", eventId: relay.kind } };
+      return this.deliverVerified(row.id, relay.eventId, relay.body, sha256(signed), row.secretEnc, relay.notice);
+    }
     const valid = sameSignature(signWebhook(secret, timestamp, raw), signature) && !!row && secret !== this.dummySecret;
     if (!valid) return unauthorized("Ogiltig eller saknad signatur.");
     const sentAt = /^\d{1,13}$/.test(timestamp) ? Number(timestamp) * 1000 : NaN;
@@ -319,7 +337,11 @@ export class WebhookService {
     }
     const eventId = header(EVENT_ID_HEADER).slice(0, 200) || sha256(`${timestamp}.${raw.toString("utf8")}`);
     // The event id is not signed: a captured request sent again with a new id is still the same signed request.
-    const out = await this.accept(row!.id, eventId, raw, { test: false, signatureHash: sha256(signature) });
+    return this.deliverVerified(row!.id, eventId, raw, sha256(signature), row!.secretEnc);
+  }
+
+  private async deliverVerified(id: string, eventId: string, raw: Buffer, signatureHash: string, verifiedKey: string, notice?: string): Promise<DeliveryOutcome> {
+    const out = await this.accept(id, eventId, raw, { test: false, signatureHash, verifiedKey, notice });
     switch (out.kind) {
       case "not_found":
         return unauthorized("Ogiltig eller saknad signatur.");
@@ -339,7 +361,7 @@ export class WebhookService {
     webhookId: string,
     eventId: string,
     raw: Buffer,
-    opts: { test: boolean; signatureHash?: string },
+    opts: { test: boolean; signatureHash?: string; verifiedKey?: string; notice?: string },
   ): Promise<{ kind: "not_found" | "paused" | "duplicate" } | { kind: "rate_limited"; limit: number } | { kind: "event"; event: WebhookEventRow }> {
     const now = this.now();
     let started: { threadId: string; bot: BotRow; message: MessageRow } | null = null;
@@ -348,7 +370,8 @@ export class WebhookService {
       .transaction(async (tx) => {
         // One delivery at a time per trigger: the duplicate check and the hourly count hold.
         const [hook] = await tx.select().from(webhooks).where(eq(webhooks.id, webhookId)).for("update");
-        if (!hook) return { kind: "not_found" as const };
+        if (!hook || !!hook.relayInbox !== !!opts.notice || (opts.verifiedKey && hook.secretEnc !== opts.verifiedKey))
+          return { kind: "not_found" as const };
         hookRow = hook;
         if (hook.paused) return { kind: "paused" as const };
         const [dup] = await tx
@@ -397,6 +420,17 @@ export class WebhookService {
             .returning();
           return { kind: "event" as const, event: event! };
         }
+        if (opts.notice) {
+          // A Messenger ping does not run a model or tools. Only server-built
+          // navigation and a plain page label enter the bot's conversation.
+          const text = opts.notice;
+          const [event] = await tx.insert(webhookEvents)
+            .values({ ...base, status: "completed", startedAt: now, endedAt: now, result: text }).returning();
+          const threadId = await privateThreadId(tx, bot.id);
+          const message = await insertMessageRow(tx, { threadId, senderType: "bot", senderBotId: bot.id, text, webhookId: hook.id });
+          started = { threadId, bot, message };
+          return { kind: "event" as const, event: event! };
+        }
         const [event] = await tx
           .insert(webhookEvents)
           .values({ ...base, status: "queued" })
@@ -438,7 +472,7 @@ export class WebhookService {
     }
     if (s) {
       publishMessageCreated(this.app, s.bot, s.message);
-      await this.app.engine.drain(s.threadId);
+      if (!hook?.relayInbox) await this.app.engine.drain(s.threadId);
     }
     await this.publishEvent(out.event.id);
     const [fresh] = await this.app.db.select().from(webhookEvents).where(eq(webhookEvents.id, out.event.id));

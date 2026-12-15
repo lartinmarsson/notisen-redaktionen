@@ -66,6 +66,8 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
   // A new webhook secret lives only here, in memory, until closed.
   const [secret, setSecret] = useState<string | null>(null);
   const s = a.source;
+  const { relayInbox } = actions;
+  const configurableTrigger = !relayInbox && (s.kind === "webhook" || s.kind === "board" || s.kind === "connector");
 
   if (editing && s.kind === "routine") {
     return (
@@ -84,7 +86,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
   }
 
   const rotate =
-    s.kind === "webhook"
+    s.kind === "webhook" && !relayInbox
       ? () =>
           void api
             .rotateWebhook(s.webhook.id)
@@ -131,14 +133,28 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
               Ändra
             </Button>
           )}
-          <span className="ml-auto">
-            <RowMenu label={`Fler val för ${a.name}`} items={menu} alwaysVisible />
-          </span>
+          {relayInbox ? (
+            <p className="min-w-48 flex-1 text-[13px] leading-relaxed text-text-3">
+              Pausen gäller bara i Stringer. Du hanterar prenumerationen i Relay.
+            </p>
+          ) : (
+            <span className="ml-auto">
+              <RowMenu label={`Fler val för ${a.name}`} items={menu} alwaysVisible />
+            </span>
+          )}
         </div>
       )}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13.5px]">
-        <Fact label="När">{a.when}</Fact>
+        {relayInbox ? (
+          <>
+            <Fact label="Källa">Notisen Relay · Messenger</Fact>
+            <Fact label="När">Nytt meddelande</Fact>
+            <Fact label="Sidor">Alla Facebook-sidor</Fact>
+          </>
+        ) : (
+          <Fact label="När">{a.when}</Fact>
+        )}
         {s.kind === "routine" && s.routine.nextRuns.length > 0 && (
           <Fact label="Nästa">
             <ul data-testid="detail-next-runs">
@@ -188,7 +204,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           </Fact>
         )}
       </dl>
-      {(s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
+      {configurableTrigger && (
         <SkillSelect
           id="detail-skill"
           botId={a.botId}
@@ -203,7 +219,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           }
         />
       )}
-      {(s.kind === "webhook" || s.kind === "board" || s.kind === "connector") && (
+      {configurableTrigger && (
         <SlackChannelSetting
           botId={a.botId}
           botName={bot?.name ?? "boten"}
@@ -219,22 +235,22 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
         <GroupDialog open onOpenChange={actions.setGroupOpen} name={a.name} current={a.group} onSave={actions.saveGroup} />
       )}
 
-      {a.task && s.kind !== "scan" && s.kind !== "brief" && (
+      {(relayInbox || a.task) && s.kind !== "scan" && s.kind !== "brief" && (
         <div>
           <h3 className="mb-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Uppgift</h3>
           <p className="text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-task">
-            {a.task}
+            {relayInbox ? `${bot?.name ?? "Ralle"} aviserar dig bara i chatten. Inga automatiska svar skickas.` : a.task}
           </p>
         </div>
       )}
 
       {s.kind === "webhook" &&
-        (secret ? (
+        (secret && !relayInbox ? (
           <SecretReveal secret={secret} webhook={s.webhook} onClose={() => setSecret(null)} />
         ) : (
           <div className="flex flex-col gap-1">
             <CopyField label="Adress" value={s.webhook.url} testId="webhook-row-url" />
-            <p className="text-xs text-text-3">Hemligheten skapades {formatWhen(s.webhook.secretCreatedAt)}.</p>
+            {!relayInbox && <p className="text-xs text-text-3">Hemligheten skapades {formatWhen(s.webhook.secretCreatedAt)}.</p>}
           </div>
         ))}
 

@@ -179,7 +179,7 @@ export function WebhookHistory({ webhook }: { webhook: Webhook }) {
           {e.error && <span className="text-danger">{e.error}</span>}
           {e.deliveryError && (
             <span className="text-danger" data-testid="delivery-error">
-              Kom inte fram till Slack: {e.deliveryError}
+              {webhook.relayInbox === true ? e.deliveryError : `Kom inte fram till Slack: ${e.deliveryError}`}
             </span>
           )}
           {e.checkStatus && <span className="text-text-3">{SELF_CHECK_STATUS_LABELS[e.checkStatus]}</span>}

@@ -1283,6 +1283,8 @@ export const webhooks = pgTable(
   "webhooks",
   {
     id: id(),
+    /** Dedicated, notification-only Messenger inbox. Never inferred from unauthenticated headers. */
+    relayInbox: boolean("relay_inbox"),
     botId: uuid("bot_id")
       .notNull()
       .references(() => bots.id, { onDelete: "cascade" }),

@@ -288,6 +288,8 @@ export type RoutineRunResponse = z.infer<typeof RoutineRunResponseSchema>;
 
 export const WebhookSchema = z.object({
   id: IdSchema,
+  /** Managed Notisen Relay subscription. Only set by the server. */
+  relayInbox: z.boolean().optional(),
   botId: IdSchema,
   name: z.string(),
   /** What the bot does with each event: the owner's text. The event data is untrusted (G-07). */

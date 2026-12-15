@@ -110,11 +110,11 @@ export function AutomationRow({
           {st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
           {showGroup && <GroupMark group={a.group} />}
           {a.source.kind === "routine" && a.source.routine.important && <ImportantMark title="Rutinens svar granskas av en annan modell" />}
-          {a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
+          {!actions.relayInbox && a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
         </span>
         <span className="flex items-center gap-1.5 text-[13px] text-text-3">
           <span className="truncate" data-testid="automation-when">
-            {a.when}
+            {actions.relayInbox ? "Messenger · Alla Facebook-sidor" : a.when}
           </span>
           {(a.event || a.nextRunAt) && (
             <span className="shrink-0 sm:hidden">

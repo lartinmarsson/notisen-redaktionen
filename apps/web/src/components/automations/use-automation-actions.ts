@@ -45,6 +45,8 @@ function pollToast({ poll, trigger }: ConnectorTriggerPollResponse, word: string
 
 export type AutomationActions = {
   busy: boolean;
+  /** Relay manages the subscription. Stringer can only pause local notifications. */
+  relayInbox: boolean;
   /** Kör nu (routines, scans, the brief; a webhook's test event). */
   runNow: (() => void) | null;
   runLabel: string;
@@ -73,6 +75,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
   };
   const paused = a.status === "paused";
   const s = a.source;
+  const relayInbox = s.kind === "webhook" && s.webhook.relayInbox === true;
 
   let runNow: (() => void) | null = null;
   let runLabel = "Kör nu";
@@ -103,6 +106,12 @@ export function useAutomationActions(a: Automation, botName: string): Automation
       delText = `Rutinen ”${s.routine.name}” och dess historik försvinner.`;
       break;
     case "webhook":
+      toggle = () =>
+        act(async () => {
+          const res = paused ? await api.resumeWebhook(s.webhook.id) : await api.pauseWebhook(s.webhook.id);
+          upsertWebhook(qc, res.webhook);
+        });
+      if (relayInbox) break;
       runLabel = "Skicka testevent";
       runNow = paused
         ? null
@@ -112,11 +121,6 @@ export function useAutomationActions(a: Automation, botName: string): Automation
               upsertWebhookEvent(qc, res.event);
               toast.info("Ett testevent skickades.");
             });
-      toggle = () =>
-        act(async () => {
-          const res = paused ? await api.resumeWebhook(s.webhook.id) : await api.pauseWebhook(s.webhook.id);
-          upsertWebhook(qc, res.webhook);
-        });
       del = async () => {
         await api.deleteWebhook(s.webhook.id);
         removeWebhook(qc, s.webhook.botId, s.webhook.id);
@@ -197,6 +201,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
   const kindWord = s.kind === "routine" ? "rutinen" : s.kind === "webhook" ? "webhooken" : "bevakningen";
   return {
     busy,
+    relayInbox,
     runNow,
     runLabel,
     toggle: toggle!,
@@ -209,7 +214,7 @@ export function useAutomationActions(a: Automation, botName: string): Automation
       // The quick actions too: on a touch screen the row shows only "…".
       if (runNow) items.push({ key: "run", label: runLabel, onSelect: runNow });
       items.push({ key: "toggle", label: toggleLabel, onSelect: toggle! });
-      if (edit) items.push({ key: "edit", label: "Ändra", onSelect: edit });
+      if (edit && !relayInbox) items.push({ key: "edit", label: "Ändra", onSelect: edit });
       if (saveGroup) items.push({ key: "group", label: a.group ? "Byt grupp …" : "Lägg i grupp …", onSelect: () => setGroupOpen(true) });
       if (del) {
         const run = del;
