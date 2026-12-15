@@ -1,7 +1,7 @@
 import { DeviceLink } from "@/components/device-link";
 import { SignInFlow } from "@/components/sign-in-flow";
 
-export const metadata = { title: "Koppla dator · Stringer", robots: { index: false, follow: false } };
+export const metadata = { title: "Koppla enhet · Stringer", robots: { index: false, follow: false } };
 
 export default function Page() {
   return (

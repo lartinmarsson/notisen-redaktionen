@@ -13,7 +13,8 @@ import {
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { boardPosts, bots, runQueue, suggestionRules, suggestions, users } from "../db/schema.js";
+import { boardPosts, bots, messages, runQueue, suggestionRules, suggestions, users } from "../db/schema.js";
+import type { WebReads } from "../gateway/web-reads.js";
 import { safeName } from "../engine/prompt.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull, stockholmDate } from "../lib/time.js";
@@ -22,6 +23,7 @@ import { type BlockReason, botBlockReason, findBot, privateThreadId, setBotStatu
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { inWorkHours, nextWorkStart, workHoursOf } from "./worktime.js";
+import { candidateWatch, discoveryBrief, discoveryWatch, isSourceProposal, watchKey } from "./source-discovery.js";
 
 export type SuggestionRow = typeof suggestions.$inferSelect;
 export type SuggestionRuleRow = typeof suggestionRules.$inferSelect;
@@ -62,6 +64,7 @@ export function rankOrder(a: SuggestionRow, b: SuggestionRow): number {
 }
 
 export interface NewSuggestion {
+  proposeSources?: boolean;
   title: string;
   why: string;
   sources: SuggestionSource[];
@@ -97,6 +100,7 @@ export class SuggestionService {
       title: r.title,
       why: r.why,
       sources: r.sources,
+      ...(isSourceProposal(r) ? { sourceProposal: true as const } : {}),
       action: r.action,
       urgent: r.urgent,
       urgentReason: r.urgentReason,
@@ -159,7 +163,7 @@ export class SuggestionService {
   // ------------------------------------------------------------------ the scan's tool
 
   /** create_suggestion: stores the suggestion unless it is a duplicate. Returns the text for the model. */
-  async createFromScan(botId: string, runId: string, input: NewSuggestion): Promise<string> {
+  async createFromScan(botId: string, runId: string, input: NewSuggestion, reads?: WebReads): Promise<string> {
     const { db } = this.app;
     const bot = await findBot(db, botId);
     if (!bot) return "Fel: Boten finns inte.";
@@ -172,12 +176,30 @@ export class SuggestionService {
     if (Number(n) >= MAX_SUGGESTIONS_PER_SCAN) {
       return `Sparades inte: en genomsökning får göra högst ${MAX_SUGGESTIONS_PER_SCAN} förslag. Välj de viktigaste.`;
     }
+    if (input.proposeSources) {
+      const watch = discoveryWatch(bot);
+      if (!watch || !reads || input.boardPostId || !(await discoveryBrief(db, bot, now))) {
+        return "Sparades inte. Källförslag är inte aktuella i den här genomsökningen.";
+      }
+      const next = candidateWatch(watch, input.sources, reads);
+      if (!next) return "Sparades inte. Använd bara nya offentliga https-sidor som du precis läst med web_fetch utan fråga, utan parametrar.";
+      const urls = next.sources.slice(watch.sources.length);
+      input = {
+        ...input,
+        title: urls.length === 1 ? "Jag hittade en ny källa. Ska jag lägga till den i bevakningen?" :
+          `Jag hittade ${urls.length} nya källor. Ska jag lägga till dem i bevakningen?`,
+        why: input.why.slice(0, 400),
+        sources: urls.map((url) => ({ title: url, url })),
+        action: "Lägg till " + (urls.length === 1 ? "sidan" : "sidorna") + " i min befintliga bevakning från nästa kontroll.",
+        urgent: false, urgentReason: null, importance: 2,
+      };
+    }
     if (input.boardPostId) {
       const [post] = await db.select().from(boardPosts).where(eq(boardPosts.id, input.boardPostId));
       if (!post) return "Sparades inte: inlägget finns inte på anslagstavlan.";
       if (post.status !== "open") return "Sparades inte: inlägget är redan taget eller klart.";
     }
-    const key = dedupeKey(input.title);
+    const key = input.proposeSources ? watchKey(bot) : dedupeKey(input.title);
     const existing = await db
       .select()
       .from(suggestions)
@@ -187,7 +209,9 @@ export class SuggestionService {
           or(inArray(suggestions.status, ["open", "snoozed"]), gt(suggestions.decidedAt, new Date(now.getTime() - RECENT_DECIDED_MS))),
         ),
       );
-    const dup = existing.find((s) => similar(s.dedupeKey, key) || (!!input.boardPostId && s.boardPostId === input.boardPostId));
+    const dup = existing.find((s) => input.proposeSources
+      ? isSourceProposal(s) && s.sources.some((old) => input.sources.some((source) => source.url === old.url))
+      : similar(s.dedupeKey, key) || (!!input.boardPostId && s.boardPostId === input.boardPostId));
     if (dup) {
       return `Sparades inte: det finns redan ett liknande förslag ("${dup.title}", ${statusText[dup.status]}). Upprepa inte förslag.`;
     }
@@ -265,6 +289,7 @@ export class SuggestionService {
       .where(eq(suggestions.id, row.id))
       .returning();
     await this.publish(updated!);
+    if (deliverNow && isSourceProposal(updated!)) await this.showSourceProposal(updated!);
     const [bot] = await db.select({ name: bots.name }).from(bots).where(eq(bots.id, row.botId));
     await this.app.notifications.notify({
       userId: row.ownerId,
@@ -306,11 +331,59 @@ export class SuggestionService {
         .set({ deliveredAt: now, updatedAt: new Date() })
         .where(and(eq(suggestions.id, s.id), isNull(suggestions.deliveredAt)))
         .returning();
-      if (delivered) await this.publish(delivered);
+      if (delivered) {
+        await this.publish(delivered);
+        if (isSourceProposal(delivered)) await this.showSourceProposal(delivered);
+      }
     }
   }
 
   // ------------------------------------------------------------------ the owner's choices (P-05)
+
+  /** One actionable message in the owner's DM, even after snoozing or a second wake. */
+  private async showSourceProposal(row: SuggestionRow): Promise<void> {
+    const message = await this.app.db.transaction(async (tx) => {
+      const [current] = await tx.select().from(suggestions).where(eq(suggestions.id, row.id)).for("update");
+      if (!current || current.status !== "open" || !current.deliveredAt) return;
+      const bot = await findBot(tx, current.botId);
+      if (!bot || bot.ownerId !== row.ownerId || !discoveryWatch(bot) || watchKey(bot) !== current.dedupeKey || bot.archived || bot.paused) return;
+      const [owner] = await tx.select().from(users).where(eq(users.id, row.ownerId));
+      if (!owner || owner.deactivatedAt || !this.app.notifications.wants("suggestion", owner, bot)) return;
+      const threadId = await privateThreadId(tx, bot.id);
+      const [existing] = await tx.select({ id: messages.id }).from(messages)
+        .where(and(eq(messages.threadId, threadId), eq(messages.suggestionId, row.id))).limit(1);
+      if (existing) return;
+      return insertMessageRow(tx, { threadId, senderType: "bot", senderBotId: bot.id, kind: "suggestion",
+        suggestionId: current.id, text: current.title + "\n\n" + current.why });
+    });
+    if (message) publishMessageCreated(this.app, { id: row.botId, ownerId: row.ownerId }, message);
+  }
+
+  /** A source proposal authorizes exactly a watch update, never a model turn,
+   * scheduled job, external send or a second tool call. */
+  private async acceptSources(row: SuggestionRow, user: UserRow): Promise<Suggestion> {
+    const accepted = await this.app.db.transaction(async (tx) => {
+      const [bot] = await tx.select().from(bots).where(and(eq(bots.id, row.botId), eq(bots.ownerId, user.id))).for("update");
+      if (!bot || row.ownerId !== user.id) throw notFound("Förslaget");
+      const [locked] = await tx.select().from(suggestions).where(and(eq(suggestions.id, row.id),
+        eq(suggestions.ownerId, user.id), eq(suggestions.botId, bot.id))).for("update");
+      if (!locked) throw notFound("Förslaget");
+      this.assertOpen(locked);
+      const watch = discoveryWatch(bot);
+      const next = watch && watchKey(bot) === locked.dedupeKey ? candidateWatch(watch, locked.sources) : null;
+      if (!next || bot.paused || bot.archived) throw conflict("Bevakningen har ändrats eller är pausad. Kontrollera källorna i Automatik.");
+      const now = new Date();
+      // Only append, so the existing per-index hashes remain valid.
+      await tx.update(bots).set({ scanWatch: next, updatedAt: now }).where(eq(bots.id, bot.id));
+      const [updated] = await tx.update(suggestions).set({ status: "accepted", decidedAt: now, snoozedUntil: null, updatedAt: now })
+        .where(eq(suggestions.id, locked.id)).returning();
+      return updated!;
+    });
+    await this.log(user, accepted, "suggestion.accepted", { addedSources: accepted.sources.length });
+    await this.app.scans.publish(row.botId);
+    await this.publish(accepted);
+    return this.view(accepted);
+  }
 
   private assertOpen(row: SuggestionRow): void {
     if (row.status !== "open" && row.status !== "snoozed") throw conflict("Förslaget är redan avgjort.");
@@ -324,6 +397,7 @@ export class SuggestionService {
     if (!bot) throw notFound("Boten");
     const blocked = await botBlockReason(db, bot);
     if (blocked) throw conflict(BLOCKED_TEXT[blocked](bot.name));
+    if (isSourceProposal(row)) return this.acceptSources(row, user);
     if (row.boardPostId) {
       const [post] = await db.select().from(boardPosts).where(eq(boardPosts.id, row.boardPostId));
       if (!post) throw conflict("Inlägget på anslagstavlan finns inte längre.");
@@ -424,6 +498,7 @@ export class SuggestionService {
   /** Gör till rutin: a routine proposal from the suggested action; the owner confirms it as usual. */
   async toRoutine(row: SuggestionRow): Promise<{ suggestion: Suggestion; proposal: RoutineProposal }> {
     this.assertOpen(row);
+    if (isSourceProposal(row)) throw conflict("Källor läggs till direkt i bevakningen.");
     const bot = await findBot(this.app.db, row.botId);
     if (!bot) throw notFound("Boten");
     const proposal = await this.app.routines.propose(bot, row.action, { fromSuggestion: true });
@@ -434,6 +509,7 @@ export class SuggestionService {
   async assertConvertible(bot: BotRow, suggestionId: string): Promise<void> {
     const [row] = UUID.test(suggestionId) ? await this.app.db.select().from(suggestions).where(eq(suggestions.id, suggestionId)) : [];
     if (!row || row.botId !== bot.id) throw notFound("Förslaget");
+    if (isSourceProposal(row)) throw conflict("Källor läggs till direkt i bevakningen.");
     this.assertOpen(row);
   }
 

@@ -193,6 +193,46 @@ export function SuggestionCard({ suggestion, context }: { suggestion: Suggestion
     });
 
   const sources = suggestion.sources;
+  if (suggestion.sourceProposal) {
+    return (
+      <section className="flex min-w-0 flex-col gap-2.5 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3"
+        data-testid="suggestion-card" data-suggestion-id={suggestion.id} data-status={suggestion.status} aria-label={`Källförslag från ${suggestion.botName}`}>
+        {context}
+        <div className="flex items-center justify-between gap-2 text-[12.5px] text-text-3">
+          <span>{suggestion.botName}</span>
+          <span>{formatWhen(suggestion.createdAt)}</span>
+        </div>
+        <p className="text-[15px] leading-relaxed" data-testid="suggestion-title">{suggestion.title}</p>
+        <p className="text-[14px] leading-relaxed text-text-2 [overflow-wrap:anywhere]" data-testid="suggestion-why">{suggestion.why}</p>
+        <ul className="space-y-1 text-[13.5px]" data-testid="suggestion-sources">
+          {sources.map((source) => {
+            const href = safeUrl(source.url);
+            return <li key={source.url} className="[overflow-wrap:anywhere]">
+              {href ? <a href={href} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer"
+                className="text-accent-text underline underline-offset-2" data-testid="suggestion-source-link">{href}</a> : source.title}
+            </li>;
+          })}
+        </ul>
+        {answerable ? (
+          <div className="flex flex-wrap gap-2" data-testid="suggestion-actions">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void accept()} data-testid="suggestion-accept">
+              Ja, lägg till {sources.length === 1 ? "källan" : `alla ${sources.length}`}
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => void dismiss(false, "")} data-testid="suggestion-dismiss-open">Nej tack</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPanel(panel === "snooze" ? null : "snooze")}
+              aria-expanded={panel === "snooze"} data-testid="suggestion-snooze-open">Senare</Button>
+          </div>
+        ) : (
+          <p role="status" className="text-[13px] text-text-2">
+            {suggestion.status === "accepted" ? "Tillagt i bevakningen från nästa kontroll." : "Avfärdat."}
+          </p>
+        )}
+        {answerable && panel === "snooze" && <SnoozePanel onSnooze={(u) => void snooze(u)} busy={busy} />}
+        {suggestion.status === "snoozed" && suggestion.snoozedUntil && <p className="text-[13px] text-text-3">Tillbaka {formatAhead(suggestion.snoozedUntil)}</p>}
+        <ErrorText error={error} />
+      </section>
+    );
+  }
   return (
     <section
       className={`overflow-hidden rounded-xl border bg-surface ${answerable && suggestion.status === "open" ? "border-accent/40" : "border-line"}`}

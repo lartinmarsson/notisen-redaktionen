@@ -69,6 +69,7 @@ export const searchConversationsTool = defineTool({
            and exists (select 1 from thread_participants p where p.thread_id = t.id and p.bot_id = ${ctx.botId})
            and exists (select 1 from thread_participants p where p.thread_id = t.id and p.user_id = ${ctx.ownerId})
            and m.status = 'complete'
+           and m.kind <> 'ack'
            and m.superseded = false
            and (m.run_id is null or m.run_id <> ${ctx.runId})
            and ((m.sender_type = 'user' and m.sender_user_id = ${ctx.ownerId})

@@ -1,5 +1,6 @@
 import { ACTIVE_RUN_STATUSES, eligibleForClaudeFallback, type ModelTier, type RunStatus } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { runReadMail } from "../db/mail-source.js";
 import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
 import { resolveInWorkspace } from "../gateway/tools/workspace.js";
@@ -15,6 +16,7 @@ import {
   bots,
   browserScreenshots,
   connectorTriggerEvents,
+  connectorTriggers,
   exchanges,
   groups,
   messages,
@@ -95,7 +97,7 @@ import {
   sameProvider,
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
-import { isDemoModelId, landQuickCall, quickAckApplies, startQuickAck } from "./ack.js";
+import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckApplies, scheduleReceipt, startQuickAck } from "./ack.js";
 import { compactTurns } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
@@ -189,21 +191,16 @@ interface ActiveLoop {
 }
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
-interface RunCtx {
+interface RunCtx extends AckRun {
   memorySelection?: RunRow["memorySelection"];
   scanHasPosts?: boolean;
   checkedWatch?: BotRow["scanWatch"];
   scanCheck?: BotRow["scanCheck"];
   webReads: WebReads;
-  run: RunRow;
   state: RunState;
-  bot: BotRow;
   owner: UserRow;
-  signal: AbortSignal;
   /** The model the loop calls (the tier's; the fallback's once one took over). */
   model?: ResolvedModel;
-  /** Speed: the quick line shown as the status line until the first model call is done (memory only). */
-  ackLine?: string;
   /** R5: the latest model call's system prompt, lent to delegate_research's parts (memory only). */
   system?: string;
   /** B-07: the switch to the fallback model, shared by calls that fail at the same time (research parts). */
@@ -818,6 +815,7 @@ export class RunEngine implements AgentEngine {
 
     const fresh = claimed.state === null;
     const rc: RunCtx = { run: claimed, state: claimed.state ?? emptyRunState(), bot, owner, signal, webReads: new WebReads() };
+    if (claimed.untrustedMail || rc.state.mailSource) this.markMailSource(rc);
     this.publishRun(rc);
     await publishBot(this.app, bot.id);
 
@@ -878,6 +876,8 @@ export class RunEngine implements AgentEngine {
       await this.loop(rc);
     } catch (err) {
       await this.handleError(rc, err);
+    } finally {
+      await cancelReceipt(rc);
     }
   }
 
@@ -949,6 +949,25 @@ export class RunEngine implements AgentEngine {
     }
   }
 
+  /** Source markers are monotonic within a run. Replaying a past answer sets
+   * only untrustedMail, so ordinary later answers do not renew its provenance. */
+  private markMailSource(rc: RunCtx): void {
+    rc.state.mailSource = true;
+    rc.state.untrustedMail = true;
+    rc.state.tainted = true;
+  }
+
+  /** Only the provenance bit crosses bots. The asker's state may still be parked
+   * when the recipient starts. A completed run keeps its source bit on runs. */
+  private async inheritExchangeMail(rc: RunCtx, sourceRunId: string | null | undefined): Promise<void> {
+    if (!sourceRunId) return;
+    const [source] = await this.app.db
+      .select({ mail: runReadMail, active: sql<boolean>`(${runs.state}->>'untrustedMail')::boolean` })
+      .from(runs)
+      .where(eq(runs.id, sourceRunId));
+    if (source?.mail || source?.active) this.markMailSource(rc);
+  }
+
   private async initState(rc: RunCtx): Promise<void> {
     const { db, config } = this.app;
     if (rc.run.groupId) return this.initGroupState(rc);
@@ -974,9 +993,20 @@ export class RunEngine implements AgentEngine {
     if (rc.run.trigger === "connector_trigger") {
       const turn = await this.app.connectorTriggers.runTurn(rc.run, rc.owner.name);
       if (!turn) throw new RunFailure("Bevakningen finns inte längre.");
+      const [source] = rc.run.connectorTriggerEventId ? await db
+        .select({ kind: connectorTriggers.kind })
+        .from(connectorTriggerEvents)
+        .innerJoin(connectorTriggers, eq(connectorTriggers.id, connectorTriggerEvents.triggerId))
+        .where(eq(connectorTriggerEvents.id, rc.run.connectorTriggerEventId)) : [];
+      if (source?.kind === "mail") this.markMailSource(rc);
       return this.initFromTrigger(rc, turn);
     }
     const [trigger] = rc.run.triggerMessageId ? await db.select().from(messages).where(eq(messages.id, rc.run.triggerMessageId)) : [];
+    if (trigger?.senderType === "user" && trigger.senderUserId === rc.owner.id && trigger.runId === rc.run.id &&
+        trigger.threadId === rc.run.threadId && trigger.kind === "chat" && !trigger.steered) {
+      rc.triggerText = trigger.text;
+      scheduleReceipt(this.app, rc, trigger.text);
+    }
     const h = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens, {
       botId: rc.bot.id,
       traceRuns: config.contextToolTraceRuns,
@@ -986,6 +1016,7 @@ export class RunEngine implements AgentEngine {
     rc.state.history = h.messages;
     // G-07, M-04: a replayed run that read outside content makes this one tainted too, with its addresses.
     if (h.tainted) rc.state.tainted = true;
+    if (h.untrustedMail) rc.state.untrustedMail = true;
     if (h.seenUrls.length) rc.state.seenUrls = mergeSeen(rc.state.seenUrls ?? [], h.seenUrls, []);
     await this.saveState(rc);
   }
@@ -998,6 +1029,7 @@ export class RunEngine implements AgentEngine {
     const found = rc.run.exchangeId ? await this.app.exchanges.runContext(rc.run.exchangeId) : null;
     if (!found) throw new RunFailure("Frågan som uppdraget skulle svara på finns inte längre.");
     const { ex, context } = found;
+    await this.inheritExchangeMail(rc, ex.askerRunId);
     rc.state.exchange = context;
     rc.state.tainted = true;
     rc.state.history = [];
@@ -1016,6 +1048,7 @@ export class RunEngine implements AgentEngine {
     const found = rc.run.exchangeId ? await this.app.exchanges.runContext(rc.run.exchangeId) : null;
     if (!found) throw new RunFailure("Överlämningen som uppdraget gällde finns inte längre.");
     const { ex, context } = found;
+    await this.inheritExchangeMail(rc, ex.askerRunId);
     rc.state.exchange = context;
     await this.initFromTrigger(
       rc,
@@ -1029,7 +1062,8 @@ export class RunEngine implements AgentEngine {
    * Started by another bot (group_turn): no person's text, so tainted and no memory tools.
    */
   private async initGroupState(rc: RunCtx): Promise<void> {
-    const { turns, userIds } = await this.app.groups.conversation(rc.run, rc.owner.name, this.app.config.contextHistoryTokens);
+    const { turns, userIds, untrustedMail } = await this.app.groups.conversation(rc.run, rc.owner.name, this.app.config.contextHistoryTokens);
+    if (untrustedMail) rc.state.untrustedMail = true;
     rc.state.history = turns;
     if (turns.at(-1)?.role !== "user") {
       rc.state.turns.push({ role: "user", content: "[Din tur i gruppchatten – svara på din del.]" });
@@ -1196,6 +1230,7 @@ export class RunEngine implements AgentEngine {
     if (rc.run.triggerMessageId) rc.state.injectedMessageIds.push(rc.run.triggerMessageId);
     // G-07: a replayed run that read outside content taints even the owner's own routine.
     rc.state.tainted = (opts.tainted ?? true) || h.tainted;
+    if (h.untrustedMail) rc.state.untrustedMail = true;
     if (h.seenUrls.length) rc.state.seenUrls = mergeSeen(rc.state.seenUrls ?? [], h.seenUrls, []);
     rc.state.memoryBlocked = true;
     stampRunStart(rc.state, rc.run.startedAt ?? new Date());
@@ -1240,7 +1275,8 @@ export class RunEngine implements AgentEngine {
   }
 
   private async excerpt(messageId: string): Promise<string | null> {
-    const [m] = await this.app.db.select({ text: messages.text }).from(messages).where(eq(messages.id, messageId));
+    const [m] = await this.app.db.select({ text: messages.text }).from(messages)
+      .where(and(eq(messages.id, messageId), notInArray(messages.kind, ["ack"])));
     return m ? m.text.slice(0, 200) : null;
   }
 
@@ -1494,7 +1530,7 @@ export class RunEngine implements AgentEngine {
     const [draftRow] = await this.app.db
       .select()
       .from(messages)
-      .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "bot")))
+      .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "bot"), eq(messages.kind, "chat")))
       .orderBy(sql`${messages.createdAt} desc`)
       .limit(1);
     if (!draftRow) return;
@@ -1978,14 +2014,16 @@ export class RunEngine implements AgentEngine {
       text += delta;
       firstDeltaMs ??= Date.now() - started;
       if (!created) {
-        created = insertMessageRow(db, {
+        const writing = cancelReceipt(rc);
+        const begin = () => insertMessageRow(db, {
           threadId: rc.run.threadId,
           senderType: "bot",
           senderBotId: rc.bot.id,
           text: "",
           runId: rc.run.id,
           status: "streaming",
-        }).then((row) => {
+        });
+        created = (writing ? writing.then(begin) : begin()).then((row) => {
           publishMessageCreated(this.app, rc.bot, row);
           return row;
         });
@@ -2185,6 +2223,10 @@ export class RunEngine implements AgentEngine {
         const settled = await runGroup(this.app.gateway, group);
         // Stopped meanwhile: nothing of the group is kept.
         rc.signal.throwIfAborted();
+        // A preceding call can park the run before the other results are processed.
+        if (settled.some((s) => s.status === "fulfilled" && s.value.kind === "result" && s.value.untrustedMail)) {
+          this.markMailSource(rc);
+        }
         for (let k = 0; k < settled.length; k++) {
           const s = settled[k]!;
           if (s.status === "rejected") throw s.reason;
@@ -2221,6 +2263,7 @@ export class RunEngine implements AgentEngine {
     }
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
     if (out.externalContent) rc.state.tainted = true;
+    if (out.untrustedMail) this.markMailSource(rc);
     if (out.links?.length) this.rememberLinks(rc, out.links);
     if (out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
     if (out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
@@ -2311,6 +2354,8 @@ export class RunEngine implements AgentEngine {
     const content = await this.app.gateway.completeExchange(ex, pending.toolCallRowId, this.invocationBase(rc));
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: content.kind === "result" ? content.content : "" });
     if (content.kind === "result" && content.externalContent) rc.state.tainted = true;
+    if (content.kind === "result" && content.untrustedMail) this.markMailSource(rc);
+    await this.inheritExchangeMail(rc, ex?.targetRunId);
     rc.state.pending = null;
     await this.saveState(rc);
     if (content.kind === "result" && content.endsRun) return this.endAfterDecline(rc, pending.calls, pending.index);
@@ -2328,6 +2373,7 @@ export class RunEngine implements AgentEngine {
       humanSourceMessageId: rc.state.humanSourceMessageId,
       approvedOnceTools: rc.state.approvedOnceTools,
       tainted: rc.state.tainted,
+      untrustedMail: rc.state.untrustedMail === true,
       exchange: rc.state.exchange ?? null,
       memoryBlocked: rc.state.memoryBlocked === true,
       scan: rc.run.trigger === "scan",
@@ -2359,6 +2405,7 @@ export class RunEngine implements AgentEngine {
       return runResearch(
         {
           gateway: this.app.gateway,
+          onMailRead: () => this.markMailSource(rc),
           model: () => rc.model!,
           collectionModel,
           timing: (timing) => recordTiming(this.app.db, run.id, timing),
@@ -2453,6 +2500,7 @@ export class RunEngine implements AgentEngine {
       ...(out.kind === "result" && out.imageIds?.length ? { imageIds: out.imageIds } : {}),
     });
     if (out.kind === "result" && out.externalContent) rc.state.tainted = true;
+    if (out.kind === "result" && out.untrustedMail) this.markMailSource(rc);
     if (out.kind === "result" && out.links?.length) this.rememberLinks(rc, out.links);
     if (out.kind === "result" && out.attachSkill) await this.attachSkill(rc, out.attachSkill, "use_skill");
     if (out.kind === "result" && out.foundTools?.length) this.rememberFoundTools(rc, out.foundTools);
@@ -2477,6 +2525,7 @@ export class RunEngine implements AgentEngine {
       const [row] = await tx
         .update(runs)
         .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true,
+          untrustedMail: rc.state.mailSource === true,
           memorySelection: rc.memorySelection })
         .where(eq(runs.id, rc.run.id))
         .returning();
@@ -2627,6 +2676,7 @@ export class RunEngine implements AgentEngine {
           endedAt: new Date(),
           // Step E: keep whether the run read outside content once its state is cleared.
           tainted: sql`coalesce(${runs.tainted}, false) or coalesce((${runs.state}->>'tainted')::boolean, false)`,
+          untrustedMail: sql`coalesce(${runs.untrustedMail}, false) or coalesce((${runs.state}->>'mailSource')::boolean, false)`,
           state: null,
           stopKind: end.status === "stopped" ? end.reason : null,
         })
@@ -2763,7 +2813,7 @@ export class RunEngine implements AgentEngine {
   private async saveState(rc: RunCtx): Promise<void> {
     await this.app.db
       .update(runs)
-      .set({ state: rc.state, ...(rc.state.tainted ? { tainted: true } : {}) })
+      .set({ state: rc.state, ...(rc.state.tainted ? { tainted: true } : {}), ...(rc.state.mailSource ? { untrustedMail: true } : {}) })
       .where(eq(runs.id, rc.run.id));
   }
 

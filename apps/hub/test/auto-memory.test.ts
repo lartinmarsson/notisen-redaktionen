@@ -2,7 +2,7 @@ import type { Bot, MemoryNote } from "@redaktionen/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { bots, events, memoryJobs, memoryNotes, runQueue, runs } from "../src/db/schema.js";
+import { bots, events, memoryJobs, memoryNotes, runQueue, runs, threads } from "../src/db/schema.js";
 import { defineTool } from "../src/gateway/types.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { parseMemoryActions } from "../src/services/auto-memory.js";
@@ -258,6 +258,37 @@ describe("auto memory: extraction after a person's run", () => {
     expect(prompt).not.toContain("test_fetch_page");
     expect(extractions()[0]).toContain("[1] Läs sidan och sammanfatta. Förresten jobbar jag mest med Kirunanytt.");
     expect((await notesOf(bot)).map((n) => n.text)).toEqual(["Martin arbetar mest med Kirunanytt"]);
+  });
+
+  it("keeps the owner's feedback but never sends a mail-derived answer or stale earlier reply to extraction", async () => {
+    const bot = await newBot({ smartMemory: false, autonomy: "ask" });
+    await talk(bot, "Vad är på gång?", { text: "Tidigare svar 4521." });
+    const cause = await talk(bot, "Jag föredrar korta rubriker.", { text: "Uppgift från inkorgen 7293." });
+    await t.hub.ctx.db.update(runs).set({ untrustedMail: true }).where(eq(runs.id, cause.runId));
+    extractor.push(json([{ op: "add", text: "Martin föredrar korta rubriker.", scope: "bot", source: 2 }]));
+    await t.hub.ctx.autoMemory.tick();
+    const [prompt] = extractions();
+    expect(prompt).toContain("[2] Jag föredrar korta rubriker.");
+    expect(prompt).not.toMatch(/botens_senaste_svar|4521|7293/);
+    expect(await notesOf(bot)).toMatchObject([{ sourceMessageId: cause.messageId, text: "Martin föredrar korta rubriker." }]);
+  });
+
+  it("keeps an answer out of extraction while earlier mail is still in the thread's context", async () => {
+    const bot = await newBot({ smartMemory: false, autonomy: "ask" });
+    const mail = await talk(bot, "Vad kom in?", { text: "Meddelande 3481." });
+    await t.hub.ctx.db.update(runs).set({ untrustedMail: true }).where(eq(runs.id, mail.runId));
+    const replay = await talk(bot, "Sammanfatta igen.", { text: "Sammanfattning 3481." });
+    expect((await dbRun(replay.runId)).untrustedMail).toBe(false);
+    await t.hub.ctx.autoMemory.tick();
+    expect(extractions()[0]).toContain("Sammanfatta igen.");
+    expect(extractions()[0]).not.toMatch(/botens_senaste_svar|3481/);
+
+    // Once the mail falls outside the history window, normal context resumes.
+    const row = await dbRun(replay.runId);
+    await t.hub.ctx.db.update(threads).set({ historyAnchorAt: row.endedAt }).where(eq(threads.id, row.threadId));
+    await talk(bot, "Jag bevakar sport.", { text: "Uppfattat 5176." });
+    await t.hub.ctx.autoMemory.tick();
+    expect(extractions()[1]).toContain("Uppfattat 5176.");
   });
 
   it("drops sensitive notes in code even when the model returns them, and saves at most 5 per job", async () => {

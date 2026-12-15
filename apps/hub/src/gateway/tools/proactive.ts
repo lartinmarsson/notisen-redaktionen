@@ -31,6 +31,7 @@ export const createSuggestionTool: RegisteredTool = {
       urgentReason: z.string().trim().max(500).optional().describe("Vilken del av ägarens regel som gör det brådskande."),
       importance: z.number().int().min(1).max(3).optional().describe("Hur viktigt: 1 (lite), 2 (standard), 3 (mycket)."),
       boardPostId: z.string().uuid().optional().describe("Inlägget på anslagstavlan som förslaget gäller."),
+      proposeSources: z.boolean().optional().describe("Endast när genomsökningen ber om nya bevakningskällor. Ange de 1–3 lästa sidorna i sources."),
     }),
     // It only stores a proposal for the owner; the scan's one exception to read-only (P-02).
     toolClass: "write",
@@ -49,7 +50,8 @@ export const createSuggestionTool: RegisteredTool = {
         urgentReason: args.urgentReason?.trim() || null,
         importance: args.importance ?? 2,
         boardPostId: args.boardPostId ?? null,
-      });
+        proposeSources: args.proposeSources,
+      }, ctx.webReads);
     },
   }),
   onlyInScan: true,

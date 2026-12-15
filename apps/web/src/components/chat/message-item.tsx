@@ -158,9 +158,9 @@ function AnswerMenu({ bot, run, canSaveSkill, steps }: { bot: Speaker; run: Run;
 const replyStyle = "max-w-full min-w-0 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-[1.6] sm:max-w-[85%]";
 
 /** Deltas already arrive once per frame. Parse rich text and enable links only once the message is final. */
-function StreamingReply({ text, label }: { text: string; label?: string | null }) {
+function StreamingReply({ text }: { text: string }) {
   const live = useLiveReplies();
-  if (!live || !text.trim()) return <TypingBubble label={label} />;
+  if (!live || !text.trim()) return <TypingBubble />;
   return (
     <div className={replyStyle} data-testid="bot-bubble" aria-busy="true">
       <span className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="live-reply">{text}</span>
@@ -193,8 +193,7 @@ type Props = {
   run?: Run;
   /** What the run did on the way here (tool rows, questions, decided cards): shown in Visa info, not in the chat. */
   steps?: StepItem[];
-  /** While the answer is being written: what the bot does right now, beside the typing dots. */
-  typingLabel?: string | null;
+  /** While the answer is being written: open its live information. */
   onTypingInfo?: () => void;
 };
 
@@ -310,11 +309,27 @@ export const MessageItem = memo(function MessageItem({
   threadKey,
   run,
   steps,
-  typingLabel,
   onTypingInfo,
 }: Props) {
   const anchor = { id: `msg-${message.id}`, "data-message-id": message.id };
   const ring = highlighted ? "ring-2 ring-accent/60 ring-offset-2 ring-offset-bg rounded-xl" : "";
+
+  // Acknowledgements are plain, permanent chat bubbles. Feedback, the run
+  // menu and any attachments belong to the answer that follows.
+  if (message.kind === "ack") {
+    return (
+      <div {...anchor} className="mt-1 flex gap-3" data-testid="bot-ack" data-bot-id={bot.id}>
+        <div className="w-7 shrink-0 pt-0.5">
+          <BotAvatar avatar={bot.avatar} size={28} />
+        </div>
+        <div className={`min-w-0 flex-1 ${ring}`}>
+          <div className={`${replyStyle} w-fit [overflow-wrap:anywhere]`} title={formatFull(message.createdAt)} data-testid="bot-bubble">
+            {message.text}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind === "board_post") return <BoardPostMessageCard message={message} anchor={anchor} ring={ring} />;
@@ -406,7 +421,7 @@ export const MessageItem = memo(function MessageItem({
             Wide tables and code scroll sideways inside it (markdown.tsx, .prose-msg pre). */}
         {streaming ? (
           <div className="flex min-w-0 max-w-full items-start gap-1">
-            <StreamingReply text={message.text} label={typingLabel} />
+            <StreamingReply text={message.text} />
             {onTypingInfo && <LiveInfoMenu onInfo={onTypingInfo} />}
           </div>
         ) : (

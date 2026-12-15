@@ -133,7 +133,7 @@ test("hover opens live info, which follows the answer without filling the transc
   const { chat, menu, run, finish } = await openChat(page);
   await page.mouse.move(0, 0);
   await expect(menu).toHaveCSS("opacity", "0");
-  await chat.getByTestId("typing-label").hover();
+  await chat.getByTestId("typing-bubble").hover();
   await expect(menu).toHaveCSS("opacity", "1");
   if (shots) await page.screenshot({ path: `${shots}/prestanda-chatt.png`, animations: "disabled" });
   await menu.click();

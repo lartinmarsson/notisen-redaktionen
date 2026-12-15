@@ -89,7 +89,7 @@ export function editorialReceipt(op: EditorialOperation | undefined, args: Args,
 const only = (args: Args, keys: string[]) => Object.keys(args).every(k => keys.includes(k));
 const imagePath = /^workspace(?:-base64)?:(\/workspace\/bifogat\/[a-zA-Z0-9_-]+\/[^/\\\x00-\x1f]+\.(?:jpg|jpeg|png|webp|avif|gif))$/i;
 
-async function currentDirective(db: DbOrTx, inv: Invocation) {
+export async function currentDirective(db: DbOrTx, inv: Invocation) {
   if (!inv.humanSourceMessageId) return null;
   const rows = await db.select({ id: messages.id, text: messages.text })
     .from(messages).where(and(eq(messages.threadId, inv.threadId), eq(messages.runId, inv.runId),

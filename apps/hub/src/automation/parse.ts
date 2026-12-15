@@ -38,6 +38,8 @@ const NUMBER_WORDS: Record<string, number> = {
   tio: 10,
   elva: 11,
   tolv: 12,
+  tretton: 13,
+  fjorton: 14,
 };
 const ORDINAL_WORDS: Record<string, number> = {
   andra: 2,
@@ -49,7 +51,10 @@ const ORDINAL_WORDS: Record<string, number> = {
   åttonde: 8,
   nionde: 9,
   tionde: 10,
+  elfte: 11,
   tolfte: 12,
+  trettonde: 13,
+  fjortonde: 14,
   femtonde: 15,
   tjugonde: 20,
   trettionde: 30,
@@ -104,17 +109,22 @@ function scan(src: string): Found | { error: string } {
   };
   const num = (x: string) => (/^\d+$/.test(x) ? Number(x) : (NUMBER_WORDS[x] ?? ORDINAL_WORDS[x] ?? NaN));
 
-  // Intervals: "var 30:e minut", "var 15 minuter", "varje kvart", "varannan timme", "var tredje timme".
-  let err = take(new RegExp(`${B}(?:var|varje)\\s+(\\d+|[${L}]+)(?::?[ae])?\\s*(minut(?:er|en)?|min|timme|timmar|timmen|tim|h)${E}`, "g"), (m) => {
+  // Don't let a fractional minute be read as a clock time ("0.30") or rounded by the fallback model.
+  if (new RegExp(`${B}(?:var|varje)\\s+(?:-\\d+|\\d+[.,]\\d+)\\s*(?:minut(?:er|en)?|min)${E}`).test(s)) {
+    return { error: "Ange ett helt antal minuter. Kortaste intervallet är en minut." };
+  }
+  // Intervals: "varje minut", "var tionde minut", "varje kvart", "varannan timme", "var tredje timme".
+  let err = take(new RegExp(`${B}(?:var|varje)\\s+(\\d+|[${L}]+)(?::?[ae])?\\s*(minut(?:er|en)?|min|timm(?:en?|ar?)|tim|h)${E}`, "g"), (m) => {
     const n = num(m[1]!);
-    if (!Number.isFinite(n) || n <= 0) return undefined;
+    if (!Number.isFinite(n)) return undefined;
     f.interval = /^(m)/.test(m[2]!) ? n : n * 60;
   });
   if (err) return { error: err };
+  take(new RegExp(`${B}(?:varje|var|en gång i|en gång per)\\s+minut(?:en)?${E}`, "g"), () => void (f.interval = 1));
   take(new RegExp(`${B}(?:var|varje)\\s+kvart${E}`, "g"), () => void (f.interval = 15));
-  take(new RegExp(`${B}(?:var|varje)\\s+halvtimme${E}`, "g"), () => void (f.interval = 30));
-  take(new RegExp(`${B}(?:varje|en gång i|en gång per)\\s+timme(?:n)?${E}`, "g"), () => void (f.interval = 60));
-  take(new RegExp(`${B}varannan\\s+(timme|minut)${E}`, "g"), (m) => void (f.interval = m[1] === "timme" ? 120 : 2));
+  take(new RegExp(`${B}(?:var|varje)\\s+halvtimm[ea]${E}`, "g"), () => void (f.interval = 30));
+  take(new RegExp(`${B}(?:varje|en gång i|en gång per)\\s+timm(?:en?|a)${E}`, "g"), () => void (f.interval = 60));
+  take(new RegExp(`${B}varannan\\s+(timm[ea]|minut)${E}`, "g"), (m) => void (f.interval = m[1] === "minut" ? 2 : 120));
 
   // Day of month: "den 1:a varje månad", "den 15 i varje månad", "varje månad den 25:e", "första dagen i månaden".
   take(
@@ -232,7 +242,7 @@ export function parseRoutineText(text: string): ParseResult {
       return { ok: false, reason: "Ett intervall går inte att kombinera med veckodagar, tider eller dag i månaden.", final: false };
     }
     if (found.interval < ROUTINE_MIN_INTERVAL_MINUTES) {
-      return { ok: false, reason: `Kortaste intervallet är ${ROUTINE_MIN_INTERVAL_MINUTES} minuter.`, final: true };
+      return { ok: false, reason: "Kortaste intervallet är en minut.", final: true };
     }
     if (found.interval > 7 * 24 * 60) return { ok: false, reason: "Längsta intervallet är en vecka.", final: true };
     schedule = { kind: "interval", minutes: found.interval };
@@ -254,4 +264,4 @@ export function parseRoutineText(text: string): ParseResult {
 
 export const ROUTINE_EXAMPLES =
   'Skriv till exempel "varje fredag 15:00: sammanställ veckans annonsintäkter", "vardagar kl 8: …", ' +
-  '"måndagar och torsdagar kl 9:30: …", "var 30:e minut: …" eller "den 1:a varje månad kl 9: …".';
+  '"måndagar och torsdagar kl 9:30: …", "varje minut: …", "var tionde minut: …" eller "den 1:a varje månad kl 9: …".';

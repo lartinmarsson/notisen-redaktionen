@@ -180,6 +180,10 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
     name: string;
     /** Reviewed, and the server says the tool stays inside the app (openWorldHint false): the card says "Ändrar i <name>". */
     internal?: boolean;
+    /** Content from inbox connectors cannot confer authority to act. */
+    mailSource?: boolean;
+    /** Reviewed create_draft with no external action category. */
+    localDraft?: boolean;
     /** Only set for a pinned, reviewed operation on its canonical endpoint. */
     editorial?: import("./editorial.js").EditorialOperation;
   };

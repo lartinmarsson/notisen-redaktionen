@@ -30,6 +30,16 @@ export class WebReads {
 
   readonly pages = new RecentReads<FetchedPage>(12, PAGE_TTL_MS, reusablePage);
   readonly searches = new RecentReads<string>(32, 30_000, (s) => s.length <= 24_000);
+  // Evidence belongs to this run alone. Retain only final public addresses,
+  // including when the page itself must not be cached.
+  private readonly watchable = new Set<string>();
+  noteWatchable(page: FetchedPage): void {
+    if (this.watchable.size >= 12 || page.truncated || !page.text.trim() || page.title?.startsWith("PDF,")) return;
+    if (page.url.length <= 1000 && /^https:\/\/[^@/?#]+(?:\/[^?#]*)?$/.test(page.url)) this.watchable.add(page.url);
+  }
+  hasReadSource(url: string): boolean {
+    return this.watchable.has(url);
+  }
   private readonly readings = new WeakMap<FetchedPage, RecentReads<string | null>>();
 
   /** One short, isolated reading per exact question and enabled model. Refreshing or expiring

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
 import { createBot, sidebarBot, signIn, unique } from "./helpers";
 
@@ -92,90 +92,96 @@ test("phone layout keeps the input, long replies and the jump to latest in reach
   await expect(edit).toBeInViewport();
 });
 
-const deskReplies = [
-  "Jag testar kopplingen till Desk igen.",
-  "Jag kollar om kontakten med Desk är tillbaka.",
-  "Jag gör ett nytt försök med Desk.",
-];
-const mailReplies = [
-  "Jag kollar vilka mejl som väntar på svar.",
-  "Jag går igenom inkorgen och letar efter obesvarade mejl.",
-  "Jag ser efter om något mejl är obesvarat.",
-];
-
-async function openAcknowledgementChat(page: Page, withMailQuestion = false) {
+async function openAcknowledgementChat(page: Page) {
   await signIn(page, "Martin");
   const bot = await apiBot(page.request, "Arbetsstatus");
-  const questionId = crypto.randomUUID();
+  const start = Date.now();
+  const at = (ms: number) => new Date(start + ms).toISOString();
   const run = {
     id: crypto.randomUUID(), botId: bot.id, groupId: null, trigger: "message", steps: 0,
-    status: "running", statusLine: "Tänker …", waitingForExchangeId: null, triggerMessageId: crypto.randomUUID(),
+    threadId: crypto.randomUUID(), triggerMessageId: crypto.randomUUID(), waitingForExchangeId: null,
+    status: "running", statusLine: "Tänker …", createdAt: at(0), updatedAt: at(0),
   };
-  // Only serve a local transcript. No message is sent and no inbox is accessed.
-  const now = new Date().toISOString();
-  const message = {
-    threadId: crypto.randomUUID(), senderType: "user", kind: "chat", status: "complete", files: [],
-    createdAt: now, updatedAt: now, replyToId: null, feedback: null, runId: run.id,
+  const question = {
+    id: run.triggerMessageId, threadId: run.threadId, runId: run.id, senderType: "user", senderBotId: null as string | null,
+    kind: "chat", status: "complete", files: [], replyToId: null, feedback: null,
+    text: "Kan du kolla hur vi kan fånga upp felanmälningarna?", createdAt: at(0), updatedAt: at(0),
   };
-  const messages = [{ ...message, id: run.triggerMessageId, text: "kolla nu igen koppling till desk" }];
-  if (withMailQuestion) messages.unshift({
-    ...message, id: questionId, text: "har det kommit in några mail på redaktion@example.test som är obesvarade",
+  const messages = [question];
+  const botMessage = (kind: "ack" | "chat", text: string, ms: number) => ({
+    ...question, id: crypto.randomUUID(), senderType: "bot", senderBotId: bot.id, kind, text, createdAt: at(ms), updatedAt: at(ms),
   });
+  // Supply both the real-time events and the history after a reload locally.
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/ws", (ws) => { socket = ws; });
   await page.route(`**/api/bots/${bot.id}/runs?*`, (route) => route.fulfill({ json: { runs: [run] } }));
   await page.route(`**/api/bots/${bot.id}/messages?*`, (route) => route.fulfill({
     json: { messages, runs: [run], toolCalls: [], approvals: [], nextBefore: null, nextAfter: null },
   }));
   await page.goto(`/bot/${bot.id}`);
-  const label = page.getByTestId("typing-label");
-  await expect(page.getByTestId("user-message")).toHaveCount(messages.length);
-  await expect(label).toContainText("Desk");
-  const first = await label.innerText();
-  expect(deskReplies).toContain(first);
-  return { label, first, run, messages, questionId };
+  const chat = page.getByTestId("transcript");
+  const ack = chat.getByTestId("bot-ack");
+  const dots = chat.getByTestId("typing-bubble");
+  await expect(chat.getByTestId("user-message")).toHaveText(/felanmälningarna/);
+  await expect(dots).toBeVisible();
+  await expect(dots).toHaveText("");
+  await expect(ack).toHaveCount(0);
+  await expect.poll(() => !!socket).toBe(true);
+  return {
+    chat, ack, dots,
+    receive(kind: "ack" | "chat", text: string, ms: number) {
+      const message = botMessage(kind, text, ms);
+      messages.push(message);
+      socket!.send(JSON.stringify({ type: "message.created", botId: bot.id, message }));
+      socket!.send(JSON.stringify({ type: "message.completed", botId: bot.id, message }));
+    },
+    update(status: string, statusLine: string | null, ms: number) {
+      Object.assign(run, { status, statusLine, updatedAt: at(ms) });
+      socket!.send(JSON.stringify({ type: "run.updated", botId: bot.id, run }));
+    },
+  };
 }
 
-test("DM acknowledgements follow the question, keeping tool activity out of the conversation", async ({ page }) => {
-  const { label, first, run, questionId } = await openAcknowledgementChat(page, true);
-  run.steps = 2;
-  await page.reload();
-  await expect(page.getByTestId("user-message")).toHaveCount(2);
-  await expect(label).toHaveText(first);
-  // The earlier question triggered this run, even though a later instruction is visible.
-  run.triggerMessageId = questionId;
-  await page.reload();
-  await expect(label).toContainText("mejl");
-  expect(mailReplies).toContain(await label.innerText());
-  await expect(page.getByTestId("bot-message")).toHaveCount(0);
-  run.statusLine = "Hämtar sidan …";
-  await page.reload();
-  await expect(label).toContainText("mejl");
+test("a saved acknowledgement stays in its own bubble through live work, decisions, the answer and reload", async ({ page }) => {
+  const { chat, ack, dots, receive, update } = await openAcknowledgementChat(page);
+  const first = "Okej, jag kollar hur vi kan fånga upp felanmälningarna.";
+  const answer = "Vi kan samla felanmälningarna i en gemensam inkorg.";
+  const ackText = ack.getByTestId("bot-bubble");
+  receive("ack", first, 950);
+  await expect(ackText).toHaveText(first);
+  await expect(ack.getByTestId("message-actions")).toHaveCount(0);
+  await expect(ackText).toBeVisible();
+  await expect(chat.getByTestId("typing-bubble")).toHaveCount(1);
+  update("running", "Hämtar sidan …", 1200);
   await expect(page.getByTestId("status-line")).toHaveText("Arbetar");
-  await expect(page.getByTestId("transcript")).not.toContainText("Hämtar sidan");
-  run.status = "queued";
-  run.statusLine = "I kö";
-  await page.reload();
-  await expect(label).toHaveText("I kö");
-  run.status = "waiting_approval";
-  run.statusLine = "Väntar på ditt godkännande";
-  await page.reload();
+  await expect(chat).not.toContainText("Hämtar sidan");
+  await expect(dots).toHaveText("");
+  await expect(ackText).toHaveText(first);
+  update("waiting_approval", "Väntar på ditt godkännande", 1500);
   await expect(page.getByTestId("status-line")).toContainText("godkännande");
-  await expect(label).toHaveCount(0);
+  await expect(dots).toHaveCount(0);
+  await expect(ackText).toHaveText(first);
+  update("running", "Läser underlaget", 1700);
+  await expect(dots).toBeVisible();
+  receive("chat", answer, 2100);
+  update("completed", null, 2200);
+  await expect(dots).toHaveCount(0);
+  await expect(chat.getByTestId("bot-bubble")).toHaveText([first, answer]);
+  await expect(chat.getByTestId("message-actions")).toHaveCount(1);
+  await page.reload();
+  await expect(chat.getByTestId("bot-bubble")).toHaveText([first, answer]);
+  await expect(ack).toHaveCount(1);
+  await expect(dots).toHaveCount(0);
 });
 
-test("repeating the same Desk question in the same chat gets a different acknowledgement", async ({ page }) => {
-  const { label, first, run, messages } = await openAcknowledgementChat(page);
-  const original = messages[0]!;
-  const later = new Date(Date.parse(original.createdAt) + 1000).toISOString();
-  run.id = crypto.randomUUID();
-  run.triggerMessageId = crypto.randomUUID();
-  messages.push({ ...original, id: run.triggerMessageId, runId: run.id, createdAt: later, updatedAt: later });
-  await page.reload();
-  await expect(page.getByTestId("user-message").filter({ hasText: original.text })).toHaveCount(2);
-  await expect(label).toContainText("Desk");
-  const second = await label.innerText();
-  expect(deskReplies).toContain(second);
-  expect(second).not.toBe(first);
-  await expect(page.getByTestId("bot-message")).toHaveCount(0);
+test("a fast answer shows no extra receipt or temporary progress text", async ({ page }) => {
+  const { chat, ack, dots, receive, update } = await openAcknowledgementChat(page);
+  const answer = "Vi har redan en inkorg för felanmälningar.";
+  receive("chat", answer, 150);
+  update("completed", null, 160);
+  await expect(chat.getByTestId("bot-bubble")).toHaveText(answer);
+  await expect(ack).toHaveCount(0);
+  await expect(dots).toHaveCount(0);
 });
 
 test("an older read receipt cannot bring back a completed group turn", async ({ page }) => {

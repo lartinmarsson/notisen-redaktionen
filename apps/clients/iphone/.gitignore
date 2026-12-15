@@ -1,0 +1,14 @@
+.expo/
+node_modules/
+dist/
+*.ipa
+*.p8
+*.mobileprovision
+*.p12
+*.key
+*.pem
+credentials.json
+.env*
+ios/
+android/
+*.log

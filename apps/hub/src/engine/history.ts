@@ -1,7 +1,8 @@
 import type { ApprovalStatus, MessageFile, ToolCallOutcome } from "@redaktionen/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, messages, runTranscripts, threads, toolCalls } from "../db/schema.js";
+import { approvals, messages, runs, runTranscripts, threads, toolCalls } from "../db/schema.js";
+import { runReadMail } from "../db/mail-source.js";
 import { mergeSeen } from "../gateway/links.js";
 import { type ChatMessage, estimateTokens } from "../providers/types.js";
 import { stampPersonText } from "./stamps.js";
@@ -29,6 +30,8 @@ export interface History {
   messages: ChatMessage[];
   /** A replayed run had read outside content (G-07, M-04): the new run starts tainted. */
   tainted: boolean;
+  /** An included answer or exact transcript originated in a run that consumed mail. */
+  untrustedMail?: boolean;
   /** The addresses the replayed runs had read (the leak guard's list), carried over. */
   seenUrls: string[];
   /** The runs replayed word for word, newest first. */
@@ -80,14 +83,16 @@ export async function buildHistory(
   const [thread] = opts.anchor ? await db.select({ anchorAt: threads.historyAnchorAt }).from(threads).where(eq(threads.id, threadId)) : [];
   const anchorAt = thread?.anchorAt ?? null;
   const rows = await db
-    .select()
+    .select({ ...getTableColumns(messages), mailSource: runReadMail })
     .from(messages)
+    .leftJoin(runs, eq(runs.id, messages.runId))
     .where(
       and(
         eq(messages.threadId, threadId),
         lt(messages.createdAt, before),
         anchorAt ? gte(messages.createdAt, anchorAt) : undefined,
         or(ne(messages.senderType, "system"), ne(messages.kind, "chat")),
+        ne(messages.kind, "ack"),
         ne(messages.status, "streaming"),
         excludeId ? ne(messages.id, excludeId) : undefined,
       ),
@@ -133,19 +138,25 @@ export async function buildHistory(
   }
 
   const out: ChatMessage[] = [];
+  let untrustedMail = false;
   for (const r of window) {
     const turns = turnsAt.get(r.id);
+    if (r.mailSource && ((r.runId && replayed.has(r.runId)) || traced.has(r.id))) untrustedMail = true;
     if (turns) out.push(...turns);
     if (replacedBy.has(r.id)) continue;
     if (traced.has(r.id)) out.push(...traces.get(r.id)!);
     const m = rowMessage(r);
-    if (m) out.push(m);
+    if (m) {
+      if (r.mailSource && r.senderType !== "user") untrustedMail = true;
+      out.push(m);
+    }
   }
   let seenUrls: string[] = [];
   for (const r of [...replays].reverse()) seenUrls = mergeSeen(seenUrls, r.t.seenUrls, []);
   return {
     messages: out,
     tainted: replays.some((r) => r.t.tainted),
+    ...(untrustedMail ? { untrustedMail: true } : {}),
     seenUrls,
     replayedRunIds: replays.map((r) => r.t.runId),
   };

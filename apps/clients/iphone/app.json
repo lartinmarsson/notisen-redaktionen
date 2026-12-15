@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "Stringer",
+    "slug": "stringer-iphone",
+    "version": "0.1.0",
+    "orientation": "default",
+    "platforms": [
+      "ios"
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "se.notisenmedia.stringer",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Använd mikrofonen när du vill spela in ett röstmeddelande till en bot.",
+        "NSCameraUsageDescription": "Ta en bild för att bifoga den i Stringer.",
+        "NSPhotoLibraryUsageDescription": "Välj en bild att bifoga i chatten."
+      }
+    },
+    "backgroundColor": "#151413",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "updates": {
+      "enabled": false
+    },
+    "plugins": [
+      "expo-web-browser"
+    ]
+  }
+}

@@ -1,9 +1,11 @@
-import type { Group, RealtimeEvent } from "@redaktionen/shared";
+import type { Group, Message, RealtimeEvent } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { models, runs } from "../src/db/schema.js";
 import { ackLineFromAnswer, ackLineFromJson, cleanAckLine } from "../src/engine/ack-line.js";
-import { quickAckApplies } from "../src/engine/ack.js";
+import { needsAckModel, receiptText, wantsReceipt } from "../src/engine/ack-message.js";
+import { quickAckApplies, RECEIPT_DELAY_MS } from "../src/engine/ack.js";
+import { unreadCount } from "../src/services/bots.js";
 import { parseTierAnswer } from "../src/engine/tiers.js";
 import { type ChatMessage, type ModelRequest, type ModelTurn, ProviderError } from "../src/providers/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -73,6 +75,19 @@ async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean, timeoutMs = 
 const ackRequests = () => script.requests.filter(isAck).length;
 
 describe("the quick line: washing and parsing", () => {
+  it("uses varied contextual first-person receipts without copying identifiers or claims of success", () => {
+    const task = "Har vi obesvarade mejl på test@example.invalid?";
+    expect(needsAckModel(task)).toBe(false);
+    const first = receiptText(task, "Jag har redan skickat mejlet …", null, "a");
+    expect(first).toMatch(/mejl/);
+    const second = receiptText(task, "Jag kollar test@example.invalid …", first, "a");
+    expect(second).not.toBe(first);
+    expect(first + second).not.toMatch(/@|example|skickat/);
+    expect(receiptText("Testa kopplingen till Desk igen", undefined, null, "b")).toContain("Desk");
+    expect(receiptText("Kontrollera budgeten", "Kollar budgeten …", null, "c")).toBe("Jag kollar budgeten.");
+    for (const text of ["", "Tack!", "Hej", "Bra", "Avbryt nu", "Stopp."]) expect(wantsReceipt(text)).toBe(false);
+  });
+
   it("one short line, no quotes or markdown, cut at a word; empty, questions and answers are dropped", () => {
     expect(cleanAckLine("Kollar inkorgen och skriver ett utkast till svar")).toBe("Kollar inkorgen och skriver ett utkast till svar …");
     expect(cleanAckLine('  "Läser rapporten."  ')).toBe("Läser rapporten …");
@@ -116,7 +131,7 @@ describe("the quick line: washing and parsing", () => {
 });
 
 describe("the quick line with the classification (one call)", () => {
-  it("the classification gives the tier and the line; the line is the status line, never a message", async () => {
+  it("the classification gives the tier and line, but a fast answer needs no receipt", async () => {
     const bot = await martin.createBot(t, { lightModelId: light, heavyModelId: heavy });
     const ws = await martin.ws();
     script.push({ text: '{"nivå": "tung", "rad": "Gör en plan för kvartalet och räknar på budgeten"}' }, { chunks: ["Här ", "är planen."], delayMs: 50 });
@@ -135,8 +150,9 @@ describe("the quick line with the classification (one call)", () => {
     // … not "Tänker …" right after it.
     const shown = lines.indexOf("Gör en plan för kvartalet och räknar på budgeten …");
     expect(lines.slice(shown + 1, shown + 2)).not.toContain("Tänker …");
-    // Never in the thread or in what the model sees.
+    // Not in the thread or in what the model sees.
     const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.some((m: Message) => m.kind === "ack")).toBe(false);
     expect(JSON.stringify(messages)).not.toContain("räknar på budgeten …");
     expect(JSON.stringify(script.requests[1])).not.toContain("Gör en plan för kvartalet och räknar");
     // One call: its cost is in the run's, and it is measured as "classify".
@@ -213,10 +229,58 @@ describe("the quick line with the classification (one call)", () => {
 });
 
 describe("the quick line on its own, next to the real call", () => {
+  it("saves one stable receipt across tool steps, not an unread answer or future model context", async () => {
+    const bot = await martin.createBot(t, { lightModelId: light, lockedTier: "standard" });
+    const ws = await martin.ws();
+    script.push(
+      { toolCalls: [{ name: "list_files", args: {} }] },
+      { text: "Här är förslaget.", delayMs: RECEIPT_DELAY_MS + 800 },
+    );
+    const runId = await send(bot.id, "Hur kan vi fånga upp felanmälningarna?");
+    await ws.waitFor(e => e.type === "message.created" && e.message.runId === runId && e.message.kind === "ack");
+    const run = await martin.waitForRun(runId);
+    const receipts = ws.events.filter(e => e.type === "message.created" && e.message.runId === runId && e.message.kind === "ack");
+    ws.close();
+    expect(receipts).toHaveLength(1);
+    expect(run.status).toBe("completed");
+    expect(ackRequests()).toBe(0);
+    const rows: Message[] = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+    expect(rows.map(m => m.kind)).toEqual(["chat", "ack", "chat"]);
+    const ack = rows[1]!;
+    expect(ack).toMatchObject({ runId, senderType: "bot", senderBotId: bot.id, status: "complete" });
+    expect(ack.text).toContain("felanmälningarna");
+    expect(await unreadCount(t.hub.ctx.db, ack.threadId, rows[0]!.senderUserId!)).toBe(1);
+    expect((await martin.post(`/messages/${ack.id}/feedback`, { rating: "up" })).status).toBe(400);
+    script.push({ text: "Nästa svar." });
+    await martin.waitForRun(await send(bot.id, "Sammanfatta förslaget", { replyToId: ack.id }));
+    expect(JSON.stringify(script.requests.at(-1))).not.toContain(ack.text);
+    expect(JSON.stringify(script.requests.at(-1))).toContain("Här är förslaget.");
+  });
+
+  it("never adds a receipt once streaming has begun, even when the answer takes a while", async () => {
+    const bot = await martin.createBot(t);
+    script.push({ chunks: ["Jag ", "kollar ", "nu."], delayMs: 440 });
+    const runId = await send(bot.id, "Testa kopplingen till Desk");
+    await martin.waitForRun(runId);
+    const rows: Message[] = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+    expect(rows.filter(m => m.senderType === "bot")).toMatchObject([{ kind: "chat", text: "Jag kollar nu." }]);
+  });
+
+  it("drops the original receipt if the owner steers before it lands", async () => {
+    const bot = await martin.createBot(t);
+    script.push({ text: "Första svaret.", delayMs: RECEIPT_DELAY_MS + 600 }, { text: "Justerat." });
+    const runId = await send(bot.id, "Kolla inkorgen");
+    await until(async () => script.requests.length, n => n === 1);
+    expect(await martin.send(bot.id, "Bara gårdagens mejl")).toMatchObject({ runId, steered: true });
+    await martin.waitForRun(runId);
+    const rows: Message[] = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+    expect(rows.some(m => m.kind === "ack")).toBe(false);
+  });
+
   it("a locked bot with a Lätt model: the line shows while the real call runs; its cost counts", async () => {
     const bot = await martin.createBot(t, { lightModelId: light, lockedTier: "standard" });
     const ws = await martin.ws();
-    const step = route({ text: "Letar fram siffrorna" }, { chunks: ["Klart."], delayMs: 600 });
+    const step = route({ text: "Letar fram siffrorna" }, { chunks: ["Klart."], delayMs: RECEIPT_DELAY_MS + 700 });
     script.push(step, step);
     const runId = await send(bot.id, "Hur gick försäljningen i november?");
     await ws.waitFor((e) => e.type === "run.updated" && e.run.id === runId && e.run.statusLine === "Letar fram siffrorna …");
@@ -232,7 +296,10 @@ describe("the quick line on its own, next to the real call", () => {
     expect(row.timings?.map((x) => x.kind)).toContain("ack");
     expect(row.timings?.some((x) => x.kind === "classify")).toBe(false);
     const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
-    expect(JSON.stringify(messages)).not.toContain("Letar fram siffrorna");
+    expect(messages.filter((m: Message) => m.senderType === "bot")).toMatchObject([
+      { kind: "ack", text: "Jag letar fram siffrorna.", status: "complete", runId },
+      { kind: "chat", text: "Klart." },
+    ]);
   });
 
   it("the real call never waits for a slow line; a late line is dropped", async () => {
@@ -276,7 +343,7 @@ describe("the quick line on its own, next to the real call", () => {
     const bot = await martin.createBot(t, { lightModelId: light, lockedTier: "standard" });
     const step = route({ error: new ProviderError("http", "HTTP 503", "", 503) }, { text: "Svar.", delayMs: 200 });
     script.push(step, step);
-    const runId = await send(bot.id, "Hej");
+    const runId = await send(bot.id, "Vad hände i går?");
     const r = await martin.waitForRun(runId);
     expect(r).toMatchObject({ status: "completed", error: null });
     expect(ackRequests()).toBe(1);
@@ -290,7 +357,7 @@ describe("the quick line on its own, next to the real call", () => {
     const bot = await martin.createBot(t, { lightModelId: light, lockedTier: "standard" });
     const step = route({ text: "x", hang: true }, { chunks: [], hang: true });
     script.push(step, step);
-    const runId = await send(bot.id, "Hej");
+    const runId = await send(bot.id, "Vad hände i går?");
     await until(async () => script.requests.length, (n) => n === 2);
     expect((await martin.post(`/runs/${runId}/stop`)).status).toBe(200);
     const r = await martin.waitForRun(runId);

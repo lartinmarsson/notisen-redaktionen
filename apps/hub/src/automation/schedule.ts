@@ -1,4 +1,4 @@
-import type { RoutineSchedule } from "@redaktionen/shared";
+import { describeRoutineInterval, type RoutineSchedule } from "@redaktionen/shared";
 import { STOCKHOLM } from "../lib/time.js";
 
 /**
@@ -129,13 +129,7 @@ const clock = (t: string) => `kl. ${t}`;
 
 /** "Varje fredag kl. 15:00", "Vardagar kl. 08:00 och 16:00", "Var 30:e minut", "Den 1:a varje månad kl. 09:00". */
 export function describeSchedule(s: RoutineSchedule): string {
-  if (s.kind === "interval") {
-    if (s.minutes % 60 === 0) {
-      const h = s.minutes / 60;
-      return h === 1 ? "Varje timme" : `Var ${h}:e timme`;
-    }
-    return s.minutes === 15 ? "Varje kvart" : `Var ${s.minutes}:e minut`;
-  }
+  if (s.kind === "interval") return describeRoutineInterval(s.minutes);
   const times = `${listSv([...s.times].sort().map(clock))}`;
   if (s.kind === "monthly") {
     const suffix = s.day === 1 || s.day === 2 || s.day === 21 || s.day === 22 || s.day === 31 ? "a" : "e";

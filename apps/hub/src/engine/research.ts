@@ -40,6 +40,8 @@ export function researchApplies(run: Pick<RunRow, "trigger" | "groupId">, state:
 /** What the engine lends the parts: its model, prompt, gateway access and accounting for the run. */
 export interface ResearchHost {
   gateway: ToolGateway;
+  /** Mark the parent even if this part later stops or returns a truncated summary. */
+  onMailRead?(): void;
   /** The model the run uses now. */
   model: () => ResolvedModel;
   collectionModel?: ResolvedModel;
@@ -185,6 +187,7 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
   let collector = args.delar[index]!.typ === "insamling" ? host.collectionModel : undefined;
   const turns = ctx.turns;
   let tainted = host.base.tainted;
+  let untrustedMail = host.base.untrustedMail;
   let seenUrls = [...(host.base.seenUrls ?? [])];
   const foundTools = [...(host.base.foundTools ?? [])];
   let reminded = false;
@@ -260,6 +263,7 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
         ...host.base,
         signal,
         tainted,
+        untrustedMail,
         seenUrls,
         foundTools,
         toolSearch: offered.search,
@@ -272,6 +276,10 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
         ? await runGroup(host.gateway, group)
         : [await host.gateway.invoke({ ...base, call: calls[i]! }).then((value) => ({ status: "fulfilled" as const, value }))];
       signal.throwIfAborted();
+      if (outs.some((s) => s.status === "fulfilled" && s.value.kind === "result" && s.value.untrustedMail)) {
+        untrustedMail = true;
+        host.onMailRead?.();
+      }
       for (let k = 0; k < outs.length; k++) {
         const s = outs[k]!;
         if (s.status === "rejected") throw s.reason;

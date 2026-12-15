@@ -438,6 +438,8 @@ export const runs = pgTable(
      * state is cleared. Set when the run ends; null = not known (runs that ended before step E), read as true.
      */
     tainted: boolean("tainted"),
+    /** A mail source was read or received in this run. History-only exposure does not propagate forever. */
+    untrustedMail: boolean("untrusted_mail"),
     reviewStatus: text("review_status").$type<RunReviewStatus>(),
     reviewNote: text("review_note"),
     reviewModelId: uuid("review_model_id"),

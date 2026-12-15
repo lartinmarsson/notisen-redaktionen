@@ -84,7 +84,7 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
 export function publishMessageCreated(ctx: AppContext, bot: Pick<BotRow, "id" | "ownerId">, row: MessageRow) {
   ctx.realtime.toUser(bot.ownerId, { type: "message.created", botId: bot.id, message: toMessage(row) });
   // A new bot or system message changes the owner's unread count.
-  if (row.senderType !== "user") {
+  if (row.senderType !== "user" && row.kind !== "ack") {
     publishBot(ctx, bot.id).catch((err) => console.error("publishBot failed", err));
   }
 }

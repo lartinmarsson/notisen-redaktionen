@@ -1,7 +1,7 @@
 "use client";
 
 import { DEVICE_CLIENT_NAMES, type DeviceRequest } from "@redaktionen/shared";
-import { ArrowRight, CheckCircle2, Laptop, ShieldAlert, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Laptop, ShieldAlert, Smartphone, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +17,7 @@ const codeFormat = (raw: string) => {
   return clean.length > 4 ? clean.slice(0, 4) + "-" + clean.slice(4) : clean;
 };
 
-// Always type the code shown on the computer. Do not populate it from a link, a referrer or storage.
+// Always enter the code shown in the app. Do not populate it from a link, a referrer or storage.
 export function DeviceLink() {
   const me = useMe();
   const router = useRouter();
@@ -37,7 +37,7 @@ export function DeviceLink() {
     if (review || decision !== null) title.current?.focus();
     if (!review || decision !== null) return;
     const timeout = setTimeout(() => {
-      setError("Tiden gick ut. Hämta en ny kod i datorappen.");
+      setError("Tiden gick ut. Hämta en ny kod i appen.");
       setReview(null);
       setCode("");
     }, review.expiresIn * 1000);
@@ -62,6 +62,7 @@ export function DeviceLink() {
       if (err instanceof ApiError && err.status === 410) {
         setReview(null);
         setCode("");
+        return setError("Koden gäller inte längre. Hämta en ny kod i appen.");
       }
       setError(errorMessage(err));
     } finally {
@@ -70,6 +71,8 @@ export function DeviceLink() {
   };
 
   const user = me.data?.user;
+  const phone = review?.client === "ios";
+  const DeviceIcon = phone ? Smartphone : Laptop;
   return (
     <div data-testid="link-computer" className="w-full max-w-[410px] rounded-[22px] border border-line bg-surface px-6 py-7 text-center shadow-pop sm:px-8 sm:py-8 dark:border-white/15">
       <div className="flex items-center justify-center gap-2 text-xl font-bold tracking-tight">
@@ -85,14 +88,14 @@ export function DeviceLink() {
         <>
           <h1 className="mt-6 text-[22px] leading-7 font-semibold tracking-tight outline-none" ref={title} tabIndex={-1}>
             {decision !== null ? decision ? "Kopplingen är godkänd" : "Kopplingen avbröts"
-              : review ? "Godkänn den här datorn?" : "Koppla datorappen"}
+              : review ? phone ? "Godkänn denna iPhone?" : "Godkänn den här datorn?" : "Koppla en enhet"}
           </h1>
           {decision !== null ? (
             <>
               {decision ? <CheckCircle2 aria-hidden className="mx-auto my-5 size-10 text-ok" /> : <XCircle aria-hidden className="mx-auto my-5 size-10 text-text-2" />}
               <p className="text-sm leading-relaxed text-text-2">
-                {decision ? "Gå tillbaka till datorappen för att fortsätta. Du kan logga ut datorn under Inställningar → Allmänt."
-                  : "Datorappen fick ingen åtkomst. Du kan stänga den här fliken."}
+                {decision ? "Gå tillbaka till appen inom 30 sekunder för att slutföra inloggningen. Du kan logga ut enheten under Inställningar → Allmänt."
+                  : "Appen fick ingen åtkomst. Du kan stänga den här fliken."}
               </p>
               <Link className="mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-medium hover:underline" href="/">Öppna Stringer <ArrowRight className="size-4" aria-hidden /></Link>
             </>
@@ -101,12 +104,12 @@ export function DeviceLink() {
               <p className="mt-2 text-sm text-text-2 [overflow-wrap:anywhere]">{user.email}</p>
               {!review ? (
                 <form className="mt-6 text-left" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-                  <label htmlFor="device-code" className="text-sm font-medium">Kod från datorappen</label>
+                  <label htmlFor="device-code" className="text-sm font-medium">Kod från datorappen eller iPhone</label>
                   <TextInput id="device-code" placeholder="ABCD-EFGH" autoComplete="off" autoCapitalize="characters" spellCheck={false}
                     className="mt-2 h-14 text-center font-mono text-2xl font-semibold tracking-[.14em] placeholder:text-text-3/60"
                     disabled={busy} value={code}
                     onChange={(e) => { setError(null); setCode(codeFormat(e.target.value)); }} />
-                  <p className="mt-3 text-[13px] leading-5 text-text-2">Ange bara en kod som visas på din egen dator. Använd aldrig en kod som någon skickat till dig.</p>
+                  <p className="mt-3 text-[13px] leading-5 text-text-2">Ange bara en kod som visas på din egen enhet. Använd aldrig en kod som någon skickat till dig.</p>
                   <Button type="submit" variant="primary" className="mt-5 h-11 w-full" disabled={busy || code.length !== 9}>
                     {busy ? "Kontrollerar …" : "Kontrollera kod"}
                   </Button>
@@ -115,11 +118,11 @@ export function DeviceLink() {
               ) : (
                 <div className="mt-5">
                   <div className="rounded-xl border border-line bg-surface-2 p-4">
-                    <div className="flex items-center justify-center gap-2 text-sm"><Laptop className="size-4" aria-hidden />Stringer för {DEVICE_CLIENT_NAMES[review.client]}</div>
+                    <div className="flex items-center justify-center gap-2 text-sm"><DeviceIcon className="size-4" aria-hidden />Stringer för {DEVICE_CLIENT_NAMES[review.client]}</div>
                     <div className="mt-1 font-mono text-xl font-semibold tracking-widest">{code}</div>
                   </div>
                   <p className="mt-4 flex gap-2 text-left text-[13px] leading-5 text-text-2"><ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-                    Kontrollera att koden stämmer. Datorn får tillgång till dina chattar, botar och appar med dina behörigheter.</p>
+                    Kontrollera att koden stämmer. Enheten får tillgång till dina chattar, botar och appar med dina behörigheter.</p>
                   <div className="mt-5 grid grid-cols-2 gap-2">
                     <Button disabled={busy} className="h-11" onClick={() => void submit(false)}>Neka</Button>
                     <Button disabled={busy} className="h-11" variant="primary" onClick={() => void submit(true)}>Godkänn</Button>

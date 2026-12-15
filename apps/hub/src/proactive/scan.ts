@@ -11,6 +11,7 @@ import { logActivity } from "../services/activity.js";
 import { type BlockReason, botBlockReason, findBot, publishBot } from "../services/bots.js";
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { nextStockholmDay, scanScheduleOf, stockholmDayStart } from "./worktime.js";
+import { discoveryBrief } from "./source-discovery.js";
 
 /** Triggers that count against the proactive budget (P-09; the weekly reflection too, L-04). */
 export const PROACTIVE_TRIGGERS = ["scan", "brief", "reflection"] as const;
@@ -91,7 +92,7 @@ export class ScanService {
     };
   }
 
-  private async publish(botId: string): Promise<ScanSettings | null> {
+  async publish(botId: string): Promise<ScanSettings | null> {
     const bot = await findBot(this.app.db, botId);
     if (!bot) return null;
     const scan = await this.settings(bot);
@@ -351,6 +352,9 @@ export class ScanService {
     } else {
       lines.push("Inga nya öppna inlägg på anslagstavlan inom ditt område sedan förra genomsökningen.");
     }
+    const discovery = await discoveryBrief(db, bot, this.now());
+    if (discovery) lines.push("", discovery);
+    // Discovery never overrides the owner's "only on changes" setting.
     return { text: lines.join("\n"), hasPosts: posts.length > 0 };
   }
 

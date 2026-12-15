@@ -1,0 +1,59 @@
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { parseRoutineText } from "../automation/parse.js";
+import type { DbOrTx } from "../db/client.js";
+import { messages } from "../db/schema.js";
+import { editorialOrigin } from "./editorial-origin.js";
+import type { Invocation } from "./gateway.js";
+
+// A model may select a schedule the owner requested. It must never supply
+// the instructions, destination or name of a recurring unattended job.
+const request = /^(?:(?:jag (?:vill|skulle vilja|hade velat) att du (?:kan )?|(?:kan|skulle) du (?:kunna )?|vänligen ))?(?:sätt(?: upp|a(?: upp)?)?|skapa|lägg(?:a)? (?:upp|in|till)|starta|schemalägg)\s+(?:(?:en|ett|två|följande|dessa)\s+)?(?:återkommande\s+)?(?:rutin(?:er)?|schema|bevakning)(?:\s+(?:för att|som ska|som|att|för))?\s*[:–-]?\s*/iu;
+const verb = /^(?:kolla|kontrollera|läs|bevaka|granska|sök|sammanfatta|sammanställ|jämför|rapportera|följ upp|påminn|hämta|gå igenom|övervaka|leta|tipsa)\s+\S/iu;
+const frequency = /(?:^|\s)(?:varje|var|varannan|en gång (?:i|per)|vardagar|[a-zåäö]+dagar)\s+/giu;
+const stop = /(?:^|\s)(?:inte (?:skapa|sätta|lägga|starta|schemalägg|än)|avbryt|stoppa|vänta|pausa|ångra\w*|kanske|eventuellt|möjligen|exempelvis|istället för|eller)\b/iu;
+
+export function requestedRoutine(source: string, proposal: string): string | null {
+  const selected = parseRoutineText(proposal);
+  if (!selected.ok || source.length > 4000 || /[<>“”"»\x60]|^(?:från|ämne|from|subject):/imu.test(source)) return null;
+  const raw = source.trim().replace(/\s+/g, " ");
+  if (/^(?:kolla|kontrollera|läs|bevaka|granska|sök|följ upp|påminn|hämta|övervaka|leta|tipsa) (?:inte|aldrig|ej|om (?:vi|du|jag) kan)\b/iu.test(raw.replace(/^kan du /iu, ""))) return null;
+  if (/\?$/u.test(raw) && !/^(?:kan du|skulle du) /iu.test(raw)) return null;
+  const explicit = request.test(raw);
+  const body = raw.replace(request, "").replace(/^kan du /iu, "").replace(/\?$/, "");
+  if (/^(?:inte|aldrig|ej|ingen|inget)\b/iu.test(body)) return null;
+  if (!explicit && !verb.test(body) && !/^(?:varje|var|varannan|vardagar)\s+[^:]{1,60}:\s*/iu.test(body)) return null;
+  // Split distinct recurring tasks, retaining subsequent instructions and
+  // restrictions verbatim. Never drop a cancellation or silently pick one
+  // of two frequencies within an ambiguous instruction.
+  if (/(?:^|\s)(?:avbryt|stoppa|pausa|ångra|vänta med|gör inte|ändrat mig|skapa inte)\b/iu.test(body)) return null;
+  const parts = body.replace(/\bt\.ex\.\s*/giu, "").split(/(?<=[.!;])\s+(?=(?:sedan |sen )?(?:kanske )?(?:kolla|kontrollera|läs|granska|tipsa|bevaka|sammanfatta|rapportera)[^.!;]*(?:varje |var |varannan ))/iu);
+  // If a second request is only a tentative idea, keep the owner's
+  // subsequent instructions with the first concrete job.
+  if (parts.length === 2 && /^(?:sedan |sen )?kanske /iu.test(parts[1]!)) {
+    const tail = parts.pop()!.replace(/^[^.!;]+[.!;]?/u, "").trim();
+    parts[0] += tail ? " " + tail : "";
+  }
+  const options = [];
+  for (const part of parts) {
+    const text = part.replace(/^(?:sedan|sen)\s+/iu, "").trim();
+    if (stop.test(text) || (text.match(frequency)?.length ?? 0) > 1 || /(?:i dag|idag|imorgon|i morgon|endast|bara i|till och med|fram till|mellan kl)\b/iu.test(text)) continue;
+    const parsed = parseRoutineText(text);
+    if (!parsed.ok || parsed.task.length < 4 || (!explicit && !verb.test(parsed.task))) continue;
+    if (!explicit && !text.match(frequency)) continue;
+    if (JSON.stringify(parsed.schedule) === JSON.stringify(selected.schedule)) options.push(text);
+  }
+  return options.length === 1 ? options[0]! : null;
+}
+
+export async function ownerRoutine(db: DbOrTx, inv: Invocation, args: Record<string, unknown>) {
+  if (!inv.humanSourceMessageId || inv.exchange || (args.delivery && args.delivery !== "thread") ||
+    typeof args.text !== "string" || await editorialOrigin(db, inv) !== "owner") return null;
+  const [last] = await db.select({ id: messages.id, text: messages.text }).from(messages)
+    .where(and(eq(messages.threadId, inv.threadId), eq(messages.runId, inv.runId),
+      eq(messages.senderType, "user"), eq(messages.senderUserId, inv.ownerId), eq(messages.kind, "chat"),
+      eq(messages.status, "complete"), isNull(messages.slack), eq(messages.superseded, false)))
+    .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
+  if (!last || last.id !== inv.humanSourceMessageId) return null;
+  const text = requestedRoutine(last.text, args.text);
+  return text ? { text, delivery: "thread" } : null;
+}

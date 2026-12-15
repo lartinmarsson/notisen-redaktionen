@@ -8,10 +8,11 @@ import {
   type SendMessageRequest,
   ACTIVE_RUN_STATUSES,
 } from "@redaktionen/shared";
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, groups, messages, runQueue, runs, threadParticipants, threads, users } from "../db/schema.js";
+import { runReadMail } from "../db/mail-source.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { loadUsableModel, tierModelId } from "../engine/tiers.js";
@@ -645,11 +646,12 @@ export class GroupService {
    * messages as they are, this bot's earlier replies as its own, other bots' messages marked as
    * said by another bot (data, not instructions). No DM history.
    */
-  async conversation(run: RunRow, ownerName: string, budgetTokens: number): Promise<{ turns: ChatMessage[]; userIds: string[] }> {
+  async conversation(run: RunRow, ownerName: string, budgetTokens: number): Promise<{ turns: ChatMessage[]; userIds: string[]; untrustedMail?: boolean }> {
     const { db } = this.app;
     const rows = await db
-      .select()
+      .select({ ...getTableColumns(messages), mailSource: runReadMail })
       .from(messages)
+      .leftJoin(runs, eq(runs.id, messages.runId))
       .where(
         and(
           eq(messages.threadId, run.threadId),
@@ -666,6 +668,7 @@ export class GroupService {
       : new Map<string, string>();
     const out: ChatMessage[] = [];
     const userIds: string[] = [];
+    let untrustedMail = false;
     let used = 0;
     for (const r of rows) {
       if (!r.text.trim()) continue;
@@ -681,8 +684,9 @@ export class GroupService {
       used += cost;
       out.unshift(turn);
       if (r.senderType === "user") userIds.push(r.id);
+      else if (r.mailSource) untrustedMail = true;
     }
-    return { turns: out, userIds };
+    return { turns: out, userIds, ...(untrustedMail ? { untrustedMail: true } : {}) };
   }
 
   /**

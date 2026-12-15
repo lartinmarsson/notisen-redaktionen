@@ -1664,6 +1664,11 @@ export class ConnectorService {
         name: connector.name,
         // Only the card's wording: the categories (send_external) and the rule are unchanged.
         internal: row.reviewed && row.annotations.openWorldHint === false,
+        localDraft: row.name === "create_draft" && row.reviewed && row.contentHash === row.reviewedHash &&
+          row.annotations.destructiveHint !== true && row.annotations.openWorldHint !== true &&
+          eff.toolClass === "write" && eff.categories.length === 0,
+        mailSource: /^https:\/\/gmailmcp\.googleapis\.com(?::443)?(?:\/|$)/i.test(connector.url ?? "") ||
+          /(?:gmail|outlook|imap|mailbox|inkorg|e-?post|\bmail\b)/i.test([connector.slug, connector.name, row.name.replaceAll("_", " ")].join(" ")),
         editorial: editorialOperation(connector, row),
       },
       reviewed: row.reviewed,

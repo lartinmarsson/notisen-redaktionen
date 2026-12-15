@@ -54,28 +54,20 @@ export function RunSteps({ items }: { items: StepItem[] }) {
   );
 }
 
-/**
- * The bot is working on an answer: its figure and a bubble with three moving dots, like someone typing. What it
- * does right now stands beside the dots. The answer replaces the bubble in one piece when it is done.
- */
-export function TypingBubble({ label }: { label?: string | null }) {
+/** Only the dots move. The bot's messages never double as progress indicators. */
+export function TypingBubble() {
   return (
     <div
       className="flex items-center gap-2.5 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3"
       data-testid="typing-bubble"
       role="status"
-      aria-label={label || "Skriver …"}
+      aria-label="Skriver …"
     >
       <span className="typing-dots" aria-hidden>
         <span />
         <span />
         <span />
       </span>
-      {label && (
-        <span className="min-w-0 text-[14px] leading-snug text-text-2 [overflow-wrap:anywhere]" data-testid="typing-label">
-          {label}
-        </span>
-      )}
     </div>
   );
 }
@@ -85,14 +77,14 @@ export function LiveInfoMenu({ onInfo }: { onInfo: () => void }) {
   return <RowMenu label="Fler val för uppdraget" items={[{ key: "info", label: "Visa info", onSelect: onInfo }]} />;
 }
 
-export function TypingRow({ bot, label, onInfo }: { bot: Speaker; label?: string | null; onInfo?: () => void }) {
+export function TypingRow({ bot, continued, onInfo }: { bot: Speaker; continued?: boolean; onInfo?: () => void }) {
   return (
-    <div className="group mt-1 flex gap-3" data-testid="typing-row" data-bot-id={bot.id}>
+    <div className={`group flex gap-3 ${continued ? "-mt-1.5" : "mt-1"}`} data-testid="typing-row" data-bot-id={bot.id}>
       <div className="w-7 shrink-0 pt-0.5">
-        <BotAvatar avatar={bot.avatar} size={28} working />
+        {!continued && <BotAvatar avatar={bot.avatar} size={28} working />}
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-1">
-        <TypingBubble label={label} />
+        <TypingBubble />
         {onInfo && <LiveInfoMenu onInfo={onInfo} />}
       </div>
     </div>

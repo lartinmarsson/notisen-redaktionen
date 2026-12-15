@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.9",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-15",
+    "title": "Rutiner direkt i chatten och tips om nya källor",
+    "changes": [
+      "I Kör fritt kan du be boten lägga upp en rutin i er privata chatt. Du kan välja intervall från en minut. Pågående körningar får gå klart.",
+      "Vid längre jobb ligger botens första besked kvar som ett eget meddelande. Svaret kommer i en ny bubbla.",
+      "Nyhetsbevakare kan föreslå upp till tre kontrollerade källor. Du bestämmer vilka som börjar bevakas.",
+      "Nya skydd skiljer instruktioner i mejl från dina egna uppdrag, även i samarbeten mellan botar.",
+      "Stringer har fått stöd för att koppla en iPhone i den första testversionen för Expo Go."
+    ]
+  },
+  {
     "version": "0.1.8",
     "desktopVersion": "0.1.3",
     "date": "2026-12-15",

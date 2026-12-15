@@ -32,7 +32,12 @@ export const ScanWatchSchema = z.object({
       "Ange en offentlig webbadress utan inloggning eller sidankare.")).max(5)
     .transform((values) => [...new Set(values)]),
   changesOnly: z.boolean(),
+  /** Opt-in discovery in the existing read-only news scan. No automatic additions. */
+  discoverSources: z.boolean().optional(),
+  sourceCriteria: z.string().trim().min(2).max(240).regex(/^[\p{L}\p{M}\p{N} ,.-]+$/u, "Ange ämnen eller orter utan länkar.").optional(),
 }).refine((w) => !w.changesOnly || w.sources.length > 0, "Lägg till minst en källa.")
+  .refine((w) => !w.discoverSources || w.role === "monitor" || w.additionalRoles?.includes("monitor"),
+    "Välj Nyhetsbevakare för att få förslag på källor.")
   .refine((w) => !w.additionalRoles?.length || (w.role !== "general" && !w.additionalRoles.includes(w.role)),
     "Kontrollera valda kompetenser.");
 export type ScanWatch = z.infer<typeof ScanWatchSchema>;
@@ -136,6 +141,8 @@ export const SuggestionSchema = z.object({
   why: z.string(),
   /** What the bot based it on, with links where there are any. */
   sources: z.array(SuggestionSourceSchema),
+  /** A yes adds exactly these reviewed URLs to the watch. Never starts an agent run. */
+  sourceProposal: z.literal(true).optional(),
   /** What the bot proposes to do. */
   action: z.string(),
   /** Only when the owner has an urgent rule on the bot (ScanSettings.urgentRule). */

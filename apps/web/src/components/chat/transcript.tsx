@@ -54,10 +54,10 @@ type Props = {
   showNames?: boolean;
   /** Fold what a bot did on the way to an answer under the answer's Visa info (a DM, a group). */
   foldSteps?: boolean;
-  /** Runs still at work: their steps are folded too (the typing bubble says what the bot does). Keep it stable. */
+  /** Runs still at work: their steps are folded too. Keep this set stable. */
   activeRunIds?: ReadonlySet<string>;
-  /** A bot is working on an answer right now: its typing bubble, with what it does. */
-  typing?: { bot: Speaker; label: string | null; onInfo?: () => void } | null;
+  /** A bot is working on an answer right now. */
+  typing?: { bot: Speaker; onInfo?: () => void } | null;
 };
 
 const NEAR_BOTTOM_PX = 120;
@@ -153,6 +153,9 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
         (it.kind === "message" && it.message.status === "streaming" && it.message.senderBotId === typing.bot.id) ||
         (it.kind === "approval" && it.approval.status === "pending" && activeRunIds?.has(it.approval.runId)),
     );
+  const last = items.at(-1);
+  const followsAck = last?.kind === "message" && last.message.kind === "ack" &&
+    last.message.senderBotId === typing?.bot.id && !!last.message.runId && !!activeRunIds?.has(last.message.runId);
 
   const scrollToBottom = useCallback(() => {
     const el = scroller.current;
@@ -308,7 +311,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             item.message.senderType === "bot" &&
             prev?.kind === "message" &&
             prev.message.senderType === "bot" &&
-            prev.message.kind === "chat" &&
+            (prev.message.kind === "chat" || (prev.message.kind === "ack" && prev.message.runId === item.message.runId)) &&
             prev.message.senderBotId === item.message.senderBotId;
           return (
             <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
@@ -329,7 +332,6 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   important={item.important}
                   run={item.run}
                   steps={item.run ? stepsByRun.get(item.run.id) : undefined}
-                  typingLabel={item.message.status === "streaming" ? (typing?.label ?? null) : undefined}
                   onTypingInfo={item.message.status === "streaming" && item.message.senderBotId === typing?.bot.id ? typing?.onInfo : undefined}
                   replyTarget={item.message.replyToId ? byId.get(item.message.replyToId) : undefined}
                   highlighted={highlightId === item.message.id}
@@ -359,7 +361,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
         })}
         {typing && typingRow && (
           <div data-item-id="typing">
-            <TypingRow bot={typing.bot} label={typing.label} onInfo={typing.onInfo} />
+            <TypingRow bot={typing.bot} continued={followsAck} onInfo={typing.onInfo} />
           </div>
         )}
         {hasNewer && (

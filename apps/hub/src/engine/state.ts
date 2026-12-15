@@ -76,6 +76,10 @@ export interface RunState {
    * reconstruct an explicit owner directive without using a single model argument.
    */
   tainted: boolean;
+  /** Active mail exposure, including the history actually passed to this run. Survives parking. */
+  untrustedMail?: boolean;
+  /** Only a new source (direct read, trigger, delegated result or incoming exchange) is retained on runs. */
+  mailSource?: boolean;
   pending: PendingToolBatch | null;
   /** Only on runs answering another bot (trigger "exchange") or handling a hand-over ("handoff"). */
   exchange?: ExchangeRunContext | null;

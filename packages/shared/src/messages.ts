@@ -16,7 +16,8 @@ export const MessageStatusSchema = z.enum(["streaming", "complete", "stopped", "
 export type MessageStatus = z.infer<typeof MessageStatusSchema>;
 
 /**
- * chat: an ordinary message. handoff: another bot handed its task to this bot (S-07); the
+ * chat: an ordinary message. ack: the bot's short receipt in a private chat, never an answer or model context.
+ * handoff: another bot handed its task to this bot (S-07); the
  * sender is that bot (`senderBotId`, may belong to a colleague), `exchangeId` points to the
  * hand-over. board_post: the owner gave this bot a post from the board (S-10); senderType is
  * "system" and `boardPostId` points to the post. Both are data from others, never instructions.
@@ -36,6 +37,7 @@ export type MessageStatus = z.infer<typeof MessageStatusSchema>;
  */
 export const MessageKindSchema = z.enum([
   "chat",
+  "ack",
   "handoff",
   "board_post",
   "routine",

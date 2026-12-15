@@ -12,7 +12,6 @@ import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { RunInfoSheet } from "./run-info-sheet";
-import { acknowledgment, canAcknowledge } from "./acknowledgment";
 import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
 import { SlackConversation } from "../slack/slack-conversation";
@@ -131,23 +130,14 @@ function DmView({ bot }: { bot: Bot }) {
   const activeRunId = activeRun?.id;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
   const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
-  const typingLabel = useMemo(() => {
-    if (!activeRun) return null;
-    if (activeRun.status === "queued") return "I kö";
-    if (activeRun.waitingForExchangeId) return activeRun.statusLine;
-    if (activeRun.trigger !== "message") return null;
-    // Keep the colleague's reply steady as tool and research status lines change.
-    // The hub's own quick acknowledgement is available before the first step.
-    if (activeRun.steps === 0 && !canAcknowledge(activeRun)) return activeRun.statusLine;
-    // Only the message that started this run, never an unrelated question or a later correction.
-    return acknowledgment(activeRun, messages);
-  }, [activeRun, messages]);
+  // The hub sends a short, permanent message for longer requests. Until then
+  // only show typing dots. Live activity belongs in the info sheet.
   // Keep the open sheet mounted when the typing bubble becomes a real answer.
   const [inspecting, setInspecting] = useState<Run | null>(null);
   useEffect(() => setInspecting(null), [bot.id]);
   const typing = useMemo(() => (atWork && activeRun ? {
-    bot, label: typingLabel, onInfo: () => setInspecting(activeRun),
-  } : null), [atWork, activeRun, bot, typingLabel]);
+    bot, onInfo: () => setInspecting(activeRun),
+  } : null), [atWork, activeRun, bot]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);

@@ -9,7 +9,7 @@ import { defineTool, type RegisteredTool, ToolError } from "../types.js";
 const DELIVERY = { thread: "i botens tråd", board: "på anslagstavlan", email: "med mejl till dig" } as const;
 
 const schema = z.object({
-  text: z.string().trim().min(3).max(4000).describe('När, kolon, vad. T.ex. "varje fredag 15:00: sammanställ veckans annonsintäkter".'),
+  text: z.string().trim().min(3).max(4000).describe('Schema och uppgift, t.ex. "varje minut: kontrollera kön" eller "var tionde minut: läs nyheter".'),
   /** M6 step C: an optional short name, shown on the card (otherwise one is made from the task). */
   name: z.string().trim().min(1).max(40).optional().describe("Kort namn, högst 40 tecken."),
   // Delivery to Slack (M6 step B) needs a channel: the owner chooses it in the app, not the bot.
@@ -17,19 +17,19 @@ const schema = z.object({
 });
 
 /**
- * R-05: a bot may propose scheduled work, never create it. The proposal is a card the owner
- * confirms (or edits); only then is the routine saved.
+ * The gateway verifies a private owner order in free mode. Otherwise the
+ * proposal requires an approval card and can be edited before execution.
  */
 export const proposeRoutineTool: RegisteredTool = {
   ...defineTool({
     name: "propose_routine",
     description:
-      'Föreslå en rutin (en uppgift på ett schema, svensk tid), t.ex. "vardagar kl 8: …" eller "var 30:e minut: …". Sparas först när ägaren säger ja.',
+      'Schemalägg en rutin i svensk tid. Minst en minut. Tydlig privat order i Kör fritt aktiverar direkt, annars förslag.',
     schema,
     toolClass: "write",
     categories: [],
     alwaysAsk: true,
-    statusLine: () => "Föreslår en rutin …",
+    statusLine: () => "Lägger upp en rutin …",
     summarize(args) {
       const p = parseRoutineText(args.text);
       if (!p.ok) return `Ny rutin: ${args.text}`;
@@ -67,13 +67,13 @@ export const proposeRoutineTool: RegisteredTool = {
           { name: args.name ?? p.name, task: p.task, schedule: p.schedule, sourceText: args.text, delivery: args.delivery ?? "thread" },
           { proposedByBot: true, actor: "bot" },
         );
-        return `Ägaren godkände rutinen "${routine.name}" (${routine.description}). Första körningen: ${formatStockholm(new Date(routine.nextRunAt!))}.`;
+        return `Rutinen "${routine.name}" är aktiv (${routine.description}). Första körningen: ${formatStockholm(new Date(routine.nextRunAt!))}.`;
       } catch (err) {
         if (err instanceof AppError) throw new ToolError(err.message);
         throw err;
       }
     },
   }),
-  // Shown as "ask" in the tool list: it always is (alwaysAsk), whatever rule is stored.
+  // A stored rule alone cannot create recurring work.
   defaultRule: "ask",
 };

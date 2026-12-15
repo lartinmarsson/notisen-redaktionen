@@ -1,6 +1,6 @@
 import type { Avatar, Bot, BotStatus, CreateBotRequest, ModelPurpose, UpdateBotRequest } from "@redaktionen/shared";
 import { ACCESSORY_COLORS, watchRoles } from "@redaktionen/shared";
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -87,6 +87,7 @@ export async function unreadCount(db: DbOrTx, threadId: string, userId: string):
       and(
         eq(messages.threadId, threadId),
         inArray(messages.senderType, ["bot", "system"]),
+        ne(messages.kind, "ack"),
         sql`${messages.createdAt} > coalesce((select ${threadReads.lastReadAt} from ${threadReads}
           where ${threadReads.threadId} = ${threadId} and ${threadReads.userId} = ${userId}), '-infinity')`,
       ),

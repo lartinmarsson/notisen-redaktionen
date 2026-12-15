@@ -69,7 +69,7 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post("/messages/:id/feedback", async (req): Promise<FeedbackResponse> => {
     const user = requireUser(req);
     const message = await loadMessage(db, paramId(req.params, "Meddelandet"));
-    if (message.senderType !== "bot" || !message.senderBotId) {
+    if (message.senderType !== "bot" || !message.senderBotId || message.kind === "ack") {
       throw badRequest("Det går bara att ge omdöme om botens meddelanden.");
     }
     const bot = await loadBot(db, message.senderBotId);

@@ -89,13 +89,20 @@ test("routine: text → proposal → adjusted and saved; Kör nu with history an
   await detail.getByTestId("detail-edit").click();
   const editor = detail.getByTestId("routine-editor");
   await editor.getByTestId("schedule-kind").getByRole("radio", { name: /Intervall/ }).click();
-  await editor.getByTestId("schedule-minutes").fill("10");
+  const minutes = editor.getByTestId("schedule-minutes");
+  await expect(minutes).toHaveAttribute("min", "1");
+  await expect(minutes).toHaveAttribute("step", "1");
+  await minutes.fill("0");
   await expect(editor.getByTestId("schedule-error")).toBeVisible();
-  await editor.getByTestId("schedule-minutes").fill("30");
+  await minutes.fill("1.5");
+  await expect(editor.getByTestId("schedule-error")).toBeVisible();
+  await minutes.fill("10");
+  await expect(editor.getByTestId("schedule-error")).toHaveCount(0);
+  await minutes.fill("1");
   await expect(editor.getByTestId("schedule-error")).toHaveCount(0);
   await editor.getByTestId("routine-save").click();
   await detail.getByTestId("detail-close").click();
-  await expect(automationRow(list, name).getByTestId("automation-when")).toHaveText("Var 30:e minut");
+  await expect(automationRow(list, name).getByTestId("automation-when")).toHaveText("Varje minut");
 
   // Delete from "…", with a confirmation.
   await automationRow(list, name).hover();

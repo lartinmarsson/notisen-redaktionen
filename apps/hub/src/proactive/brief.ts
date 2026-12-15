@@ -209,7 +209,7 @@ export class BriefService {
       ? await db
           .select({ runId: messages.runId, text: messages.text, createdAt: messages.createdAt })
           .from(messages)
-          .where(and(inArray(messages.runId, completedIds), eq(messages.senderType, "bot")))
+          .where(and(inArray(messages.runId, completedIds), eq(messages.senderType, "bot"), eq(messages.kind, "chat")))
           .orderBy(asc(messages.createdAt))
       : [];
     const answer = new Map<string, string>();

@@ -8,7 +8,7 @@ import { ModelTierSchema } from "./bots.js";
 export const TimeOfDaySchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Tiden ska skrivas som HH:MM");
 
 /** Shortest interval between two runs of a routine. */
-export const ROUTINE_MIN_INTERVAL_MINUTES = 15;
+export const ROUTINE_MIN_INTERVAL_MINUTES = 1;
 /** Most routines per bot. */
 export const ROUTINE_MAX_PER_BOT = 50;
 
@@ -16,7 +16,7 @@ export const ROUTINE_MAX_PER_BOT = 50;
  * When a routine runs, always in Europe/Stockholm (summer and winter time handled):
  * - weekly: on the given ISO weekdays (1 = Monday … 7 = Sunday; every day = all seven) at the given times;
  * - monthly: on the given day of every month at the given times (a day the month lacks = its last day);
- * - interval: every N minutes (at least 15), counted from when the routine was saved or resumed.
+ * - interval: every N whole minutes, counted from when the routine was saved or resumed.
  */
 export const RoutineScheduleSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -34,11 +34,20 @@ export const RoutineScheduleSchema = z.discriminatedUnion("kind", [
     minutes: z
       .number()
       .int()
-      .min(ROUTINE_MIN_INTERVAL_MINUTES, `Kortaste intervallet är ${ROUTINE_MIN_INTERVAL_MINUTES} minuter`)
+      .min(ROUTINE_MIN_INTERVAL_MINUTES, "Kortaste intervallet är en minut")
       .max(7 * 24 * 60),
   }),
 ]);
 export type RoutineSchedule = z.infer<typeof RoutineScheduleSchema>;
+
+/** Identical interval wording in draft previews, approval cards and saved schedules. */
+export function describeRoutineInterval(minutes: number): string {
+  if (minutes === 1) return "Varje minut";
+  if (minutes === 2) return "Varannan minut";
+  if (minutes === 15) return "Varje kvart";
+  if (minutes % 60 === 0) return minutes === 60 ? "Varje timme" : `Var ${minutes / 60}:e timme`;
+  return `Var ${minutes}:e minut`;
+}
 
 /**
  * M6 step B (X-08): a Slack channel id ("C0123ABCD", "G…" for a private channel) of a channel the bot's Slack app
@@ -134,7 +143,7 @@ export type ParseRoutineResponse = z.infer<typeof ParseRoutineResponseSchema>;
 /**
  * POST /bots/:id/routines/preview — what a schedule means before it is saved: the Swedish description and the
  * next five run times (an interval counts from now, as it would if saved now). The schedule is validated exactly
- * as on create (400 validation_error with a Swedish message, e.g. an interval under 15 minutes). Nothing is saved.
+ * as on create (400 validation_error with a Swedish message, e.g. an interval under one minute). Nothing is saved.
  */
 export const PreviewRoutineRequestSchema = z.object({ schedule: RoutineScheduleSchema });
 export type PreviewRoutineRequest = z.infer<typeof PreviewRoutineRequestSchema>;

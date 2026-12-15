@@ -458,6 +458,8 @@ export const webFetchTool = defineTool({
       if (answer) return answer;
       return formatPart(page, 1, "[Frågan kunde inte läsas ut av en snabb läsning, så här är sidan som text.]");
     }
-    return formatPart(page, args.del ?? 1, null, ctx.webReads?.selectPart);
+    const text = formatPart(page, args.del ?? 1, null, ctx.webReads?.selectPart);
+    ctx.webReads?.noteWatchable(page);
+    return text;
   },
 });

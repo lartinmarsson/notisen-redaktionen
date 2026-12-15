@@ -25,12 +25,14 @@ export async function concurrentGroup(
   if (calls.length - start < 2) return null;
   const group: GroupCall[] = [];
   let tainted = base.tainted;
+  let untrustedMail = base.untrustedMail;
   for (let j = start; j < calls.length; j++) {
-    const inv: Invocation = { ...base, call: calls[j]!, tainted };
+    const inv: Invocation = { ...base, call: calls[j]!, tainted, untrustedMail };
     const ok = await gateway.concurrency(inv);
     if (!ok) break;
     group.push({ inv, lane: ok.lane });
     if (ok.taints) tainted = true;
+    if (ok.untrustedMail) untrustedMail = true;
   }
   return group.length >= 2 ? group : null;
 }

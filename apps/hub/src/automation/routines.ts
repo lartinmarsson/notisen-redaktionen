@@ -4,6 +4,7 @@ import {
   type CreateRoutineRequest,
   type InboxItem,
   ROUTINE_MAX_PER_BOT,
+  ROUTINE_MIN_INTERVAL_MINUTES,
   type Routine,
   type RoutineProposal,
   type RoutineDelivery,
@@ -281,7 +282,8 @@ export class RoutineService {
           "Svara bara med JSON i ett av formaten:",
           '{"schedule": {"kind": "weekly", "days": [1-7, måndag = 1], "times": ["HH:MM"]}, "task": "…"}',
           '{"schedule": {"kind": "monthly", "day": 1-31, "times": ["HH:MM"]}, "task": "…"}',
-          '{"schedule": {"kind": "interval", "minutes": minst 15}, "task": "…"}',
+          '{"schedule": {"kind": "interval", "minutes": 1}, "task": "…"}',
+          `Använd hela minuter från ${ROUTINE_MIN_INTERVAL_MINUTES} till 10080. Varje minut ger 1, var tionde minut ger 10. Avrunda aldrig en kortare tid.`,
           'Går det inte att tolka: {"error": "skälet"}.',
         ].join("\n"),
       },
@@ -334,6 +336,15 @@ export class RoutineService {
     const row = await db.transaction(async (tx) => {
       // One at a time per bot, so the limit holds.
       await tx.select({ id: bots.id }).from(bots).where(eq(bots.id, bot.id)).for("update");
+      if (opts.proposedByBot) {
+        const [existing] = await tx.select({ status: routines.status }).from(routines).where(and(
+          eq(routines.botId, bot.id), eq(routines.schedule, schedule), eq(routines.delivery, input.delivery ?? "thread"),
+          sql`lower(trim(${routines.task})) = lower(${input.task.trim()})`,
+        )).limit(1);
+        if (existing) throw new AppError(409, "conflict", existing.status === "paused"
+          ? "Samma rutin finns redan och är pausad. Den är fortfarande pausad."
+          : "Samma rutin är redan aktiv. Ingen dubblett skapades.");
+      }
       const [{ n }] = (await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(routines)

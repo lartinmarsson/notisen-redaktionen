@@ -23,7 +23,8 @@ try {
     <div>S</div>`);
   // The unmasked icons leave just enough air around the tilted corners. iOS and Android
   // apply their own masks to a solid surface. Keep the Android tile in the 80% safe circle.
-  for (const [file, size, width, surface] of [
+  const iphone = process.argv.includes("--iphone");
+  for (const [file, size, width, surface] of iphone ? [["icon", 1024, 0.82, "opaque"]] : [
     ["favicon-32", 32, 0.96, ""],
     ["icon-192", 192, 0.96, ""],
     ["icon-512", 512, 0.96, ""],
@@ -38,7 +39,7 @@ try {
       await document.fonts.ready;
       if (!document.fonts.check("880 19px Inter")) throw new Error("Missing Inter variable font");
     }, { width: size * width, surface });
-    const path = fileURLToPath(new URL(`../public/icons/${file}.png`, import.meta.url));
+    const path = fileURLToPath(new URL(iphone ? "../../clients/iphone/assets/icon.png" : `../public/icons/${file}.png`, import.meta.url));
     await page.screenshot({ path, omitBackground: surface !== "opaque" });
   }
 } finally {

@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, botSections, memoryJobs, messages, runQueue, runs, threads, toolCalls, users } from "../db/schema.js";
+import { runReadMail } from "../db/mail-source.js";
 import { AppError } from "../lib/errors.js";
 import { isDemoModel, loadUsableModel, quickCall, tierModelId } from "../engine/tiers.js";
 import type { ChatMessage } from "../providers/types.js";
@@ -259,7 +260,8 @@ export class AutoMemoryService {
     if (!bot || !bot.autoMemory || !this.app.config.autoMemory) return;
     // Paused, stopped, over budget …: nothing is read, and the messages wait for the next job.
     if (await botBlockReason(db, bot)) return;
-    const [thread] = await db.select({ type: threads.type }).from(threads).where(eq(threads.id, job.threadId));
+    const [thread] = await db.select({ type: threads.type, anchor: threads.historyAnchorAt })
+      .from(threads).where(eq(threads.id, job.threadId));
     if (thread?.type !== "private") return;
 
     // Only the owner's own messages (M-04): never a bot's, a tool's or anyone else's.
@@ -321,11 +323,25 @@ export class AutoMemoryService {
     if (!model || isDemoModel(model)) return strict ? finish() : undefined;
 
     const [owner] = await db.select({ name: users.name }).from(users).where(eq(users.id, bot.ownerId));
-    const [answer] = strict ? [] : await db
+    // Only the matching completed turn may provide optional context. Exclude
+    // mail-derived answers without falling back to another answer in the DM.
+    // A replay doesn't renew the source flag. While mail could still be in the
+    // context window, rely on the owner's own messages alone for extraction.
+    const [answer] = strict || !job.runId || !person.some(row => row.runId === job.runId) ? [] : await db
       .select({ text: messages.text })
       .from(messages)
+      .innerJoin(runs, eq(runs.id, messages.runId))
       .where(
         and(
+          eq(runs.id, job.runId),
+          eq(runs.botId, bot.id),
+          eq(runs.status, "completed"),
+          sql`not ${runReadMail}`,
+          notExists(db.select({ id: runs.id }).from(runs).where(and(
+            eq(runs.threadId, job.threadId),
+            runReadMail,
+            thread.anchor ? or(isNull(runs.endedAt), gte(runs.endedAt, thread.anchor)) : undefined,
+          ))),
           eq(messages.threadId, job.threadId),
           eq(messages.senderType, "bot"),
           eq(messages.senderBotId, bot.id),

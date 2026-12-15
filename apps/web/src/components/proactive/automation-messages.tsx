@@ -3,6 +3,7 @@
 import type { Message } from "@redaktionen/shared";
 import { ArrowUpRight, CalendarClock, FileText, Lightbulb, Mail, StickyNote, Sunrise, Webhook } from "lucide-react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { formatFull, formatTime } from "@/lib/format";
 import { BRIEF_KIND_LABELS } from "@/lib/labels";
 import { useBriefs, useConnectorTriggerEvents, useConnectorTriggers, useRoutines, useSuggestion, useWebhooks } from "@/lib/proactive-queries";
@@ -14,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { ConnectorItems } from "./connector-items";
 
 type AnchorProps = { id: string; "data-message-id": string };
+const SourceSuggestion = dynamic(() => import("./suggestion-card").then((m) => m.SuggestionCard));
 
 /** The row's own text after its prefix ("Rutin: Veckorapport" → "Veckorapport"). */
 function after(text: string, prefix: RegExp): string {
@@ -143,6 +145,14 @@ function WebhookMessageCard({ message, botId, anchor, ring }: Props) {
 function SuggestionMessageCard({ message, anchor, ring }: Props) {
   const query = useSuggestion(message.suggestionId);
   const s = query.data?.suggestion;
+  if (message.senderType === "bot") {
+    return (
+      <div {...anchor} className={`min-w-0 sm:ml-10 sm:max-w-[80%] ${ring}`} data-testid="suggestion-message" data-suggestion-id={message.suggestionId}>
+        {s?.sourceProposal ? <SourceSuggestion suggestion={s} /> :
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>}
+      </div>
+    );
+  }
   return (
     <Card
       anchor={anchor}
@@ -293,6 +303,7 @@ export function AutomationMessageCard(props: Props): React.ReactNode {
     case "connector_trigger":
       return <ConnectorTriggerMessageCard {...props} />;
     case "chat":
+    case "ack":
     case "handoff":
     case "board_post":
     case "bot_question":

@@ -1,4 +1,4 @@
-import type { DeviceStart } from "@redaktionen/shared";
+import type { DeviceClient, DeviceStart } from "@redaktionen/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Client, startHub, type TestHub } from "./support/harness.js";
@@ -21,8 +21,8 @@ async function send(route: string, body: unknown, headers: Record<string, string
   return { status: res.status, data: await res.json(), cookie: res.headers.get("set-cookie"), cache: res.headers.get("cache-control") };
 }
 
-async function start(): Promise<DeviceStart> {
-  const res = await send("start", { client: "windows" });
+async function start(client: DeviceClient = "windows"): Promise<DeviceStart> {
+  const res = await send("start", { client });
   expect(res.cache).toContain("no-store");
   expect(res.status).toBe(200);
   return z.strictObject({
@@ -33,17 +33,17 @@ async function start(): Promise<DeviceStart> {
   }).parse(res.data);
 }
 
-async function review(user: Client, code: string) {
+async function review(user: Client, code: string, client: DeviceClient = "windows") {
   const { status, body } = await user.post("/auth/device/inspect", { code: code.toLowerCase().replace("-", " ") });
   expect(status).toBe(200);
-  expect(body.client).toBe("windows");
+  expect(body.client).toBe(client);
   expect(body.deviceSecret).toBeUndefined();
   return { code, confirmation: body.confirmation, approve: true };
 }
 
 const poll = (deviceSecret: string) => send("poll", { deviceSecret });
 
-describe("desktop sign-in", () => {
+describe("linked device sign-in", () => {
   it("binds approval to the reviewing browser and creates one independently revocable session", async () => {
     const { code, deviceSecret } = await start();
     expect((await poll(deviceSecret)).data).toEqual({ status: "pending" });
@@ -77,6 +77,27 @@ describe("desktop sign-in", () => {
     expect((await app.get("/auth/me")).status).toBe(401);
     expect((await owner.get("/auth/me")).status).toBe(200);
     expect((await owner.get("/auth/devices")).body.devices).toEqual([]);
+  });
+
+  it("issues an independent iPhone cookie only after explicit approval and allows revocation from the browser", async () => {
+    time += 61_000;
+    const { code, deviceSecret } = await start("ios");
+    const choice = await review(owner, code, "ios");
+    expect((await poll(deviceSecret)).cookie).toBeNull();
+    expect((await owner.post("/auth/device/decide", choice)).status).toBe(200);
+    const grant = await poll(deviceSecret);
+    expect(grant.data).toEqual({ status: "approved" });
+    expect(grant.cookie).toContain("HttpOnly");
+    const phone = new Client(t.baseUrl, grant.cookie!.split(";")[0]!, owner.user);
+    expect(phone.cookie).not.toBe(owner.cookie);
+    expect((await phone.get("/auth/me")).body.user.id).toBe(owner.user.id);
+    const [device] = (await phone.get("/auth/devices")).body.devices;
+    expect(device).toMatchObject({ client: "ios", current: true });
+    expect((await phone.post("/auth/device/inspect", { code })).status).toBe(403);
+    expect((await poll(deviceSecret)).status).toBe(410);
+    expect((await owner.del("/auth/devices/" + device.id)).status).toBe(200);
+    expect((await phone.get("/auth/me")).status).toBe(401);
+    expect((await owner.get("/auth/me")).status).toBe(200);
   });
 
   it("expires pending requests, denied requests and cancelled apps", async () => {

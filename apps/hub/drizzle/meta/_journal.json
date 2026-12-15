@@ -386,6 +386,13 @@
       "when": 1797955200000,
       "tag": "0055_relay_inkorg",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798041600000,
+      "tag": "0056_mejlkalla",
+      "breakpoints": true
     }
   ]
 }

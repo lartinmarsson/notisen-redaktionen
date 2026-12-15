@@ -93,7 +93,7 @@ const TOOL_NAMES: Record<string, string> = {
   task_create: "Skapa ett ärende",
   task_submit: "Lämna in ett ärende",
   task_verify: "Kontrollera ett ärende",
-  propose_routine: "Föreslå en rutin",
+  propose_routine: "Skapa en rutin",
   schedule_followup: "Boka en uppföljning",
   cancel_followup: "Ta bort en uppföljning",
   create_suggestion: "Lämna ett förslag",
@@ -169,7 +169,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   task_submit: "Lämnar in ett ärende boten är ansvarig för, med bevis. Ärendet blir klart först när någon annan har kontrollerat det.",
   task_verify: "Godkänner eller underkänner ett ärende boten är kontrollant för, efter att själv ha kontrollerat det.",
   propose_routine:
-    "Föreslår en rutin, en uppgift på ett schema. Du får alltid ett kort och rutinen sparas först när du säger ja.",
+    "I Kör fritt kan du beställa en rutin direkt i din privata chatt. Ange uppgiften och när den ska köras. Annars får du granska ett förslag.",
   schedule_followup:
     "Boten bokar en uppföljning åt sig själv, till exempel om 14 dagar. Då får den ett meddelande i sin egen tråd. Inget kort, utom när uppdraget har läst innehåll utifrån. Högst 20 åt gången.",
   cancel_followup: "Visar botens bokade uppföljningar, eller tar bort en av dem.",

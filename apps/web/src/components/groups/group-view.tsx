@@ -191,7 +191,7 @@ function GroupChat({ group }: { group: Group }) {
   const activeRunId = group.activeRunId;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
   const activeBot = group.activeBotId ? own.find((b) => b.id === group.activeBotId) : undefined;
-  const typing = useMemo(() => (activeBot ? { bot: activeBot, label: null } : null), [activeBot]);
+  const typing = useMemo(() => (activeBot ? { bot: activeBot } : null), [activeBot]);
 
   const onSend = useCallback(
     async (text: string, _tier: unknown, _files: string[], important: boolean) => {

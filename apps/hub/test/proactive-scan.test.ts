@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bots, notifications, runs, users } from "../src/db/schema.js";
+import { WebReads } from "../src/gateway/web-reads.js";
+import { candidateWatch, discoveryBrief, previousTopics, publicSource } from "../src/proactive/source-discovery.js";
+import { loadBot } from "../src/services/bots.js";
 import type { ChatMessage } from "../src/providers/types.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -571,6 +574,100 @@ async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 8000): Promis
     await new Promise((r) => setTimeout(r, 40));
   }
 }
+
+describe("optional source discovery for a news monitor", () => {
+  const watch = { role: "monitor" as const, discoverSources: true, sources: ["https://first.example/news"], changesOnly: false };
+  const sources = ["second", "third", "fourth"].map((host) => ({ title: host, url: `https://${host}.example/news` }));
+  const read = (url: string) => ({ url, text: "Nyheter", title: null, truncated: false, description: null, contact: null, menuLinks: null });
+  const proposal = { proposeSources: true, title: "Test", why: "De publicerar också kommunala beslut.", action: "Test",
+    urgent: true, urgentReason: "Test", importance: 3, boardPostId: null, sources };
+
+  it("uses only known topics and public final URLs of readable pages from this exact run", () => {
+    expect(previousTopics(["Hitta fler källor med pressmeddelanden från kommuner i Sverige"])).toEqual(["kommuner", "pressmeddelanden", "Sverige"]);
+    expect(previousTopics(["Sluta bevaka polisen", "Hitta källor om polisen"])).toEqual([]);
+    for (const text of ["Leta inte efter myndighetskällor", "Tips via mejl, hitta fler kommunala källor", "Kolla källor från polisen på https://privat.example"]) {
+      expect(previousTopics([text])).toEqual([]);
+    }
+    for (const url of ["https://localhost/a", "https://127.0.0.1/", "http://news.example/", "https://user@news.example/",
+      "https://news.example/?token=x", "https://news.example/#a", "https://news.example/file.pdf"]) expect(publicSource(url)).toBeNull();
+    const reads = new WebReads();
+    reads.noteWatchable({ ...read(sources[0]!.url), truncated: true });
+    expect(candidateWatch(watch, sources.slice(0, 1), reads)).toBeNull();
+    for (const s of sources) reads.noteWatchable(read(s.url));
+    expect(candidateWatch(watch, sources, new WebReads())).toBeNull();
+    expect(candidateWatch(watch, sources, reads)?.sources).toHaveLength(4);
+    expect(candidateWatch(watch, [sources[0]!, sources[0]!], reads)).toBeNull();
+    expect(candidateWatch({ ...watch, sources: ["https://www.second.example/news/"] }, sources, reads)).toBeNull();
+  });
+
+  it("learns bounded topic hints only from completed private owner work and waits until the next scan day", async () => {
+    const bot = await newBot();
+    const url = `/bots/${bot.id}/scan`;
+    const monitor = { ...watch, sources: [] };
+    expect((await martin.patch(url, { enabled: true, watch: { ...monitor, role: "editor" } })).status).toBe(400);
+    await martin.patch(url, { enabled: true, watch: monitor });
+    const brief = async () => discoveryBrief(t.hub.ctx.db, await loadBot(t.hub.ctx.db, bot.id), clock.now());
+    expect(await brief()).toBeNull();
+    t.script.push({ text: "Klart." });
+    await martin.waitForRun((await martin.send(bot.id, "Hitta källor med pressmeddelanden från myndigheter för Projekt X")).runId!);
+    await t.hub.ctx.engine.idle();
+    await scan(bot.id, { text: "Inget att föreslå." });
+    expect(await brief()).toBeNull();
+    clock.set("2026-03-24T08:30:00Z");
+    const next = await brief();
+    expect(next).toContain("myndigheter, pressmeddelanden");
+    expect(next).not.toContain("Projekt X");
+    await martin.patch(url, { enabled: false });
+    expect(await brief()).toBeNull();
+  });
+
+  it("holds the one private question until work hours, appends the three checked URLs only on yes, and never starts a task", async () => {
+    const bot = await newBot();
+    const { suggestions: service } = t.hub.ctx;
+    const url = `/bots/${bot.id}/scan`;
+    clock.set("2026-03-23T21:00:00Z");
+    await martin.patch(url, { enabled: true, watch });
+    const runId = crypto.randomUUID();
+    const evidence = new WebReads();
+    expect(await service.createFromScan(bot.id, runId, proposal, evidence)).toContain("Sparades inte");
+    for (const s of sources) evidence.noteWatchable(read(s.url));
+    expect(await service.createFromScan(bot.id, runId, proposal, evidence)).toContain("är sparat");
+    expect(await service.createFromScan(bot.id, runId, proposal, evidence)).toContain("Sparades inte");
+    await service.afterScan(runId, await loadBot(t.hub.ctx.db, bot.id));
+    const [s] = await suggestionsOf(bot.id);
+    expect(s).toMatchObject({ delivered: false, urgent: false, sourceProposal: true });
+    const messages = async () => (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
+    expect(await messages()).toHaveLength(0);
+    clock.set("2026-03-24T08:00:00Z");
+    await service.wake();
+    await service.wake();
+    expect(await messages()).toMatchObject([{ kind: "suggestion", senderType: "bot", suggestionId: s!.id }]);
+    expect((await martin.get(url)).body.scan.watch.sources).toEqual(watch.sources);
+    expect((await fredrik.post(`/suggestions/${s!.id}/accept`, {})).status).toBe(404);
+    const accepted = await martin.post(`/suggestions/${s!.id}/accept`, {});
+    expect(accepted.body.suggestion).toMatchObject({ status: "accepted", runId: null });
+    expect((await martin.get(url)).body.scan.watch.sources).toEqual([...watch.sources, ...sources.map((x) => x.url)]);
+    expect((await martin.post(`/suggestions/${s!.id}/accept`, {})).status).toBe(409);
+    expect(await messages()).toHaveLength(1);
+    expect(t.script.requests).toHaveLength(0);
+    await martin.patch(url, { enabled: false });
+  });
+
+  it("rejects a stale yes after watch edits and preserves the owner's current settings", async () => {
+    const bot = await newBot();
+    const url = `/bots/${bot.id}/scan`;
+    await martin.patch(url, { enabled: true, watch });
+    const evidence = new WebReads();
+    for (const s of sources) evidence.noteWatchable(read(s.url));
+    await t.hub.ctx.suggestions.createFromScan(bot.id, crypto.randomUUID(), proposal, evidence);
+    const [s] = await suggestionsOf(bot.id);
+    const edited = { ...watch, sourceCriteria: "Trafik" };
+    await martin.patch(url, { watch: edited });
+    expect((await martin.post(`/suggestions/${s!.id}/accept`, {})).status).toBe(409);
+    expect((await martin.get(url)).body.scan.watch).toEqual(edited);
+    await martin.patch(url, { enabled: false });
+  });
+});
 
 describe("bot competencies", () => {
   it("uses the chosen competencies in chat and in a manual scan, with no schedule or role escalation", async () => {

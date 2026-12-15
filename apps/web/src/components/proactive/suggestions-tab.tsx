@@ -394,17 +394,22 @@ function WatchEditor({ scan, busy, save }: {
   const [roles, setRoles] = useState(() => watchCompetencies(scan.watch));
   const [sources, setSources] = useState(scan.watch?.sources.join("\n") ?? "");
   const [only, setOnly] = useState(scan.watch?.changesOnly ?? false);
+  const [discovery, setDiscovery] = useState(scan.watch?.discoverSources ?? false);
+  const [criteria, setCriteria] = useState(scan.watch?.sourceCriteria ?? "");
+  const discoverSources = roles.includes("monitor") && discovery;
   const [issue, setIssue] = useState("");
   const check = scan.lastCheck;
   const urls = sources.split("\n").map((s) => s.trim()).filter(Boolean);
   const saved = watchCompetencies(scan.watch);
   const dirty = roles.length !== saved.length || roles.some((r) => !saved.includes(r)) ||
+    discoverSources !== !!scan.watch?.discoverSources || (discoverSources && criteria.trim() !== (scan.watch?.sourceCriteria ?? "")) ||
     sources.trim() !== (scan.watch?.sources.join("\n") ?? "") || only !== !!scan.watch?.changesOnly;
   useUpdateGuard(dirty ? "edit" : null);
   return (
     <form className="flex flex-col gap-3 rounded-xl border border-line p-3 text-[13px]" onSubmit={(event) => {
       event.preventDefault();
-      const parsed = ScanWatchSchema.safeParse({ ...watchRoles(roles), sources: urls, changesOnly: only });
+      const parsed = ScanWatchSchema.safeParse({ ...watchRoles(roles), sources: urls, changesOnly: only,
+        ...(discoverSources ? { discoverSources, sourceCriteria: criteria.trim() || undefined } : {}) });
       if (!parsed.success) return setIssue(urls.length > 5 ? "Du kan bevaka högst fem sidor." : parsed.error.issues[0]?.message ?? "Kontrollera adresserna.");
       setIssue("");
       void save(!roles.length && !urls.length ? null : parsed.data);
@@ -412,6 +417,27 @@ function WatchEditor({ scan, busy, save }: {
       <CompetencyPicker value={roles} onChange={setRoles} disabled={busy} />
       <p className="text-text-2">Gäller i chatten och vid genomsökning. Uppdrag och behörigheter ändras separat.</p>
       {roles.includes("inbox") && <p className="text-text-2">För mejltips behövs läsåtkomst till inkorgen.</p>}
+      {roles.includes("monitor") && (
+        <div className="flex flex-col gap-2">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1 shrink-0" checked={discovery} disabled={busy}
+              onChange={(e) => { setDiscovery(e.target.checked); setIssue(""); }} data-testid="watch-discovery" />
+            <span>Föreslå nya källor i chatten
+              <span className="block text-text-3">Vid dagens första genomsökning kan jag föreslå upp till tre liknande sidor. Jag lägger bara till dem om du säger ja.</span>
+            </span>
+          </label>
+          {discoverSources && (
+            <Field label="Vad ska källorna bevaka?" htmlFor={`watch-criteria-${scan.botId}`}
+              hint="Ange offentliga sökord. Tomt fält använder befintliga källor och, när automatiskt minne är på, ämnen från dina senaste källuppdrag till den här boten.">
+              <TextInput id={`watch-criteria-${scan.botId}`} value={criteria} maxLength={240} placeholder="Kommunala beslut, bygglov, Boden"
+                onChange={(e) => { setCriteria(e.target.value); setIssue(""); }} disabled={busy} />
+            </Field>
+          )}
+          {discoverSources && !scan.enabled && <p className="text-text-3">Slå på genomsökning för att få förslag.</p>}
+          {discoverSources && urls.length >= 5 && <p className="text-text-3">Bevakningen är full. Ta bort en sida för att få nya förslag.</p>}
+          {discoverSources && only && <p className="text-text-3">Med analys bara vid ändring kan dagens källsökning utebli.</p>}
+        </div>
+      )}
       <Field label="Offentliga webbsidor" htmlFor={`watch-urls-${scan.botId}`}
         hint="Högst fem vanliga textsidor, en adress per rad. Använd inga privata länkar eller nycklar. Botens läsbehörigheter gäller.">
         <TextArea id={`watch-urls-${scan.botId}`} rows={2} placeholder="https://kommun.example/nyheter" value={sources}

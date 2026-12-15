@@ -1,0 +1,28 @@
+{
+  "name": "stringer-iphone",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "overrides": {
+    "@expo/fingerprint": { "minimatch": "11.0.13" }
+  },
+  "scripts": {
+    "start": "expo start --go --lan",
+    "check": "tsc --noEmit && node --test test/*.test.mjs",
+    "export:ios": "expo export --platform ios",
+    "build:simulator": "npx eas-cli@latest build --profile simulator --platform ios",
+    "build:ios": "npx eas-cli@latest build --profile production --platform ios",
+    "submit:ios": "npx eas-cli@latest submit --platform ios --profile production"
+  },
+  "dependencies": {
+    "@types/react": "~19.3.0",
+    "expo": "~58.1.3",
+    "expo-status-bar": "~58.0.6",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "14.0.1",
+    "typescript": "~6.0.3"
+  }
+}

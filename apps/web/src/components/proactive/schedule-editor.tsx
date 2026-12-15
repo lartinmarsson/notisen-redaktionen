@@ -1,6 +1,6 @@
 "use client";
 
-import { ROUTINE_MIN_INTERVAL_MINUTES, type RoutineSchedule } from "@redaktionen/shared";
+import { describeRoutineInterval, ROUTINE_MIN_INTERVAL_MINUTES, type RoutineSchedule } from "@redaktionen/shared";
 import { Plus, X } from "lucide-react";
 import { WEEKDAYS } from "@/lib/labels";
 import { Button, IconButton } from "../ui/button";
@@ -13,8 +13,8 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** What is wrong with a schedule, in Swedish; null when the hub will accept it. */
 export function scheduleError(s: RoutineSchedule): string | null {
   if (s.kind === "interval") {
-    if (!Number.isInteger(s.minutes) || s.minutes < ROUTINE_MIN_INTERVAL_MINUTES)
-      return `Kortaste intervallet är ${ROUTINE_MIN_INTERVAL_MINUTES} minuter.`;
+    if (!Number.isInteger(s.minutes)) return "Ange ett helt antal minuter.";
+    if (s.minutes < ROUTINE_MIN_INTERVAL_MINUTES) return "Kortaste intervallet är en minut.";
     if (s.minutes > 7 * 24 * 60) return "Längsta intervallet är en vecka.";
     return null;
   }
@@ -32,13 +32,7 @@ function listSv(items: string[]): string {
 
 /** The schedule in words, as the hub says it (shown until the hub has the edited schedule). */
 export function describeDraft(s: RoutineSchedule): string {
-  if (s.kind === "interval") {
-    if (s.minutes % 60 === 0) {
-      const h = s.minutes / 60;
-      return h === 1 ? "Varje timme" : `Var ${h}:e timme`;
-    }
-    return s.minutes === 15 ? "Varje kvart" : `Var ${s.minutes}:e minut`;
-  }
+  if (s.kind === "interval") return describeRoutineInterval(s.minutes);
   const times = listSv([...s.times].sort().map((t) => `kl. ${t}`));
   if (s.kind === "monthly") {
     const suffix = [1, 2, 21, 22, 31].includes(s.day) ? "a" : "e";
@@ -88,7 +82,7 @@ function TimesEditor({ times, onChange, idPrefix }: { times: string[]; onChange:
   );
 }
 
-/** Edits a schedule: weekdays and times, a day of the month and times, or an interval (≥ 15 min). */
+/** Edits a schedule: weekdays and times, a day of the month and times, or a whole-minute interval. */
 export function ScheduleEditor({
   value,
   onChange,
@@ -167,18 +161,19 @@ export function ScheduleEditor({
       )}
       {value.kind === "interval" && (
         <label className="flex items-center gap-2 text-[13.5px]" htmlFor={`${idPrefix}-minutes`}>
-          Var
+          Intervall
           <TextInput
             id={`${idPrefix}-minutes`}
             type="number"
             min={ROUTINE_MIN_INTERVAL_MINUTES}
-            step={5}
+            max={7 * 24 * 60}
+            step={1}
             className="w-24"
             value={Number.isFinite(value.minutes) ? value.minutes : ""}
-            onChange={(e) => onChange({ ...value, minutes: Number.parseInt(e.target.value, 10) })}
+            onChange={(e) => onChange({ ...value, minutes: e.target.valueAsNumber })}
             data-testid="schedule-minutes"
           />
-          minut
+          {value.minutes === 1 ? "minut" : "minuter"}
           <span className="text-xs text-text-3">(minst {ROUTINE_MIN_INTERVAL_MINUTES})</span>
         </label>
       )}

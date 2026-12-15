@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!app.json
+!eas.json
+!tsconfig.json
+!index.ts
+!App.tsx
+!navigation.ts
+!assets/
+!assets/*.png
