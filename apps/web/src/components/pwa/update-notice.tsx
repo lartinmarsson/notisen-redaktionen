@@ -1,11 +1,12 @@
 "use client";
 
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { RotateCw, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionState } from "@/lib/realtime";
+import { useDesktopStatus } from "@/lib/desktop-updates";
 import { isRelease, type Release } from "@/lib/release";
-import { updateBlocked, useUpdateBlock, useUpdateGuard } from "@/lib/update-guard";
+import { hasDrafts, updateBlocked, useHasDrafts, useUpdateBlock, useUpdateGuard } from "@/lib/update-guard";
 import { Button, IconButton } from "../ui/button";
 import { StringerMark } from "../ui/stringer-mark";
 import { ReleaseHistory } from "./release-history";
@@ -51,6 +52,8 @@ export function UpdateNotice({ connection, historyOpen, setHistoryOpen }: {
   const writes = useIsMutating();
   useUpdateGuard(writes ? "sending" : null);
   const blocked = useUpdateBlock();
+  const drafts = useHasDrafts();
+  const desktop = useDesktopStatus(historyOpen);
   const [snoozed, setSnoozed] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -61,13 +64,16 @@ export function UpdateNotice({ connection, historyOpen, setHistoryOpen }: {
     queryFn: readVersion,
     enabled: !!current,
     staleTime: 30_000,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: desktop ? 60_000 : 5 * 60_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: "always",
     retry: false,
   });
   const latest = version?.buildId;
+  useEffect(() => {
+    if (desktop?.signed && latest && latest !== current) window.stringerUpdates?.check();
+  }, [desktop?.signed, latest]);
   useEffect(() => {
     if (!current || latest !== current || !version?.release) return;
     try {
@@ -98,24 +104,46 @@ export function UpdateNotice({ connection, historyOpen, setHistoryOpen }: {
     void navigator.serviceWorker.getRegistration("/").then((reg) => reg?.update()).catch(() => undefined);
   }, [latest]);
 
-  const pending = !!latest && latest !== current;
-  const show = pending ? latest !== snoozed : !!installed && latest === current;
-  const release = pending ? version?.release : installed;
+  const web = latest && latest !== current ? `web:${latest}` : undefined;
+  const native = desktop?.signed && desktop.phase !== "idle" && desktop.version
+    ? `desktop:${desktop.version}` : undefined;
+  const downloading = desktop?.phase === "downloading";
+  const installing = desktop?.phase === "installing";
+  // A full process restart would close sessionStorage. If both updates are
+  // available a saved text draft can still travel with the workspace update.
+  const target = native && !(web && drafts && !downloading && !installing) ? native : web;
+  const isNative = !!native && target === native;
+  const show = target ? target !== snoozed : !!installed && latest === current;
+  const release = target ? version?.release : installed;
+  const busy = checking || downloading || installing;
+  const reason = blocked ? reasons[blocked] : isNative && drafts ? "Du har utkast i en chatt. Skicka eller rensa dem före omstart." : null;
+  const message = reason ?? (failed || (isNative && desktop?.phase === "error")
+    ? "Kunde inte uppdatera Stringer. Försök igen." : null);
   const refresh = async () => {
-    if (validation.current || updateBlocked()) return;
+    if (!target || busy || validation.current || updateBlocked() || qc.isMutating() || document.hidden) return;
     const url = window.location.href;
     const controller = new AbortController();
     validation.current = controller;
     setChecking(true);
     setFailed(false);
     try {
+      if (isNative) {
+        if (hasDrafts()) return;
+        if (!await window.stringerUpdates?.apply(target)) setFailed(true);
+        return;
+      }
       // Verify that the deployment still exists, including after a rollback. A person
       // may have started recording, editing or uploading while the request was in flight.
-      const target = await readVersion(controller);
+      const verified = await readVersion(controller);
       if (controller.signal.aborted || window.location.href !== url) return;
-      qc.setQueryData(["stringer-version"], target);
-      if (target.buildId === latest && target.buildId !== current && !document.hidden && navigator.onLine && !updateBlocked() && !qc.isMutating()) {
-        window.location.reload();
+      qc.setQueryData(["stringer-version"], verified);
+      if (verified.buildId === latest && latest !== current && !document.hidden && !updateBlocked() && !qc.isMutating()) {
+        if (!navigator.onLine) { setFailed(true); return; }
+        if (window.stringerUpdates && !hasDrafts()) {
+          if (!await window.stringerUpdates.apply(target)) setFailed(true);
+        } else {
+          window.location.reload();
+        }
       }
     } catch { setFailed(true); }
     finally {
@@ -124,33 +152,45 @@ export function UpdateNotice({ connection, historyOpen, setHistoryOpen }: {
     }
   };
 
+  const action = target && (
+    <Button size="sm" variant="primary" onClick={refresh} disabled={busy || !!reason}
+      className="h-8 text-[13px]" data-testid="update-apply" data-stringer-update={target}>
+      {desktop && !busy && <RotateCw className="size-3.5" aria-hidden />}
+      {installing ? "Startar om …" : downloading ? (desktop.percent == null ? "Hämtar …" : `Hämtar ${desktop.percent} %`)
+        : checking ? "Kontrollerar …" : desktop ? "Uppdatera och starta om" : "Uppdatera"}
+    </Button>
+  );
+  const label = isNative ? `Datorappen · ${desktop?.version}` : release ? `Ny version · ${release.version}` : "Ny version";
+  const summary = isNative && release?.desktopVersion !== desktop?.version
+    ? "En uppdatering till Stringer för datorn finns tillgänglig."
+    : release?.title ?? "Det finns en ny version av Stringer.";
   return (
     <>
-      {show && (
+      {show && !(desktop && historyOpen) && (
         <ReleaseCard
-          pending={pending}
-          release={release}
-          message={blocked ? reasons[blocked] : failed ? "Kunde inte nå Stringer. Försök igen." : null}
-          checking={checking} blocked={!!blocked}
-          onDismiss={() => pending ? setSnoozed(latest) : setInstalled(undefined)}
+          action={action} desktop={!!desktop} busy={busy}
+          label={target ? label : `Nytt i Stringer · ${release?.version}`} summary={summary}
+          message={message} progress={downloading ? desktop.percent : undefined}
+          onDismiss={() => target ? setSnoozed(target) : setInstalled(undefined)}
           onDetails={() => {
-            if (!pending) setInstalled(undefined);
+            if (!target) setInstalled(undefined);
             setHistoryOpen(true);
           }}
-          onRefresh={refresh}
         />
       )}
-      <ReleaseHistory build={latest ?? current} open={historyOpen} onOpenChange={setHistoryOpen} />
+      <ReleaseHistory build={latest ?? current} open={historyOpen} onOpenChange={setHistoryOpen}
+        desktop={desktop} update={desktop && target ? { label, action, message } : undefined} />
     </>
   );
 }
 
 // Only the notice needs to adjust when the composer grows, the chat loads or
 // the details panel changes width. A wide empty margin can hold it at the bottom.
-function ReleaseCard({ pending, release, checking, blocked, message, onDetails, onRefresh, onDismiss }: {
-  pending: boolean; release?: Release; checking: boolean; blocked: boolean; message: string | null;
-  onDetails: () => void; onRefresh: () => void; onDismiss: () => void;
+function ReleaseCard({ action, desktop, label, summary, busy, progress, message, onDetails, onDismiss }: {
+  action: React.ReactNode; desktop: boolean; label: string; summary: string; busy: boolean;
+  progress?: number; message: string | null; onDetails: () => void; onDismiss: () => void;
 }) {
+  const pending = !!action;
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const node = card.current;
@@ -190,30 +230,27 @@ function ReleaseCard({ pending, release, checking, blocked, message, onDetails, 
   return (
     <aside ref={card} data-testid={pending ? "update-notice" : "release-installed"}
       aria-label={pending ? "Ny version av Stringer" : "Stringer har uppdaterats"}
-      className="fixed right-3 bottom-3 z-30 w-[min(316px,calc(100vw-24px))] rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-pop sm:right-4">
+      className={`fixed right-3 bottom-3 z-30 rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-pop sm:right-4 ${desktop ? "w-[min(342px,calc(100vw-24px))]" : "w-[min(316px,calc(100vw-24px))]"}`}>
       <div className="flex items-center gap-2">
         <StringerMark size={20} />
         <span className="flex-1 text-[13px] font-semibold">
-          {pending ? "Ny version" : "Nytt i Stringer"}{release ? ` · ${release.version}` : ""}
+          {label}
         </span>
-        <IconButton className="-my-1.5 -mr-2 size-8" disabled={checking} onClick={onDismiss}
+        <IconButton className="-my-1.5 -mr-2 size-8" disabled={busy} onClick={onDismiss}
           label={pending ? "Påminn mig om 30 minuter" : "Stäng nyheten"}>
           <X className="size-4" aria-hidden />
         </IconButton>
       </div>
       <div role="status" className="mt-1.5 text-[13px] leading-[18px] text-text-2">
-        <p>{release?.title ?? "Det finns en ny version av Stringer."}</p>
+        <p>{summary}</p>
+        {progress !== undefined && <progress className="mt-2 block h-1 w-full accent-accent" value={progress} max={100} aria-label="Hämtar uppdateringen" />}
         {pending && message && <p className="mt-1 text-attention">{message}</p>}
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <button type="button" className="min-h-8 text-[13px] font-medium text-text-2 hover:text-text hover:underline" onClick={onDetails}>
-          Visa ändringar
+          {desktop ? "Visa nyheter" : "Visa ändringar"}
         </button>
-        {pending && (
-          <Button size="sm" variant="primary" onClick={onRefresh} disabled={checking || blocked} className="h-8" data-testid="update-apply">
-            {checking ? "Kontrollerar …" : "Uppdatera"}
-          </Button>
-        )}
+        {action}
       </div>
     </aside>
   );

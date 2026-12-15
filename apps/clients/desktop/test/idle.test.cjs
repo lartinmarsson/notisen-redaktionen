@@ -106,7 +106,8 @@ test("the isolated preload trims unused resources only for unblocked hidden page
   const document = { hidden: true, documentElement: { hasAttribute: () => blocked } };
   const preload = fs.readFileSync(require.resolve("../src/gate-preload.cjs"), "utf8");
   vm.runInNewContext(preload, {
-    require: () => ({ ipcRenderer, webFrame }),
+    require: () => ({ ipcRenderer, webFrame, contextBridge: { exposeInMainWorld() {} } }),
+    window: { addEventListener() {} },
     process: { isMainFrame: true }, location: { origin: SITE }, document,
   });
   const trim = () => ipcRenderer.emit("memory:hidden");

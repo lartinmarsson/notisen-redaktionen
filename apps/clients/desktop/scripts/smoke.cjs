@@ -42,6 +42,7 @@ async function smoke() {
     });
     await waitForGate();
     assert.equal(await page.evaluate(() => typeof window.require), "undefined");
+    assert.equal(await page.evaluate(() => typeof window.stringerUpdates), "undefined");
     assert.equal(await page.evaluate(() => typeof window.stringer.begin), "function");
     await capture("start");
     for (let i = 0; i < 2; i++) {
@@ -76,6 +77,23 @@ async function smoke() {
     assert.ok(events.includes("/api/auth/device/cancel"));
     assert.deepEqual(await page.evaluate(() => [typeof window.stringer, typeof window.require, typeof window.process]),
       ["undefined", "undefined", "undefined"]);
+    const status = await page.evaluate(() => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("No desktop status")), 5000);
+      const stop = window.stringerUpdates.watch(state => {
+        clearTimeout(timeout);
+        stop();
+        resolve(state);
+      });
+    }));
+    assert.deepEqual(status, { phase: "idle", signed: false, installed: await app.evaluate(({ app }) => app.getVersion()) });
+    assert.equal(await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.dataset.stringerUpdate = "web:fake-build";
+      document.body.append(button);
+      button.click();
+      button.remove();
+      return window.stringerUpdates.apply("web:fake-build");
+    }), false);
     await page.evaluate(() => {
       sessionStorage.setItem("draft", "utkast");
       document.documentElement.setAttribute("data-stringer-update-blocked", "true");
@@ -89,10 +107,28 @@ async function smoke() {
     await idle();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("draft")), "utkast");
     assert.equal(await page.locator("textarea").inputValue(), "osparad text");
+    // Send a trusted input event through Chromium. The window stays offscreen.
+    await app.evaluate(({ app }) => app.testForeground());
+    await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.dataset.stringerUpdate = "web:next-build";
+      button.textContent = "Uppdatera";
+      button.addEventListener("click", async () => {
+        const ok = await window.stringerUpdates.apply(button.dataset.stringerUpdate);
+        button.dataset.result = String(ok);
+      });
+      document.body.prepend(button);
+    });
+    const update = page.getByRole("button", { name: "Uppdatera" });
+    await update.click();
+    await page.locator("button[data-result=false]").waitFor();
+    assert.equal(await app.evaluate(({ app }) => app.testEvents.filter(x => x === "relaunch").length), 1);
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isEnabled()), true);
+    assert.equal(await page.locator("textarea").inputValue(), "osparad text");
     assert.deepEqual(errors, []);
     await page.getByText("Logga ut").evaluate(link => link.click());
     await action.waitFor();
-    console.log("OK · Idle, wake, pairing, cancel, HTTP cookies, app isolation, drafts, sign out");
+    console.log("OK · Idle, wake, pairing, cancel, HTTP cookies, app isolation, update status, untrusted click, relaunch recovery, drafts, sign out");
   } catch (e) {
     console.error(await app.evaluate(({ app }) => app.testEvents).catch(() => []));
     console.error(await app.firstWindow({ timeout: 1500 }).then((page) => page.locator("body").innerText({ timeout: 1000 })).catch(() => ""));

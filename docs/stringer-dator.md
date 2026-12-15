@@ -16,14 +16,15 @@ Under **Inställningar → Allmänt → Kopplade datorer** i webbläsaren kan du
 ## Uppdateringar
 
 - **Botar och tjänster** körs på den gemensamma servern.
-- **Gränssnittet** laddas från samma webbplats i webbläsaren och datorappen. När en ny version finns kan du själv välja när sidan laddas om. Ett öppet fönster från tiden före den här funktionen behöver laddas om en gång för att få den. Textutkast som sparats i flikens sessionslagring följer med vid omladdning. Spara andra ändringar och avsluta uppladdningar och inspelningar först.
-- **Datorappen** behöver en ny installation vid ändringar i exempelvis systemmenyn och kortkommandot. Testversionerna installerar aldrig nya programpaket automatiskt.
+- **Gränssnittet** laddas från samma webbplats i webbläsaren och datorappen. Vid en ny publicering kan du välja **Visa nyheter** eller **Uppdatera och starta om** nere till höger i datorappen. Stäng rutan om du vill bli påmind om 30 minuter. Uppdateringen är också tillgänglig under ditt namn i **Nytt i Stringer**.
+- **Vid omstart** öppnar datorappen från 0.1.2 samma bot eller grupp igen om sessionen är giltig. Med sparade chattutkast eller ett äldre datorprogram laddas bara arbetsytan om. Då följer utkasten med. Spara andra ändringar och avsluta uppladdningar och inspelningar först.
+- **Datorprogrammet** behöver ibland en ny installationsfil, till exempel för att ändra kortkommandot. Testversionen har en separat nedladdningslänk i ändringshistoriken. Den första signerade versionen behöver också installeras manuellt. Därefter kan en signerad klient hämta och installera signerade uppdateringar från en aktiverad utgivningskanal. Vid osparat arbete väntar den på ett nytt klick.
 
 ## Utgivning
 
 Lägg en ny post först i `apps/web/releases.json` inför en ändring som användarna ska känna till. Ge webbversionen ett eget nummer, ange datum, en kort rubrik och konkreta ändringar. `desktopVersion` är numret på den tillhörande datorappen. Den kan vara oförändrad genom flera webbutgåvor. Skriv enbart offentlig information. Lämna aldrig ut namn på konton, detaljer från uppdrag eller intern driftinformation.
 
-Öppna klienter kontrollerar `/version` var femte minut när fönstret visas samt vid återanslutning. Den som vill läsa mer kan välja **Visa ändringar** eller **Nytt i Stringer** under sitt namn. Då hämtar klienten `/version/history`. Vid en publicering utan ny handskriven post ger driftskriptet uppdateringen ett eget tilläggsnummer och beskriver vilka delar som ändrats. En testad återställning visar historiken för den version som körs.
+När fönstret visas kontrollerar datorappen `/version` varje minut och webbläsaren var femte minut. Båda kontrollerar även vid återanslutning. Historiken hämtas från `/version/history` när någon vill läsa nyheterna. Vid en publicering utan ny handskriven post ger driftskriptet uppdateringen ett eget tilläggsnummer och beskriver vilka delar som ändrats. En återställning visar historiken för den version som körs.
 
 Utveckling och lokala tester beskrivs i [datorappens README](../apps/clients/desktop/README.md). Vid en ny datorversion uppdateras versionsnumret i `apps/clients/desktop/package.json` och dess låsfil tillsammans. Arbetsflödet Stringer Desktop kör separata byggen i GitHub Actions och kontrollerar båda Mac-paketen. Efter godkända byggen publiceras ett förhandssläpp för `desktop-v<version>` med tre installationsfiler och SHA-256. En redan publicerad version skrivs aldrig över.
 

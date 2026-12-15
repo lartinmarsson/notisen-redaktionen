@@ -23,6 +23,15 @@ export function rememberDraft(key: string, present: boolean) {
   if (present) drafts.add(key);
   else drafts.delete(key);
   syncDesktopFlag();
+  for (const listener of listeners) listener();
+}
+
+export function hasDrafts() {
+  return drafts.size > 0;
+}
+
+export function useHasDrafts() {
+  return useSyncExternalStore(subscribe, hasDrafts, () => false);
 }
 
 function hold(reason: Reason) {
@@ -66,6 +75,7 @@ export function useUpdateBlock() {
       }
     } catch { /* The composer marks unsaved text as an edit if storage is unavailable. */ }
     syncDesktopFlag();
+    if (hasDrafts()) for (const listener of listeners) listener();
   }, []);
   return useSyncExternalStore(subscribe, updateBlocked, () => null);
 }

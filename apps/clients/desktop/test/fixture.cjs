@@ -17,6 +17,18 @@ app.disableHardwareAcceleration();
 BrowserWindow.prototype.show = () => {};
 globalShortcut.register = (_key, fn) => { app.testHotkey = fn; return true; };
 app.testEvents = [];
+// Never restart the real process in the fixture. Simulate a system refusing
+// the request after it has passed both the preload and main-process guards.
+app.relaunch = () => {
+  app.testEvents.push("relaunch");
+  throw new Error("Test-only relaunch failure");
+};
+app.testForeground = () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  win.isFocused = () => true;
+  win.isVisible = () => true;
+  win.webContents.setBackgroundThrottling(false);
+};
 dialog.showMessageBox = async () => ({ response: 0 });
 shell.openExternal = async (target) => {
   assert.equal(target, VERIFY);

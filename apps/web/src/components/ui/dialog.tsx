@@ -13,6 +13,7 @@ export function Dialog({
   initialFocus,
   children,
   width = "max-w-md",
+  blockUpdate = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -21,8 +22,10 @@ export function Dialog({
   initialFocus?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
   width?: string;
+  /** Read-only release notes can offer the same update action as the notification. */
+  blockUpdate?: boolean;
 }) {
-  useUpdateGuard(open ? "dialog" : null);
+  useUpdateGuard(open && blockUpdate ? "dialog" : null);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>

@@ -8,6 +8,8 @@ const {
 const { secureSession, restrictNavigation } = require("./security.cjs");
 const { authApi, createPairing } = require("./pair.cjs");
 const { trackIdle } = require("./idle.cjs");
+const { createUpdates } = require("./updates.cjs");
+const { saveChat, takeChat } = require("./resume.cjs");
 const { SITE, GATE, classify, returnPath, topFrameRequest } = require("./policy.cjs");
 
 const mac = process.platform === "darwin";
@@ -16,6 +18,7 @@ const hotkey = "CommandOrControl+Shift+K";
 const signed = app.isPackaged && require("../package.json").stringerSignedRelease === true;
 let win, tray, pair, quitAllowed = false, confirming = false;
 let sleeping = null;
+let updates, owner, lastCheck = 0;
 
 app.enableSandbox();
 app.setAppUserModelId("se.notisenmedia.stringer");
@@ -65,30 +68,104 @@ async function confirmExit() {
   } finally { confirming = false; }
 }
 
-async function exit(restart = false) {
-  if (!(await confirmExit())) return;
+async function exit() {
+  if (quitAllowed || !(await confirmExit())) return;
   quitAllowed = true;
-  if (restart && signed) require("electron-updater").autoUpdater.quitAndInstall(false, true);
-  else app.quit();
+  app.quit();
 }
 
-function updates() {
+function publishUpdate(state = updates?.snapshot() ?? { phase: "idle" }) {
+  if (!win || win.isDestroyed()) return;
+  const wc = win.webContents;
+  if (classify(wc.getURL()) === "app") {
+    wc.send("update:status", { ...state, installed: app.getVersion(), signed });
+  }
+}
+
+function checkUpdates() {
+  if (!updates || !win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  void updates.check();
+}
+
+// A change of chat, window, focus or document cancels the pending restart.
+// Recheck after the download, including drafts in other conversations.
+async function canRestart() {
+  const request = owner;
+  const active = () => request && owner === request && !request.cancelled && !quitAllowed && !confirming &&
+    win && !win.isDestroyed() && win.isVisible() && win.isFocused() && !win.isMinimized() &&
+    win.webContents === request.wc && !request.wc.isLoadingMainFrame() &&
+    topFrameRequest(request.wc, request.frame, request.url);
+  if (!active()) return false;
+  const clean = await request.wc.executeJavaScript(
+    "!document.hidden && navigator.onLine && !document.documentElement.hasAttribute('data-stringer-update-blocked')"
+  ).catch(() => false);
+  return clean && active();
+}
+
+function restart(install) {
+  saveChat(app.getPath("userData"), win.webContents.getURL());
+  win.setEnabled(false);
+  quitAllowed = true;
+  if (install) install();
+  else {
+    app.relaunch();
+    app.quit();
+  }
+}
+
+function restartFailed() {
+  quitAllowed = false;
+  takeChat(app.getPath("userData"));
+  if (win && !win.isDestroyed()) win.setEnabled(true);
+}
+
+function startUpdates() {
   if (!signed) return;
   const { autoUpdater } = require("electron-updater");
-  autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.allowDowngrade = false;
-  autoUpdater.on("error", () => { /* An offline device retries at the next check. */ });
-  autoUpdater.on("update-downloaded", async () => {
-    if (!win || win.isDestroyed()) return;
-    const { response } = await dialog.showMessageBox(win, {
-      type: "info", buttons: ["Senare", "Starta om"], defaultId: 0, cancelId: 0,
-      message: "En uppdatering till Stringer är klar.",
-    });
-    if (response === 1) void exit(true);
+  updates = createUpdates({
+    updater: autoUpdater, canInstall: canRestart,
+    publish(state) {
+      if (state.phase === "error" && quitAllowed) restartFailed();
+      publishUpdate(state);
+    },
+    install: () => restart(() => autoUpdater.quitAndInstall(false, true)),
   });
-  const check = () => void autoUpdater.checkForUpdates().catch(() => {});
-  setTimeout(check, 30000).unref();
-  setInterval(check, 6 * 3600000).unref();
+  setInterval(checkUpdates, 15 * 60_000).unref();
+}
+
+function bindUpdates(wc) {
+  const cancel = () => { if (owner?.wc === wc) owner.cancelled = true; };
+  win.on("blur", cancel);
+  win.on("hide", cancel);
+  wc.on("did-start-navigation", details => { if (details.isMainFrame) cancel(); });
+  const inApp = ({ sender, senderFrame }) => {
+    const url = wc.getURL();
+    return sender === wc && classify(url) === "app" && topFrameRequest(wc, senderFrame, url);
+  };
+  wc.ipc.on("update:observe", event => {
+    if (!inApp(event)) return;
+    publishUpdate();
+    checkUpdates();
+  });
+  wc.ipc.on("update:check", event => { if (inApp(event)) checkUpdates(); });
+  wc.ipc.handle("update:apply", async (event, target) => {
+    if (owner || quitAllowed || typeof target !== "string" || !inApp(event)) return false;
+    owner = { wc, frame: event.senderFrame, url: wc.getURL(), cancelled: false };
+    try {
+      if (!await canRestart()) return false;
+      if (/^web:[\w-]{1,128}$/.test(target)) {
+        // The workspace is served by Stringer. No executable is downloaded for
+        // a web release. Relaunch the very same application with its own args.
+        try { restart(); } catch { restartFailed(); return false; }
+        return true;
+      }
+      const offer = updates?.snapshot();
+      if (!signed || !offer?.version || target !== "desktop:" + offer.version) return false;
+      await updates.apply(offer.version);
+      return true;
+    } finally { owner = undefined; }
+  });
 }
 
 function menus() {
@@ -142,6 +219,8 @@ function create(landing = "/") {
     },
   });
   const wc = win.webContents;
+  bindUpdates(wc);
+  win.on("show", checkUpdates);
   let state = { state: "checking" };
   let checking = false;
   let changing = false;
@@ -187,7 +266,7 @@ function create(landing = "/") {
     render({ state: "checking" });
     try {
       if (await api.signedIn()) loadApp();
-      else render({ state: "ready" });
+      else { landing = "/"; render({ state: "ready" }); }
     } catch { render({ state: "offline" }); }
     finally { checking = false; }
   }
@@ -248,8 +327,8 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     secureSession(session.fromPartition("persist:stringer"), () => win);
-    create();
+    startUpdates();
+    create(takeChat(app.getPath("userData")));
     try { menus(); } catch { /* Without a tray the window closes the application. */ }
-    updates();
   });
 }

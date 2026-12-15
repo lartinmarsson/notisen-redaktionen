@@ -1,11 +1,13 @@
 [
   {
     "version": "0.1.2",
-    "desktopVersion": "0.1.1",
+    "desktopVersion": "0.1.2",
     "date": "2026-12-15",
     "title": "Följ arbetet när du vill",
     "changes": [
+      "Läs nyheterna och starta om Stringer direkt från uppdateringsrutan. Om du väljer att vänta hittar du knappen igen under Nytt i Stringer.",
       "Dra en bot till en sektion eller tillbaka till Mina bots. På mobilen drar du i botens avatar.",
+      "Notisen Relay finns bland färdiga appar. Anslut nyckeln och välj vilken bot som får tillgång. Befintliga val ligger kvar.",
       "I en direktchatt kan du öppna … → Visa info medan boten arbetar. Panelen ligger kvar när svaret är klart.",
       "Se hur lång tid uppdraget tog, hur mycket tid som gick till beslut och vilka sökningar som kördes samtidigt.",
       "Under Mätetal kan du följa svarstider och tokenanvändning per bot.",

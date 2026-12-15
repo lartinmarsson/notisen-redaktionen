@@ -3,9 +3,20 @@ const path = require("node:path");
 // Production releases require an explicit signing identity. Ordinary local builds
 // cannot download an installer, even if a release later appears on the feed.
 const release = process.env.STRINGER_SIGNED === "1";
-const publisherName = process.env.STRINGER_WINDOWS_PUBLISHER;
-if (release && process.platform === "win32" && !publisherName?.trim()) {
-  throw new Error("Set STRINGER_WINDOWS_PUBLISHER to the signing certificate's publisher");
+function windowsSigner() {
+  if (!release || process.platform !== "win32") return {};
+  const publisherName = process.env.STRINGER_WINDOWS_PUBLISHER?.trim();
+  if (!publisherName) throw new Error("Set STRINGER_WINDOWS_PUBLISHER to the signing certificate's publisher");
+  const endpoint = process.env.STRINGER_AZURE_ENDPOINT?.trim();
+  const codeSigningAccountName = process.env.STRINGER_AZURE_ACCOUNT?.trim();
+  const certificateProfileName = process.env.STRINGER_AZURE_PROFILE?.trim();
+  if (!endpoint && !codeSigningAccountName && !certificateProfileName) return { signtoolOptions: { publisherName } };
+  if (!/^https:\/\/[a-z0-9]+\.codesigning\.azure\.net\/?$/.test(endpoint ?? "") ||
+      !codeSigningAccountName || !certificateProfileName) {
+    throw new Error("Set the regional STRINGER_AZURE_ENDPOINT, STRINGER_AZURE_ACCOUNT and STRINGER_AZURE_PROFILE together");
+  }
+  // Only public identifiers. Authentication stays with the protected build runner.
+  return { azureSignOptions: { publisherName, endpoint, codeSigningAccountName, certificateProfileName } };
 }
 if (!release) process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
 module.exports = {
@@ -33,7 +44,7 @@ module.exports = {
     target: ["nsis", "zip"],
     icon: "assets/icon.ico",
     verifyUpdateCodeSignature: true,
-    ...(release && publisherName ? { signtoolOptions: { publisherName } } : {}),
+    ...windowsSigner(),
   },
   nsis: {
     oneClick: true, perMachine: false, allowElevation: false,
