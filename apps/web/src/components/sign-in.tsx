@@ -30,8 +30,8 @@ export function SignIn() {
   }, [me.data, router, returnTo]);
 
   return (
-    <main className="flex min-h-dvh flex-1 items-center justify-center bg-bg px-4 py-10">
-      <div className="w-full max-w-sm" data-testid="sign-in">
+    <main className="relative flex min-h-dvh items-center justify-center px-4 py-5">
+      <div className="w-full max-w-[400px]" data-testid="sign-in">
         {sessionEnded && (
           <p
             role="status"
@@ -43,7 +43,7 @@ export function SignIn() {
           </p>
         )}
         {config.isPending || me.data ? (
-          <div className="flex justify-center p-6 text-text-3">
+          <div className="flex justify-center p-6 text-white/75">
             <Spinner label="Laddar" />
           </div>
         ) : config.error ? (
@@ -59,7 +59,9 @@ export function SignIn() {
         ) : config.data.authMode === "google" && config.data.loginUrl ? (
           <GoogleSignIn loginUrl={config.data.loginUrl} returnTo={returnTo} />
         ) : (
-          <DevSignIn returnTo={returnTo} />
+          <div className="rounded-2xl border border-line bg-surface px-6 py-7 shadow-pop">
+            <DevSignIn returnTo={returnTo} />
+          </div>
         )}
       </div>
     </main>
@@ -68,8 +70,8 @@ export function SignIn() {
 
 function Wordmark() {
   return (
-    <h1 className="inline-flex items-center gap-2.5 text-2xl font-bold tracking-tight">
-      <StringerMark size={34} />
+    <h1 className="inline-flex items-center gap-2.5 text-[26px] font-bold tracking-[-0.045em]">
+      <StringerMark size={37} />
       Stringer
     </h1>
   );
@@ -79,21 +81,21 @@ function GoogleSignIn({ loginUrl, returnTo }: { loginUrl: string; returnTo: stri
   const [leaving, setLeaving] = useState(false);
   const href = `${loginUrl}?${new URLSearchParams({ returnTo }).toString()}`;
   return (
-    <div className="rounded-2xl border border-line bg-surface px-6 py-8 text-center shadow-sm sm:px-8" data-testid="google-sign-in">
+    <div className="rounded-[22px] border border-line bg-surface px-5 py-8 text-center shadow-[0_20px_65px_-12px_rgba(0,0,0,0.5)] sm:px-9 sm:py-9 dark:border-white/15" data-testid="google-sign-in">
       <Wordmark />
-      <p className="mt-2 text-[14.5px] text-text-2">Logga in med ditt jobbkonto för att komma till dina bots.</p>
+      <p className="mt-2 text-[14.5px] text-balance text-text-2">Logga in med ditt jobbkonto för att komma till dina bots.</p>
       {/* A plain link: the whole page goes to the hub, which sends it on to Google. */}
       <a
         href={href}
         onClick={() => setLeaving(true)}
         aria-disabled={leaving || undefined}
-        className="mt-7 inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-line-strong bg-surface text-[15px] font-medium text-text transition-colors hover:bg-surface-2 aria-disabled:pointer-events-none aria-disabled:opacity-70"
+        className="mt-7 inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl border border-line-strong bg-white px-2 text-[15px] font-semibold text-[#221f1c] shadow-sm transition-colors hover:bg-[#f4f3ef] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent aria-disabled:pointer-events-none aria-disabled:opacity-70"
         data-testid="google-sign-in-button"
       >
         {leaving ? <Spinner /> : <GoogleMark />}
         Logga in med Google
       </a>
-      <p className="mt-5 text-xs text-text-3">Saknar du tillgång? Be en administratör lägga till din e-postadress.</p>
+      <p className="mt-5 text-xs leading-[1.55] text-balance text-text-3">Saknar du tillgång? Be en administratör lägga till din e-postadress.</p>
     </div>
   );
 }

@@ -6,14 +6,11 @@ export const metadata = { title: "Logga in · Stringer" };
 
 export default function Page() {
   return (
-    // The picture is plain HTML from the server; the sign-in box beside it keeps its width while it loads.
-    <div className="flex min-h-dvh bg-bg">
+    <div className="relative isolate min-h-dvh bg-[#15140f]">
       <SignInFlow />
-      <div className="flex w-full lg:w-[440px] lg:shrink-0 xl:w-[480px]">
-        <Suspense>
-          <SignIn />
-        </Suspense>
-      </div>
+      <Suspense>
+        <SignIn />
+      </Suspense>
     </div>
   );
 }

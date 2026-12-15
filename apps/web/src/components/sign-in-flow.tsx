@@ -1,16 +1,5 @@
-import { STRINGER_MARK } from "./ui/stringer-mark";
+import styles from "./sign-in-flow.module.css";
 
-/**
- * The picture beside the sign-in box: what comes in (mail, calendar, the web …), the bots that work
- * on it, the people who decide and what goes out, with dots travelling along the lines.
- *
- * Server-rendered SVG reuses the sign-in card's local mark. The lines and the nodes
- * stand still; only the dots move (SMIL), in a layer of
- * their own. They stand still for people who asked for less motion and stop by themselves after
- * three minutes (see .flow-motion in globals.css). On small screens the picture is not shown.
- */
-
-const INK = "#15140f";
 const PAPER = "#f3f1ea";
 const BRONZE = "#e0ac5c";
 const BLUE = "#a9c1ee";
@@ -97,209 +86,129 @@ const ICONS = {
   list: <path d="M6 7h12M6 12h12M6 17h12" />,
 };
 
-/** x, y (the node's middle), label, colour, icon; people are round. */
-const NODES: [number, number, string, string, Icon, boolean?][] = [
-  // What comes in.
-  [118, 147, "E-POST", PAPER, "mail"],
-  [64, 250, "KALENDER", PAPER, "calendar"],
-  [126, 351, "WEBBEN", PAPER, "globe"],
-  [66, 452, "DOKUMENT", PAPER, "doc"],
-  [128, 554, "BOKFÖRING", PAPER, "ledger"],
-  [316, 100, "CHATT", PAPER, "chat"],
-  [300, 630, "TELEFONI", PAPER, "phone"],
-  // The work.
-  [298, 249, "KOPPLINGAR", BRONZE, "plug"],
-  [296, 490, "RUTINER", BRONZE, "clock"],
-  [430, 369, "DIN BOT", BRONZE, "bot"],
-  [540, 245, "GRANSKNING", BRONZE, "shield"],
-  [540, 503, "MINNE", BRONZE, "ledger"],
-  // The people.
-  [650, 141, "DU", BLUE, "person", true],
-  [790, 178, "KOLLEGA", BLUE, "person", true],
-  [676, 606, "KOLLEGA", BLUE, "person", true],
-  // What goes out.
-  [826, 301, "SAMARBETE", GREEN, "plug"],
-  [832, 439, "GODKÄNT", GREEN, "check"],
-  [928, 478, "SKICKAT", GREEN, "mail"],
-  [892, 578, "MORGONBRIEF", GREEN, "doc"],
-  [520, 636, "LOGG", PAPER, "list"],
-];
+// Percentages keep the links attached to the icons at every aspect ratio. Only the paths stretch.
+// The centre of each scene is the sign-in card itself.
+type Point = readonly [number, number] | Node;
+type Node = readonly [number, number, string, string, Icon | "team"];
+type Link = readonly [Point, Point, number, string?];
 
-const HUB = "664 369";
+const center = [50, 50] as const;
+const mail = [8, 18, "E-post", PAPER, "mail"] as const;
+const calendar = [5.5, 37, "Kalender", PAPER, "calendar"] as const;
+const web = [14, 47, "Webben", PAPER, "globe"] as const;
+const docs = [7, 62, "Dokument", PAPER, "doc"] as const;
+const ledger = [18, 68, "Bokföring", PAPER, "ledger"] as const;
+const chat = [21, 10, "Chatt", PAPER, "chat"] as const;
+const phone = [31, 74, "Telefoni", PAPER, "phone"] as const;
+const apps = [20.5, 29, "Kopplingar", BRONZE, "plug"] as const;
+const tasks = [26, 60, "Rutiner", BRONZE, "clock"] as const;
+const bot = [26.5, 45, "Din bot", BRONZE, "bot"] as const;
+const review = [34, 22, "Granskning", BRONZE, "shield"] as const;
+const memory = [42, 78, "Minne", BRONZE, "ledger"] as const;
+const owner = [48, 12, "Du", BLUE, "person"] as const;
+const colleague = [63, 17, "Kollega", BLUE, "person"] as const;
+const team = [89, 21, "Teamets bots", GREEN, "team"] as const;
+const work = [75, 35, "Samarbete", GREEN, "plug"] as const;
+const approved = [76, 56, "Godkänt", GREEN, "check"] as const;
+const sent = [92, 63, "Skickat", GREEN, "mail"] as const;
+const brief = [85, 84, "Morgonbrief", GREEN, "doc"] as const;
+const editor = [68, 75, "Kollega", BLUE, "person"] as const;
+const log = [55, 88, "Logg", PAPER, "list"] as const;
 
-/** The lines, drawn once and never repainted. */
-const LINES = [
-  "M118 147Q199 214 298 249",
-  "M64 250Q181 236 298 249",
-  "M66 452Q202 373 298 249",
-  "M126 351Q277 382 430 369",
-  "M128 554Q265 439 430 369",
-  "M316 100Q317 176 298 249",
-  "M316 100Q186 289 296 490",
-  "M300 630Q310 560 296 490",
-  "M66 452Q184 451 296 490",
-  "M298 249Q353 321 430 369",
-  "M296 490Q352 418 430 369",
-  "M430 369Q500 320 540 245",
-  "M430 369Q500 423 540 503",
-  `M540 245Q589 320 ${HUB}`,
-  `M540 503Q589 424 ${HUB}`,
-  `M430 369Q547 369 ${HUB}`,
-  `M${HUB}Q671 254 650 141`,
-  `M${HUB}Q714 265 790 178`,
-  `M${HUB}Q654 488 676 606`,
-  `M${HUB}Q740 324 826 301`,
-  `M${HUB}Q743 415 832 439`,
-  "M832 439Q884 449 928 478",
-  `M${HUB}Q758 496 892 578`,
-];
-const DASHED = [`M520 636Q557 484 ${HUB}`, "M892 578Q697 548 520 636"];
+const desktop = {
+  nodes: [mail, calendar, web, docs, ledger, chat, phone, apps, tasks, bot, review, memory,
+    owner, colleague, team, work, approved, sent, brief, editor, log],
+  links: [
+    [mail, apps, 2, PAPER], [chat, apps, -1.5, PAPER], [calendar, apps, -2.2, PAPER],
+    [docs, apps, -2], [web, bot, 1.6, PAPER], [docs, tasks, -2, PAPER],
+    [ledger, tasks, -1, PAPER], [phone, tasks, 2], [tasks, bot, -2, BRONZE],
+    [apps, bot, 1, BRONZE], [apps, review, -3], [bot, review, 3, BRONZE],
+    [review, center, 2, BRONZE], [bot, center, -2, BRONZE], [tasks, center, 4, BRONZE],
+    [memory, center, -5, BRONZE], [owner, center, -4, BLUE], [colleague, center, 4, BLUE],
+    [center, editor, 3, BLUE], [center, work, -3, GREEN], [work, team, -3, GREEN],
+    [center, approved, 2, GREEN], [approved, sent, -2, GREEN], [center, brief, 6, GREEN],
+    [center, log, 3], [log, brief, 2],
+  ],
+} as const;
 
-/** The team's bots: thirty small dots in six rows. */
-const TEAM = Array.from({ length: 30 }, (_, i) => {
-  const row = Math.floor(i / 5);
-  return [(row % 2 ? 913 : 906) + 15 * (i % 5), 196 + 15 * row] as const;
-});
-/** Lines from Samarbete to some of them, with the control point pulled up a little. */
-const TEAM_LINES = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27].map((i) => {
-  const [x, y] = TEAM[i]!;
-  return `M826 301Q${Math.round((826 + x) / 2 + 8)} ${Math.round((301 + y) / 2 - 14)} ${x} ${y}`;
-});
+// On phones the flow enters from above and leaves below. Keep the centre clear for longer text.
+const inbox = [15, 15, "E-post", PAPER, "mail"] as const;
+const conversation = [50, 8, "Chatt", PAPER, "chat"] as const;
+const search = [85, 17, "Webben", PAPER, "globe"] as const;
+const reporter = [35, 22, "Din bot", BRONZE, "bot"] as const;
+const check = [65, 77, "Godkänt", GREEN, "check"] as const;
+const friend = [14, 81, "Kollega", BLUE, "person"] as const;
+const summary = [47, 91, "Morgonbrief", GREEN, "doc"] as const;
+const outgoing = [86, 87, "Skickat", GREEN, "mail"] as const;
+const portrait = {
+  nodes: [inbox, conversation, search, reporter, check, friend, summary, outgoing],
+  links: [
+    [inbox, reporter, -2, PAPER], [conversation, reporter, 2, PAPER], [search, center, -2, PAPER],
+    [reporter, center, 3, BRONZE], [center, check, -2, GREEN], [center, friend, 4, BLUE],
+    [center, summary, -3, GREEN], [check, outgoing, -2, GREEN],
+  ],
+} as const;
 
-/** The moving dots: colour, seconds for one trip, how far into the trip they start, the line, backwards. */
-const DOTS: [string, number, number, string, boolean?][] = [
-  [PAPER, 6.5, 3.2, LINES[0]!],
-  [PAPER, 7.2, 4, LINES[1]!],
-  [PAPER, 8.4, 1, LINES[2]!],
-  [PAPER, 6, 1.5, LINES[3]!],
-  [PAPER, 8.8, 3.9, LINES[4]!],
-  [PAPER, 5.6, 2.8, LINES[5]!],
-  [PAPER, 5.2, 0.4, LINES[7]!],
-  [BRONZE, 4.4, 3.9, LINES[9]!],
-  [BRONZE, 4.4, 2.6, LINES[9]!],
-  [BRONZE, 4.8, 2, LINES[10]!],
-  [BRONZE, 4, 1.1, LINES[11]!],
-  [BRONZE, 4.6, 3.6, LINES[12]!],
-  [BRONZE, 3.8, 2.5, LINES[13]!],
-  [BRONZE, 3.8, 0.3, LINES[13]!],
-  [BRONZE, 4.2, 2.1, LINES[14]!],
-  [BRONZE, 5, 1.2, LINES[15]!],
-  [BLUE, 4.6, 3.1, LINES[16]!],
-  [BLUE, 5.4, 0.7, LINES[16]!, true],
-  [BLUE, 5.2, 2.9, LINES[17]!],
-  [BLUE, 6, 2.5, LINES[17]!, true],
-  [BLUE, 5.6, 1, LINES[18]!],
-  [BLUE, 6.4, 0.3, LINES[18]!, true],
-  [GREEN, 3.6, 3.4, LINES[19]!],
-  [GREEN, 3.6, 1.7, LINES[19]!],
-  [GREEN, 4, 0.5, LINES[20]!],
-  [GREEN, 3.4, 1.5, LINES[21]!],
-  [GREEN, 6.4, 6.1, LINES[22]!],
-  ["#c9b48a", 7, 1.3, DASHED[0]!],
-  [GREEN, 3, 1.3, TEAM_LINES[1]!],
-  [GREEN, 3.8, 2.1, TEAM_LINES[3]!],
-  [GREEN, 3, 2, TEAM_LINES[5]!],
-  [GREEN, 3.8, 1.1, TEAM_LINES[7]!],
-  [GREEN, 3, 0.5, TEAM_LINES[9]!],
-];
+// Separate the static links and moving dots so the background and labels are never repainted.
+function Network({ scene, compact = false }: {
+  scene: { nodes: readonly Node[]; links: readonly Link[] }; compact?: boolean;
+}) {
+  const scale = compact ? 4 : 16;
+  const height = compact ? 8 : 9;
+  const paths = scene.links.map(([[x, y], [toX, toY], bend, color]) => {
+    const cx = (x + toX) / 2 + (Math.abs(toX - x) < 6 ? bend : 0);
+    const cy = (y + toY) / 2 + (Math.abs(toX - x) < 6 ? 0 : bend);
+    return { color, d: `M${x * scale} ${y * height}Q${cx * scale} ${cy * height} ${toX * scale} ${toY * height}` };
+  });
+  const canvas = {
+    viewBox: `0 0 ${100 * scale} ${100 * height}`,
+    preserveAspectRatio: "none", width: "100%", height: "100%",
+  } as const;
 
-const layer = { position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" } as const;
-const svg = { viewBox: "0 0 1000 900", preserveAspectRatio: "xMidYMin meet", "aria-hidden": true, style: layer } as const;
-const label = { textAnchor: "middle", fontSize: 9.5, letterSpacing: 1.2, fill: "#a9a69b", stroke: INK, strokeWidth: 3.5, paintOrder: "stroke" } as const;
+  return (
+    <div className={compact ? styles.portrait : styles.desktop}>
+      <svg {...canvas} className="absolute inset-0" fill="none" stroke={PAPER} strokeOpacity={0.16}>
+        {paths.map(({ d, color }) => (
+          <path key={d} d={d} vectorEffect="non-scaling-stroke" strokeDasharray={color ? undefined : "3 5"} />
+        ))}
+      </svg>
+      <svg {...canvas} className="flow-motion absolute inset-0">
+        {paths.map(({ d, color }, i) => color && (
+          <circle key={d} r={2.25} fill={color}>
+            <animateMotion dur={`${4.5 + (i % 5) * 0.8}s`} begin={`-${(i * 13) % 37 / 5}s`} repeatCount="indefinite" path={d} />
+          </circle>
+        ))}
+      </svg>
+      {scene.nodes.map(([x, y, name, color, icon]) => (
+        <div key={x + "-" + y} style={{ left: x + "%", top: y + "%", color }} className={styles.node}>
+          {icon === "team" ? (
+            <div className={styles.team} />
+          ) : (
+            <svg viewBox="0 0 32 32" width={34} height={34}>
+              <rect x={1} y={1} width={30} height={30} rx={icon === "person" ? 15 : 8}
+                fill="#211f1a" stroke="currentColor" strokeOpacity={0.38} />
+              <g transform="translate(4 4)" fill="none" stroke="currentColor" strokeOpacity={0.9} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+                {ICONS[icon]}
+              </g>
+            </svg>
+          )}
+          <span>{name}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function SignInFlow() {
   return (
-    <section
-      aria-label="Så arbetar Stringer"
-      className="relative hidden min-h-dvh flex-1 overflow-hidden lg:block"
-      style={{
-        color: PAPER,
-        backgroundColor: INK,
-        backgroundImage:
-          "radial-gradient(ellipse at 62% 48%, rgba(224,172,92,.10), transparent 58%), radial-gradient(rgba(243,241,234,.07) 1px, transparent 1.2px)",
-        backgroundSize: "100% 100%, 22px 22px",
-      }}
-      data-testid="sign-in-flow"
-    >
-      <svg {...svg}>
-        <g fill="none" stroke={PAPER}>
-          <g strokeOpacity={0.13}>
-            {LINES.map((d) => (
-              <path key={d} d={d} />
-            ))}
-          </g>
-          <g strokeOpacity={0.1} strokeDasharray="3 5">
-            {DASHED.map((d) => (
-              <path key={d} d={d} />
-            ))}
-          </g>
-          <g strokeOpacity={0.08} strokeWidth={0.8}>
-            {TEAM_LINES.map((d) => (
-              <path key={d} d={d} />
-            ))}
-          </g>
-        </g>
-        <g fill={GREEN} fillOpacity={0.28}>
-          {TEAM.map(([x, y]) => (
-            <circle key={`${x}-${y}`} cx={x} cy={y} r={2.6} />
-          ))}
-        </g>
-        <text x={940} y={296} {...label} fill={PAPER} fillOpacity={0.42} stroke="none" letterSpacing={1.4}>
-          TEAMETS BOTS
-        </text>
-      </svg>
-
-      <svg {...svg} className="flow-motion">
-        {DOTS.map(([fill, dur, into, path, back], i) => (
-          <circle key={i} r={2.6} fill={fill}>
-            <animateMotion
-              dur={`${dur}s`}
-              begin={`-${into}s`}
-              repeatCount="indefinite"
-              path={path}
-              {...(back ? { keyPoints: "1;0", keyTimes: "0;1", calcMode: "linear" } : {})}
-            />
-          </circle>
-        ))}
-        <circle cx={664} cy={369} r={38} fill="none" stroke={BRONZE} strokeWidth={1.2}>
-          <animate attributeName="r" values="38;74" dur="4s" repeatCount="indefinite" />
-          <animate attributeName="stroke-opacity" values="0.45;0" dur="4s" repeatCount="indefinite" />
-        </circle>
-      </svg>
-
-      <svg {...svg}>
-        {NODES.map(([x, y, text, color, icon, round], i) => (
-          <g key={i}>
-            <g transform={`translate(${x - 15} ${y - 15})`}>
-              <rect width={30} height={30} rx={round ? 15 : 8} fill="#1f1d18" stroke={color} strokeOpacity={0.38} />
-              <g transform="translate(3 3)" fill="none" stroke={color} strokeOpacity={0.85} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-                {ICONS[icon]}
-              </g>
-            </g>
-            <text x={x} y={y + 30} {...label}>
-              {text}
-            </text>
-          </g>
-        ))}
-        <circle cx={664} cy={369} r={54} fill="none" stroke={BRONZE} strokeOpacity={0.16} />
-        <image href={STRINGER_MARK} x={628} y={333} width={72} height={72} />
-        <text x={664} y={441} textAnchor="middle" fontSize={10} letterSpacing={1.6} fontWeight={600} fill={PAPER} fillOpacity={0.7}>
-          STRINGER
-        </text>
-      </svg>
-
-      <div
-        className="absolute inset-x-0 bottom-0 px-8 pt-12 pb-8 xl:px-10 xl:pb-9"
-        style={{ background: "linear-gradient(180deg, rgba(21,20,15,0), rgba(21,20,15,.9) 40%)" }}
-      >
-        <p className="max-w-xl text-[clamp(28px,3.1vw,46px)] leading-[1.06] font-semibold tracking-tight">
-          Dina bots. Dina verktyg.
-          <br />
-          En redaktion.
-        </p>
-        <p className="mt-3 max-w-lg text-[clamp(13px,1.05vw,15px)] leading-normal" style={{ color: "rgba(243,241,234,.66)" }}>
-          Mejl, kalender, bokföring och webben kommer in från vänster. Dina bots läser, minns och hjälps åt. Du bestämmer vad som går ut.
-        </p>
+    <section aria-label="Så arbetar Stringer" className={styles.background} data-testid="sign-in-flow">
+      <div aria-hidden>
+        <Network scene={desktop} />
+        <Network scene={portrait} compact />
+      </div>
+      <div className={styles.caption}>
+        <p>Dina bots. Dina verktyg.<br />En redaktion.</p>
+        <p>Mejl, kalender, bokföring och webben kommer in från vänster. Dina bots läser, minns och hjälps åt. Du bestämmer vad som går ut.</p>
       </div>
     </section>
   );

@@ -1,0 +1,92 @@
+.background {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: #f3f1ea;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(224, 172, 92, 0.13), transparent 62%),
+    radial-gradient(rgba(243, 241, 234, 0.09) 1px, transparent 1.15px) center / 22px 22px,
+    #15140f;
+}
+.desktop, .portrait {
+  position: absolute;
+  inset: 0;
+}
+.portrait {
+  display: none;
+}
+.node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.node > svg {
+  width: clamp(30px, 2.3vw, 40px);
+  height: auto;
+}
+.node span {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: #b7b2a7;
+  font-size: clamp(9px, 0.68vw, 12px);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-shadow: 0 0 4px #15140f, 0 0 2px #15140f;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.team {
+  width: 84px;
+  height: 70px;
+  background: radial-gradient(circle, currentColor 2.25px, transparent 2.75px) 0 0 / 14px 14px;
+  opacity: 0.43;
+}
+.caption {
+  position: absolute;
+  left: clamp(32px, 3.2vw, 72px);
+  bottom: clamp(24px, 4.5vh, 60px);
+  width: 33%;
+}
+.caption p:first-child {
+  font-size: clamp(26px, min(2.85vw, 5vh), 54px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.06;
+}
+.caption p + p {
+  margin-top: 12px;
+  max-width: 39em;
+  color: #b7b2a7;
+  font-size: clamp(13px, 1vw, 16px);
+  line-height: 1.5;
+}
+@media (max-height: 810px), (max-width: 1150px) {
+  .caption p + p { display: none; }
+}
+@media (max-width: 999px) and (min-height: 540px) {
+  .desktop, .caption { display: none; }
+  .portrait { display: block; }
+  .node > svg { width: 32px; }
+}
+@media (max-height: 730px) and (max-width: 999px) {
+  .portrait { inset: -3% 0; }
+  .node > svg { width: 26px; }
+  .node span { display: none; }
+}
+@media (max-height: 539px) {
+  .caption, .node span { display: none; }
+  .node > svg { width: 24px; }
+  .team { width: 56px; height: 42px; }
+  .desktop {
+    mask-image: linear-gradient(to right, #000 calc(50% - 245px), transparent calc(50% - 218px),
+      transparent calc(50% + 218px), #000 calc(50% + 245px));
+  }
+}
+@media (max-height: 539px) and (max-width: 510px) {
+  .desktop { display: none; }
+}
