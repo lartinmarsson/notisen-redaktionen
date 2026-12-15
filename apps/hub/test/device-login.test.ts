@@ -1,5 +1,6 @@
 import type { DeviceStart } from "@redaktionen/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { Client, startHub, type TestHub } from "./support/harness.js";
 
 let t: TestHub;
@@ -24,9 +25,12 @@ async function start(): Promise<DeviceStart> {
   const res = await send("start", { client: "windows" });
   expect(res.cache).toContain("no-store");
   expect(res.status).toBe(200);
-  expect(res.data.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
-  expect(res.data.deviceSecret).toMatch(/^[a-f0-9]{64}$/);
-  return res.data;
+  return z.strictObject({
+    code: z.string().regex(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/),
+    deviceSecret: z.string().regex(/^[a-f0-9]{64}$/),
+    expiresIn: z.literal(300),
+    interval: z.literal(3),
+  }).parse(res.data);
 }
 
 async function review(user: Client, code: string) {
