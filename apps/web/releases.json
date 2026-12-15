@@ -6,6 +6,7 @@
     "title": "Mer plats för chatten och en egen ändringshistorik",
     "changes": [
       "Klicka på botens namn mitt över chatten för att öppna detaljer och inställningar.",
+      "I direktchatten kan boten direkt bekräfta vad den ska kolla. Formuleringen varierar med frågan och försvinner när svaret kommer.",
       "Under kontomenyn hittar du Nytt i Stringer. Där kan du gå tillbaka och se vad som ändrats.",
       "Stringer frigör minne från inaktiva chattar tidigare och läser bara början av stora textfiler när du förhandsvisar dem.",
       "Datorappen har mindre installationsfiler och kan frigöra minne när fönstret är dolt. Hämta version 0.1.1 för att få de ändringarna."

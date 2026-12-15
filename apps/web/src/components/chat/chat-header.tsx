@@ -13,6 +13,7 @@ import { MenuButton } from "../shell/mobile-top-bar";
 import { useShell } from "../shell/shell-context";
 import { BotDropdown } from "../sidebar/bot-menu";
 import { ApprovalCard } from "./approval-card";
+import { canAcknowledge } from "./acknowledgment";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -104,6 +105,7 @@ function statusLine(
     if (run.waitingForExchangeId) return { text: run.statusLine ?? "Väntar på svar från en annan bot", tone: "work" };
     if (run.status === "waiting_approval") return { text: run.statusLine ?? "Väntar på ditt godkännande", tone: "attention" };
     if (run.status === "queued") return { text: "I kö", tone: "muted" };
+    if (canAcknowledge(run)) return { text: "Arbetar", tone: "work" };
     return { text: run.statusLine ?? RUN_STATUS_LABELS[run.status], tone: "work" };
   }
   if (bot.status === "waiting") return { text: "Väntar på dig", tone: "attention" };

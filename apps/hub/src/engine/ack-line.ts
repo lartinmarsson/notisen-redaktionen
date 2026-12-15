@@ -9,9 +9,9 @@ export const ACK_LINE_MAX = 80;
 
 /** What the line must be; shared by the classification prompt and the ack-only prompt. */
 export const ACK_LINE_RULES = [
-  "Raden visas för ägaren medan arbetet startar. Den ska vara en rad på svenska, högst 80 tecken, och säga vad boten ska göra,",
-  'till exempel "Kollar inkorgen och skriver ett utkast till svar".',
-  "Svara aldrig på uppgiften i sak, lova inget resultat och ställ inga frågor.",
+  "Skriv som en kollega i chatten, på svenska i jag-form, högst 80 tecken.",
+  "Nämn kort vad du ska kolla eller göra utifrån just den här frågan. Variera ordvalet.",
+  "Utelämna känsliga uppgifter. Inga slutsatser, löften, frågor eller påståenden om utförda åtgärder.",
 ].join("\n");
 
 /**

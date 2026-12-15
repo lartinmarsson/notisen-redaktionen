@@ -11,6 +11,7 @@ import { DetailsPanel } from "../details/details-panel";
 import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
+import { acknowledgment, canAcknowledge } from "./acknowledgment";
 import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
 import { SlackConversation } from "../slack/slack-conversation";
@@ -129,12 +130,13 @@ function DmView({ bot }: { bot: Bot }) {
   const activeRunId = activeRun?.id;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
   const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
-  // Only acknowledge an actual start. A custom quick line, a tool or a wait always takes precedence.
-  const starting = activeRun?.trigger === "message" && activeRun.status === "running" &&
-    activeRun.steps === 0 && activeRun.statusLine === "Tänker …";
-  const typingLabel = starting
-    ? "Jag kollar på det direkt."
-    : activeRun?.status === "queued" ? "I kö" : activeRun?.statusLine ?? null;
+  const typingLabel = useMemo(() => {
+    if (!activeRun) return null;
+    if (activeRun.status === "queued") return "I kö";
+    if (!canAcknowledge(activeRun)) return activeRun.statusLine;
+    // Only the message that started this run, never an unrelated question or a later correction.
+    return acknowledgment(activeRun, messages);
+  }, [activeRun, messages]);
   const typing = useMemo(() => (atWork ? { bot, label: typingLabel } : null), [atWork, bot, typingLabel]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);

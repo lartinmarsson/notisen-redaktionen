@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { apiBot } from "./collab-helpers";
 import { createBot, sidebarBot, signIn, unique } from "./helpers";
 
@@ -92,17 +92,60 @@ test("phone layout keeps the input, long replies and the jump to latest in reach
   await expect(edit).toBeInViewport();
 });
 
-test("the first status acknowledges work only while a DM has actually started", async ({ page }) => {
+const deskReplies = [
+  "Jag testar kopplingen till Desk igen.",
+  "Jag kollar om kontakten med Desk är tillbaka.",
+  "Jag gör ett nytt försök med Desk.",
+];
+const mailReplies = [
+  "Jag kollar vilka mejl som väntar på svar.",
+  "Jag går igenom inkorgen och letar efter obesvarade mejl.",
+  "Jag ser efter om något mejl är obesvarat.",
+];
+
+async function openAcknowledgementChat(page: Page, withMailQuestion = false) {
   await signIn(page, "Martin");
   const bot = await apiBot(page.request, "Arbetsstatus");
+  const questionId = crypto.randomUUID();
   const run = {
     id: crypto.randomUUID(), botId: bot.id, groupId: null, trigger: "message", steps: 0,
-    status: "running", statusLine: "Tänker …", waitingForExchangeId: null,
+    status: "running", statusLine: "Tänker …", waitingForExchangeId: null, triggerMessageId: crypto.randomUUID(),
   };
+  // Only serve a local transcript. No message is sent and no inbox is accessed.
+  const now = new Date().toISOString();
+  const message = {
+    threadId: crypto.randomUUID(), senderType: "user", kind: "chat", status: "complete", files: [],
+    createdAt: now, updatedAt: now, replyToId: null, feedback: null, runId: run.id,
+  };
+  const messages = [{ ...message, id: run.triggerMessageId, text: "kolla nu igen koppling till desk" }];
+  if (withMailQuestion) messages.unshift({
+    ...message, id: questionId, text: "har det kommit in några mail på redaktion@example.test som är obesvarade",
+  });
   await page.route(`**/api/bots/${bot.id}/runs?*`, (route) => route.fulfill({ json: { runs: [run] } }));
+  await page.route(`**/api/bots/${bot.id}/messages?*`, (route) => route.fulfill({
+    json: { messages, runs: [run], toolCalls: [], approvals: [], nextBefore: null, nextAfter: null },
+  }));
   await page.goto(`/bot/${bot.id}`);
   const label = page.getByTestId("typing-label");
-  await expect(label).toHaveText("Jag kollar på det direkt.");
+  await expect(page.getByTestId("user-message")).toHaveCount(messages.length);
+  await expect(label).toContainText("Desk");
+  const first = await label.innerText();
+  expect(deskReplies).toContain(first);
+  return { label, first, run, messages, questionId };
+}
+
+test("DM acknowledgements follow the triggering message between steps and preserve real statuses", async ({ page }) => {
+  const { label, first, run, questionId } = await openAcknowledgementChat(page, true);
+  run.steps = 2;
+  await page.reload();
+  await expect(page.getByTestId("user-message")).toHaveCount(2);
+  await expect(label).toHaveText(first);
+  // The earlier question triggered this run, even though a later instruction is visible.
+  run.triggerMessageId = questionId;
+  await page.reload();
+  await expect(label).toContainText("mejl");
+  expect(mailReplies).toContain(await label.innerText());
+  await expect(page.getByTestId("bot-message")).toHaveCount(0);
   run.statusLine = "Hämtar sidan …";
   await page.reload();
   await expect(label).toHaveText("Hämtar sidan …");
@@ -115,6 +158,22 @@ test("the first status acknowledges work only while a DM has actually started", 
   await page.reload();
   await expect(page.getByTestId("status-line")).toContainText("godkännande");
   await expect(label).toHaveCount(0);
+});
+
+test("repeating the same Desk question in the same chat gets a different acknowledgement", async ({ page }) => {
+  const { label, first, run, messages } = await openAcknowledgementChat(page);
+  const original = messages[0]!;
+  const later = new Date(Date.parse(original.createdAt) + 1000).toISOString();
+  run.id = crypto.randomUUID();
+  run.triggerMessageId = crypto.randomUUID();
+  messages.push({ ...original, id: run.triggerMessageId, runId: run.id, createdAt: later, updatedAt: later });
+  await page.reload();
+  await expect(page.getByTestId("user-message").filter({ hasText: original.text })).toHaveCount(2);
+  await expect(label).toContainText("Desk");
+  const second = await label.innerText();
+  expect(deskReplies).toContain(second);
+  expect(second).not.toBe(first);
+  await expect(page.getByTestId("bot-message")).toHaveCount(0);
 });
 
 test("an older read receipt cannot bring back a completed group turn", async ({ page }) => {

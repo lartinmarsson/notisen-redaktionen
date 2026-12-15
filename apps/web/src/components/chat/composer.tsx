@@ -457,7 +457,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </div>
         </div>
         {/* At most about 60 characters, and none on a phone; files are explained on the paperclip. */}
-        <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:block" data-testid="composer-hint">
+        <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:[@media(min-height:521px)]:block" data-testid="composer-hint">
           {working ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
         </p>
       </div>
