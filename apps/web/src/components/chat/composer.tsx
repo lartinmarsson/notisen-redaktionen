@@ -8,6 +8,7 @@ import { excerpt } from "@/lib/format";
 import { errorMessage, UPLOAD_MAX_BYTES, uploadWorkspaceFile } from "@/lib/api";
 import { formatBytes } from "@/lib/skills-queries";
 import { TIER_LABELS, TIER_ORDER } from "@/lib/labels";
+import { DRAFT_PREFIX, holdUntilSettled, rememberDraft, useUpdateGuard } from "@/lib/update-guard";
 import { Spinner } from "../ui/spinner";
 import { Dictation } from "./dictation";
 
@@ -21,8 +22,11 @@ function saveDraft(key: string, value: string) {
   try {
     if (value) sessionStorage.setItem(key, value);
     else sessionStorage.removeItem(key);
+    rememberDraft(key, !!value);
+    return true;
   } catch {
     // Keep the editor usable when the browser disallows storage.
+    return !value;
   }
 }
 
@@ -101,8 +105,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
   ref,
 ) {
-  const storageKey = `redaktionen:draft:${draftKey}`;
+  const storageKey = DRAFT_PREFIX + draftKey;
   const [text, setText] = useState(() => readDraft(storageKey));
+  const [unsaved, setUnsaved] = useState(false);
   // The tier holds for the next message only; a steering message keeps the running task's tier.
   const [tier, setTier] = useState<ModelTier | null>(null);
   // "Viktigt" holds for the next message only, like the tier.
@@ -129,7 +134,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       const preview = IMAGE_EXT[file.type] ? URL.createObjectURL(file) : null;
       const a: Attachment = { id: crypto.randomUUID(), name: file.name, size: file.size, progress: 0, path: null, error: null, abort: new AbortController(), preview };
       setFiles((fs) => [...fs, a]);
-      uploadWorkspaceFile(uploadPath(file.name), file, (progress) => patchFile(a.id, { progress }), a.abort.signal)
+      holdUntilSettled("transfer", uploadWorkspaceFile(uploadPath(file.name), file, (progress) => patchFile(a.id, { progress }), a.abort.signal))
         .then((res) => patchFile(a.id, { path: res.file.path, progress: 1 }))
         .catch((err: unknown) => {
           if (a.abort.signal.aborted) return;
@@ -173,6 +178,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const uploading = files.some((f) => !f.path && !f.error);
   const ready = files.filter((f) => f.path).map((f) => f.path!);
 
+  // Only plain text survives reload. Keep the current page until the rest is handled.
+  useUpdateGuard(dictating ? "voice" : sending ? "sending" : uploading ? "transfer" : files.length ? "files"
+    : unsaved || tier || important || replyTo ? "edit" : null);
+
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
     addFiles,
@@ -184,7 +193,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }));
 
   // Each thread mounts its own composer. Persist before navigation, even for an immediate switch.
-  useLayoutEffect(() => saveDraft(storageKey, text), [storageKey, text]);
+  useLayoutEffect(() => { setUnsaved(!saveDraft(storageKey, text)); }, [storageKey, text]);
 
   const options = useMemo(() => {
     if (!mentions || !mention) return [];
@@ -229,7 +238,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
     if (!t || sending || uploading || dictating) return;
     setSending(true);
-    const ok = await onSend(t, working ? null : tier, ready, importantChoice && important);
+    const ok = await holdUntilSettled("sending", onSend(t, working ? null : tier, ready, importantChoice && important));
     setSending(false);
     if (ok) {
       // The reply may arrive after navigation, or after the user started a new draft.

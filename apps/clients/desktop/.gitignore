@@ -1,0 +1,8 @@
+/node_modules/
+/dist/
+/assets/
+/test-output/
+/test-profile/
+/.build-env/
+*.log
+.DS_Store

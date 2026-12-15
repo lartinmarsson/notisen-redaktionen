@@ -18,6 +18,7 @@ import {
 } from "@/lib/proactive-queries";
 import { qk, refresh } from "@/lib/queries";
 import { useSyncedDraft } from "../details/use-synced-draft";
+import { useUpdateGuard } from "@/lib/update-guard";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ErrorText, Field, TextArea, TextInput } from "../ui/field";
@@ -399,6 +400,7 @@ function WatchEditor({ scan, busy, save }: {
   const saved = watchCompetencies(scan.watch);
   const dirty = roles.length !== saved.length || roles.some((r) => !saved.includes(r)) ||
     sources.trim() !== (scan.watch?.sources.join("\n") ?? "") || only !== !!scan.watch?.changesOnly;
+  useUpdateGuard(dirty ? "edit" : null);
   return (
     <form className="flex flex-col gap-3 rounded-xl border border-line p-3 text-[13px]" onSubmit={(event) => {
       event.preventDefault();

@@ -16,6 +16,14 @@ const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   agentRules: false,
   devIndicators: false,
+  // The server route and the JS already loaded in an open tab must refer to the
+  // same build, even when next start runs on a different host than next build.
+  webpack(config, { buildId, webpack }) {
+    config.plugins.push(new webpack.DefinePlugin({
+      "process.env.STRINGER_BUILD_ID": JSON.stringify(buildId),
+    }));
+    return config;
+  },
   experimental: {
     agentUpgrade: false,
     // @redaktionen/shared is TypeScript source with NodeNext-style "./x.js" imports.

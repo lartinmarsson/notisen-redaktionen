@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { errorMessage, uploadWorkspaceFile, workspaceFileUrl } from "@/lib/api";
 import { formatFull, formatWhen } from "@/lib/format";
+import { holdUntilSettled } from "@/lib/update-guard";
 import { formatBytes, refreshWorkspace, useWorkspace } from "@/lib/skills-queries";
 import { MenuButton } from "../shell/mobile-top-bar";
 import { Button } from "../ui/button";
@@ -47,7 +48,7 @@ export function WorkspacePage() {
       const u: Upload = { id: crypto.randomUUID(), name: file.name, progress: 0, error: null };
       setUploads((us) => [...us, u]);
       const patch = (p: Partial<Upload>) => setUploads((us) => us.map((x) => (x.id === u.id ? { ...x, ...p } : x)));
-      uploadWorkspaceFile(path ? `${path}/${file.name}` : file.name, file, (progress) => patch({ progress }))
+      holdUntilSettled("transfer", uploadWorkspaceFile(path ? `${path}/${file.name}` : file.name, file, (progress) => patch({ progress })))
         .then(() => {
           setUploads((us) => us.filter((x) => x.id !== u.id));
           refreshWorkspace(qc);

@@ -9,6 +9,7 @@ import { formatWhen, genitive } from "@/lib/format";
 import { APPROVAL_STATUS_LABELS, argLabel, CATEGORY_LABELS, displayToolName } from "@/lib/labels";
 import { findBotTool, qk, refresh, upsertApproval, upsertGroup, useBots, useRunDetail, useTools } from "@/lib/queries";
 import { upsertMessageIn } from "@/lib/realtime-cache";
+import { useUpdateGuard } from "@/lib/update-guard";
 import { useToolLabel } from "../skills/skill-parts";
 import { BrowserApprovalView, browserActionHeadline } from "../browser/browser-approval";
 import { Badge } from "../ui/badge";
@@ -322,6 +323,7 @@ function ApprovalCardView({
   const [error, setError] = useState<string | null>(null);
 
   const pending = approval.status === "pending";
+  useUpdateGuard(pending && editing ? "edit" : null);
   const executedArgs = approval.editedArguments ?? approval.arguments;
   // Answering a colleague's bot (S-12): the hub puts the explanation first, then the action.
   const askedByOther = approval.reason === "asked_by_other";

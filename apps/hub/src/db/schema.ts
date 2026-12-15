@@ -145,6 +145,7 @@ export const sessions = pgTable(
   {
     id: id(),
     tokenHash: text("token_hash").notNull().unique(),
+    deviceClient: text("device_client"),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),

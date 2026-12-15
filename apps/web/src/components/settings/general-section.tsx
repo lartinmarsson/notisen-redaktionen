@@ -5,6 +5,7 @@ import { PROVIDER_NOTICE } from "../dialogs/provider-notice";
 import { useShell } from "../shell/shell-context";
 import { ReviewSettingsSection } from "./review-settings";
 import { MySlackIdSection } from "../slack/slack-identity";
+import { LinkedComputers } from "./linked-computers";
 
 export function GeneralSection() {
   const { me } = useShell();
@@ -19,6 +20,7 @@ export function GeneralSection() {
         <dd>{me.role === "admin" ? "Admin" : "Medlem"}</dd>
       </dl>
       <ReviewSettingsSection />
+      <LinkedComputers />
       <MySlackIdSection />
       <div className="flex items-start gap-3 rounded-lg border border-line bg-surface-2 p-4">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />

@@ -2,6 +2,7 @@
 
 import { Dialog as RDialog } from "radix-ui";
 import { X } from "lucide-react";
+import { useUpdateGuard } from "@/lib/update-guard";
 
 /** Centered modal dialog (Radix: focus trap, Esc, aria wiring). */
 export function Dialog({
@@ -21,6 +22,7 @@ export function Dialog({
   children: React.ReactNode;
   width?: string;
 }) {
+  useUpdateGuard(open ? "dialog" : null);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
@@ -71,6 +73,7 @@ export function Sheet({
   title: string;
   children: React.ReactNode;
 }) {
+  useUpdateGuard(open ? "dialog" : null);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>

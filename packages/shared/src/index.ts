@@ -1,5 +1,6 @@
 export * from "./common.js";
 export * from "./users.js";
+export * from "./devices.js";
 export * from "./bots.js";
 export * from "./bot-competencies.js";
 export * from "./messages.js";

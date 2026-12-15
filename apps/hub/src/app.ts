@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerDevAuthRoutes, registerSessionRoutes } from "./auth/dev.js";
+import { registerDeviceRoutes } from "./auth/device.js";
 import { registerAuthConfigRoute, registerGoogleAuthRoutes } from "./auth/google.js";
 import type { OidcClient } from "./auth/oidc.js";
 import { registerSecurityHooks, requestLogSerializers } from "./security.js";
@@ -207,6 +208,7 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
   if (config.authMode === "dev") registerDevAuthRoutes(app, ctx);
   if (config.authMode === "google" && config.google) registerGoogleAuthRoutes(app, ctx, config.google, opts.oidcClient);
   registerSessionRoutes(app, ctx);
+  registerDeviceRoutes(app, ctx);
   registerBotRoutes(app, ctx);
   registerMessageRoutes(app, ctx);
   registerRunRoutes(app, ctx);

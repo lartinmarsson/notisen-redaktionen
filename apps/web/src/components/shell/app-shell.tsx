@@ -15,6 +15,7 @@ import { RenameBotDialog } from "../dialogs/rename-bot-dialog";
 import { SectionDialog, type SectionDialogTarget } from "../sidebar/section-dialog";
 import { SettingsDialog } from "../settings/settings-dialog";
 import { InstallHint } from "../pwa/install-hint";
+import { UpdateNotice } from "../pwa/update-notice";
 import { SkillSheetHost } from "../skills/skill-sheet";
 import { Sidebar } from "../sidebar/sidebar";
 import { Sheet } from "../ui/dialog";
@@ -169,6 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <PendingTitle />
         <EmergencyBanner />
         <ConnectionBanner state={connection} />
+        <UpdateNotice connection={connection} />
         <InstallHint />
         <div className="flex min-h-0 flex-1">
           <aside

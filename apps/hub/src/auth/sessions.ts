@@ -51,6 +51,10 @@ export async function startSession(ctx: AppContext, reply: FastifyReply, userId:
   const token = randomToken();
   const expiresAt = new Date(Date.now() + ctx.config.sessionTtlMs);
   await ctx.db.insert(sessions).values({ tokenHash: sha256(token), userId, expiresAt });
+  setSessionCookie(ctx, reply, token, expiresAt);
+}
+
+export function setSessionCookie(ctx: AppContext, reply: FastifyReply, token: string, expiresAt: Date): void {
   reply.setCookie(sessionCookieName(ctx), token, {
     path: "/",
     httpOnly: true,

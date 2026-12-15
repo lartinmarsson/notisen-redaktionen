@@ -1,0 +1,29 @@
+{
+  "name": "stringer-desktop",
+  "version": "0.1.0",
+  "productName": "Stringer",
+  "private": true,
+  "description": "Stringer för datorn · Notisen Media",
+  "author": "Notisen Media",
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "icons": "node scripts/icons.cjs",
+    "start": "npm run icons && electron .",
+    "test": "node --test test/*.test.cjs",
+    "smoke": "npm run icons && node scripts/smoke.cjs",
+    "build:win": "npm run icons && electron-builder --config builder.cjs --win --x64 --publish never",
+    "build:mac": "npm run icons && electron-builder --config builder.cjs --mac --x64 --arm64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "pngjs": "7.0.0",
+    "playwright-core": "1.66.0"
+  }
+}

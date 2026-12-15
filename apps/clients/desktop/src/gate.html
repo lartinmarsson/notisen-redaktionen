@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stringer</title>
+    <link rel="stylesheet" href="gate.css">
+    <script defer src="gate.js"></script>
+  </head>
+  <body>
+    <div class="flow" aria-hidden="true">
+      <svg viewBox="0 0 1000 800" preserveAspectRatio="none">
+        <path d="M75 143Q170 311 500 400T892 592M145 653Q390 385 500 400T819 120M350 122Q360 228 500 400T660 695M43 395Q230 371 500 400T960 329M675 75Q641 280 500 400T330 726"/>
+        <path d="M257 280Q160 278 75 143M741 302Q893 296 960 329M662 691Q715 570 893 592" stroke-dasharray="3,5"/>
+      </svg>
+      <span class="a">Mejl</span><span class="b">Chatt</span>
+      <span class="c">Kopplingar</span><span class="d">Dina bots</span>
+      <span class="e">Webben</span><span class="f">Kollega</span>
+      <span class="g">Teamet</span><span class="h">Minnet</span>
+      <span class="i">Du</span><span class="j">Dokument</span>
+      <span class="k">Samarbete</span><span class="l">Godkänt</span>
+    </div>
+    <main>
+      <h1><img src="icon.png" alt="" width="42" height="42">Stringer</h1>
+      <div role="status" aria-live="polite">
+        <p id="description">Kontrollerar anslutningen …</p>
+        <div id="ticket" hidden>
+          <strong id="code"></strong>
+          <p>Giltig i <span id="remaining"></span></p>
+        </div>
+      </div>
+      <button id="action" hidden>Koppla den här datorn</button>
+      <button id="cancel" hidden>Avbryt</button>
+      <p class="hint" id="hint"></p>
+    </main>
+  </body>
+</html>

@@ -90,3 +90,10 @@
 @media (max-height: 539px) and (max-width: 510px) {
   .desktop { display: none; }
 }
+
+/* The download card can grow as files arrive or help opens. Keep the centre clear. */
+.decorative .caption, .decorative .node span { display: none; }
+.decorative .desktop, .decorative .portrait {
+  mask-image: linear-gradient(to right, #000 calc(50% - 266px), transparent calc(50% - 230px),
+    transparent calc(50% + 230px), #000 calc(50% + 266px));
+}

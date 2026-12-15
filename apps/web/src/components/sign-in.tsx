@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Info } from "lucide-react";
+import { ArrowRight, Info, MonitorDown } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
@@ -30,7 +31,7 @@ export function SignIn() {
   }, [me.data, router, returnTo]);
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center px-4 py-5">
+    <main className="relative flex min-h-dvh items-center justify-center px-4 py-3">
       <div className="w-full max-w-[400px]" data-testid="sign-in">
         {sessionEnded && (
           <p
@@ -61,6 +62,7 @@ export function SignIn() {
         ) : (
           <div className="rounded-2xl border border-line bg-surface px-6 py-7 shadow-pop">
             <DevSignIn returnTo={returnTo} />
+            <DesktopLink returnTo={returnTo} />
           </div>
         )}
       </div>
@@ -74,6 +76,19 @@ function Wordmark() {
       <StringerMark size={37} />
       Stringer
     </h1>
+  );
+}
+
+function DesktopLink({ returnTo }: { returnTo: string }) {
+  // Keep the pairing flow focused on the code the person already has.
+  if (/^\/(koppla-app|desktop)(?:[/?#]|$)/.test(returnTo)) return null;
+  const href = returnTo === "/" ? "/desktop" : "/desktop?" + new URLSearchParams({ returnTo });
+  return (
+    <Link href={href} prefetch={false}
+      className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-text-2 transition-colors hover:bg-surface-2 hover:text-text">
+      <MonitorDown className="size-[17px]" aria-hidden />
+      Ladda ner till desktop
+    </Link>
   );
 }
 
@@ -95,7 +110,8 @@ function GoogleSignIn({ loginUrl, returnTo }: { loginUrl: string; returnTo: stri
         {leaving ? <Spinner /> : <GoogleMark />}
         Logga in med Google
       </a>
-      <p className="mt-5 text-xs leading-[1.55] text-balance text-text-3">Saknar du tillgång? Be en administratör lägga till din e-postadress.</p>
+      <DesktopLink returnTo={returnTo} />
+      <p className="mt-3 text-xs leading-[1.55] text-balance text-text-3">Saknar du tillgång? Be en administratör lägga till din e-postadress.</p>
     </div>
   );
 }

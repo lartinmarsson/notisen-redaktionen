@@ -199,9 +199,10 @@ function Network({ scene, compact = false }: {
   );
 }
 
-export function SignInFlow() {
+export function SignInFlow({ decorative = false }: { decorative?: boolean }) {
   return (
-    <section aria-label="Så arbetar Stringer" className={styles.background} data-testid="sign-in-flow">
+    <section aria-label="Så arbetar Stringer" aria-hidden={decorative || undefined}
+      className={decorative ? `${styles.background} ${styles.decorative}` : styles.background} data-testid="sign-in-flow">
       <div aria-hidden>
         <Network scene={desktop} />
         <Network scene={portrait} compact />

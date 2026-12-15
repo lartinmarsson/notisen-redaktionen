@@ -113,6 +113,8 @@ import type {
   ModelResponse,
   ModelsResponse,
   OkResponse,
+  DeviceRequest,
+  LinkedDevice,
   OutboxResponse,
   ProviderResponse,
   ProvidersResponse,
@@ -316,6 +318,11 @@ export const api = {
   // auth & system
   /** Public: how the login page signs people in (dev picker or Google). */
   authConfig: () => get<AuthConfigResponse>("/auth/config"),
+  inspectDevice: (code: string) => post<DeviceRequest>("/auth/device/inspect", { code }),
+  decideDevice: (code: string, confirmation: string, approve: boolean) =>
+    post<OkResponse>("/auth/device/decide", { code, confirmation, approve }),
+  devices: () => get<{ devices: LinkedDevice[] }>("/auth/devices"),
+  revokeDevice: (id: string) => del<OkResponse>(`/auth/devices/${id}`),
   devUsers: () => get<DevUsersResponse>("/auth/dev-users"),
   devLogin: (userId: string) => post<MeResponse>("/auth/dev-login", { userId }),
   me: () => get<MeResponse>("/auth/me"),
