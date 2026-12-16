@@ -30,6 +30,7 @@ export function backgroundAnswer(mode: RoutineDelivery, answer: string | null): 
   const text = raw.slice(marker.length).trim();
   if (!text || text.length > 1200 || /^(?:TYST|inget nytt|inga nya|inga? (?:beslut|åtgärder)|ingenting nytt|ingen ny|no updates?|nothing new)\b/iu.test(text)) return null;
   if (/^(?:BESLUT:|NYTT:|TYST$)/mu.test(text)) return null;
+  if (/^(?:det (?:har inte (?:kommit|hänt)|finns (?:inget|inga))|inga (?:förändringar|ändringar|uppdateringar)|allt (?:är )?oförändrat)[^.!?\n]*[.!]?$/iu.test(text)) return null;
   if (mode === "decision") {
     const plain = text.replace(/https?:\/\/\S+/gi, "");
     if (!/\p{L}[^?\n]*\?/u.test(plain) || /(?:kräver inget beslut|behöver (?:du )?inte (?:agera|ta ställning)|inget .*kräver ditt beslut)/iu.test(plain)) return null;

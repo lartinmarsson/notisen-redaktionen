@@ -23,16 +23,19 @@ it.each(["updates", "decision"] as const)(
     const slug = "watch" + connectorId.slice(0, 8);
     const modelName = slug + "__" + tool;
     let incoming = "";
+    let multiplePages = false;
     // The canonical address is only an identity field in the local database. Stub the
     // transport before the connector exists, including discovery and session warming.
     vi.spyOn(service.pool, "warm").mockResolvedValue(undefined);
     vi.spyOn(service.pool, "listTools").mockResolvedValue([]);
-    const read = vi.spyOn(service.pool, "callTool").mockImplementation(async () => ({
-      content: [{ type: "text", text: JSON.stringify({
-        messages: `Channel: ${label} (${channel})\n\n${incoming}`,
-        pagination_info: "There are no more messages available.\n",
-      }) }],
-    }));
+    const read = vi.spyOn(service.pool, "callTool").mockImplementation(async (_id, _owner, _tool, args) => {
+      const more = multiplePages && !args.cursor;
+      return { content: [{ type: "text", text: JSON.stringify({
+        messages: "Channel: " + label + " (" + channel + ")\n\n" + (more ? "Sida ett" : incoming),
+        pagination_info: more ? "There are more messages available. To view the next page, use cursor: \x60page2\x60\n\n"
+          : "There are no more messages available.\n",
+      }) }] };
+    });
     try {
       const owner = await t.login("Martin");
       const bot = await owner.createBot(t, { selfCheck: "off", toolLoading: "all", startWithoutApps: true });
@@ -50,7 +53,7 @@ it.each(["updates", "decision"] as const)(
         inputSchema: {
           type: "object", required: ["channel_id"], additionalProperties: false,
           properties: {
-            channel_id: { type: "string" }, oldest: { type: "string" },
+            channel_id: { type: "string" }, oldest: { type: "string" }, latest: { type: "string" }, cursor: { type: "string" },
             limit: { type: "integer", minimum: 1, maximum: 100 }, response_format: { type: "string", enum: ["concise"] },
           },
         },
@@ -69,6 +72,8 @@ it.each(["updates", "decision"] as const)(
         for (const [i, text] of intervals.entries()) {
           now += quarter;
           incoming = text;
+          multiplePages = i === 5;
+          const readsBefore = read.mock.calls.length;
           const before = t.script.requests.length;
           const notice = delivery === "updates" ? text : text === choice ? question : "";
           const publish = !!notice && !delivered.includes(notice);
@@ -94,13 +99,18 @@ it.each(["updates", "decision"] as const)(
           const detail = await owner.get<RunDetailResponse>("/runs/" + record.runId);
           const { run, toolCalls } = detail.body;
           expect(run).toMatchObject({ trigger: "routine", triggerMessageId: null, status: "completed" });
-          expect(toolCalls).toMatchObject([{ tool: modelName, connectorId, toolClass: "read", outcome: "ok" }]);
-          expect(read).toHaveBeenCalledTimes(i + 1);
-          expect(read.mock.calls[i]!.slice(0, 3)).toEqual([connectorId, owner.user.id, tool]);
+          const pages = multiplePages ? 2 : 1;
+          expect(toolCalls).toHaveLength(pages);
+          for (const row of toolCalls) expect(row).toMatchObject({ tool: modelName, connectorId, toolClass: "read", outcome: "ok" });
+          expect(read).toHaveBeenCalledTimes(readsBefore + pages);
+          expect(read.mock.calls[readsBefore]!.slice(0, 3)).toEqual([connectorId, owner.user.id, tool]);
           if (previousStart) {
-            expect(read.mock.calls[i]![3]).toEqual({
-              channel_id: channel, oldest: String(Date.parse(previousStart) / 1000), limit: 50, response_format: "concise",
-            });
+            const args = {
+              channel_id: channel, oldest: String(Date.parse(previousStart) / 1000),
+              latest: (Date.parse(run.startedAt!) / 1000).toFixed(3) + "001", limit: 50, response_format: "concise",
+            };
+            expect(read.mock.calls[readsBefore]![3]).toEqual(args);
+            if (multiplePages) expect(read.mock.calls[readsBefore + 1]![3]).toEqual({ ...args, cursor: "page2" });
           }
           expect(run.startedAt).not.toBeNull();
           previousStart = run.startedAt;

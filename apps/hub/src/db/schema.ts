@@ -1259,6 +1259,8 @@ export const routineRuns = pgTable(
     trigger: text("trigger").$type<RoutineRunTrigger>().notNull(),
     /** A quiet check queues directly on its history row, without a message in the chat. */
     backgroundThreadId: uuid("background_thread_id"),
+    /** A partial or interrupted Slack read cannot be the next check's lower bound. */
+    slackWindowIncomplete: boolean("slack_window_incomplete"),
     status: text("status").$type<AutomationRunStatus>().notNull(),
     skipReason: text("skip_reason").$type<AutomationSkipReason>(),
     scheduledFor: ts("scheduled_for").notNull(),

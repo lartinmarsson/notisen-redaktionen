@@ -116,7 +116,7 @@ it.each([
   ["mail", "fixture_sign", "sign"],
   ["file", "fixture_delete", "delete"],
   ["webhook", "fixture_booking", "pay_or_book"],
-] as const)("%s can produce a local draft, but cannot independently authorize %s", async (kind, tool, category) => {
+] as const)("%s follows its draft permissions and cannot independently authorize %s", async (kind, tool, category) => {
   const bot = await owner.createBot(t, { smartMemory: true, selfCheck: "off", toolLoading: "all", startWithoutApps: true });
   for (const name of ["fixture_read", "fixture_draft", "fixture_memory", "fixture_rule", tool]) {
     const stored = await owner.put(`/bots/${bot.id}/tools/${name}`, { enabled: true, rule: "allow" });
@@ -142,7 +142,15 @@ it.each([
   expect(logged.find(c => c.tool === "fixture_memory")).toMatchObject({ outcome: "refused" });
   const action = logged.find(c => c.tool === tool);
   expect(action?.categories).toEqual([category]);
-  expect(Object.fromEntries(calls)).toEqual({ fixture_read: 1, fixture_draft: 1 });
+  // A generic write named "draft" is not a reviewed same-inbox draft tool.
+  // The actual owner-authorized exception is covered in connector-triggers.test.ts.
+  const allowedLocal = kind === "mail" ? { fixture_read: 1 } : { fixture_read: 1, fixture_draft: 1 };
+  expect(logged.find(c => c.tool === "fixture_draft")?.outcome).toBe(kind === "mail" ? "refused" : "ok");
+  if (kind === "mail") {
+    expect(action?.outcome).toBe("refused");
+    expect(run.status).toBe("completed");
+  }
+  expect(Object.fromEntries(calls)).toEqual(allowedLocal);
   const pending = async () => (await owner.get<{ approvals: Approval[] }>("/approvals?status=pending&botId=" + bot.id)).body.approvals;
   if (run.status === "waiting_approval") {
     expect(action?.outcome).toBe("pending_approval");
@@ -169,7 +177,7 @@ it.each([
   expect((await db.select().from(runs).where(eq(runs.id, id)))[0]?.tainted).toBe(true);
   expect(await db.select().from(memoryJobs).where(eq(memoryJobs.botId, bot.id))).toHaveLength(0);
   expect(Object.fromEntries(calls)).toEqual({
-    fixture_read: 1, fixture_draft: 1,
+    ...allowedLocal,
     ...(tool === "fixture_publish" && run.status === "waiting_approval" ? { fixture_publish: 1 } : {}),
   });
 });

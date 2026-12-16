@@ -20,14 +20,14 @@ const DELIVERY = {
 } as const;
 
 const schema = z.object({
-  text: z.string().trim().min(3).max(4000).describe('Schema och uppgift, t.ex. "varje minut: kontrollera kön" eller "var tionde minut: läs nyheter".'),
+  text: z.string().trim().min(3).max(4000),
   /** M6 step C: an optional short name, shown on the card (otherwise one is made from the task). */
-  name: z.string().trim().min(1).max(40).optional().describe("Kort namn, högst 40 tecken."),
+  name: z.string().trim().min(1).max(40).optional(),
   // Delivery to Slack (M6 step B) needs a channel: the owner chooses it in the app, not the bot.
   delivery: z.enum(["thread", "decision", "updates", "board", "email"]).optional().describe(
-    "I tråden: thread normalt, decision bara vid behov av beslut, updates kort sammanfattning bara vid nytt.",
+    "decision bara vid beslut, updates vid nytt (Slack-bevakning), thread varje gång.",
   ),
-  action: z.enum(["create", "update"]).optional().describe("Standard create. update endast på ägarens uttryckliga ändringsorder med exakt befintlig uppgift, nytt schema och leverans i tråden."),
+  action: z.enum(["create", "update"]).optional(),
 });
 
 type Proposal = z.infer<typeof schema>;
@@ -103,7 +103,7 @@ export const proposeRoutineTool: RegisteredTool = {
   ...defineTool({
     name: "propose_routine",
     description:
-      'Skapa en rutin eller ändra tid och leverans för en aktiv bevakning i tråden. Svensk tid, minst en minut. Tydlig privat order i Kör fritt verkställs direkt, annars krävs godkännande.',
+      'Rutin på svenska, minst en minut. update kräver ändringsorder för samma uppgift.',
     schema,
     toolClass: "write",
     categories: [],

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { expect, it, vi } from "vitest";
-import { slackPreflight, slackResultEmpty, slackWatchTarget } from "../src/automation/slack-preflight.js";
+import { slackNextPage, slackPreflight, slackResultEmpty, slackWatchTarget, slackWindowComplete } from "../src/automation/slack-preflight.js";
 import { formatToolResult } from "../src/connectors/result.js";
 import { ConnectorService } from "../src/connectors/service.js";
 import type { AppContext } from "../src/context.js";
@@ -80,6 +80,33 @@ it("requires the exact concise no-results response for this channel and this too
   ]) expect(slackResultEmpty(plan, tool(text))).toBe(false);
 });
 
+it("follows only the official cursor chain for this channel and time range", () => {
+  const args = { channel_id: channel, oldest: "123", latest: "456.000001", response_format: "concise", limit: 50 };
+  const call = { id: "initial", name: "test__slack_read_channel", arguments: JSON.stringify(args) };
+  const plan = { call, label };
+  const page = (id: string, cursor?: string) => ({
+    role: "tool" as const, toolCallId: id, content: wrapToolResult(call.name, JSON.stringify({
+      messages: "Channel: " + label + " (" + channel + ")\n\n" + (cursor ? "Nytt tips" : ""),
+      pagination_info: cursor ? "There are more messages available. To view the next page, use cursor: \x60" + cursor + "\x60\n\n"
+        : "There are no more messages available.\n",
+    })),
+  });
+  const first = page(call.id, "abcdef==");
+  expect(slackWindowComplete(plan, [first])).toBe(false);
+  expect(slackNextPage(plan, [page(call.id, "untrusted text")])).toBeNull();
+  const next = slackNextPage(plan, [first])!;
+  expect(JSON.parse(next.arguments)).toEqual({ ...args, cursor: "abcdef==" });
+  const follow = { role: "assistant" as const, content: null, toolCalls: [next] };
+  const last = page(next.id);
+  expect(slackResultEmpty(plan, last)).toBe(false);
+  expect(slackWindowComplete(plan, [first, follow, last])).toBe(true);
+  expect(slackNextPage(plan, [first, follow, last])).toBeNull();
+  expect(slackNextPage(plan, [first, follow, page(next.id, "abcdef==")])).toBeNull();
+  expect(slackWindowComplete(plan, [first, last])).toBe(false);
+  const changed = { ...next, arguments: JSON.stringify({ ...args, cursor: "abcdef==", latest: "999" }) };
+  expect(slackWindowComplete(plan, [first, { ...follow, toolCalls: [changed] }, last])).toBe(false);
+});
+
 it("binds the plan to a successful read in this routine and checks current bot permissions without invoking Slack", async () => {
   const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
   await client.connect();
@@ -144,8 +171,12 @@ it("binds the plan to a successful read in this routine and checks current bot p
     expect(explicit?.label).toBe(label);
     expect(explicit?.call.name).toBe(modelName);
     expect(JSON.parse(explicit!.call.arguments)).toEqual({
-      channel_id: channel, oldest: String(since.getTime() / 1000), limit: 50, response_format: "concise",
+      channel_id: channel, oldest: String(since.getTime() / 1000), latest: String(now.getTime() / 1000) + ".000001",
+      limit: 50, response_format: "concise",
     });
+    await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(eq(routineRuns.id, oldId));
+    expect(await plan()).toBeNull();
+    await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, oldId));
     expect(base.foundTools).toEqual([]);
     expect(await slackPreflight(app, active!, { ...base, ownerId: randomUUID() })).toBeNull();
     await db.update(routines).set({ delivery: "thread" }).where(eq(routines.id, routineId));

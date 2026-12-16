@@ -70,7 +70,7 @@ import { emptyRunState, type RunState } from "./state.js";
 import { stampPersonText, stampRunStart } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
-import { slackPreflight, slackResultEmpty } from "../automation/slack-preflight.js";
+import { type SlackPlan, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
 import {
@@ -213,6 +213,7 @@ interface ActiveLoop {
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx extends AckRun {
+  unfinishedSlack?: SlackPlan;
   memorySelection?: RunRow["memorySelection"];
   scanHasPosts?: boolean;
   checkedWatch?: BotRow["scanWatch"];
@@ -917,14 +918,33 @@ export class RunEngine implements AgentEngine {
       if (fresh && backgroundRun(rc.run)) {
         await this.checkLimits(rc);
         const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc));
-        if (plan) {
-          const { call } = plan;
-          this.rememberFoundTools(rc, [call.name]);
-          rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
-          await this.saveState(rc);
-          if (await this.runTools(rc, [call], 0)) return;
-          if (slackResultEmpty(plan, rc.state.turns.at(-1)) && await this.tryComplete(rc)) return;
-          rc.state.turns.push({ role: "user", content: "[Verifiera kanalnamn och id i Slack-svarets första rad mot uppdraget. Om kanalen inte stämmer eller svaret är oklart, kontrollera rätt kanal. Vid träff, använd resultatet och läs vidare bara om det behövs.]" });
+        if (plan && rc.run.routineRunId) {
+          const rr = eq(routineRuns.id, rc.run.routineRunId);
+          await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(rr);
+          this.rememberFoundTools(rc, [plan.call.name]);
+          let call: ModelToolCall | null = plan.call;
+          for (let page = 0; page < 5 && call; page++) {
+            if (page) await this.checkLimits(rc);
+            rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
+            await this.saveState(rc);
+            if (await this.runTools(rc, [call], 0)) return;
+            call = slackNextPage(plan, rc.state.turns);
+          }
+          const empty = slackResultEmpty(plan, rc.state.turns.at(-1));
+          const complete = empty || slackWindowComplete(plan, rc.state.turns);
+          if (complete) await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(rr);
+          else rc.unfinishedSlack = plan;
+          if (empty && await this.tryComplete(rc)) return;
+          if (complete) {
+            // Keep recent instructions without replaying old tool results. Never move the DM's history anchor.
+            const recent = await buildHistory(db, rc.run.threadId, rc.run.createdAt,
+              Math.min(this.app.config.contextHistoryTokens, 1200), { botId: rc.bot.id, traceRuns: 0, anchor: "read" });
+            rc.state.history = recent.messages;
+            if (recent.untrustedMail) rc.state.untrustedMail = true;
+          }
+          rc.state.turns.push({ role: "user", content: complete
+            ? "[Hela Slack-intervallet är kontrollerat. Bedöm de nya inläggen ovan enligt rutinen. Läs inte om dem.]"
+            : "[Kontrollera kanal och slutför läsningen vid behov. Rapportera enligt rutinen.]" });
         }
       }
       rc.model = await this.resolveModel(rc.run.modelId);
@@ -2598,6 +2618,9 @@ export class RunEngine implements AgentEngine {
         .from(messages)
         .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "user")));
       if (waiting.some((m) => !rc.state.injectedMessageIds.includes(m.id))) return null;
+      if (rc.unfinishedSlack && rc.run.routineRunId && slackWindowComplete(rc.unfinishedSlack, rc.state.turns)) {
+        await tx.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, rc.run.routineRunId));
+      }
       const [row] = await tx
         .update(runs)
         .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true,

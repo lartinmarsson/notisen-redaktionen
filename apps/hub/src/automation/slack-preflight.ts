@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, inArray, lt, lte, ne } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { botConnectors, connectorConnections, connectors, connectorTools, routineRuns, routines, runs, toolCalls } from "../db/schema.js";
 import type { Invocation } from "../gateway/gateway.js";
@@ -43,7 +43,7 @@ export function slackWatchTarget(task: string) {
   return { channel, label, connector: source === "slack" || source === "slack-kanalen" ? null : source };
 }
 
-interface SlackPlan {
+export interface SlackPlan {
   call: ModelToolCall;
   /** From the owner's task, never from a previous model or a Slack message. */
   label: string | null;
@@ -74,6 +74,7 @@ export async function slackPreflight(
     .innerJoin(runs, eq(runs.id, routineRuns.runId))
     .where(and(eq(routineRuns.routineId, run.routineId), eq(routineRuns.botId, run.botId),
       eq(routineRuns.status, "completed"), eq(runs.status, "completed"), eq(runs.trigger, "routine"),
+      or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
       eq(runs.botId, run.botId), eq(runs.routineId, run.routineId), eq(runs.routineRunId, routineRuns.id),
       eq(runs.threadId, run.threadId), gte(runs.startedAt, routine.updated), lt(runs.startedAt, run.startedAt),
       gte(runs.startedAt, new Date(run.startedAt.getTime() - 24 * 60 * 60_000))))
@@ -111,31 +112,78 @@ export async function slackPreflight(
   const call: ModelToolCall = {
     id: randomUUID(), name: read.name,
     arguments: JSON.stringify({
-      channel_id: channel, oldest: String(previous.since.getTime() / 1000), limit: 50, response_format: "concise",
+      channel_id: channel, oldest: String(previous.since.getTime() / 1000),
+      // Both Slack bounds are exclusive. Include exactly this start by adding one Slack microsecond.
+      latest: (run.startedAt.getTime() / 1000).toFixed(3) + "001", limit: 50, response_format: "concise",
     }),
   };
   const allowed = await app.gateway.concurrency({ ...base, call, foundTools: [...(base.foundTools ?? []), call.name] });
   return allowed?.lane === "connector:" + read.id && allowed.taints ? { call, label: target.label } : null;
 }
 
-/** An empty, complete Slack response only. Never infer absence from an error, a snippet or a message's text. */
-export function slackResultEmpty(plan: SlackPlan, turn: ChatMessage | undefined): boolean {
+const endOfPages = "There are no more messages available.\n";
+const nextPage = /^There are more messages available\. To view the next page, use cursor: \x60([A-Za-z0-9+/_=-]{1,512})\x60\n\n$/u;
+
+/** Match only the official envelope, not cursor instructions in a channel message. */
+function page(plan: SlackPlan, turn: ChatMessage | undefined) {
   const { call } = plan;
-  if (!call.name.endsWith("__slack_read_channel") || turn?.role !== "tool" || turn.toolCallId !== call.id ||
-      turn.imageIds?.length || turn.images?.length || turn.content.length > 1024) return false;
-  // Match Slack's entire concise envelope, including the requested id and end of pagination.
-  // Rebuilding the wrapped result excludes duplicate JSON keys, extra blocks, errors and truncation.
-  const label = /Channel: (#[\p{L}\d_-]{1,80}) \(/u.exec(turn.content)?.[1];
-  if (!label || (plan.label !== null && label !== plan.label)) return false;
+  if (!call.name.endsWith("__slack_read_channel") || turn?.role !== "tool" || turn.imageIds?.length || turn.images?.length) return null;
   try {
     const args = JSON.parse(call.arguments);
-    if (args?.response_format !== "concise" || typeof args.channel_id !== "string" || !channelId.test(args.channel_id)) return false;
-    const empty = JSON.stringify({
-      messages: "Channel: " + label + " (" + args.channel_id + ")\n\n",
-      pagination_info: "There are no more messages available.\n",
-    });
-    return turn.content === wrapToolResult(call.name, empty);
+    if (args?.response_format !== "concise" || typeof args.channel_id !== "string" || !channelId.test(args.channel_id)) return null;
+    const { messages, pagination_info } = JSON.parse(turn.content.split("\n")[2]!);
+    if (typeof messages !== "string" || typeof pagination_info !== "string" ||
+        turn.content !== wrapToolResult(call.name, JSON.stringify({ messages, pagination_info }))) return null;
+    const header = /^Channel: (#[\p{L}\d_-]{1,80}) \(([CG][A-Z0-9]{8,15})\)\n\n/u.exec(messages);
+    if (!header || header[2] !== args.channel_id || (plan.label !== null && header[1] !== plan.label)) return null;
+    if (pagination_info === endOfPages) return { empty: messages === header[0], cursor: null };
+    const cursor = nextPage.exec(pagination_info)?.[1];
+    return cursor ? { empty: false, cursor } : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function slackResultEmpty(plan: SlackPlan, turn: ChatMessage | undefined): boolean {
+  return turn?.role === "tool" && turn.toolCallId === plan.call.id && page(plan, turn)?.empty === true;
+}
+
+// Only a continuous chain of matched calls can advance the watermark. In
+// particular, an empty last page alone must never suppress earlier results.
+function progress(plan: SlackPlan, turns: readonly ChatMessage[]): true | string | null {
+  const first = JSON.parse(plan.call.arguments);
+  const seen = new Set<string>();
+  let id: string | null = plan.call.id;
+  let cursor: string | null = null;
+  for (const turn of turns) {
+    if (turn.role === "assistant" && cursor && !id) {
+      for (const call of turn.toolCalls ?? []) {
+        if (call.name !== plan.call.name) continue;
+        try {
+          const args = JSON.parse(call.arguments);
+          if (args.cursor === cursor && args.channel_id === first.channel_id && args.oldest === first.oldest &&
+              args.latest === first.latest && args.response_format === "concise") { id = call.id; break; }
+        } catch { /* malformed model call cannot complete the window */ }
+      }
+    }
+    if (turn.role !== "tool" || turn.toolCallId !== id) continue;
+    const result = page(plan, turn);
+    if (!result) return null;
+    if (!result.cursor) return true;
+    if (seen.has(result.cursor)) return null;
+    seen.add(result.cursor);
+    cursor = result.cursor;
+    id = null;
+  }
+  return id ? null : cursor;
+}
+
+export function slackWindowComplete(plan: SlackPlan, turns: readonly ChatMessage[]): boolean {
+  return progress(plan, turns) === true;
+}
+
+export function slackNextPage(plan: SlackPlan, turns: readonly ChatMessage[]): ModelToolCall | null {
+  const cursor = progress(plan, turns);
+  if (typeof cursor !== "string") return null;
+  return { id: randomUUID(), name: plan.call.name, arguments: JSON.stringify({ ...JSON.parse(plan.call.arguments), cursor }) };
 }

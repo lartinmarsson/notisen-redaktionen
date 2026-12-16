@@ -18,7 +18,7 @@ export interface HistoryOptions {
    * Speed: the history starts at the thread's anchor (threads.historyAnchorAt), which moves forward only when
    * what follows it no longer fits, so the start of the context stays the same over many runs.
    */
-  anchor?: boolean;
+  anchor?: boolean | "read";
   /**
    * Speed: the bot's latest runs are replayed word for word from run_transcripts (newest first, each younger
    * than `maxAgeMs` before `before`, together at most `maxTokens`; the first that does not qualify ends it).
@@ -101,7 +101,7 @@ export async function buildHistory(
     .limit(ROW_LIMIT);
   const chrono = [...rows].reverse();
   const costs = chrono.map((r) => messageCost(rowMessage(r)));
-  const start = opts.anchor
+  const start = opts.anchor === true
     ? await anchoredStart(db, threadId, chrono, costs, budgetTokens, rows.length >= ROW_LIMIT, before)
     : slidingStart(costs, budgetTokens);
   const window = chrono.slice(start);

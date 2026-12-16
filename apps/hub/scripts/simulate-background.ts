@@ -10,6 +10,9 @@ import { nextOccurrence } from "../src/automation/schedule.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 
 const anchor = new Date("2026-03-26T06:00:00Z");
+assert.equal(backgroundAnswer("updates", "NYTT: Inga förändringar sedan sist."), null);
+assert.equal(backgroundAnswer("updates", "NYTT: Det har inte kommit några nya meddelanden."), null);
+assert.ok(backgroundAnswer("updates", "NYTT: Inga förändringar i Stockholm. Två nya tips i Kiruna."));
 const stats = { checks: 0, skipped: 0, uncertain: 0, withPosts: 0, decisions: 0, summaries: 0, ignoredReports: 0 };
 let random = 29773;
 function draw(n: number) {
