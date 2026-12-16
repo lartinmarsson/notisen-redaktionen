@@ -3,7 +3,7 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { endAllSessions } from "../auth/sessions.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, bots, runQueue, users } from "../db/schema.js";
+import { approvals, bots, routineRuns, runQueue, users } from "../db/schema.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "./activity.js";
@@ -228,7 +228,9 @@ export async function updateUser(ctx: AppContext, actor: UserRow, userId: string
             eq(runQueue.status, "waiting"),
           ),
         );
-      for (const q of queued) await ctx.engine.drain(q.threadId);
+      const quiet = await db.selectDistinct({ threadId: routineRuns.backgroundThreadId }).from(routineRuns)
+        .where(and(inArray(routineRuns.botId, owned.map(b => b.id)), eq(routineRuns.status, "queued")));
+      for (const id of new Set([...queued, ...quiet].map(q => q.threadId))) if (id) await ctx.engine.drain(id);
     }
     await audit("user.deactivated", {
       sessionsEnded,

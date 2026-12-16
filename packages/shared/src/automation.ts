@@ -65,6 +65,9 @@ export const SlackChannelIdSchema = z
  */
 export const RoutineDeliverySchema = z.enum([
   "thread",
+  /** Private background monitors. Only matching results are shown in the owner's thread. */
+  "decision",
+  "updates",
   "board",
   "email",
   /** M6 step B (X-08): posted by the bot in a Slack channel (slackChannelId); the answer is in the thread too. */

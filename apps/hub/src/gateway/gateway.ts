@@ -44,7 +44,7 @@ import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
-import { ownerRoutine } from "./routine-directive.js";
+import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
 import { prepareMemoryCall } from "./tools/memory.js";
 
@@ -926,11 +926,11 @@ export class ToolGateway {
     }
     // Bind a recurring job to the current owner's words, not model arguments.
     let directRoutine = false;
-    if (tool.name === "propose_routine" && !tool.connector && (inv.untrustedMail ||
+    if (tool.name === "propose_routine" && !tool.connector && (inv.untrustedMail || args.action === "update" || routineChange(args.text) ||
         (eff.isDefault && (await this.autonomy(inv.botId)) === "free"))) {
       const request = await ownerRoutine(this.app.db, inv, args);
       if (!request) {
-        const msg = "Ingen rutin skapad. Be om en tydlig uppgift med schema i ägarens privata chatt, t.ex. Kolla tipsen var tionde minut. Använd leverans till tråden.";
+        const msg = "Ingen rutin skapad eller ändrad. Be ägaren om en tydlig privat order med uppgift, schema och önskad leverans i tråden. Vid ändring: Ändra bevakningen: Kolla tipsen var tionde minut och meddela mig bara när jag behöver fatta beslut.";
         await this.recordImmediate(inv, tool, {}, "refused", msg, "refused");
         return result(tool.name, "Fel: " + msg);
       }
@@ -1089,6 +1089,18 @@ export class ToolGateway {
         return result(tool.name, `Fel: ${msg}`);
       }
       const args = tool.schema.parse(approval.editedArguments ?? approval.arguments);
+      // An approval (including a cross-owner or edited card) must not turn a
+      // creation proposal into an edit or silently change its target.
+      if (!tool.connector && tool.name === "propose_routine" && args.action === "update") {
+        const request = await ownerRoutine(this.app.db, {
+          ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" },
+        }, args);
+        if (request?.action !== "update" || request.text !== args.text || request.delivery !== args.delivery) {
+          const msg = "Ingen rutin ändrad. Be ägaren ange uppgift, schema och leverans i sin privata chatt.";
+          await this.finish(row, "refused", msg, null, inv, "refused");
+          return result(tool.name, `Fel: ${msg}`);
+        }
+      }
       if (approval.editedArguments) {
         row.arguments = redactObject(args);
         await this.app.db.update(toolCalls).set({ arguments: row.arguments }).where(eq(toolCalls.id, row.id));

@@ -198,7 +198,12 @@ export function useRoutineRuns(routineId: string, enabled = true) {
 
 export function upsertRoutineRun(qc: QueryClient, run: RoutineRun): void {
   refetchIfFirstLoad(qc, qk.routineRuns(run.routineId));
-  qc.setQueryData<RoutineRunsResponse>(qk.routineRuns(run.routineId), (old) => (old ? { runs: upsertHistory(old.runs, run) } : old));
+  qc.setQueryData<RoutineRunsResponse>(qk.routineRuns(run.routineId), (old) => {
+    if (!old) return old;
+    // Keep the same history window as GET /routines/:id/runs on long-lived desktop sessions.
+    const runs = upsertHistory(old.runs, run);
+    return { runs: runs.length > 30 ? runs.filter((r, i) => i < 30 || progress(r.status) < 2) : runs };
+  });
 }
 
 // ---- webhooks ----------------------------------------------------------------------------------

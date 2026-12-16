@@ -393,6 +393,13 @@
       "when": 1798041600000,
       "tag": "0056_mejlkalla",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798128000000,
+      "tag": "0057_tysta_rutiner",
+      "breakpoints": true
     }
   ]
 }

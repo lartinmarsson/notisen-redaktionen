@@ -18,6 +18,7 @@ import { TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
 import { Spinner } from "../ui/spinner";
 import { TypeIcon } from "../ui/status";
+import { Switch } from "../ui/switch";
 import { AutomationDetail } from "./automation-detail";
 import { AutomationRow } from "./automation-row";
 import { NewEventDialog, NewRoutineDialog, type NewEventKind } from "./new-dialogs";
@@ -54,7 +55,7 @@ function useStoredGrouping(key: string): [Grouping, (g: Grouping) => void] {
 }
 
 /** Something that needs the owner, with the reason and the one action that fixes it. */
-function AttentionRow({ a, bot, onOpen }: { a: Automation; bot: Bot | undefined; onOpen: () => void }) {
+function AttentionRow({ a, bot, compactRoutine, onOpen }: { a: Automation; bot: Bot | undefined; compactRoutine: boolean; onOpen: () => void }) {
   const actions = useAutomationActions(a, bot?.name ?? "Boten");
   const pausedAfterFailures = a.source.kind === "routine" && a.status === "paused";
   return (
@@ -66,13 +67,15 @@ function AttentionRow({ a, bot, onOpen }: { a: Automation; bot: Bot | undefined;
         <span className="block truncate text-[14px] font-medium">{a.name}</span>
         <span className="block text-[13px] text-attention" data-testid="attention-reason">
           {a.attention}
-          {bot ? ` · ${bot.name}` : ""}
+          {compactRoutine ? ` · ${a.when}` : bot ? ` · ${bot.name}` : ""}
         </span>
       </button>
       {pausedAfterFailures ? (
         <Button size="sm" disabled={actions.busy} onClick={actions.toggle} data-testid="attention-fix">
           Återuppta
         </Button>
+      ) : compactRoutine ? (
+        <Switch label={`Aktiv rutin: ${a.name}`} checked={a.status === "active"} disabled={actions.busy} onCheckedChange={actions.toggle} />
       ) : (
         <Button size="sm" onClick={onOpen} data-testid="attention-fix">
           {a.kind === "scan" ? "Visa budgeten" : "Visa historiken"}
@@ -221,7 +224,7 @@ export function AutomationList({
               </h2>
               <ul className="divide-y divide-attention-line/40">
                 {attention.map((a) => (
-                  <AttentionRow key={a.key} a={a} bot={bots.find((b) => b.id === a.botId)} onOpen={() => openItem(a)} />
+                  <AttentionRow key={a.key} a={a} bot={bots.find((b) => b.id === a.botId)} compactRoutine={place === "bot" && a.kind === "routine"} onOpen={() => openItem(a)} />
                 ))}
               </ul>
             </section>
@@ -246,6 +249,7 @@ export function AutomationList({
                       key={a.key}
                       a={a}
                       bot={bots.find((b) => b.id === a.botId)}
+                      compactRoutine={place === "bot" && a.kind === "routine"}
                       showBot={!scopeBot && activeGrouping !== "bot"}
                       showGroup={activeGrouping !== "own"}
                       onOpen={() => openItem(a)}

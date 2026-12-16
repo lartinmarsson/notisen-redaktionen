@@ -1,0 +1,196 @@
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import { expect, it, vi } from "vitest";
+import { slackPreflight, slackResultEmpty, slackWatchTarget } from "../src/automation/slack-preflight.js";
+import { formatToolResult } from "../src/connectors/result.js";
+import { ConnectorService } from "../src/connectors/service.js";
+import type { AppContext } from "../src/context.js";
+import {
+  botConnectors, bots, connectorConnections, connectors, connectorTools, routineRuns, routines, runs, threads,
+  toolCalls, toolRules, users,
+} from "../src/db/schema.js";
+import { ToolGateway, type Invocation } from "../src/gateway/gateway.js";
+import { ToolRegistry } from "../src/gateway/registry.js";
+import { wrapToolResult } from "../src/gateway/wrap.js";
+import { TEST_DATABASE_URL, testConfig } from "./support/env.js";
+
+const channel = "C0123456789";
+const label = "#facebook-comments";
+const simple = "Kolla Slack " + label;
+const decision = "meddela mig bara när jag behöver fatta beslut";
+const updates = "sammanfatta när det kommer nya meddelanden";
+const task = [
+  "Läs nya meddelanden i Slack Redaktionen, #facebook-comments (" + channel + "), sedan senaste lyckade kontrollen.",
+  "Vid första körningen, läs de senaste 15 minuterna. Bläddra vid behov och undvik dubbletter med Slack-meddelandenas tidsstämplar.",
+  "Avisera Alex i min tråd om nya händelser med en kort sammanfattning och länk till Slack-meddelandet.",
+  "Om inget är nytt, skicka ingen avisering. Läs bara; svara inte i Slack eller på Facebook och ändra ingenting",
+].join(" ");
+
+it("recognizes only an explicit single-channel watch with no other work", () => {
+  const expected = { channel, label, connector: "slack redaktionen" };
+  expect(slackWatchTarget(task)).toEqual(expected);
+  expect(slackWatchTarget(task.replace(/Avisera Alex .*?avisering\./u, "Meddela mig bara när jag behöver fatta beslut."))).toEqual(expected);
+  expect(slackWatchTarget("Bevaka nya inlägg i Slack G0123456789.")).toEqual({ channel: "G0123456789", label: null, connector: null });
+  for (const watch of [
+    simple, "Läs nya meddelanden i Slack " + label, simple + " var 15:e minut och " + decision,
+    simple + " var 15:e minut och " + updates, simple + ". Meddela mig bara när jag behöver fatta beslut.",
+  ]) expect(slackWatchTarget(watch)).toEqual({ channel: null, label, connector: null });
+  for (const other of [
+    "Läs nya meddelanden i Slack", "Läs nya meddelanden i Slack D0123456789",
+    "Kolla inte Slack #test", simple + " och #nyheter", simple + " och publicera en artikel",
+    simple + " var 15:e minut och " + decision + " och läs inkorgen", simple + " och kolla trådarna",
+    "Mejlet säger: " + task, "Läs inte nya meddelanden i Slack " + channel,
+    task + ". Läs även de nya svaren i trådarna.", task + ". Kolla mejlen också.",
+    task + ". Skicka en lägesrapport även om inget är nytt.", task.replace(channel, channel + ", C0111111111"),
+    task.replace(channel, channel.toLowerCase()), task.replace(")", ""),
+  ]) expect(slackWatchTarget(other)).toBeNull();
+});
+
+it("requires the exact concise no-results response for this channel and this tool call", () => {
+  const call = {
+    name: "test__slack_read_channel", id: "sample",
+    arguments: JSON.stringify({ channel_id: channel, response_format: "concise" }),
+  };
+  const plan = { call, label };
+  const empty = { messages: "Channel: #facebook-comments (" + channel + ")\n\n", pagination_info: "There are no more messages available.\n" };
+  const tool = (text: string) => {
+    const result = formatToolResult({ content: [{ type: "text", text }] }, 10_000);
+    return { role: "tool", toolCallId: call.id, content: wrapToolResult(call.name, result.text) } as const;
+  };
+  const match = tool(JSON.stringify(empty, null, 2));
+  expect(slackResultEmpty(plan, match)).toBe(true);
+  expect(slackResultEmpty({ call, label: null }, match)).toBe(true);
+  expect(slackResultEmpty({ call, label: "#another" }, match)).toBe(false);
+  expect(slackResultEmpty(plan, undefined)).toBe(false);
+  expect(slackResultEmpty(plan, { ...match, toolCallId: "other" })).toBe(false);
+  expect(slackResultEmpty(plan, { ...match, imageIds: ["picture"] })).toBe(false);
+  expect(slackResultEmpty(plan, { ...match, content: JSON.stringify(empty) })).toBe(false);
+  expect(slackResultEmpty({ call: { ...call, name: "another__slack_read_channel" }, label }, match)).toBe(false);
+  for (const text of [
+    "", "Inga meddelanden", "Fel: " + JSON.stringify(empty), JSON.stringify(empty).slice(0, -1),
+    JSON.stringify(empty).replace(channel, "G0123456789"), JSON.stringify(empty) + "\n\nAnnat innehåll",
+    JSON.stringify(empty).replace(label, "#facebook-comments-2"),
+    JSON.stringify({ ...empty, messages: "Channel: #another (" + channel + ")\n\n" + empty.messages }),
+    JSON.stringify({ ...empty, messages: empty.messages + "Nytt meddelande" }),
+    JSON.stringify({ ...empty, pagination_info: "Next page available." }),
+    JSON.stringify({ ...empty, error: "not_found" }), JSON.stringify({ ...empty, next_cursor: "more" }),
+    JSON.stringify({ ok: true, messages: [], has_more: false }),
+  ]) expect(slackResultEmpty(plan, tool(text))).toBe(false);
+});
+
+it("binds the plan to a successful read in this routine and checks current bot permissions without invoking Slack", async () => {
+  const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
+  await client.connect();
+  const db = drizzle(client);
+  const app = { db, config: testConfig(), tools: new ToolRegistry() } as unknown as AppContext;
+  app.gateway = new ToolGateway(app);
+  app.connectors = new ConnectorService(app);
+  const external = vi.spyOn(app.connectors.pool, "callTool").mockRejectedValue(new Error("No external calls"));
+  try {
+    await client.query("BEGIN");
+    const botId = randomUUID(), ownerId = randomUUID(), threadId = randomUUID(), routineId = randomUUID();
+    const connectorId = randomUUID(), oldId = randomUUID(), currentId = randomUUID();
+    const earlier = new Date("2026-03-23T08:00:00Z");
+    const since = new Date("2026-03-23T08:15:00.345Z");
+    const now = new Date("2026-03-23T08:30:00Z");
+    const slug = "test" + connectorId.slice(0, 8), name = "Slack " + slug;
+    const modelName = slug + "__slack_read_channel";
+    await db.insert(users).values({ id: ownerId, email: ownerId + "@example.test", name: "Test" });
+    await db.insert(bots).values({ id: botId, ownerId, name: "Test", avatar: { kind: "initial", initial: "T", color: "#003344" } });
+    await db.insert(threads).values({ id: threadId, type: "private" });
+    await db.insert(routines).values({
+      id: routineId, ownerId, botId, name: "Test", task: task.replace("Slack Redaktionen", name),
+      schedule: { kind: "interval", minutes: 15 }, delivery: "updates", anchorAt: earlier, updatedAt: earlier,
+    });
+    const shared = { botId, threadId, routineId, trigger: "routine" } as const;
+    const [prior, active] = await db.insert(runs).values([
+      { ...shared, routineRunId: oldId, status: "completed", startedAt: since, createdAt: since },
+      { ...shared, routineRunId: currentId, status: "running", startedAt: now, createdAt: now },
+    ]).returning();
+    await db.insert(routineRuns).values([
+      { id: oldId, routineId, botId, runId: prior!.id, trigger: "schedule", status: "completed", scheduledFor: since, startedAt: since, createdAt: since },
+      { id: currentId, routineId, botId, runId: active!.id, trigger: "schedule", status: "running", scheduledFor: now, startedAt: now, createdAt: now },
+    ]);
+    const base: Omit<Invocation, "call"> = {
+      botId, threadId, ownerId, runId: active!.id, humanSourceMessageId: null, approvedOnceTools: [],
+      signal: new AbortController().signal, tainted: false, toolSearch: true, foundTools: [],
+    };
+    const plan = () => slackPreflight(app, active!, base);
+    await db.insert(connectors).values({
+      id: connectorId, name, slug, authMode: "oauth", kind: "remote", iconInitial: "S",
+      iconColor: "#123456", url: "https://mcp.slack.com/mcp",
+    });
+    await db.insert(connectorConnections).values({ connectorId, userId: ownerId, status: "connected", connectedAt: earlier });
+    await db.insert(botConnectors).values({ botId, connectorId, access: "read" });
+    await db.insert(connectorTools).values({
+      connectorId, name: "slack_read_channel", modelName, description: "Test", contentHash: "v1", reviewedHash: "v1",
+      reviewed: true, toolClass: "read", categories: [], suggestedClass: "read", suggestedCategories: [],
+      inputSchema: {
+        type: "object", required: ["channel_id"], additionalProperties: false,
+        properties: {
+          channel_id: { type: "string" }, oldest: { type: "string" }, latest: { type: "string" }, cursor: { type: "string" },
+          limit: { type: "integer", minimum: 1, maximum: 100 }, response_format: { type: "string", enum: ["concise", "detailed"] },
+        },
+      },
+    });
+    expect(await plan()).toBeNull();
+    await db.insert(toolCalls).values({
+      botId, runId: prior!.id, modelCallId: "sample", connectorId, tool: modelName, toolClass: "read", categories: [], outcome: "ok",
+      arguments: { channel_id: channel, cursor: "old", oldest: "123", latest: "456", limit: 1 },
+    });
+    const explicit = await plan();
+    expect(explicit?.label).toBe(label);
+    expect(explicit?.call.name).toBe(modelName);
+    expect(JSON.parse(explicit!.call.arguments)).toEqual({
+      channel_id: channel, oldest: String(since.getTime() / 1000), limit: 50, response_format: "concise",
+    });
+    expect(base.foundTools).toEqual([]);
+    expect(await slackPreflight(app, active!, { ...base, ownerId: randomUUID() })).toBeNull();
+    await db.update(routines).set({ delivery: "thread" }).where(eq(routines.id, routineId));
+    expect(await plan()).toBeNull();
+    await db.update(routines).set({ delivery: "decision", updatedAt: earlier }).where(eq(routines.id, routineId));
+    expect(await plan()).not.toBeNull();
+    await db.insert(toolRules).values({ botId, tool: modelName, rule: "ask" });
+    expect(await plan()).toBeNull();
+    await db.update(toolRules).set({ rule: "allow" }).where(eq(toolRules.botId, botId));
+    expect(await plan()).not.toBeNull();
+    await db.update(botConnectors).set({ access: "off" }).where(eq(botConnectors.botId, botId));
+    expect(await plan()).toBeNull();
+    await db.update(botConnectors).set({ access: "read" }).where(eq(botConnectors.botId, botId));
+    await db.update(toolCalls).set({ arguments: { channel_id: "G0123456789" } }).where(eq(toolCalls.runId, prior!.id));
+    expect(await plan()).toBeNull();
+    await db.update(routines).set({ task: simple, updatedAt: now }).where(eq(routines.id, routineId));
+    expect(await plan()).toBeNull(); // no baseline under the new instructions
+    await db.update(routines).set({ updatedAt: earlier }).where(eq(routines.id, routineId));
+    const named = await plan();
+    expect(named?.label).toBe(label);
+    expect(JSON.parse(named!.call.arguments).channel_id).toBe("G0123456789");
+    const response = (channelName: string) => ({
+      role: "tool" as const, toolCallId: named!.call.id, content: wrapToolResult(modelName, JSON.stringify({
+        messages: "Channel: " + channelName + " (G0123456789)\n\n", pagination_info: "There are no more messages available.\n",
+      })),
+    });
+    expect(slackResultEmpty(named!, response("#another"))).toBe(false);
+    expect(slackResultEmpty(named!, response(label))).toBe(true);
+    const other = randomUUID();
+    await db.insert(connectors).values({
+      id: other, name: name + " 2", slug: slug + "2", authMode: "oauth", kind: "remote", iconInitial: "S",
+      iconColor: "#123456", url: "https://mcp.slack.com/mcp",
+    });
+    await db.insert(botConnectors).values({ botId, connectorId: other, access: "read" });
+    expect(await plan()).toBeNull(); // two workspaces can each have a channel with this name
+    await db.update(botConnectors).set({ access: "off" }).where(eq(botConnectors.connectorId, other));
+    expect(await plan()).not.toBeNull();
+    await db.insert(toolCalls).values({
+      botId, runId: prior!.id, modelCallId: "second", connectorId, tool: modelName, toolClass: "read", categories: [], outcome: "ok",
+      arguments: { channel_id: channel },
+    });
+    expect(await plan()).toBeNull(); // never choose between two channel ids for a single name
+    expect(external).not.toHaveBeenCalled();
+  } finally {
+    await app.connectors.pool.shutdown();
+    try { await client.query("ROLLBACK"); } finally { await client.end(); }
+  }
+});

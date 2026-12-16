@@ -10,6 +10,7 @@ import { GroupDialog, GroupMark } from "../ui/group-field";
 import { RowMenu } from "../ui/row-menu";
 import { SkillMark } from "../skills/skill-parts";
 import { StatusDot, TypeIcon } from "../ui/status";
+import { Switch } from "../ui/switch";
 import type { Bot } from "@redaktionen/shared";
 import { useAutomationActions } from "./use-automation-actions";
 
@@ -69,6 +70,7 @@ function LastMark({ a }: { a: Automation }) {
 export function AutomationRow({
   a,
   bot,
+  compactRoutine = false,
   showBot,
   showGroup = true,
   onOpen,
@@ -76,6 +78,8 @@ export function AutomationRow({
 }: {
   a: Automation;
   bot: Bot | undefined;
+  /** Bot sidebar: a persistent schedule switch instead of a type icon and hover-only pause. */
+  compactRoutine?: boolean;
   showBot: boolean;
   /** False when the list is grouped by own group: the heading already says it. */
   showGroup?: boolean;
@@ -93,30 +97,34 @@ export function AutomationRow({
       data-key={a.key}
       data-status={a.status}
     >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface">
-        <TypeIcon type={a.kind} />
-      </span>
+      {!compactRoutine && (
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface">
+          <TypeIcon type={a.kind} />
+        </span>
+      )}
       <button
         type="button"
         onClick={onOpen}
         className="min-w-0 flex-1 text-left after:absolute after:inset-0 focus-visible:outline-none"
         aria-label={`${a.name}: visa detaljer`}
+        title={compactRoutine && a.nextRunAt ? `Nästa körning ${formatFull(a.nextRunAt)}` : undefined}
         data-testid="automation-open"
       >
         <span className="flex items-center gap-2">
           <span className="truncate text-[14px] font-medium" data-testid="automation-name">
             {a.name}
           </span>
-          {st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
+          {!compactRoutine && st.tone !== "active" && <StatusDot tone={st.tone} label={st.label} />}
           {showGroup && <GroupMark group={a.group} />}
           {a.source.kind === "routine" && a.source.routine.important && <ImportantMark title="Rutinens svar granskas av en annan modell" />}
           {!actions.relayInbox && a.skillId && <SkillMark botId={a.botId} skillId={a.skillId} />}
         </span>
         <span className="flex items-center gap-1.5 text-[13px] text-text-3">
+          {compactRoutine && a.status === "paused" && <span className="shrink-0">Pausad ·</span>}
           <span className="truncate" data-testid="automation-when">
             {actions.relayInbox ? "Messenger · Alla Facebook-sidor" : a.when}
           </span>
-          {(a.event || a.nextRunAt) && (
+          {!compactRoutine && (a.event || a.nextRunAt) && (
             <span className="shrink-0 sm:hidden">
               · <NextRun a={a} copy />
             </span>
@@ -130,7 +138,7 @@ export function AutomationRow({
         </span>
       </button>
       <span className="relative flex shrink-0 items-center gap-2 text-[13px] text-text-2 tabular">
-        <span className="hidden min-w-16 text-right sm:inline">
+        <span className={compactRoutine ? "sr-only" : "hidden min-w-16 text-right sm:inline"}>
           <NextRun a={a} />
         </span>
         <LastMark a={a} />
@@ -141,11 +149,18 @@ export function AutomationRow({
               <Zap className="size-3.5" aria-hidden />
             </IconButton>
           )}
-          <IconButton size="sm" label={`${actions.toggleLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.toggle} data-testid="automation-toggle">
-            {a.status === "paused" ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
-          </IconButton>
+          {!compactRoutine && (
+            <IconButton size="sm" label={`${actions.toggleLabel}: ${a.name}`} disabled={actions.busy} onClick={actions.toggle} data-testid="automation-toggle">
+              {a.status === "paused" ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
+            </IconButton>
+          )}
         </span>
       </span>
+      {compactRoutine && (
+        <label className="relative -mx-1.5 flex min-h-11 min-w-12 cursor-pointer items-center justify-center" title={actions.toggleLabel}>
+          <Switch label={`Aktiv rutin: ${a.name}`} checked={a.status === "active"} disabled={actions.busy} onCheckedChange={actions.toggle} />
+        </label>
+      )}
       <span className="relative">
         <RowMenu label={`Fler val för ${a.name}`} items={actions.menu(onOpen, onEdit)} />
       </span>

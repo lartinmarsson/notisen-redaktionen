@@ -148,7 +148,7 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
   let schedule: RoutineSchedule | null = null;
   let skillId: string | null = null;
   let when = it.description;
-  if (source.kind === "routine") ({ task, schedule, skillId } = { task: source.routine.task, schedule: source.routine.schedule, skillId: source.routine.skillId });
+  if (source.kind === "routine") ({ task, schedule, skillId, description: when } = source.routine);
   if (source.kind === "webhook") ({ task, skillId } = { task: source.webhook.task, skillId: source.webhook.skillId });
   if (source.kind === "board") {
     ({ task, skillId } = { task: source.trigger.task, skillId: source.trigger.skillId });
@@ -168,13 +168,14 @@ function fromItem(it: AutomationItem, source: AutomationSource, fallbackBotId: s
     kind,
     id: kind === "brief" ? "brief" : it.id,
     botId: it.botId ?? fallbackBotId,
-    name: it.name,
+    name: source.kind === "routine" ? source.routine.name : it.name,
     task,
     when: when.charAt(0).toUpperCase() + when.slice(1),
-    status: source.kind === "connector" ? (source.trigger.paused ? "paused" : "active") : it.state === "active" ? "active" : "paused",
+    status: source.kind === "routine" ? source.routine.status
+      : source.kind === "connector" ? (source.trigger.paused ? "paused" : "active") : it.state === "active" ? "active" : "paused",
     off: it.state === "off",
     event: !it.scheduled,
-    nextRunAt: it.nextRunAt,
+    nextRunAt: source.kind === "routine" ? source.routine.nextRunAt : it.nextRunAt,
     runTimes: it.runTimes,
     runTimesCapped: it.runTimesCapped,
     lastAt: it.lastRun?.at ?? null,

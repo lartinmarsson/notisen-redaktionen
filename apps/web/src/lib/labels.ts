@@ -974,6 +974,8 @@ export const SELF_CHECK_STATUS_LABELS: Record<SelfCheckStatus, string> = {
 
 export const DELIVERY_LABELS: Record<RoutineDelivery, string> = {
   thread: "I botens tråd",
+  updates: "Bara nya händelser",
+  decision: "Bara när jag behöver agera",
   board: "På anslagstavlan",
   email: "Mejl till dig",
   slack: "I en Slack-kanal",

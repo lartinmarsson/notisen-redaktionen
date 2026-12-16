@@ -28,6 +28,7 @@ import { logActivity } from "../services/activity.js";
 import { assertUsableModel, type BlockReason, botBlockReason, findBot, privateThreadId, publishBot } from "../services/bots.js";
 import { notifyBudgetReached } from "../services/budget-notify.js";
 import { groupOf } from "../lib/group.js";
+import { backgroundDelivery, backgroundInstructions } from "./background.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { parseRoutineText, ROUTINE_EXAMPLES, routineName } from "./parse.js";
@@ -70,6 +71,8 @@ export const SKIP_FOR_BLOCK: Record<BlockReason, AutomationSkipReason> = {
 };
 
 const DELIVERY_TEXT = {
+  decision: backgroundInstructions.decision,
+  updates: backgroundInstructions.updates,
   thread: "Svaret visas här i tråden.",
   board: "Svaret läggs upp på anslagstavlan som ett inlägg från dig.",
   email: "Svaret mejlas till din ägare.",
@@ -337,8 +340,11 @@ export class RoutineService {
       // One at a time per bot, so the limit holds.
       await tx.select({ id: bots.id }).from(bots).where(eq(bots.id, bot.id)).for("update");
       if (opts.proposedByBot) {
+        const delivery = input.delivery ?? "thread";
         const [existing] = await tx.select({ status: routines.status }).from(routines).where(and(
-          eq(routines.botId, bot.id), eq(routines.schedule, schedule), eq(routines.delivery, input.delivery ?? "thread"),
+          eq(routines.botId, bot.id), eq(routines.schedule, schedule),
+          delivery === "thread" || backgroundDelivery(delivery)
+            ? inArray(routines.delivery, ["thread", "decision", "updates"]) : eq(routines.delivery, delivery),
           sql`lower(trim(${routines.task})) = lower(${input.task.trim()})`,
         )).limit(1);
         if (existing) throw new AppError(409, "conflict", existing.status === "paused"
@@ -520,7 +526,7 @@ export class RoutineService {
     routine: RoutineRow,
     trigger: RoutineRunTrigger,
     scheduledFor: Date,
-  ): Promise<{ rr: RoutineRunRow; routine: RoutineRow; started: { threadId: string; bot: BotRow; message: MessageRow } | null }> {
+  ): Promise<{ rr: RoutineRunRow; routine: RoutineRow; started: { threadId: string; bot: BotRow; message: MessageRow | null } | null }> {
     const bot = await findBot(tx, routine.botId);
     const skip = async (reason: AutomationSkipReason) => {
       const [rr] = await tx
@@ -537,15 +543,17 @@ export class RoutineService {
       .where(and(eq(routineRuns.routineId, routine.id), inArray(routineRuns.status, ["queued", "running"])));
     if (active) return skip("previous_active");
     const threadId = await privateThreadId(tx, bot.id);
-    const [rr] = await tx.insert(routineRuns).values({ routineId: routine.id, botId: bot.id, trigger, status: "queued", scheduledFor }).returning();
-    const message = await insertMessageRow(tx, {
+    const quiet = !isOnce(routine.schedule) && backgroundDelivery(routine.delivery);
+    const [rr] = await tx.insert(routineRuns).values({ routineId: routine.id, botId: bot.id, trigger, status: "queued",
+      scheduledFor, backgroundThreadId: quiet ? threadId : null }).returning();
+    const message = quiet ? null : await insertMessageRow(tx, {
       threadId,
       senderType: "system",
       text: isOnce(routine.schedule) ? `Uppföljning: ${routine.name}` : `Rutin: ${routine.name}`,
       kind: "routine",
       routineId: routine.id,
     });
-    await tx.insert(runQueue).values({ botId: bot.id, threadId, trigger: "routine", messageId: message.id, routineRunId: rr!.id });
+    if (message) await tx.insert(runQueue).values({ botId: bot.id, threadId, trigger: "routine", messageId: message.id, routineRunId: rr!.id });
     const [updated] = await tx.update(routines).set({ lastRunAt: new Date() }).where(eq(routines.id, routine.id)).returning();
     return { rr: rr!, routine: updated!, started: { threadId, bot, message } };
   }
@@ -559,7 +567,7 @@ export class RoutineService {
   private async afterStart(out: Awaited<ReturnType<RoutineService["startInTx"]>>): Promise<RoutineRun> {
     const { rr, routine, started } = out;
     if (started) {
-      publishMessageCreated(this.app, started.bot, started.message);
+      if (started.message) publishMessageCreated(this.app, started.bot, started.message);
       this.publish(routine);
       await this.app.engine.drain(started.threadId);
     } else {
@@ -662,6 +670,9 @@ export class RoutineService {
       .innerJoin(routines, eq(routines.id, routineRuns.routineId))
       .where(eq(routineRuns.id, routineRunId));
     if (!row) return null;
+    // Pausing, changing the task or changing its audience cancels an older queued check.
+    if (row.rr.backgroundThreadId && (!backgroundDelivery(row.routine.delivery) ||
+      (row.rr.trigger !== "manual" && row.routine.status !== "active") || row.routine.updatedAt > row.rr.createdAt)) return null;
     return {
       routineId: row.routine.id,
       routineRunId,
@@ -682,6 +693,10 @@ export class RoutineService {
   async skipStale(threadId: string): Promise<void> {
     const { db } = this.app;
     const cutoff = new Date(this.now().getTime() - CATCH_UP_WINDOW_MS);
+    const expired = await db.update(routineRuns).set({ status: "skipped", skipReason: "stale", endedAt: new Date() })
+      .where(and(eq(routineRuns.backgroundThreadId, threadId), eq(routineRuns.status, "queued"),
+        inArray(routineRuns.trigger, ["schedule", "catch_up"]), lt(routineRuns.scheduledFor, cutoff))).returning();
+    for (const rr of expired) await this.publishRun(rr.id);
     const stale = await db
       .select({ queueId: runQueue.id, rr: routineRuns, routine: routines })
       .from(runQueue)
@@ -748,7 +763,7 @@ export class RoutineService {
       `[Rutin "${routine.name}" – en schemalagd uppgift som ${ownerName} har lagt upp (${describeSchedule(routine.schedule).toLocaleLowerCase("sv")}). Körs ${formatStockholm(new Date())}.]`,
       routine.task,
       "",
-      `[Leverans: ${DELIVERY_TEXT[routine.delivery]} Skriv ditt slutliga svar som en färdig text. Minnet (remember/forget) används inte i rutiner.]`,
+      `[Leverans: ${DELIVERY_TEXT[routine.delivery]} Minnet (remember/forget) används inte i rutiner.]`,
     ].join("\n");
   }
 
@@ -763,7 +778,8 @@ export class RoutineService {
     const patch: Partial<RoutineRunRow> = {
       status: end.status,
       costUsd: run.costUsd,
-      result: excerpt(answer),
+      result: excerpt(run.triggerMessageId === null
+        ? (answer === "TYST" ? null : answer?.replace(/^(?:NYTT|BESLUT):\s*/, "")) : answer),
       error: run.error,
       endedAt: new Date(),
     };
@@ -800,6 +816,8 @@ export class RoutineService {
   }
 
   private async deliver(routine: RoutineRow, run: RunRow, answer: string | null, tainted: boolean): Promise<Partial<RoutineRunRow>> {
+    // A settings change while the run is active must never forward a private check to Slack or email.
+    if (run.triggerMessageId === null || backgroundDelivery(routine.delivery)) return {};
     const body = answer ?? "(Boten lämnade inget svar.)";
     if (routine.delivery === "thread") return { deliveredTo: "thread" };
     const bot = await findBot(this.app.db, routine.botId);

@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
-import { loadAroundMessage, qk, refresh, markBotRead, resetToLatest, upsertRun, useActiveRun } from "@/lib/queries";
+import { loadAroundMessage, qk, refresh, markBotRead, resetToLatest, upsertRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
 import { type DetailsTabId, useShell } from "../shell/shell-context";
@@ -123,8 +123,7 @@ export function ChatView({ bot }: { bot: Bot }) {
 function DmView({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const { items, messages, messagesQuery } = useTimeline(bot.id);
-  const activeRun = useActiveRun(bot.id);
+  const { items, messages, messagesQuery, activeRun } = useTimeline(bot.id);
   // While the bot works, the chat shows a typing bubble instead of its steps. Not while it waits for a
   // decision from you: then the card is what the chat shows.
   const activeRunId = activeRun?.id;

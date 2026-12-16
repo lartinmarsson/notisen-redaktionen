@@ -1257,6 +1257,8 @@ export const routineRuns = pgTable(
       .references(() => routines.id, { onDelete: "cascade" }),
     botId: uuid("bot_id").notNull(),
     trigger: text("trigger").$type<RoutineRunTrigger>().notNull(),
+    /** A quiet check queues directly on its history row, without a message in the chat. */
+    backgroundThreadId: uuid("background_thread_id"),
     status: text("status").$type<AutomationRunStatus>().notNull(),
     skipReason: text("skip_reason").$type<AutomationSkipReason>(),
     scheduledFor: ts("scheduled_for").notNull(),

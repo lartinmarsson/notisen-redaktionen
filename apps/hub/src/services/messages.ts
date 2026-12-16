@@ -171,8 +171,14 @@ async function requireInThread(db: DbOrTx, threadId: string, id: string, what: s
  * other owners' bots run too): run_code's structured result is left out of calls by bots the viewer
  * does not own.
  */
-export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = false, viewerId: string | null = null) {
+export async function timelineFor(db: DbOrTx, rows: MessageRow[], byTrigger = false, viewerId: string | null = null, privateThreadId?: string) {
   const runIds = [...new Set(rows.map((r) => r.runId).filter((id): id is string => id !== null))];
+  // A quiet check has no start card to anchor a genuine request for approval after reload.
+  if (privateThreadId && !byTrigger) {
+    const [waiting] = await db.select({ id: runs.id }).from(runs).where(and(eq(runs.threadId, privateThreadId),
+      eq(runs.trigger, "routine"), eq(runs.status, "waiting_approval"), sql`${runs.triggerMessageId} is null`));
+    if (waiting && !runIds.includes(waiting.id)) runIds.push(waiting.id);
+  }
   if (byTrigger && rows.length) {
     const started = await db
       .select({ id: runs.id })
@@ -257,7 +263,7 @@ export async function listMessages(db: DbOrTx, threadId: string, userId: string,
     messages: await withFeedback(db, userId, page),
     nextBefore,
     nextAfter,
-    ...(await timelineFor(db, page, group, group ? userId : null)),
+    ...(await timelineFor(db, page, group, group ? userId : null, !group && !given ? threadId : undefined)),
   };
 }
 

@@ -667,10 +667,22 @@ function updateRunPages(
   key: ThreadKey,
   runId: string,
   update: (page: MessagesResponse) => MessagesResponse,
+  pruneQuiet = false,
 ): void {
   refetchIfFirstLoad(qc, key);
   qc.setQueryData<MessagesData>(key, (old) => {
     if (!old || old.pages.length === 0) return old;
+    // A watch can finish every minute without ever posting to chat. Its log lives
+    // separately. Keep its chat context only if a message or approval needs it,
+    // checking all loaded pages because a single run may span several of them.
+    if (pruneQuiet && !old.pages.some((p) => p.messages.some((m) => m.runId === runId) || p.approvals.some((a) => a.runId === runId))) {
+      const pages = old.pages.map((p) => {
+        const runs = p.runs.filter((r) => r.id !== runId);
+        const toolCalls = p.toolCalls.filter((t) => t.runId !== runId);
+        return runs.length === p.runs.length && toolCalls.length === p.toolCalls.length ? p : { ...p, runs, toolCalls };
+      });
+      return { ...old, pages };
+    }
     const holding = old.pages.map((p) => p.runs.some((r) => r.id === runId));
     if (!holding.some(Boolean)) {
       const last = old.pages.length - 1;
@@ -679,6 +691,10 @@ function updateRunPages(
     }
     return { ...old, pages: old.pages.map((p, i) => (holding[i] ? update(p) : p)) };
   });
+}
+
+function finishedQuietRun(run: Run): boolean {
+  return run.trigger === "routine" && run.triggerMessageId === null && !isActiveRun(run);
 }
 
 function replaceById<T extends { id: string }>(list: T[], item: T): T[] {
@@ -737,7 +753,8 @@ export function upsertToolCall(qc: QueryClient, botId: string, toolCall: ToolCal
   refetchIfFirstLoad(qc, qk.run(toolCall.runId));
   const known = qc.getQueryData<RunsResponse>(qk.runs(botId))?.runs.find((r) => r.id === toolCall.runId);
   if (known) noteSlackRun(known);
-  updateRunPages(qc, runThreadKey({ botId, groupId, runId: toolCall.runId }), toolCall.runId, (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }));
+  updateRunPages(qc, runThreadKey({ botId, groupId, runId: toolCall.runId }), toolCall.runId,
+    (p) => ({ ...p, toolCalls: replaceById(p.toolCalls, toolCall) }), known && finishedQuietRun(known));
   qc.setQueryData<RunDetailResponse>(qk.run(toolCall.runId), (old) =>
     old ? { ...old, toolCalls: replaceById(old.toolCalls, toolCall) } : old,
   );
@@ -803,17 +820,18 @@ export function upsertExchange(qc: QueryClient, exchange: Exchange): void {
 
 /** Writes a run everywhere it is held, unless a newer copy (by updatedAt) is already there. */
 export function upsertRun(qc: QueryClient, run: Run): void {
+  const previous = qc.getQueryData<RunsResponse>(qk.runs(run.botId))?.runs.find((r) => r.id === run.id);
+  if (previous && isNewer(previous, run)) return;
   if (isActiveRun(run)) refetchIfFirstLoad(qc, qk.run(run.id));
   noteSlackRun(run);
   refetchIfFirstLoad(qc, qk.runs(run.botId));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
     const i = old.runs.findIndex((r) => r.id === run.id);
-    if (i === -1) return { runs: [run, ...old.runs] };
-    if (isNewer(old.runs[i]!, run)) return old;
-    const runs = old.runs.slice();
-    runs[i] = run;
-    return { runs };
+    const runs = i === -1 ? [run, ...old.runs] : old.runs.slice();
+    if (i !== -1) runs[i] = run;
+    // Match the history window of GET /runs without evicting any active runs.
+    return { runs: runs.length > 30 ? runs.filter((r, index) => index < 30 || !finishedQuietRun(r)) : runs };
   });
   qc.setQueryData<RunDetailResponse>(qk.run(run.id), (old) => {
     if (!old || isNewer(old.run, run)) return old;
@@ -822,7 +840,7 @@ export function upsertRun(qc: QueryClient, run: Run): void {
   updateRunPages(qc, runThreadKey({ ...run, runId: run.id }), run.id, (p) => {
     const held = p.runs.find((r) => r.id === run.id);
     return held && isNewer(held, run) ? p : { ...p, runs: replaceById(p.runs, run) };
-  });
+  }, finishedQuietRun(run));
 }
 
 // ---- mutations -----------------------------------------------------------

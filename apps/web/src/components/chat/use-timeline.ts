@@ -1,9 +1,11 @@
 "use client";
 
 import type { Approval, BrowserLoginRequest, Message, Run, ToolCall } from "@redaktionen/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useBrowserLogins } from "@/lib/browser-queries";
-import { type ThreadQuery, useMessages } from "@/lib/queries";
+import { routinesQuery } from "@/lib/proactive-queries";
+import { type ThreadQuery, useActiveRun, useMessages } from "@/lib/queries";
 
 export type TimelineItem =
   /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
@@ -24,7 +26,56 @@ export type TimelineItem =
  * is ordered by time, so approval cards and tool rows land exactly where they happened.
  */
 export function useTimeline(botId: string) {
-  return useThreadTimeline(useMessages(botId));
+  const { items, messages, messagesQuery } = useThreadTimeline(useMessages(botId));
+  const current = useActiveRun(botId);
+  const pages = messagesQuery.data?.pages;
+  const qc = useQueryClient();
+  // Only older start cards need the current delivery setting. New quiet runs are
+  // identifiable from the run itself, including on reload before any reply exists.
+  const routines = useQuery({
+    ...routinesQuery(qc, botId),
+    enabled: messages.some((m) => m.kind === "routine" && m.senderType === "system"),
+  });
+  const visible = useMemo(() => {
+    const quiet = new Set<string>();
+    const oldStarts = new Set<string>();
+    const switched = new Set(
+      routines.data?.routines.filter((r) => r.delivery === "decision" || r.delivery === "updates").map((r) => r.id),
+    );
+    for (const page of pages ?? []) {
+      for (const run of page.runs) {
+        if (run.trigger !== "routine") continue;
+        if (run.triggerMessageId === null) quiet.add(run.id);
+        else if (!run.manual && run.routineId && switched.has(run.routineId)) {
+          oldStarts.add(run.triggerMessageId);
+          quiet.add(run.id);
+        }
+      }
+    }
+    if (current?.trigger === "routine" && current.triggerMessageId === null) quiet.add(current.id);
+    if (!quiet.size) return { items, activeRun: current };
+
+    // Keep every real message intact. A steering message brings the live run
+    // back into the conversation. Answered runs retain their details under Info.
+    const answered = new Set<string>();
+    for (const m of messages) {
+      if (!m.runId) continue;
+      if (m.senderType === "user" && m.steered) quiet.delete(m.runId);
+      if (m.senderType === "bot" && m.kind === "chat" && !m.superseded) answered.add(m.runId);
+    }
+    return {
+      activeRun: current && quiet.has(current.id) ? undefined : current,
+      items: items.filter((item) => {
+        if (item.kind === "approval" || item.kind === "login") return true;
+        if (item.kind === "message") {
+          const m = item.message;
+          return m.senderType !== "system" || m.kind !== "routine" || !oldStarts.has(m.id);
+        }
+        return !quiet.has(item.toolCall.runId) || answered.has(item.toolCall.runId);
+      }),
+    };
+  }, [items, messages, pages, current, routines.data]);
+  return { ...visible, messages, messagesQuery };
 }
 
 /** The same for any thread loaded as pages of MessagesResponse (a DM or a group). */

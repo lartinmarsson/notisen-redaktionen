@@ -69,6 +69,8 @@ import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
 import { stampPersonText, stampRunStart } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
+import { backgroundRun, publishableResult } from "../automation/background.js";
+import { slackPreflight, slackResultEmpty } from "../automation/slack-preflight.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
 import {
@@ -541,6 +543,7 @@ export class RunEngine implements AgentEngine {
       const orphans = await db.execute<{ id: string }>(sql`
         select e.id from ${k.table} e
         where e.status = 'queued'
+          ${k.table === routineRuns ? sql`and e.background_thread_id is null` : sql``}
           and not exists (select 1 from ${runQueue} q where q.${k.queueCol} = e.id and q.status = 'waiting')
         limit 100`);
       for (const row of orphans.rows) await k.svc.queueCancelled(row.id);
@@ -592,14 +595,28 @@ export class RunEngine implements AgentEngine {
     let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
     try {
       const out = await db.transaction(async (tx) => {
-        const [item] = await tx
+        const [queued] = await tx
           .select()
           .from(runQueue)
           .where(and(eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting")))
           .orderBy(asc(runQueue.createdAt), asc(runQueue.id))
           .limit(1)
           .for("update", { skipLocked: true });
+        // Foreground work takes priority. A quiet routine's history row is itself the queue item.
+        const [quiet] = queued ? [] : await tx.select().from(routineRuns)
+          .where(and(eq(routineRuns.backgroundThreadId, threadId), eq(routineRuns.status, "queued")))
+          .orderBy(asc(routineRuns.createdAt), asc(routineRuns.id)).limit(1).for("update", { skipLocked: true });
+        const item = queued ?? (quiet && {
+          botId: quiet.botId, routineRunId: quiet.id, trigger: "routine" as const, messageId: null,
+          exchangeId: null, boardPostId: null, webhookEventId: null, boardTriggerEventId: null,
+          connectorTriggerEventId: null, suggestionId: null, briefId: null, requestedTier: null,
+        });
         if (!item) return null;
+        const cancel = async () => {
+          if (queued) await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, queued.id));
+          if (quiet) await tx.update(routineRuns).set({ status: "skipped", skipReason: "cancelled", endedAt: new Date() })
+            .where(eq(routineRuns.id, quiet.id));
+        };
         const [active] = await tx
           .select({ id: runs.id })
           .from(runs)
@@ -612,13 +629,13 @@ export class RunEngine implements AgentEngine {
           // A group turn never waits on a blocked member: it is skipped with a line in the thread.
           const gone = bot && !(await this.app.groups.isMember(tx, threadId, bot.id));
           if (blocked || gone || !bot) {
-            await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+            await cancel();
             return { skipped: { bot, reason: gone ? ("removed" as const) : (blocked ?? "archived") } };
           }
         }
         if (blocked === "archived" || blocked === "no_model" || blocked === "owner_inactive") {
           // It would never start: give up the item instead of keeping it forever.
-          await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+          await cancel();
           return {
             cancelled: {
               exchangeId: item.exchangeId,
@@ -649,7 +666,7 @@ export class RunEngine implements AgentEngine {
                     : {};
         if (!extra) {
           // The routine or trigger was deleted meanwhile.
-          await tx.update(runQueue).set({ status: "cancelled" }).where(eq(runQueue.id, item.id));
+          await cancel();
           return { removed: true };
         }
         const modelName = await this.modelDisplayName(tx, bot.modelId!);
@@ -675,13 +692,13 @@ export class RunEngine implements AgentEngine {
             ...extra,
           })
           .returning();
-        const [message] = await tx
+        const [message] = item.messageId ? await tx
           .update(messages)
           .set({ runId: run!.id, updatedAt: new Date() })
           // A group message may start several turns: it keeps the first.
           .where(and(eq(messages.id, item.messageId), isNull(messages.runId)))
-          .returning();
-        await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() }).where(eq(runQueue.id, item.id));
+          .returning() : [];
+        if (queued) await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() }).where(eq(runQueue.id, queued.id));
         if (item.exchangeId) {
           await tx.update(exchanges).set({ targetRunId: run!.id, updatedAt: new Date() }).where(eq(exchanges.id, item.exchangeId));
         }
@@ -753,6 +770,11 @@ export class RunEngine implements AgentEngine {
    * hand-over, an accepted suggestion, a brief, a routine or trigger run). Returns how many items.
    */
   async cancelQueuedForBot(botId: string, reason: "transferred"): Promise<number> {
+    const quiet = await this.app.db.update(routineRuns)
+      .set({ status: "skipped", skipReason: "cancelled", endedAt: new Date() })
+      .where(and(eq(routineRuns.botId, botId), eq(routineRuns.status, "queued"), sql`${routineRuns.backgroundThreadId} is not null`))
+      .returning({ id: routineRuns.id });
+    for (const rr of quiet) await this.app.routines.publishRun(rr.id);
     const items = await this.app.db
       .update(runQueue)
       .set({ status: "cancelled" })
@@ -761,14 +783,16 @@ export class RunEngine implements AgentEngine {
     for (const item of items) await this.queueItemCancelled(item, reason);
     // Other work waiting behind them in the same threads (a group's other turns) may start now.
     for (const threadId of new Set(items.map((i) => i.threadId))) await this.drain(threadId);
-    return items.length;
+    return items.length + quiet.length;
   }
 
   /** drain() for every thread with something queued. */
   async drainAll(): Promise<void> {
     if (this.closing) return;
     const rows = await this.app.db.selectDistinct({ threadId: runQueue.threadId }).from(runQueue).where(eq(runQueue.status, "waiting"));
-    for (const r of rows) await this.drain(r.threadId);
+    const quiet = await this.app.db.selectDistinct({ threadId: routineRuns.backgroundThreadId }).from(routineRuns)
+      .where(eq(routineRuns.status, "queued"));
+    for (const id of new Set([...rows, ...quiet].map(r => r.threadId))) if (id) await this.drain(id);
   }
 
   // ---------------------------------------------------------------- blocking rules
@@ -850,13 +874,10 @@ export class RunEngine implements AgentEngine {
           const found = await this.app.skills.forRunStart(rc.run.skillId);
           if ("problem" in found) throw new RunFailure(found.problem);
           await this.attachSkill(rc, found.skill, "start");
-          const line = await insertMessageRow(db, {
-            threadId: rc.run.threadId,
-            senderType: "system",
-            text: `Använder färdigheten "${found.skill.name}" (version ${found.skill.version}).`,
-            runId: rc.run.id,
-          });
-          publishMessageCreated(this.app, rc.bot, line);
+          if (!backgroundRun(rc.run)) {
+            await postSystemMessage(this.app, rc.bot, rc.run.threadId,
+              `Använder färdigheten "${found.skill.name}" (version ${found.skill.version}).`, rc.run.id);
+          }
         }
         // The task the hub gave the run (a routine's task, a webhook event, a hand-over …) has been read.
         const given = rc.state.turns.flatMap((t) => (t.role === "user" && typeof t.content === "string" ? extractLinks(t.content) : []));
@@ -891,6 +912,19 @@ export class RunEngine implements AgentEngine {
           rc.state.turns.push({ role: "user", content: result.text });
           this.rememberLinks(rc, extractLinks(result.text));
           await this.saveState(rc);
+        }
+      }
+      if (fresh && backgroundRun(rc.run)) {
+        await this.checkLimits(rc);
+        const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc));
+        if (plan) {
+          const { call } = plan;
+          this.rememberFoundTools(rc, [call.name]);
+          rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
+          await this.saveState(rc);
+          if (await this.runTools(rc, [call], 0)) return;
+          if (slackResultEmpty(plan, rc.state.turns.at(-1)) && await this.tryComplete(rc)) return;
+          rc.state.turns.push({ role: "user", content: "[Verifiera kanalnamn och id i Slack-svarets första rad mot uppdraget. Om kanalen inte stämmer eller svaret är oklart, kontrollera rätt kanal. Vid träff, använd resultatet och läs vidare bara om det behövs.]" });
         }
       }
       rc.model = await this.resolveModel(rc.run.modelId);
@@ -953,6 +987,10 @@ export class RunEngine implements AgentEngine {
             await this.saveState(rc);
             continue;
           }
+        }
+        if (backgroundRun(rc.run) && !rc.state.humanSourceMessageId && turn.text.trim() === "TYST") {
+          if (await this.tryComplete(rc)) return;
+          continue;
         }
         if (await this.shortOfGoal(rc, turn.text)) {
           rc.state.turns.push({ role: "user", content: GOAL_NOTE });
@@ -1278,7 +1316,9 @@ export class RunEngine implements AgentEngine {
     rc.state.cardClosedByMessage = false;
     for (const m of fresh) {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
-      const prefix = m.id === rc.run.triggerMessageId ? "" : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
+      const prefix = m.id === rc.run.triggerMessageId ? "" : backgroundRun(rc.run)
+        ? "[Ägaren skriver direkt under bakgrundskontrollen. Svara på meddelandet i vanlig chatt, utan rutinrapport eller leveransmarkör.]\n"
+        : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
       const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
       rc.state.turns.push(
         withAttachedImages(
@@ -1291,7 +1331,7 @@ export class RunEngine implements AgentEngine {
       rc.state.humanSourceMessageId = m.id;
       // Written while the bot was in the middle of the work: see steerPending.
       // "Stopp" and the like mean stop: the answer to that ends the run as before.
-      if (m.id !== rc.run.triggerMessageId && midWork) {
+      if (m.id !== rc.run.triggerMessageId && midWork && !backgroundRun(rc.run)) {
         rc.state.steerPending = !STOP_WORDS.test(m.text);
       }
     }
@@ -1520,14 +1560,16 @@ export class RunEngine implements AgentEngine {
       // The draft stays visible, marked as replaced; a row says why a corrected answer follows.
       await this.supersedeDraft(rc);
       const where = next.tier ? `nivån ${TIER_LABEL[next.tier]} (${next.model.model.displayName})` : next.model.model.displayName;
-      const row = await insertMessageRow(this.app.db, {
-        threadId: rc.run.threadId,
-        senderType: "system",
-        text: `Självgranskningen hittade problem i utkastet: ${note} Svaret rättas en gång med ${where}.`,
-        runId: rc.run.id,
-        systemKind: "self_check",
-      });
-      publishMessageCreated(this.app, rc.bot, row);
+      if (!backgroundRun(rc.run)) {
+        const row = await insertMessageRow(this.app.db, {
+          threadId: rc.run.threadId,
+          senderType: "system",
+          text: `Självgranskningen hittade problem i utkastet: ${note} Svaret rättas en gång med ${where}.`,
+          runId: rc.run.id,
+          systemKind: "self_check",
+        });
+        publishMessageCreated(this.app, rc.bot, row);
+      }
       rc.state.turns.push({ role: "user", content: correctionTurn(verdict.problems) });
       await this.saveState(rc);
       corrected = true;
@@ -1783,6 +1825,7 @@ export class RunEngine implements AgentEngine {
 
   /** A system row about the independent review (step E: systemKind "review", so the app can fold it into the review line). */
   private async postRunSystemRow(rc: RunCtx, text: string): Promise<void> {
+    if (backgroundRun(rc.run)) return;
     const row = await insertMessageRow(this.app.db, {
       threadId: rc.run.threadId,
       senderType: "system",
@@ -1886,7 +1929,7 @@ export class RunEngine implements AgentEngine {
     }
     rc.signal.throwIfAborted();
     const failed = rc.model.model.displayName;
-    if (own) {
+    if (own && !backgroundRun(rc.run)) {
       const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
       const text = err.modelCooldown
         ? `${failed} är tillfälligt spärrad. Jag fortsätter med reservmodellen ${fb.model.displayName}.`
@@ -2041,6 +2084,8 @@ export class RunEngine implements AgentEngine {
     const onDelta = (delta: string) => {
       text += delta;
       firstDeltaMs ??= Date.now() - started;
+      // Do not leak partial answers, quiet markers or intermediate tool chatter to the DM.
+      if (backgroundRun(rc.run) && !rc.state.humanSourceMessageId) return;
       if (!created) {
         const writing = cancelReceipt(rc);
         const begin = () => insertMessageRow(db, {
@@ -2545,7 +2590,8 @@ export class RunEngine implements AgentEngine {
   /** Completes the run unless a steering message arrived after the last injection. */
   private async tryComplete(rc: RunCtx): Promise<boolean> {
     const { db } = this.app;
-    const done = await db.transaction(async (tx) => {
+    const answer = finalAnswer(rc.state.turns);
+    const finished = await db.transaction(async (tx) => {
       await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, rc.run.id)).for("update");
       const waiting = await tx
         .select({ id: messages.id })
@@ -2572,15 +2618,17 @@ export class RunEngine implements AgentEngine {
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
       await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
-      return row!;
+      const notice = rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer);
+      return { run: row!, notice };
     });
-    if (!done) return false;
+    if (!finished) return false;
+    const { run: done, notice } = finished;
+    if (notice) publishMessageCreated(this.app, rc.bot, notice);
     await saveTranscript(db, this.app.config, done, rc.state).catch((err) => console.error("transcript save failed", err));
     rc.run = done;
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
     await this.logFinished(rc.run, rc.bot, "completed");
-    const answer = finalAnswer(rc.state.turns);
     await this.app.exchanges.runEnded(done, { status: "completed", answer });
     await this.automationEnded(done, { status: "completed", answer, tainted: rc.state.tainted });
     // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.

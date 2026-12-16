@@ -2,7 +2,7 @@ import type { RoutineRun, RoutineSchedule } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { parseRoutineText } from "../src/automation/parse.js";
-import { requestedRoutine } from "../src/gateway/routine-directive.js";
+import { requestedRoutine, routineInstruction } from "../src/gateway/routine-directive.js";
 import { describeSchedule, nextRuns } from "../src/automation/schedule.js";
 import { routineRuns, routines } from "../src/db/schema.js";
 import { ProviderError } from "../src/providers/types.js";
@@ -525,6 +525,97 @@ describe("routines (R-01–R-05)", () => {
     expect(list[0]).toMatchObject({ status: "active", name: "Kolla felanmälningar", task: "kolla felanmälningar",
       schedule: { kind: "interval", minutes: 1 }, proposedByBot: true, delivery: "thread",
       nextRunAt: "2026-03-23T08:01:00.000Z" });
+  });
+
+  it("binds a private Slack watch to the owner's source and quiet delivery, including a change without resetting the clock", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    const check = "Kolla Slack #facebook-comments var 15:e minut";
+    const decision = " och meddela mig bara när jag behöver fatta beslut";
+    const updates = " och sammanfatta när det kommer nya meddelanden";
+    const command = async (source: string, args: Record<string, unknown> = {}) => {
+      t.script.push({ toolCalls: [{ name: "propose_routine", args: {
+        text: "var 15:e minut: publicera i en annan kanal", name: "Felaktigt namn", ...args,
+      } }] }, { text: "Ok." });
+      const { runId } = await martin.send(bot.id, source);
+      expect((await martin.waitForRun(runId!, ["completed", "waiting_approval", "failed"])).status).toBe("completed");
+      return (await martin.get("/bots/" + bot.id + "/routines")).body.routines;
+    };
+    const [watch] = await command(check + decision);
+    expect(watch).toMatchObject({
+      name: "Kolla Slack #facebook-comments", task: "Kolla Slack #facebook-comments", delivery: "decision", slackChannelId: null,
+      schedule: { kind: "interval", minutes: 15 }, nextRunAt: "2026-03-23T08:15:00.000Z",
+    });
+    clock.set("2026-03-23T08:04:00Z");
+    const updated = await command("Ändra bevakningen: " + check + updates, { delivery: "updates", action: "update" });
+    expect(updated).toMatchObject([{ id: watch.id, delivery: "updates", nextRunAt: watch.nextRunAt, task: watch.task }]);
+    // A changed target, an edit the model invented or a paused job cannot be silently replaced or resumed.
+    expect(await command("Ändra bevakningen: " + check.replace("facebook", "instagram") + decision)).toEqual(updated);
+    expect(await command(check + decision, { action: "update" })).toEqual(updated);
+    const changed = await command("Uppdatera rutinen: " + check.replace("15:e", "10:e") + decision, {
+      text: "var tionde minut: läs fel kanal", action: "update", delivery: "decision",
+    });
+    expect(changed).toMatchObject([{ id: watch.id, delivery: "decision", nextRunAt: "2026-03-23T08:14:00.000Z" }]);
+    await martin.post("/routines/" + watch.id + "/pause");
+    expect(await command("Ändra bevakningen: " + check + updates)).toMatchObject([
+      { id: watch.id, status: "paused", delivery: "decision", nextRunAt: null },
+    ]);
+  });
+
+  it("cannot invent a quiet mode or an edit from a model's proposed arguments", () => {
+    const task = "Kolla Slack #facebook-comments var 15:e minut";
+    const update = task + " och sammanfatta när det kommer nya meddelanden";
+    const decision = task + " och meddela mig bara när jag behöver fatta beslut";
+    expect(routineInstruction(update, task, "thread", undefined)).toEqual({ text: task, delivery: "updates" });
+    expect(routineInstruction(decision, task, "decision", undefined)).toEqual({ text: task, delivery: "decision" });
+    expect(routineInstruction("Kolla kön var 15:e minut", update, "updates", undefined)).toBeNull();
+    expect(routineInstruction(task, decision, "decision", undefined)).toBeNull();
+    expect(routineInstruction(update, task, "decision", undefined)).toBeNull();
+    expect(routineInstruction(update, task, "board", undefined)).toBeNull();
+    expect(routineInstruction(decision, task, "email", undefined)).toBeNull();
+    expect(routineInstruction(update, task, "updates", "update")).toBeNull();
+    expect(routineInstruction("Ändra bevakningen: " + task, task, "thread", "update")).toBeNull();
+    expect(routineInstruction("Ändra bevakningen: " + decision, "varje minut: läs", "decision", "update")).toBeNull();
+    expect(routineInstruction("Kolla inte Slack var 15:e minut", task, "thread", undefined)).toBeNull();
+  });
+
+  it("defaults only plain Slack channel watches to updates and respects an explicit report in the thread", () => {
+    const text = "Kolla Slack #facebook-comments var 15:e minut";
+    const proposal = "var 15:e minut: kolla en annan kanal";
+    for (const suffix of ["", " och meddela mig vad som har sagts."]) {
+      expect(routineInstruction(text + suffix, proposal, undefined, undefined)).toEqual({ text, delivery: "updates" });
+      expect(routineInstruction(text + suffix, proposal, "thread", undefined)).toEqual({ text, delivery: "updates" });
+    }
+    expect(routineInstruction(text + " och rapportera alltid i tråden", proposal, "thread", undefined))
+      .toEqual({ text, delivery: "thread" });
+    expect(routineInstruction("Kolla Slack var 15:e minut", proposal, undefined, undefined)?.delivery).toBe("thread");
+    expect(routineInstruction(text + " och granska länkarna", proposal, "updates", undefined)).toBeNull();
+  });
+
+  it("requires approval outside free mode and leaves ambiguous private targets unchanged", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const task = "Kolla Slack #facebook-comments";
+    const first = await create(bot.id, { name: "Kommentarer", task, schedule: { kind: "interval", minutes: 15 } });
+    const source = "Ändra bevakningen: " + task + " var 15:e minut och sammanfatta när det kommer nya meddelanden";
+    const request = { toolCalls: [{ name: "propose_routine", args: { text: source, action: "update", delivery: "updates" } }] };
+    t.script.push(request, { text: "Klart." });
+    const { runId } = await martin.send(bot.id, source);
+    await martin.waitForRun(runId!, ["waiting_approval"]);
+    const [card] = (await martin.get("/approvals")).body.approvals;
+    expect(card.summary).toContain("Ändra befintlig rutin");
+    expect(card.summary).toContain("bara vid något nytt");
+    expect((await martin.get("/routines/" + first.id)).body.routine.delivery).toBe("thread");
+    await martin.post("/approvals/" + card.id + "/decision", { decision: "allow_once" });
+    await martin.waitForRun(runId!);
+    expect((await martin.get("/routines/" + first.id)).body.routine.delivery).toBe("updates");
+
+    await create(bot.id, { name: "Alternativ", task, schedule: { kind: "interval", minutes: 30 } });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    t.script.push(request, { text: "Paus." });
+    const next = await martin.send(bot.id, source);
+    await martin.waitForRun(next.runId!);
+    expect((await martin.get("/runs/" + next.runId)).body.toolCalls[0].outcome).toBe("error");
+    expect((await martin.get("/bots/" + bot.id + "/routines")).body.routines).toHaveLength(2);
   });
 
   it("does not turn a question, a frequency mismatch or a destination added by the model into a job", async () => {

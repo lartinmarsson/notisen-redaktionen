@@ -36,7 +36,7 @@ export function requestedRoutine(source: string, proposal: string): string | nul
   const options = [];
   for (const part of parts) {
     const text = part.replace(/^(?:sedan|sen)\s+/iu, "").trim();
-    if (stop.test(text) || (text.match(frequency)?.length ?? 0) > 1 || /(?:i dag|idag|imorgon|i morgon|endast|bara i|till och med|fram till|mellan kl)\b/iu.test(text)) continue;
+    if (stop.test(text) || (text.match(frequency)?.length ?? 0) > 1 || /(?:i dag|idag|imorgon|i morgon|endast(?! (?:när|om|vid) )|bara i|till och med|fram till|mellan kl)\b/iu.test(text)) continue;
     const parsed = parseRoutineText(text);
     if (!parsed.ok || parsed.task.length < 4 || (!explicit && !verb.test(parsed.task))) continue;
     if (!explicit && !text.match(frequency)) continue;
@@ -45,8 +45,55 @@ export function requestedRoutine(source: string, proposal: string): string | nul
   return options.length === 1 ? options[0]! : null;
 }
 
+// An existing watch is changed only on an explicit order, never by a
+// model-selected id or a retry of an ordinary creation request.
+const edit = /^(?:(?:kan du|vänligen)\s+)?(?:ändra|uppdatera)\s+(?:den\s+)?(?:befintliga\s+)?(?:bevakningen|rutinen)\s*(?::|–|-|till(?:\s+att)?\b)\s*/iu;
+
+export function routineChange(text: unknown): boolean {
+  return typeof text === "string" && edit.test(text.trim());
+}
+
+export function routineBody(text: string): string {
+  return text.trim().replace(edit, "");
+}
+
+// Only a complete, unambiguous trailing clause selects a quiet mode. A source
+// named "Slack" is never a request to deliver there. Keep all other task text.
+const decisions = /(?:\s+och\s+|[.!;,]\s*)(?:meddela mig|säg till(?: mig)?|hör av dig|skriv(?: till mig)?|rapportera)\s+(?:bara|endast|enbart)\s+(?:när|om|vid)\s+(?:jag (?:behöver|måste|ska) (?:fatta|ta) (?:ett )?beslut|(?:ett )?beslut (?:behövs|krävs)|behov av beslut)[.!]?$/iu;
+const updates = /(?:\s+och\s+|[.!;,]\s*)(?:sammanfatta(?: kort)?|ge mig en (?:kort )?sammanfattning|meddela mig|säg till(?: mig)?)\s+(?:(?:bara|endast|enbart)\s+)?(?:(?:när|om) (?:det (?:kommer|finns|dyker upp|har kommit) (?:något nytt|något nytt att rapportera|nya (?:meddelanden|kommentarer|inlägg))|något (?:nytt händer|ändras))|vid (?:nyheter|ändringar|nya (?:meddelanden|kommentarer|inlägg)))[.!]?$/iu;
+const thread = /(?:\s+och\s+|[.!;,]\s*)(?:rapportera|svara|skriv)\s+(?:alltid\s+)?i (?:den här )?tråden[.!]?$/iu;
+const slackWatch = /^(?:kolla|kontrollera|läs|bevaka|granska|följ upp|övervaka) Slack(?:-kanalen)? #[\p{L}\d_-]+$/iu;
+const slackSummary = /(?:\s+och\s+|[.!;,]\s*)meddela mig vad som (?:har )?sagts[.!]?$/iu;
+const formats = [
+  { pattern: decisions, mode: "decision" },
+  { pattern: updates, mode: "updates" },
+  { pattern: thread, mode: "thread" },
+  { pattern: slackSummary, mode: "updates" },
+] as const;
+
+export function routineInstruction(source: string, proposal: string, delivery: unknown, action: unknown) {
+  const change = routineChange(source);
+  if (!change && (action === "update" || routineChange(proposal))) return null;
+  if (delivery !== undefined && delivery !== "thread" && delivery !== "decision" && delivery !== "updates") return null;
+  const text = requestedRoutine(routineBody(source), routineBody(proposal));
+  if (!text) return null;
+  const report = formats.find(({ pattern }) => pattern.test(text));
+  const task = report ? text.replace(report.pattern, "").trim() : text;
+  if (formats.some(({ pattern }) => pattern.test(task))) return null;
+  if (/(?:meddela|rapportera|sammanfatta|skriv|säg till|hör av dig)(?: mig| till mig)? (?:bara|endast|enbart)\b/iu.test(task)) return null;
+  const parsed = parseRoutineText(task);
+  if (!parsed.ok || parsed.task.length < 4) return null;
+  // Default only a plain watch of one named Slack channel to updates. A
+  // general Slack task or an explicit request for every report stays as is.
+  const watch = slackWatch.test(parsed.task);
+  if ((change && !report) || (report?.pattern === slackSummary && !watch)) return null;
+  const mode = report?.mode ?? (watch ? "updates" : "thread");
+  if (delivery && delivery !== "thread" && delivery !== mode) return null;
+  return { text: task, delivery: mode, ...(change ? { action: "update" } : {}) };
+}
+
 export async function ownerRoutine(db: DbOrTx, inv: Invocation, args: Record<string, unknown>) {
-  if (!inv.humanSourceMessageId || inv.exchange || (args.delivery && args.delivery !== "thread") ||
+  if (!inv.humanSourceMessageId || inv.exchange ||
     typeof args.text !== "string" || await editorialOrigin(db, inv) !== "owner") return null;
   const [last] = await db.select({ id: messages.id, text: messages.text }).from(messages)
     .where(and(eq(messages.threadId, inv.threadId), eq(messages.runId, inv.runId),
@@ -54,6 +101,5 @@ export async function ownerRoutine(db: DbOrTx, inv: Invocation, args: Record<str
       eq(messages.status, "complete"), isNull(messages.slack), eq(messages.superseded, false)))
     .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
   if (!last || last.id !== inv.humanSourceMessageId) return null;
-  const text = requestedRoutine(last.text, args.text);
-  return text ? { text, delivery: "thread" } : null;
+  return routineInstruction(last.text, args.text, args.delivery, args.action);
 }

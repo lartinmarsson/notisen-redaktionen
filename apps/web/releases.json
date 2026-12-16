@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.13",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Bevakningar i bakgrunden",
+    "changes": [
+      "Välj Bara när jag behöver agera eller Bara nya händelser för att slippa rutinrutor och tomma rapporter. Historiken finns kvar under Automatik.",
+      "Pausa och starta rutiner direkt i botens sidopanel. Öppna rutinen för instruktioner och nästa körning.",
+      "Be boten bevaka en Slack-kanal i chatten. Efter en lyckad läsning kan Stringer hoppa över AI-anropet när Slack bekräftar att kanalen saknar nya meddelanden."
+    ]
+  },
+  {
     "version": "0.1.12",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

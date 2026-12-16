@@ -245,7 +245,12 @@ export function RoutineEditor({
       {!proposal && (
       <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Leverans" htmlFor={`${id}-delivery`} hint="Svaret hamnar alltid i tråden; här väljer du om det också ska ut.">
+        <Field label="Leverans" htmlFor={`${id}-delivery`} hint={
+          delivery === "decision" ? "Boten skriver bara när du behöver fatta ett beslut. Godkännanden visas alltid."
+            : delivery === "updates" ? "Boten sammanfattar nya händelser i chatten. Annars är det tyst. Godkännanden visas alltid."
+            : delivery === "thread" ? "Varje körning visas i chatten. Välj ett tystare läge för löpande bevakning."
+            : "Svaret visas i chatten och skickas även till vald plats."
+        }>
           <Select id={`${id}-delivery`} value={delivery} onChange={(e) => setDelivery(e.target.value as RoutineDelivery)} data-testid="routine-delivery">
             {(Object.keys(DELIVERY_LABELS) as RoutineDelivery[]).filter((d) => d !== "slack" || offerSlack).map((d) => (
               <option key={d} value={d}>
