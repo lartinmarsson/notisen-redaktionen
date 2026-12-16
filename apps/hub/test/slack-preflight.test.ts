@@ -84,16 +84,18 @@ it("follows only the official cursor chain for this channel and time range", () 
   const args = { channel_id: channel, oldest: "123", latest: "456.000001", response_format: "concise", limit: 50 };
   const call = { id: "initial", name: "test__slack_read_channel", arguments: JSON.stringify(args) };
   const plan = { call, label };
-  const page = (id: string, cursor?: string) => ({
+  const page = (id: string, cursor?: string, lineBreaks = "\n\n") => ({
     role: "tool" as const, toolCallId: id, content: wrapToolResult(call.name, JSON.stringify({
       messages: "Channel: " + label + " (" + channel + ")\n\n" + (cursor ? "Nytt tips" : ""),
-      pagination_info: cursor ? "There are more messages available. To view the next page, use cursor: \x60" + cursor + "\x60\n\n"
+      pagination_info: cursor ? "There are more messages available. To view the next page, use cursor: \x60" + cursor + "\x60" + lineBreaks
         : "There are no more messages available.\n",
     })),
   });
   const first = page(call.id, "abcdef==");
   expect(slackWindowComplete(plan, [first])).toBe(false);
   expect(slackNextPage(plan, [page(call.id, "untrusted text")])).toBeNull();
+  expect(slackNextPage(plan, [page(call.id, "abcdef==", "\n")])).not.toBeNull();
+  expect(slackNextPage(plan, [page(call.id, "abcdef==", "\nextra")])).toBeNull();
   const next = slackNextPage(plan, [first])!;
   expect(JSON.parse(next.arguments)).toEqual({ ...args, cursor: "abcdef==" });
   const follow = { role: "assistant" as const, content: null, toolCalls: [next] };

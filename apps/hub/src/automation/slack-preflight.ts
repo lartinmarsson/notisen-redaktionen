@@ -122,7 +122,7 @@ export async function slackPreflight(
 }
 
 const endOfPages = "There are no more messages available.\n";
-const nextPage = /^There are more messages available\. To view the next page, use cursor: \x60([A-Za-z0-9+/_=-]{1,512})\x60\n\n$/u;
+const nextPage = /^There are more messages available\. To view the next page, use cursor: \x60([A-Za-z0-9+/_=-]{1,512})\x60\n{1,2}$/u;
 
 /** Match only the official envelope, not cursor instructions in a channel message. */
 function page(plan: SlackPlan, turn: ChatMessage | undefined) {

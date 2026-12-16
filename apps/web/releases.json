@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.1.14",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Säkrare läsning av långa Slack-flöden",
+    "changes": [
+      "Bevakningen läser vidare på nästa sida även när Slack varierar radslutet efter sidmarkören."
+    ]
+  },
+  {
     "version": "0.1.13",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

@@ -32,7 +32,7 @@ it.each(["updates", "decision"] as const)(
       const more = multiplePages && !args.cursor;
       return { content: [{ type: "text", text: JSON.stringify({
         messages: "Channel: " + label + " (" + channel + ")\n\n" + (more ? "Sida ett" : incoming),
-        pagination_info: more ? "There are more messages available. To view the next page, use cursor: \x60page2\x60\n\n"
+        pagination_info: more ? "There are more messages available. To view the next page, use cursor: \x60page2\x60\n"
           : "There are no more messages available.\n",
       }) }] };
     });
