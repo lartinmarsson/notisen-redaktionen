@@ -4,12 +4,15 @@
   "private": true,
   "main": "index.ts",
   "overrides": {
-    "@expo/fingerprint": { "minimatch": "11.0.13" }
+    "@expo/fingerprint": {
+      "minimatch": "11.0.13"
+    }
   },
   "scripts": {
     "start": "expo start --go --lan",
     "check": "tsc --noEmit && node --test test/*.test.mjs",
     "export:ios": "expo export --platform ios",
+    "preview:ios": "expo export --platform ios --no-bytecode --output-dir dist/go --max-workers 2 && node scripts/preview.mjs",
     "build:simulator": "npx eas-cli@latest build --profile simulator --platform ios",
     "build:ios": "npx eas-cli@latest build --profile production --platform ios",
     "submit:ios": "npx eas-cli@latest submit --platform ios --profile production"
@@ -24,5 +27,9 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-webview": "14.0.1",
     "typescript": "~6.0.3"
+  },
+  "devDependencies": {
+    "jsqr": "1.4.0",
+    "toqr": "0.1.1"
   }
 }

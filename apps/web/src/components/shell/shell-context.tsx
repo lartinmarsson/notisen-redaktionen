@@ -6,6 +6,7 @@ import type { SectionDialogTarget } from "../sidebar/section-dialog";
 
 export type SettingsSection =
   | "general"
+  | "app"
   | "design"
   | "about"
   | "notifications"

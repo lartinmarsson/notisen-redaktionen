@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.10",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Öppna Stringer på iPhone med en QR-kod",
+    "changes": [
+      "I Inställningar → App finns en QR-kod för testversionen. Installera Expo Go på din iPhone och skanna koden med Kamera.",
+      "På din iPhone kan du öppna testversionen direkt från Stringer i Safari. Koppla ditt jobbkonto med en separat engångskod."
+    ]
+  },
+  {
     "version": "0.1.9",
     "desktopVersion": "0.1.3",
     "date": "2026-12-15",

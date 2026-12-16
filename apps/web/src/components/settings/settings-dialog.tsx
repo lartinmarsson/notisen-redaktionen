@@ -1,12 +1,13 @@
 "use client";
 
 import { Dialog as RDialog } from "radix-ui";
-import { CalendarClock, Plug, X } from "lucide-react";
+import { CalendarClock, Plug, Smartphone, X } from "lucide-react";
 import Link from "next/link";
 import { useConnectors, useDevMode } from "@/lib/queries";
 import { type SettingsSection, useShell } from "../shell/shell-context";
 import { AboutYouSection } from "./about-you-section";
 import { AdminSection } from "./admin-section";
+import { AppSection } from "./app-section";
 import { BotsAdminSection } from "./bots-admin";
 import { SubstitutesSection } from "./substitutes-section";
 import { ConnectorsAdmin } from "./connectors-admin";
@@ -19,6 +20,7 @@ import { VaultSection } from "./vault-section";
 
 const TITLES: Record<SettingsSection, string> = {
   general: "Allmänt",
+  app: "App",
   design: "Design",
   about: "Om dig",
   notifications: "Notiser och brief",
@@ -74,7 +76,7 @@ export function SettingsDialog({
 }) {
   const { me } = useShell();
   const devMode = useDevMode();
-  const sections: SettingsSection[] = ["general", "design", "about", "notifications", "substitutes", "vault"];
+  const sections: SettingsSection[] = ["general", "app", "design", "about", "notifications", "substitutes", "vault"];
   if (me.role === "admin") sections.push("people", "bots", "admin", "connectors");
   if (devMode) sections.push("outbox");
   const current = section && sections.includes(section) ? section : "general";
@@ -105,19 +107,21 @@ export function SettingsDialog({
                   type="button"
                   aria-current={s === current ? "page" : undefined}
                   onClick={() => onSectionChange(s)}
-                  className={`shrink-0 rounded-lg px-3 py-2 text-left text-[14px] whitespace-nowrap ${
+                  className={`flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] whitespace-nowrap sm:min-h-0 ${
                     s === current ? "bg-accent-soft font-medium text-accent-text" : "text-text-2 hover:bg-surface-2"
                   }`}
                   data-testid={`settings-nav-${s}`}
                 >
+                  {s === "app" && <Smartphone className="size-4 shrink-0" aria-hidden />}
                   {TITLES[s]}
                 </button>
               ))}
               <PageLinks onLeave={() => onSectionChange(null)} />
             </nav>
-            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+            <div key={current} className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
               <h2 className="mb-4 text-[17px] font-semibold">{TITLES[current]}</h2>
               {current === "general" && <GeneralSection />}
+              {current === "app" && <AppSection />}
               {current === "design" && <DesignSection />}
               {current === "about" && <AboutYouSection />}
               {current === "notifications" && <NotificationsSection />}

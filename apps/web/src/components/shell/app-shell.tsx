@@ -74,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!wanted) return;
     const map: Record<string, SettingsSection> = {
       allmant: "general",
+      app: "app",
       design: "design",
       "om-dig": "about",
       notiser: "notifications",

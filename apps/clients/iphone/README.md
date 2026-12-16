@@ -6,13 +6,35 @@ iPhone-appen visar den inloggade Stringer-klienten i en egen WKWebView på https
 
 Google-inloggningen sker i systemwebbläsaren. En engångskod knyter den redan inloggade användaren till telefonen. Appen läser aldrig Google-token eller den befintliga webbläsarens cookies. Sidan /iphone tar emot en egen HttpOnly-session. En annan inloggad enhet kan återkalla den i inställningarna.
 
-## Test på egen telefon
+## Öppna på iPhone med Expo Go
 
-Använd Node 24, npm och [Expo Go för iPhone](https://expo.dev/go). Kör i mappen apps/clients/iphone på ett betrott nätverk där datorn och telefonen kan nå varandra. Den separata npm-låsfilen håller mobilbygget utanför webbens installation.
+1. Installera eller uppdatera [Expo Go i App Store](https://apps.apple.com/se/app/expo-go/id982107779) på din iPhone.
+2. På datorn öppnar du [Inställningar → App](https://stringer.notisenmedia.se/?installningar=app) i Stringer. Skanna QR-koden med Kamera på telefonen. I Safari på iPhone finns knappen **Öppna i Expo Go** på samma plats.
+3. I Stringer trycker du på **Hämta engångskod**, kopierar koden och väljer **Öppna webbläsaren**. Logga in med jobbkonto, bekräfta din iPhone och växla tillbaka till Expo Go inom 30 sekunder. En oanvänd kod gäller fem minuter.
+4. För att logga ut en gammal telefon, gå till **Inställningar → App → Kopplade datorer och telefoner**.
+
+Detta är en testversion som öppnas i Expo Go på en betrodd telefon. Datorn kan stängas av. Ingen separat App Store-installation av Stringer behövs. Använd bara betrodda projekt i Expo Go. QR-koden pekar på en publik klient som saknar konto, åtkomstnycklar och chattdata.
+
+## Uppdatera testversionen
+
+Vanliga webbändringar följer med vid nästa laddning av Stringer. Vid byte av SDK, bibliotek eller iPhone-kod kör du från apps/clients/iphone med Node 24 och npm i hela repot.
+
+```powershell
+npm.cmd ci
+npm.cmd run preview:ios
+npm.cmd run check
+```
+
+Byggsteget skapar ett [Expo-manifest](https://docs.expo.dev/technical-specs/expo-updates-1/) och komprimerad JavaScript under `apps/web/src/app/iphone-preview`. Ikon och QR ligger i `apps/web/public/iphone-preview`. Granska och leverera båda mapparna med källändringen. Webbbygget kontrollerar hashvärden och packar upp koden för Expo Go. Klienten hämtar [vanlig JavaScript för egen drift](https://expo.dev/changelog/expo-go-loading-changes-may-2026) över HTTPS. Behåll samma scopeKey vid uppdateringar av samma app. Testa på fysisk iPhone vid SDK-byte och kontrollera att App Store-versionen av Expo Go stödjer den SDK som används.
+
+## Lokal utvecklingsserver (valfritt)
+
+Kör i mappen apps/clients/iphone på ett betrott nätverk där datorn och telefonen kan nå varandra. På fysisk iPhone kräver utvecklingsservern [samma Expo-konto i CLI och Expo Go](https://docs.expo.dev/troubleshooting/expo-go-sign-in-required/). Den separata npm-låsfilen håller mobilbygget utanför webbens installation.
 
 ```powershell
 npm.cmd ci
 npm.cmd run check
+npx expo login
 npm.cmd start
 ```
 
@@ -21,7 +43,7 @@ npm.cmd start
 3. Logga in i webbläsaren, klistra in koden och kontrollera att den gäller din iPhone. Godkänn och växla tillbaka till appen inom 30 sekunder. En oanvänd kod gäller fem minuter.
 4. Kontrollera att samma botar syns som på datorn. Kontrollera ett långsamt svar, ett snabbt svar, tangentbord och växling mellan två botar. Kontrollera även att externa länkar inte ersätter pågående chatt.
 5. Kontrollera mikrofon och bilagor i en testtråd utan skarpa kopplingar. Avbryt innan något skickas. Lås telefonen, återgå, tappa anslutningen och återanslut. Verifiera att utloggning och återkallad session leder till ny koppling.
-6. Stoppa Expo i terminalen med Ctrl+C. QR-koden gäller bara medan utvecklingsservern körs. Öppna ingen port mot internet.
+6. Stoppa Expo i terminalen med Ctrl+C. Terminalens lokala QR-kod gäller bara medan utvecklingsservern körs. Koden i Stringers inställningar fortsätter att fungera. Öppna ingen port mot internet.
 
 ## Från Expo Go till TestFlight
 
