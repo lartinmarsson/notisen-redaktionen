@@ -39,6 +39,43 @@ import { useToast } from "../ui/toast";
 import { SlackChannelSetting } from "../slack/slack-channel-fact";
 import { SlackWatch } from "./slack-watch";
 
+function ReportMandate({ routine }: { routine: Routine }) {
+  const me = useMeId();
+  const bots = useBots();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const source = bots.data?.find(b => b.id === routine.botId && b.ownerId === me);
+  if (!source || !routine.reportMandate) return null;
+  async function revoke() {
+    setBusy(true);
+    try {
+      const updated = await api.updateRoutine(routine.id, { revokeReportMandate: true });
+      upsertRoutine(qc, updated.routine);
+      toast.info("Rättelsemandatet är återkallat. Slack-bevakningen finns kvar.");
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="space-y-2 rounded-lg border border-line p-3 text-[13.5px]" data-testid="report-mandate">
+      <h3 className="font-medium">Mandat för felanmälningar</h3>
+      <p className="text-text-2">
+        Slack läses i bakgrunden. Vid en matchande anmälan i HUB får {source.name} kontrollera källan,
+        rätta en entydigt felaktig tidsuppgift eller avfärda en motbevisad anmälan efter två samstämmiga
+        granskningar. En rättelse loggas i Atlas och kontrolleras mot Relay.
+      </p>
+      <p className="text-text-2">Osäkra fall och avpubliceringar kräver ditt beslut. Inget skickas till läsaren.</p>
+      <p className="text-text-3">Om du ändrar uppgiften, schemat, färdigheten eller leveransen upphör mandatet.</p>
+      <Button variant="secondary" disabled={busy} onClick={() => void revoke()} data-testid="revoke-report-mandate">
+        Återkalla rättelsemandatet
+      </Button>
+    </section>
+  );
+}
+
 function PublicationMandate({ routine }: { routine: Routine }) {
   const me = useMeId();
   const bots = useBots();
@@ -187,6 +224,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
 
       {s.kind === "routine" && <SlackWatch key={s.routine.id} routine={s.routine} />}
       {s.kind === "routine" && s.routine.newsMandate && <PublicationMandate key={s.routine.id} routine={s.routine} />}
+      {s.kind === "routine" && s.routine.reportMandate && <ReportMandate key={s.routine.id} routine={s.routine} />}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13.5px]">
         {relayInbox ? (

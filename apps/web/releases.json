@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.25",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Bättre besked om bevakningar och mandat",
+    "changes": [
+      "När du frågar om en bots rutiner i den privata chatten får boten aktuella tider och körstatus från Stringer. Engångsuppföljningar hålls isär från återkommande bevakningar.",
+      "I rutinen för felanmälningar ser du vad boten får rätta själv. Du kan återkalla mandatet och behålla Slack-bevakningen."
+    ]
+  },
+  {
     "version": "0.1.24",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

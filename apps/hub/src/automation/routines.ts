@@ -139,6 +139,9 @@ export class RoutineService {
           sourceBotId: r.botId, targetBotId: grant.targetBotId, category: grant.category, allowFollowups: grant.allowFollowups,
         },
       } : {}),
+      ...(r.reportMandate && r.reportMandate.ownerId === r.ownerId && r.reportMandate.botId === r.botId &&
+        r.reportMandate.routineId === r.id && r.reportMandate.binding === r.slackWatchId
+        ? { reportMandate: true as const } : {}),
       name: r.name,
       task: r.task,
       sourceText: r.sourceText,
@@ -453,6 +456,9 @@ export class RoutineService {
       ...patch,
       ...(input.revokeNewsMandate ? { newsMandate: null } : revoke ? {
         newsMandate: sql`case when ${revoke} then null else ${routines.newsMandate} end`,
+      } : {}),
+      ...(input.revokeReportMandate || patch.important === true ? { reportMandate: null } : revoke ? {
+        reportMandate: sql`case when ${revoke} then null else ${routines.reportMandate} end`,
       } : {}),
       ...(changed ? {
         slackWatchId: sql`case when ${changed} then null else ${routines.slackWatchId} end`,

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ReportInput } from "../src/automation/report-input.js";
 import { reportGrant, type ReportMandate } from "../src/automation/report-mandate.js";
 import { processReports } from "../src/automation/reports.js";
+import { routineFacts } from "../src/automation/routine-facts.js";
 import { bots, reportCases, routineRuns, routines, runs } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import { sha256 } from "../src/lib/crypto.js";
@@ -124,7 +125,7 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
     });
   });
   return {
-    report, article, calls, model, input,
+    report, article, calls, model, input, botId,
     fakeGateway: () => vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call, reportTool }) => {
       if (!grant.tools[call.name] || typeof reportTool !== "object" || reportTool.id !== grant.tools[call.name]!.id)
         throw Error("Missing test grant");
@@ -137,6 +138,20 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
     writes: () => calls.map(c => c.name).filter(name => /_update$|_publish$|__logga_fel$/u.test(name)),
   };
 }
+
+it("reads the current owner's actual schedule and most recent run without leaking the task", async () => {
+  const { botId } = await setup();
+  const question = "Du har ju en körning som går automatiskt typ var 30e minut";
+  const db = t.hub.ctx.db;
+  const answer = await routineFacts(db, owner.user.id, botId, question);
+  expect(answer).toContain("1 aktiv, 0 pausade");
+  expect(answer).toContain("Varje kvart");
+  expect(answer).toContain("pågår");
+  expect(answer).toContain("Slack-händelser kopplade");
+  expect(answer).not.toContain("saknar historik");
+  expect(answer).not.toContain(channel);
+  expect(await routineFacts(db, colleague.user.id, botId, question)).toContain("0 aktiva");
+});
 
 it("corrects a verified time once, logs it, and ignores a replay of the same Slack receipt", async () => {
   const f = await setup();
@@ -244,7 +259,13 @@ it("stops outstanding decisions when the mandate is revoked", async () => {
   const f = await setup({ uncertain: true });
   await f.process();
   const [receipt] = await f.cases();
-  await t.hub.ctx.db.update(routines).set({ reportMandate: null }).where(eq(routines.id, routineId));
+  const url = "/routines/" + routineId;
+  const settings = (await owner.get(url)).body.routine;
+  expect(settings.reportMandate).toBe(true);
+  expect(JSON.stringify(settings)).not.toContain("fixture-only");
+  expect((await colleague.patch(url, { revokeReportMandate: true })).status).toBe(404);
+  expect((await owner.patch(url, { revokeReportMandate: true })).body.routine.reportMandate).toBeUndefined();
+  expect((await owner.patch(url, { reportMandate: true })).body.routine.reportMandate).toBeUndefined();
   const invoke = f.fakeGateway();
   expect((await f.decision(owner, receipt!.messageId!, "apply")).status).toBe(400);
   expect(invoke).not.toHaveBeenCalled();

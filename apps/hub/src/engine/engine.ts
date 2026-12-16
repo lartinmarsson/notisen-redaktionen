@@ -78,6 +78,7 @@ import { type SlackPlan, readReports, slackPreflight, slackResultEmpty, slackNex
 import { reportGrant, reportTools } from "../automation/report-mandate.js";
 import { processReports } from "../automation/reports.js";
 import { socialTriage } from "../automation/social-triage.js";
+import { routineFacts } from "../automation/routine-facts.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
 import {
@@ -2134,6 +2135,13 @@ export class RunEngine implements AgentEngine {
     const exchange = rc.state.exchange ?? null;
     const slack = rc.state.slack ?? null;
     const privateTask = researchApplies(rc.run, rc.state);
+    const ownerTopic = privateTask
+      ? [rc.triggerText, rc.state.turns.findLast(t => t.role === "user")?.content].join(" ")
+      : undefined;
+    const schedule = ownerTopic && !opts.review
+      ? await routineFacts(db, rc.owner.id, rc.bot.id, ownerTopic).catch(() =>
+          "Stringer kunde inte läsa aktuella rutiner. Säg att schemat är okänt. Engångsuppföljningar visar inte rutinstatus.")
+      : null;
     // Keep the configuration schemas out of ordinary work. Look back one user turn
     // for follow-ups such as "Ja, byt till den". Authorisation is enforced separately.
     const modelTopic = /modell|model\b|fallback|reserv|claude|sonnet|haiku|opus|gpt|gemini|codex|mistral|deepseek|grok|llama|byt ai|billigare|lå[sä] (?:upp |dig )?(?:nivå|till)|tung nivå|lätt nivå|autoläge/i;
@@ -2177,9 +2185,9 @@ export class RunEngine implements AgentEngine {
       const lessons = await professionalMemory(db, rc.bot);
       rc.experience = lessons.length ? relevantExperience(lessons, await this.taskText(rc), rc.run.trigger === "handoff") : null;
     }
-    const system = buildSystemPrompt({
+    const prompt = buildSystemPrompt({
       bot: rc.bot,
-      ownerTopic: privateTask ? [rc.triggerText, rc.state.turns.findLast(t => t.role === "user")?.content].join(" ") : undefined,
+      ownerTopic,
       slackReview,
       news,
       owner: rc.owner,
@@ -2213,6 +2221,7 @@ export class RunEngine implements AgentEngine {
       areaHints: slackReview || news ? [] : await this.areaHints(rc, exchange !== null || slack !== null),
       workFiles: slackReview || news?.role === "editor" ? undefined : await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
+    const system = schedule ? prompt + "\n\n" + schedule : prompt;
     rc.system = system;
     const buildChat = (): ChatMessage[] => opts.review
       ? [{ role: "system", content: opts.review.system }, { role: "user", content: opts.review.data }]

@@ -99,7 +99,7 @@ export const scheduleFollowupTool = defineTool({
  */
 export const cancelFollowupTool = defineTool({
   name: "cancel_followup",
-  description: "Ta bort en bokad uppföljning (id eller namn). Utan argument: visa dina uppföljningar.",
+  description: "Avboka en engångsuppföljning med id eller namn. Utan argument visas bara engångsuppföljningar. Återkommande rutiner visas separat.",
   schema: z.object({ followup: z.string().trim().min(1).max(100).optional() }),
   toolClass: "write",
   categories: [],
