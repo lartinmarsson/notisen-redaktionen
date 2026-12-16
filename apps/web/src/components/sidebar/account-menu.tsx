@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, FolderOpen, FolderPlus, History, LogOut, Plug, Settings } from "lucide-react";
+import { ChevronsUpDown, FolderOpen, FolderPlus, Gauge, History, LogOut, Plug, Settings } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
@@ -73,6 +73,12 @@ export function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
               <Settings className="size-3.5" aria-hidden />
               Inställningar
             </DropdownMenu.Item>
+            {me.role === "admin" && (
+              <DropdownMenu.Item className={ITEM} onSelect={() => openSettings("usage")} data-testid="menu-usage">
+                <Gauge className="size-3.5" aria-hidden />
+                Usage
+              </DropdownMenu.Item>
+            )}
             <DropdownMenu.Item className={ITEM} onSelect={openReleases} data-testid="menu-releases">
               <History className="size-3.5" aria-hidden />
               Nytt i Stringer

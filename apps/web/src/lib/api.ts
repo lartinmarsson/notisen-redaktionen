@@ -242,6 +242,16 @@ export type BoardFilters = { status?: BoardPostStatus; kind?: BoardPostKind; are
 /** Filters on the admin's list of bots (GET /admin/bots); the booleans go as "true"/"false". */
 export type AdminBotFilters = { q?: string; ownerId?: string; status?: BotStatus; archived?: boolean; paused?: boolean; ownerActive?: boolean };
 
+type QuotaWindow = { remaining: number; resetAt: string | null } | null;
+export type ModelQuota = {
+  measuredAt: string;
+  accounts: { provider: "codex" | "claude"; slot: number; fiveHour: QuotaWindow; week: QuotaWindow }[];
+};
+export type UsageDays = 1 | 7 | 30;
+export type AdminBotUsage = {
+  botId: string; name: string; runs: number; tokensIn: number; tokensOut: number; costUsd: number; fallbacks: number;
+};
+
 /** Where a page of the thread starts: the newest messages ({}), or before / after / around an id. */
 export type MessagesPageParam = { before?: string; after?: string; around?: string };
 
@@ -645,6 +655,8 @@ export const api = {
     deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
     syncModels: (id: string, family?: "claude") => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models${qs({ family })}`),
     models: () => get<ModelsResponse>("/admin/models"),
+    modelCooldowns: () => get<{ cooldowns: { modelId: string; until: string }[]; quota?: ModelQuota }>("/admin/model-cooldowns"),
+    usage: (days: UsageDays) => get<{ days: number; since: string; bots: AdminBotUsage[] }>(`/admin/usage?days=${days}`),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),
     authHint: (url: string) => post<{ hint: "oauth" | "key" | "unknown" }>("/admin/connectors/auth-hint", { url }),

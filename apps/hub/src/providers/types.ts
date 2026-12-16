@@ -91,6 +91,8 @@ export class ProviderError extends Error {
     readonly status?: number,
     /** 429: how long the provider asked to wait (its Retry-After), in ms. */
     readonly retryAfterMs?: number,
+    /** A structured model_cooldown from the upstream proxy, never inferred from prose. */
+    readonly modelCooldown = false,
   ) {
     super(message);
     this.name = "ProviderError";

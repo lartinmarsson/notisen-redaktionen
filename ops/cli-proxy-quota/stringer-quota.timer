@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the Stringer quota view every ten minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+AccuracySec=15s
+Unit=stringer-quota.service
+
+[Install]
+WantedBy=timers.target

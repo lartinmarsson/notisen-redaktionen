@@ -14,6 +14,7 @@ export type SettingsSection =
   | "vault"
   | "people"
   | "bots"
+  | "usage"
   | "admin"
   | "connectors"
   | "outbox";

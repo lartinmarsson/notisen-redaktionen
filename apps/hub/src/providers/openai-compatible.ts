@@ -164,18 +164,26 @@ function httpError(status: number, detail: string, retryAfter?: string | null): 
   return new ProviderError("http", `Modelleverantören svarade med ett fel (HTTP ${status}).${suffix}`, "", status);
 }
 
-async function errorDetail(res: Response): Promise<string> {
+async function errorDetail(res: Response, model?: string): Promise<string> {
   const body = await res.text().catch(() => "");
+  let parsed: { error?: { message?: string; code?: string; model?: string } | string };
   try {
-    const parsed = JSON.parse(body) as { error?: { message?: string; code?: string } | string };
-    const msg = typeof parsed.error === "string" ? parsed.error : parsed.error?.message;
-    const code = typeof parsed.error === "object" ? parsed.error?.code : undefined;
-    if (code === "auth_unavailable" || code === "server_is_overloaded") return code;
-    if (msg) return msg.slice(0, 200);
+    parsed = JSON.parse(body);
   } catch {
-    // not JSON
+    return body.slice(0, 200);
   }
-  return body.slice(0, 200);
+  const error = parsed?.error;
+  const msg = typeof error === "string" ? error : error?.message;
+  if (error && typeof error === "object") {
+    if (error.code === "auth_unavailable" || error.code === "server_is_overloaded") return error.code;
+    if (model && res.status === 429 && error.code === "model_cooldown" && (!error.model || error.model === model)) {
+      const delay = retryAfterMs(res.headers.get("retry-after"));
+      if (delay && delay > 0 && Number.isFinite(delay)) {
+        throw new ProviderError("http", "Modellen är tillfälligt spärrad hos leverantören (HTTP 429).", "", 429, delay, true);
+      }
+    }
+  }
+  return (typeof msg === "string" && msg ? msg : body).slice(0, 200);
 }
 
 /** A picture may take a while to make; the run's own stop signal still ends the call at once. */
@@ -281,7 +289,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       delete body.reasoning_effort;
       res = await post();
     }
-    if (!res.ok) throw httpError(res.status, await errorDetail(res), res.headers.get("retry-after"));
+    if (!res.ok) throw httpError(res.status, await errorDetail(res, req.model), res.headers.get("retry-after"));
     if (!res.body) throw new ProviderError("bad_response", "Modelleverantören skickade ett tomt svar.");
     touch();
 

@@ -1,12 +1,14 @@
 import { sleep } from "../lib/time.js";
 import { isContextLengthError, isTransientProviderError, ProviderError } from "../providers/types.js";
 import type { ResolvedModel } from "./tiers.js";
+import type { ModelCooldowns } from "./model-cooldowns.js";
 
 /**
  * One model call with the hub's retries (B-07), shared by the main loop and the research parts. While nothing
  * visible has been shown: a transient failure (unreachable, 5xx, cut stream, error in the stream) is tried once
  * more, a 429 up to RATE_LIMIT_RETRIES times with growing waits (the provider's Retry-After when it gives one,
- * capped), then the fallback model takes over. A request too long for the model is compacted in full and
+ * capped), then the fallback model takes over. A confirmed proxy cooldown can skip those waits.
+ * A request too long for the model is compacted in full and
  * tried once more.
  */
 
@@ -16,6 +18,7 @@ export const MAX_RETRY_WAIT_MS = 30_000;
 
 export interface RetryOptions<T> {
   model: ResolvedModel;
+  cooldowns?: ModelCooldowns;
   call: (model: ResolvedModel) => Promise<T>;
   /** Something the user can see has been shown (streamed text): no new try. */
   visible: () => boolean;
@@ -39,9 +42,29 @@ export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; 
   let retries = 0;
   let checkedFallback = false;
   let compacted = false;
+  const switchModel = async (error: ProviderError) => {
+    checkedFallback = true;
+    const fb = await o.fallback(error, model);
+    o.signal.throwIfAborted();
+    if (!fb || tried.has(fb.model.id)) return false;
+    tried.add(fb.model.id);
+    model = fb;
+    retries = 0;
+    checkedFallback = false;
+    return true;
+  };
   for (;;) {
+    o.signal.throwIfAborted();
+    const pause = o.cooldowns?.current(model);
+    if (pause && !checkedFallback && !o.visible()) {
+      // Reuse the run's real fallback decision (locks, opt-out, budget and
+      // provider restrictions). Without an eligible reserve try the primary.
+      if (await switchModel(new ProviderError("http", "Modellen har en aktiv spärrtid.", "", 429, undefined, true))) continue;
+    }
     try {
-      return { value: await o.call(model), model };
+      const value = await o.call(model);
+      o.cooldowns?.recovered(model, pause);
+      return { value, model };
     } catch (err) {
       if (o.signal.aborted || !(err instanceof ProviderError) || o.visible()) throw err;
       if (isContextLengthError(err) && o.compact && !compacted) {
@@ -53,18 +76,8 @@ export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; 
       // The proxy has already exhausted the upstream pool. Keep the usual retry when no reserve is available.
       const overloaded = err.status === 503 && /auth_unavailable|no auth available|server_is_overloaded|\boverloaded\b/i.test(err.message);
       const canRetry = retries < (err.status === 429 ? RATE_LIMIT_RETRIES : 1);
-      if (!checkedFallback && (overloaded || !canRetry)) {
-        checkedFallback = true;
-        const fb = await o.fallback(err, model);
-        o.signal.throwIfAborted();
-        if (fb && !tried.has(fb.model.id)) {
-          tried.add(fb.model.id);
-          model = fb;
-          retries = 0;
-          checkedFallback = false;
-          continue;
-        }
-      }
+      const cooldown = o.cooldowns?.record(model, err);
+      if (!checkedFallback && (overloaded || cooldown || !canRetry) && await switchModel(err)) continue;
       if (!canRetry) throw err;
       await sleep(retryWaitMs(err, ++retries, o.baseDelayMs), o.signal).catch(() => undefined);
       o.signal.throwIfAborted();

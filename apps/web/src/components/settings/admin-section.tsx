@@ -12,6 +12,7 @@ import { Spinner } from "../ui/spinner";
 import { useSyncedDraft } from "../details/use-synced-draft";
 import { BlockedDomainsAdmin } from "./blocked-domains-admin";
 import { ProvidersAdmin } from "./providers-admin";
+import { ModelStatus } from "./model-status";
 import { SlackWorkspaceAdmin } from "./slack-workspace-admin";
 import { DefaultReviewModelField } from "./review-settings";
 import { ToolWishesAdmin } from "./tool-wishes-admin";
@@ -179,6 +180,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
               : "Lägg till eller aktivera CLIProxy under Modelleverantörer och välj Hämta Claude."}
           </p>
         )}
+        <ModelStatus models={chatModels} />
       </div>
       <DefaultReviewModelField value={settings.defaultReviewModelId} models={chatModels} onChange={(id) => void save({ defaultReviewModelId: id })} />
       <div className="flex max-w-md flex-col gap-1" data-testid="image-model-field">

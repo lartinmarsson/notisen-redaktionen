@@ -21,17 +21,19 @@ import {
   UpdateProviderRequestSchema,
   UpdateSettingsRequestSchema,
 } from "@redaktionen/shared";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lte, ne, sum } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireAdmin } from "../auth/sessions.js";
+import { stockholmParts, stockholmTime } from "../automation/schedule.js";
 import { assertReviewerChoice, publishReviewSettingsToAll } from "./improvement.js";
 import type { AppContext } from "../context.js";
-import { models, providers } from "../db/schema.js";
+import { bots, models, providers, runs } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { type ActivityEntry, listActivity, logActivity } from "../services/activity.js";
 import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
+import { readModelQuota } from "../services/model-quota.js";
 import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
 import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
 import { getSettings, settingsResponse, updateSettings } from "../services/settings.js";
@@ -41,6 +43,34 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
   const { db } = ctx;
   const audit = (user: UserRow, type: ActivityEntry["type"], objectType: string | null, objectId: string | null, payload = {}) =>
     logActivity(db, { actorType: "user", actorId: user.id, type, objectType, objectId, payload });
+
+  app.get("/admin/model-cooldowns", async (req, reply) => {
+    requireAdmin(req);
+    reply.header("Cache-Control", "no-store");
+    const quota = await readModelQuota(ctx.config.dataDir);
+    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}) };
+  });
+
+  app.get("/admin/usage", async (req, reply) => {
+    requireAdmin(req);
+    reply.header("Cache-Control", "no-store");
+    const { days } = parse(z.strictObject({ days: z.enum(["1", "7", "30"]).transform(Number) }), req.query);
+    const now = ctx.clock.now();
+    const { year, month, day } = stockholmParts(now);
+    // Count calendar days across DST. Attribute each run to its creation day, as for the daily budget.
+    const since = stockholmTime(year, month, day - (days - 1), 0, 0);
+    const costUsd = sum(runs.costUsd).mapWith(Number);
+    const rows = await db.select({
+      botId: bots.id, name: bots.name, runs: count(),
+      tokensIn: sum(runs.tokensIn).mapWith(Number), tokensOut: sum(runs.tokensOut).mapWith(Number),
+      costUsd, fallbacks: count(runs.fallbackFromModelName),
+    }).from(runs)
+      .innerJoin(bots, eq(bots.id, runs.botId))
+      .where(and(gte(runs.createdAt, since), lte(runs.createdAt, now), ne(runs.status, "queued")))
+      .groupBy(bots.id, bots.name)
+      .orderBy(desc(costUsd), asc(bots.name), asc(bots.id));
+    return { days, since: since.toISOString(), bots: rows };
+  });
 
   app.get("/admin/settings", async (req): Promise<SettingsResponse> => {
     const user = requireAdmin(req);

@@ -82,6 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       valv: "vault",
       personer: "people",
       botar: "bots",
+      usage: "usage",
       admin: "admin",
       kopplingar: "connectors",
       utkorg: "outbox",

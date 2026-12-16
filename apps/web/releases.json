@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.12",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Usage och snabbare byte till reservmodell",
+    "changes": [
+      "Som administratör kan du öppna Usage i profilmenyn. Se vilka bots som använder mest tokens idag, de senaste 7 dagarna eller de senaste 30 dagarna.",
+      "Se hur mycket av femtimmarskvoten och veckokvoten som återstår per konto hos CLIProxy, med tid för senaste mätning och nästa återställning.",
+      "När CLIProxy bekräftar att en modell är spärrad kan Stringer byta direkt till din reserv. Egna modellås gäller fortfarande."
+    ]
+  },
+  {
     "version": "0.1.11",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

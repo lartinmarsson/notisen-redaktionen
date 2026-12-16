@@ -101,6 +101,7 @@ import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckAppli
 import { wantsReceipt } from "./ack-message.js";
 import { compactTurns } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
+import { ModelCooldowns } from "./model-cooldowns.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
@@ -236,6 +237,9 @@ const usd = (n: number) => n.toFixed(2).replace(".", ",");
  * parked on an approval survives a restart. All tool calls go through the gateway.
  */
 export class RunEngine implements AgentEngine {
+  private readonly cooldowns = new ModelCooldowns();
+  modelCooldowns() { return this.cooldowns.status(); }
+
   private readonly loops = new Map<string, ActiveLoop>();
   private expiryTimer: NodeJS.Timeout | null = null;
   /** Set by shutdown(): nothing new starts. */
@@ -1873,7 +1877,7 @@ export class RunEngine implements AgentEngine {
     const fbId = own ?? (rc.bot.useDefaultFallback === false ? null : rc.defaultFallbackModelId);
     if (!fbId || fbId === rc.model.model.id) return null;
     const fb = await loadUsableModel(this.app, fbId);
-    if (!fb) return null;
+    if (!fb || this.cooldowns.current(fb)) return null;
     if (!own) {
       const before = rc.model.providerRow, after = fb.providerRow;
       if (before.kind !== "openai-compatible" || after.kind !== before.kind ||
@@ -1884,7 +1888,9 @@ export class RunEngine implements AgentEngine {
     const failed = rc.model.model.displayName;
     if (own) {
       const reason = err.status ? `HTTP ${err.status}` : "kunde inte nås";
-      const text = `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
+      const text = err.modelCooldown
+        ? `${failed} är tillfälligt spärrad. Jag fortsätter med reservmodellen ${fb.model.displayName}.`
+        : `${failed} svarade inte (${reason}), så jag fortsätter med reservmodellen ${fb.model.displayName}.`;
       const row = await insertMessageRow(this.app.db, { threadId: rc.run.threadId, senderType: "system", text, runId: rc.run.id });
       publishMessageCreated(this.app, rc.bot, row);
     }
@@ -2076,6 +2082,7 @@ export class RunEngine implements AgentEngine {
       // fallback (B-07); a request too long for the model is compacted in full once (model-retry.ts).
       ({ value: turn } = await callWithRetry({
         model: rc.model!,
+        cooldowns: this.cooldowns,
         call: async (m) => {
           model = m.model;
           chat = buildChat();
@@ -2430,6 +2437,7 @@ export class RunEngine implements AgentEngine {
           onMailRead: () => this.markMailSource(rc),
           model: () => rc.model!,
           collectionModel,
+          cooldowns: this.cooldowns,
           timing: (timing) => recordTiming(this.app.db, run.id, timing),
           system: rc.system ?? partSystemFallback(rc.bot.name, rc.owner.name),
           base: this.invocationBase(rc),

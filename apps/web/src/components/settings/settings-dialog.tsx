@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog as RDialog } from "radix-ui";
-import { CalendarClock, Plug, Smartphone, X } from "lucide-react";
+import { CalendarClock, Gauge, Plug, Smartphone, X } from "lucide-react";
 import Link from "next/link";
 import { useConnectors, useDevMode } from "@/lib/queries";
 import { type SettingsSection, useShell } from "../shell/shell-context";
@@ -16,6 +16,7 @@ import { GeneralSection } from "./general-section";
 import { NotificationsSection } from "./notifications-section";
 import { OutboxSection } from "./outbox-section";
 import { PeopleSection } from "./people-admin";
+import { UsageSection } from "./usage-section";
 import { VaultSection } from "./vault-section";
 
 const TITLES: Record<SettingsSection, string> = {
@@ -28,6 +29,7 @@ const TITLES: Record<SettingsSection, string> = {
   vault: "Valv",
   people: "Personer",
   bots: "Alla bots",
+  usage: "Usage",
   admin: "Admin",
   connectors: "Kopplingar",
   outbox: "Utkorg (utvecklingsläge)",
@@ -35,6 +37,10 @@ const TITLES: Record<SettingsSection, string> = {
 
 const PAGE_LINK =
   "flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] whitespace-nowrap text-text-2 hover:bg-surface-2";
+
+function revealSection(node: HTMLButtonElement | null) {
+  node?.scrollIntoView({ block: "nearest", inline: "center" });
+}
 
 /**
  * Automationer and Appar are pages of their own (/automationer, /kopplingar): the settings list links to them
@@ -77,7 +83,7 @@ export function SettingsDialog({
   const { me } = useShell();
   const devMode = useDevMode();
   const sections: SettingsSection[] = ["general", "app", "design", "about", "notifications", "substitutes", "vault"];
-  if (me.role === "admin") sections.push("people", "bots", "admin", "connectors");
+  if (me.role === "admin") sections.push("people", "bots", "usage", "admin", "connectors");
   if (devMode) sections.push("outbox");
   const current = section && sections.includes(section) ? section : "general";
 
@@ -104,6 +110,7 @@ export function SettingsDialog({
               {sections.map((s) => (
                 <button
                   key={s}
+                  ref={current === s ? revealSection : undefined}
                   type="button"
                   aria-current={s === current ? "page" : undefined}
                   onClick={() => onSectionChange(s)}
@@ -113,6 +120,7 @@ export function SettingsDialog({
                   data-testid={`settings-nav-${s}`}
                 >
                   {s === "app" && <Smartphone className="size-4 shrink-0" aria-hidden />}
+                  {s === "usage" && <Gauge className="size-4 shrink-0" aria-hidden />}
                   {TITLES[s]}
                 </button>
               ))}
@@ -129,6 +137,7 @@ export function SettingsDialog({
               {current === "substitutes" && <SubstitutesSection />}
               {current === "people" && <PeopleSection />}
               {current === "bots" && <BotsAdminSection />}
+              {current === "usage" && <UsageSection />}
               {current === "admin" && <AdminSection />}
               {current === "connectors" && <ConnectorsAdmin initialPreset={preset} />}
               {current === "outbox" && <OutboxSection />}

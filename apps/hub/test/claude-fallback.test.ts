@@ -19,7 +19,8 @@ const requests: Request[] = [];
 const paths: string[] = [];
 const authorizations: (string | undefined)[] = [];
 const providerIds: string[] = [];
-let mode: "overloaded" | "after-write" | "auth-unavailable" | "denied" | "partial" | "stream-denied" | "all-down";
+let mode: "overloaded" | "after-write" | "auth-unavailable" | "denied" | "partial" | "stream-denied" | "all-down" | "healthy";
+let next429: { retryAfter?: string; error: { code?: string; message: string; model?: string } } | undefined;
 let t: TestHub;
 let martin: Client;
 let baseUrl: string;
@@ -39,8 +40,16 @@ beforeAll(async () => {
     requests.push(body);
     const usage = { usage: { prompt_tokens: 100, completion_tokens: 10 } };
     const sse = (...events: unknown[]) => reply.type("text/event-stream").send(stream(...events));
+    if (next429) {
+      // Only one error. A retry or a probe of the primary will succeed and be visible in requests.
+      const { retryAfter, error } = next429;
+      next429 = undefined;
+      mode = "healthy";
+      if (retryAfter !== undefined) reply.header("Retry-After", retryAfter);
+      return reply.code(429).send({ error });
+    }
     if (mode === "all-down") return reply.code(503).send({ error: { message: "no auth available (upstream: server_is_overloaded)" } });
-    if (body.model === sonnet || body.model === haiku) {
+    if (mode === "healthy" || body.model === sonnet || body.model === haiku) {
       return sse({ choices: [{ delta: { content: "Klart." }, finish_reason: "stop" }] }, usage);
     }
     if (mode === "after-write" && requests.length === 1) {
@@ -64,6 +73,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   mode = "overloaded";
+  next429 = undefined;
   requests.length = paths.length = authorizations.length = 0;
 });
 afterEach(async () => {
@@ -105,6 +115,75 @@ async function run(modelId: string, settings: Record<string, unknown> = {}, lock
   expect(result.status).toBe(201);
   return martin.waitForRun(result.body.runId);
 }
+
+async function cooldowns() {
+  const res = await martin.get<{ cooldowns: { modelId: string; until: string }[] }>("/admin/model-cooldowns");
+  expect(res.status).toBe(200);
+  return res.body.cooldowns;
+}
+
+async function startCooldown() {
+  const id = await provider();
+  const primary = await add(id, gpt);
+  const backup = await add(id, sonnet);
+  await setDefault(backup);
+  next429 = { retryAfter: "120", error: { code: "model_cooldown", message: "Try again later" } };
+  const started = Date.now();
+  const switched = { status: "completed", modelId: backup, fallbackFromModelName: "Primär GPT" };
+  expect(await run(primary)).toMatchObject(switched);
+  expect(requests.map(r => r.model)).toEqual([gpt, sonnet]);
+  return { id, primary, switched, started };
+}
+
+it("immediately switches on a CLIProxy model cooldown and skips only that provider's affected model on new runs", async () => {
+  const { id, primary, switched, started } = await startCooldown();
+  const pause = (await cooldowns()).find(row => row.modelId === primary)!;
+  expect(pause).toBeDefined();
+  const until = Date.parse(pause.until);
+  expect(pause).toEqual({ modelId: primary, until: new Date(until).toISOString() });
+  expect(until).toBeGreaterThanOrEqual(started + 120_000);
+  expect(until).toBeLessThanOrEqual(Date.now() + 120_000);
+  expect((await (await t.login("Fredrik")).get("/admin/model-cooldowns")).status).toBe(403);
+  expect(await run(primary)).toMatchObject(switched);
+  expect(requests.map(r => r.model)).toEqual([gpt, sonnet, sonnet]);
+
+  const sibling = await add(id, "gpt-5-codex");
+  expect(await run(sibling)).toMatchObject({ status: "completed", modelId: sibling, fallbackFromModelName: null });
+  const otherId = await provider("CLIProxyAPI", "other-key");
+  const other = await add(otherId, gpt);
+  await setDefault(await add(otherId, sonnet));
+  expect(await run(other)).toMatchObject({ status: "completed", modelId: other, fallbackFromModelName: null });
+  expect(requests.map(r => r.model)).toEqual([gpt, sonnet, sonnet, "gpt-5-codex", gpt]);
+  expect(authorizations.at(-1)).toBe("Bearer other-key");
+  expect((await cooldowns()).filter(row => [primary, sibling, other].includes(row.modelId))).toEqual([pause]);
+});
+
+it.each(["bot", "message", "opt-out", "no-reserve"] as const)("probes the primary during a cooldown when fallback is unavailable (%s) and clears the pause on success", async scenario => {
+  const { primary } = await startCooldown();
+  expect(await cooldowns()).toContainEqual(expect.objectContaining({ modelId: primary }));
+  if (scenario === "no-reserve") await setDefault(null);
+  const settings = scenario === "bot" ? { lockedModelId: primary } : scenario === "opt-out" ? { useDefaultFallback: false } : {};
+  const result = await run(primary, settings, scenario === "message");
+  expect(result).toMatchObject({ status: "completed", modelId: primary, fallbackFromModelName: null });
+  expect(requests.map(r => r.model)).toEqual([gpt, sonnet, gpt]);
+  expect((await cooldowns()).some(row => row.modelId === primary)).toBe(false);
+});
+
+it.each([
+  { reason: "ordinary rate limit", response: { retryAfter: "1", error: { code: "rate_limit_exceeded", message: "Busy" } } },
+  { reason: "message only", response: { retryAfter: "1", error: { message: "model_cooldown" } } },
+  { reason: "different model", response: { retryAfter: "1", error: { code: "model_cooldown", model: "gpt-5-codex", message: "Busy" } } },
+  { reason: "missing Retry-After", response: { error: { code: "model_cooldown", message: "Busy" } } },
+  { reason: "zero Retry-After", response: { retryAfter: "0", error: { code: "model_cooldown", message: "Busy" } } },
+])("retries GPT normally on HTTP 429 without confirmed cooldown ($reason)", async ({ response }) => {
+  const id = await provider();
+  const primary = await add(id, gpt);
+  await setDefault(await add(id, sonnet));
+  next429 = response;
+  expect(await run(primary)).toMatchObject({ status: "completed", modelId: primary, fallbackFromModelName: null });
+  expect(requests.map(r => r.model)).toEqual([gpt, gpt]);
+  expect((await cooldowns()).some(row => row.modelId === primary)).toBe(false);
+});
 
 it("switches immediately on 503 after a write and keeps the original tool result, key and per-model costs", async () => {
   mode = "after-write";

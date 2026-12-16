@@ -5,6 +5,7 @@ import { wrapToolResult } from "../gateway/wrap.js";
 import { type ChatMessage, estimateMessagesTokens, estimateTokens, type ModelToolCall, type ProviderError } from "../providers/types.js";
 import { ARGS_CUT_NOTE, type Compactable, compactTurns, CUT_NOTE } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
+import type { ModelCooldowns } from "./model-cooldowns.js";
 import { timingOf } from "./model-timing.js";
 import type { RunTiming } from "../db/schema.js";
 import type { RunRow } from "../services/serialize.js";
@@ -45,6 +46,7 @@ export interface ResearchHost {
   /** The model the run uses now. */
   model: () => ResolvedModel;
   collectionModel?: ResolvedModel;
+  cooldowns?: ModelCooldowns;
   timing?: (value: RunTiming) => Promise<void>;
   /** The run's system prompt (the same bot). */
   system: string;
@@ -210,6 +212,7 @@ async function runPart(host: ResearchHost, args: ResearchArgs, index: number, si
     const started = Date.now();
     const { value: turn, model: m } = await callWithRetry({
       model: collector ?? host.model(),
+      cooldowns: host.cooldowns,
       call: (mm) => {
         chat = [{ role: "system", content: host.system }, ...history.messages];
         if (note) chat.push({ role: "user", content: note });
