@@ -33,6 +33,7 @@ import { AppError, notFound } from "../lib/errors.js";
 import { RateLimiter } from "../lib/rate-limit.js";
 import { paramId, parse } from "../lib/validate.js";
 import { loadOwnedBot } from "../services/bots.js";
+import { SlackWatches, WatchInput } from "../slack/watch.js";
 
 /** Routines (R-01–R-05) and webhook triggers (R-06, R-07). Owner only, except POST /hooks/:id. */
 export function registerAutomationRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -72,6 +73,13 @@ export function registerAutomationRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   const routine = (req: FastifyRequest) => routines.load(paramId(req.params, "Rutinen"), requireUser(req));
+  const watches = new SlackWatches(ctx);
+  app.addHook("onReady", () => watches.init());
+  app.addHook("preClose", () => watches.shutdown());
+  app.get("/routines/:id/slack-watch", async req => watches.view(await routine(req)));
+  app.post("/routines/:id/slack-watch", { bodyLimit: 1600 }, async req =>
+    watches.set(await routine(req), parse(WatchInput, req.body)));
+  app.delete("/routines/:id/slack-watch", async req => watches.set(await routine(req), null));
 
   app.get("/routines/:id", async (req): Promise<RoutineResponse> => ({ routine: routines.toRoutine(await routine(req)) }));
 

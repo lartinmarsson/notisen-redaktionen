@@ -9,6 +9,7 @@ import {
   type ConnectorOAuthState,
   providers,
   pushVapid,
+  routines,
   slackApps,
   slackConnections,
   slackWorkspace,
@@ -47,6 +48,12 @@ const COLUMNS: { name: string; table: PgTable; keys: PgColumn[]; cols: Record<st
   { name: "push_vapid", table: pushVapid, keys: [pushVapid.id], cols: { privateKeyEnc: pushVapid.privateKeyEnc } },
   { name: "webhooks", table: webhooks, keys: [webhooks.id], cols: { secretEnc: webhooks.secretEnc } },
   { name: "vault_items", table: vaultItems, keys: [vaultItems.id], cols: { passwordEncrypted: vaultItems.passwordEncrypted } },
+  {
+    name: "routines",
+    table: routines,
+    keys: [routines.id],
+    cols: { slackWatchTokenEnc: routines.slackWatchTokenEnc },
+  },
   {
     name: "slack_connections",
     table: slackConnections,

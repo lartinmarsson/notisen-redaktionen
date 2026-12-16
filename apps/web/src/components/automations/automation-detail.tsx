@@ -36,6 +36,7 @@ import { openSkill, SkillSelect } from "../skills/skill-parts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "../ui/toast";
 import { SlackChannelSetting } from "../slack/slack-channel-fact";
+import { SlackWatch } from "./slack-watch";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -144,6 +145,8 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
           )}
         </div>
       )}
+
+      {s.kind === "routine" && <SlackWatch key={s.routine.id} routine={s.routine} />}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13.5px]">
         {relayInbox ? (

@@ -1236,6 +1236,10 @@ export const routines = pgTable(
     important: boolean("important").notNull().default(false),
     /** M6 step B (X-08): delivery "slack": the channel. */
     slackChannelId: text("slack_channel_id"),
+    /** Read-only Socket Mode binding for this specific background watch. */
+    slackWatchId: text("slack_watch_id"),
+    slackWatchTokenEnc: text("slack_watch_token_enc"),
+    slackWatchLastAt: ts("slack_watch_last_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

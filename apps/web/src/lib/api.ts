@@ -236,6 +236,16 @@ const BASE = "/api";
 export const MESSAGES_PAGE_SIZE = 50;
 export const BOARD_PAGE_SIZE = 30;
 
+export type SlackWatchStatus = {
+  eligible: boolean;
+  connected: boolean;
+  configured: boolean;
+  channel: string | null;
+  label: string | null;
+  lastEventAt: string | null;
+  status: "off" | "connected" | "connecting" | "error" | "paused";
+};
+
 /** Filters on the board's list (GET /board). */
 export type BoardFilters = { status?: BoardPostStatus; kind?: BoardPostKind; area?: string; q?: string };
 
@@ -500,6 +510,10 @@ export const api = {
   resumeRoutine: (id: string) => post<RoutineResponse>(`/routines/${id}/resume`),
   runRoutine: (id: string) => post<RoutineRunResponse>(`/routines/${id}/run`),
   routineRuns: (id: string) => get<RoutineRunsResponse>(`/routines/${id}/runs${qs({ limit: 30 })}`),
+  slackWatch: (id: string) => get<SlackWatchStatus>(`/routines/${id}/slack-watch`),
+  connectSlackWatch: (id: string, body: { teamId: string; appId: string; appToken: string }) =>
+    post<SlackWatchStatus>(`/routines/${id}/slack-watch`, body),
+  disconnectSlackWatch: (id: string) => del<unknown>(`/routines/${id}/slack-watch`),
 
   // webhook triggers (R-06, R-07)
   webhooks: (botId: string) => get<WebhooksResponse>(`/bots/${botId}/webhooks`),

@@ -119,6 +119,13 @@ export function AutomationList({
   const [newRoutine, setNewRoutine] = useState(false);
   const [newEvent, setNewEvent] = useState<NewEventKind | null>(null);
 
+  // Only an item from the signed-in owner's list can open from a link.
+  useEffect(() => {
+    if (place !== "page") return;
+    const id = new URLSearchParams(window.location.search).get("rutin");
+    if (id) setOpenKey("routine-" + id);
+  }, [place]);
+
   const groupings = GROUPINGS.filter((g) => (g.value !== "bot" || !scopeBot));
   const activeGrouping = groupings.some((g) => g.value === grouping) ? grouping : "time";
   const nameOf = (id: string) => bots.find((b) => b.id === id)?.name ?? "";
@@ -271,6 +278,14 @@ export function AutomationList({
         onClose={() => {
           setOpenKey(null);
           setEditing(false);
+          if (place === "page") {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has("rutin")) {
+              url.searchParams.delete("rutin");
+              if (url.hash === "#slack") url.hash = "";
+              window.history.replaceState(null, "", url);
+            }
+          }
         }}
       />
       {newRoutine && (

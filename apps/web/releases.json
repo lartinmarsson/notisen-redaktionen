@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.15",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Slack i realtid",
+    "changes": [
+      "Nya inlägg i en ansluten Slack-kanal startar en tyst kontroll. Inlägg som kommer tätt läses tillsammans.",
+      "Öppna bevakningen under Automatik för att se anslutningen och senaste händelsen. Det ordinarie schemat finns kvar som reserv."
+    ]
+  },
+  {
     "version": "0.1.14",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

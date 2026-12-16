@@ -2,6 +2,7 @@ import {
   type AutomationRunStatus,
   type AutomationSkipReason,
   type CreateRoutineRequest,
+  IdSchema,
   type InboxItem,
   ROUTINE_MAX_PER_BOT,
   ROUTINE_MIN_INTERVAL_MINUTES,
@@ -15,7 +16,7 @@ import {
   type RunStatus,
   type UpdateRoutineRequest,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -33,9 +34,11 @@ import { insertMessageRow, publishMessageCreated } from "../services/messages.js
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { parseRoutineText, ROUTINE_EXAMPLES, routineName } from "./parse.js";
 import { describeSchedule, nextOccurrence, nextRuns, normalizeSchedule } from "./schedule.js";
+import { watchTarget } from "../slack/watch.js";
 
 export type RoutineRow = typeof routines.$inferSelect;
 export type RoutineRunRow = typeof routineRuns.$inferSelect;
+type RoutineStart = { rr: RoutineRunRow; routine: RoutineRow; started: { threadId: string; bot: BotRow; message: MessageRow | null } | null };
 
 /** A follow-up (schedule_followup) shares the routines table: schedule "once". */
 export const isOnce = (s: StoredRoutineSchedule): s is OnceSchedule => s.kind === "once";
@@ -427,7 +430,20 @@ export class RoutineService {
       patch.anchorAt = now;
       if (row.status === "active") patch.nextRunAt = nextOccurrence(schedule, now, now);
     }
-    const [updated] = await this.app.db.update(routines).set(patch).where(eq(routines.id, row.id)).returning();
+    // Compare against the row at write time. A stale editor must not carry a
+    // newer channel's binding into different instructions or delivery settings.
+    const changed = or(
+      patch.task !== undefined ? ne(routines.task, patch.task) : undefined,
+      patch.delivery !== undefined ? ne(routines.delivery, patch.delivery) : undefined,
+    );
+    const [updated] = await this.app.db.update(routines).set({
+      ...patch,
+      ...(changed ? {
+        slackWatchId: sql`case when ${changed} then null else ${routines.slackWatchId} end`,
+        slackWatchTokenEnc: sql`case when ${changed} then null else ${routines.slackWatchTokenEnc} end`,
+        slackWatchLastAt: sql`case when ${changed} then null else ${routines.slackWatchLastAt} end`,
+      } : {}),
+    }).where(eq(routines.id, row.id)).returning();
     await this.log(updated!, "user", "routine.updated", { fields: Object.keys(input) });
     this.publish(updated!);
     await this.app.improvements.refreshUndo(row.botId);
@@ -516,19 +532,62 @@ export class RoutineService {
     return this.afterStart(out);
   }
 
+  /** A socket event is only a wake-up hint. Read through the normal routine,
+   * under the same lock as scheduled and manual starts, without moving its clock. */
+  async wakeSlack(input: {
+    routineId: string; botId: string; ownerId: string; channel: string; ts: string; bindingId: string;
+  }): Promise<"queued" | "covered" | "busy" | "ignored"> {
+    if (this.closing || !input.bindingId || !input.channel || typeof input.ts !== "string" ||
+        ![input.routineId, input.botId, input.ownerId].every((id) => IdSchema.safeParse(id).success)) return "ignored";
+    const stamp = /^(\d{10})(?:\.(\d{1,6}))?$/.exec(input.ts);
+    if (!stamp) return "ignored";
+    // Slack uses microseconds. The read's inclusive upper bound is the engine
+    // start truncated to milliseconds, so the very next microsecond is new.
+    const since = new Date(Number(stamp[1]) * 1000 + Math.ceil(Number((stamp[2] ?? "").padEnd(6, "0")) / 1000));
+    const out = await this.app.db.transaction(async (tx) => {
+      const [locked] = await tx.select({ routine: routines }).from(routines)
+        .innerJoin(bots, and(eq(bots.id, routines.botId), eq(bots.ownerId, routines.ownerId)))
+        .where(and(eq(routines.id, input.routineId), eq(routines.botId, input.botId), eq(routines.ownerId, input.ownerId),
+          eq(routines.slackWatchId, input.bindingId), eq(routines.status, "active")))
+        .for("update", { of: routines });
+      const routine = locked?.routine;
+      if (!routine || watchTarget(routine)?.channel !== input.channel) return "ignored" as const;
+
+      const [covered] = await tx.select({ id: runs.id }).from(routineRuns)
+        .innerJoin(runs, eq(runs.id, routineRuns.runId))
+        .where(and(eq(routineRuns.routineId, routine.id), eq(routineRuns.botId, routine.botId),
+          eq(runs.trigger, "routine"), isNull(runs.triggerMessageId), eq(runs.routineRunId, routineRuns.id),
+          eq(runs.routineId, routine.id), eq(runs.botId, routine.botId), gte(runs.startedAt, routine.updatedAt),
+          gte(runs.startedAt, since), or(
+            and(inArray(routineRuns.status, ["queued", "running"]), inArray(runs.status, ["queued", "running", "waiting_approval"])),
+            and(eq(routineRuns.status, "completed"), eq(runs.status, "completed"),
+              or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false))),
+          ))).limit(1);
+      if (covered) return "covered" as const;
+      return this.startInTx(tx, routine, "schedule", this.now(),
+        (reason) => reason === "previous_active" ? "busy" as const : "ignored" as const);
+    });
+    if (typeof out === "string") return out;
+    await this.afterStart(out);
+    return "queued";
+  }
+
   /**
    * Starts one run of a routine inside the caller's transaction (the routine row is locked):
    * a history row, the "Rutin: namn" row in the bot's thread and a run_queue item. Skipped (with
    * a history row) when the bot cannot work or the previous run is still queued, running or waiting.
    */
-  private async startInTx(
+  private async startInTx<T = never>(
     tx: DbOrTx,
     routine: RoutineRow,
     trigger: RoutineRunTrigger,
     scheduledFor: Date,
-  ): Promise<{ rr: RoutineRunRow; routine: RoutineRow; started: { threadId: string; bot: BotRow; message: MessageRow | null } | null }> {
+    onSkip?: (reason: AutomationSkipReason) => T,
+  ): Promise<RoutineStart | T> {
     const bot = await findBot(tx, routine.botId);
     const skip = async (reason: AutomationSkipReason) => {
+      // Socket retries must not produce skipped history rows or notifications.
+      if (onSkip) return onSkip(reason);
       const [rr] = await tx
         .insert(routineRuns)
         .values({ routineId: routine.id, botId: routine.botId, trigger, status: "skipped", skipReason: reason, scheduledFor, endedAt: new Date() })
@@ -564,7 +623,7 @@ export class RoutineService {
     if (bot) await notifyBudgetReached(this.app, bot, "routine");
   }
 
-  private async afterStart(out: Awaited<ReturnType<RoutineService["startInTx"]>>): Promise<RoutineRun> {
+  private async afterStart(out: RoutineStart): Promise<RoutineRun> {
     const { rr, routine, started } = out;
     if (started) {
       if (started.message) publishMessageCreated(this.app, started.bot, started.message);

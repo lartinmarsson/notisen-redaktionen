@@ -400,6 +400,13 @@
       "when": 1798128000000,
       "tag": "0057_tysta_rutiner",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798214400000,
+      "tag": "0058_slack_realtid",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,56 @@ import { openDetails, signIn, unique } from "./helpers";
 
 const id = () => crypto.randomUUID();
 
+test("the Slack watch link opens a private setup form and never replays an app token", async ({ page }) => {
+  await signIn(page, "Martin");
+  const bot = await apiBot(page.request, "Slackbevakaren");
+  const res = await page.request.post("/api/bots/" + bot.id + "/routines", { data: {
+    name: unique("Kanalen"), delivery: "decision", schedule: { kind: "interval", minutes: 15 },
+    task: "Läs nya meddelanden i Slack #test (C0123456789).",
+  } });
+  expect(res.status()).toBe(201);
+  const { routine } = await res.json();
+  const dummy = "xapp-test-local-only";
+  let connected = false;
+  let attempts = 0;
+  await page.route("**/api/routines/*/slack-watch", async route => {
+    const request = route.request();
+    expect(new URL(request.url()).pathname).toBe("/api/routines/" + routine.id + "/slack-watch");
+    if (request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ teamId: "T0123456789", appId: "A0123456789", appToken: dummy });
+      if (++attempts === 1) return route.fulfill({ status: 400, json: { error: { code: "invalid", message: dummy } } });
+      connected = true;
+    }
+    if (request.method() === "DELETE") connected = false;
+    await route.fulfill({ json: {
+      eligible: true, connected, configured: connected, channel: "C0123456789", label: "#test",
+      status: connected ? "connected" : "off", lastEventAt: null,
+    } });
+  });
+  try {
+    await page.goto("/automationer?rutin=" + routine.id + "#slack");
+    const panel = page.getByTestId("slack-watch");
+    const token = panel.getByTestId("slack-watch-token");
+    await expect(token).toHaveAttribute("type", "password");
+    await expect(panel).toContainText("varje kvart");
+    await panel.getByLabel("Arbetsytans id").fill("T0123456789");
+    await panel.getByLabel("App-id").fill("A0123456789");
+    await token.fill(dummy);
+    await panel.getByTestId("slack-watch-connect").click();
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(panel).not.toContainText(dummy);
+    await expect(token).toHaveValue("");
+    await token.fill(dummy);
+    await panel.getByTestId("slack-watch-connect").click();
+    await expect(panel.getByRole("status")).toHaveText("Ansluten");
+    await expect(token).toHaveCount(0);
+    await panel.getByRole("button", { name: "Koppla från realtid" }).click();
+    await panel.getByRole("button", { name: "Koppla från", exact: true }).click();
+    await expect(token).toHaveValue("");
+    expect(connected).toBe(false);
+  } finally { await page.request.delete("/api/routines/" + routine.id); }
+});
+
 // Only local fixtures. Never run a real search, take an external action or send a message.
 async function quietChat(page: Page) {
   await signIn(page, "Martin");
