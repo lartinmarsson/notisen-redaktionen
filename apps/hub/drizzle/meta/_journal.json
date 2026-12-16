@@ -407,6 +407,20 @@
       "when": 1798214400000,
       "tag": "0058_slack_realtid",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798300800000,
+      "tag": "0059_gemensamma_arenden",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798387200000,
+      "tag": "0060_nyhetsmandat",
+      "breakpoints": true
     }
   ]
 }

@@ -168,6 +168,40 @@ describe("the Swedish parser (R-01)", () => {
 });
 
 describe("routines (R-01–R-05)", () => {
+  it("only exposes the mandate summary to its owner and revokes it on scope changes or owner request", async () => {
+    const source = await martin.createBot(t);
+    const target = await martin.createBot(t);
+    const description = { sourceBotId: source.id, targetBotId: target.id, category: "sverige" as const, allowFollowups: true };
+    const task = "Kontrollera rikstips";
+    const schedule = { kind: "interval", minutes: 30 };
+    const row = await create(source.id, { name: "Rikstips", task, schedule, delivery: "decision", newsMandate: description });
+    expect(row.newsMandate).toBeUndefined();
+    const url = "/routines/" + row.id;
+    const grant = { ...description, ownerId: martin.user.id, routineId: row.id, taskHash: "a".repeat(64),
+      leifConnectorId: crypto.randomUUID(), riksConnectorId: crypto.randomUUID(),
+      since: Date.now(), version: 1 as const, grants: { "riks.publish": "private-hash" } };
+    const bind = () => t.hub.ctx.db.update(routines).set({ newsMandate: grant }).where(eq(routines.id, row.id));
+    await bind();
+    expect((await martin.get(url)).body.routine.newsMandate).toEqual(description);
+    expect((await fredrik.get(url)).status).toBe(404);
+    expect((await fredrik.patch(url, { revokeNewsMandate: true })).status).toBe(404);
+    expect((await martin.patch(url, { name: "Nytt namn", schedule, task, delivery: "decision", skillId: null })).body.routine.newsMandate)
+      .toEqual(description);
+    expect((await martin.patch(url, { revokeNewsMandate: true })).body.routine.newsMandate).toBeUndefined();
+    expect((await martin.patch(url, { newsMandate: grant })).body.routine.newsMandate).toBeUndefined();
+    const skill = await martin.post("/bots/" + source.id + "/skills", {
+      name: "Källkontroll", description: "Granska källorna", steps: ["Läs källan"], requirements: [], askTools: [],
+    });
+    expect(skill.status).toBe(201);
+    for (const change of [{ schedule: { ...schedule, minutes: 10 } }, { skillId: skill.body.skill.id },
+      { task: "Kontrollera lokala tips" }, { delivery: "updates" }]) {
+      await bind();
+      const saved = await martin.patch(url, change);
+      expect(saved.status).toBe(200);
+      expect(saved.body.routine.newsMandate).toBeUndefined();
+    }
+  });
+
   it("turns plain text into a proposal with the next three runs; the model only when the parser fails", async () => {
     const bot = await martin.createBot(t);
     const res = await martin.post(`/bots/${bot.id}/routines/parse`, { text: "varje fredag 15.00: sammanställ veckans annonsintäkter" });

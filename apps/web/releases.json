@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.17",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Från nyhetstips till kontrollerad publicering",
+    "changes": [
+      "Du kan se och återkalla ett publiceringsmandat i rutinen. Om en nyhetsbevakning stoppas visar historiken vilket steg som gick fel.",
+      "Nyhetsbevakningar med mandat skickar mindre historik och färre gamla verktygssvar till modellen.",
+      "Anslagstavlan fångar upp öppna uppgifter med samma artikelreferens så att två kollegor kan arbeta i samma ärende.",
+      "Smart minne använder botens egna resultat och din återkoppling. Nyhetsbevakaren kan föreslå nya källor som den har läst."
+    ]
+  },
+  {
     "version": "0.1.16",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

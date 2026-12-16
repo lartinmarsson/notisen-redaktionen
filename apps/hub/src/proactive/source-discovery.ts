@@ -31,17 +31,19 @@ const topics = [
   ["offentliga beslut", /offentliga beslut|protokoll/], ["statistik", /statistik/],
   ["näringsliv", /företag|näringsliv/], ["bygglov", /bygglov/], ["trafik", /trafik/],
   ["lokala nyheter", /\blokal/], ["riksnyheter", /rikstäckande|riksnyhet|nationell/],
+  ["världsnyheter", /världsnyhet|utrikes(?:bevakning|nyhet)/], ["EU-rådet", /\beu[- ]råd/],
+  ["arbetsplatsolyckor", /arbetsplatsolyck/], ["försvunna personer", /försvunn(?:en person|a personer)/],
   ["Sverige", /sverige|svenska/], ["RSS", /\brss\b/],
 ] as const;
 
 export function previousTopics(texts: string[]): string[] {
   for (const text of texts) {
     const t = text.trim().toLowerCase();
-    if (!/käll|bevaka|nyhetssajt/.test(t)) continue;
+    if (!/käll|bevaka|nyhetssajt|världsnyhet|utrikesbevakning|riksnyhet/.test(t)) continue;
     // A newer withdrawal must not revive an older positive request.
     if (/\b(?:inte|aldrig|sluta|utom|undvik|inga|ingen|utan|nej|avbryt|pausa)\b/u.test(t)) return [];
     if (t.length > 420 || /https?:|@|[<>"”\n]|\b(?:mejl|mail|tips|vidarebefordrat)\b/u.test(t)) continue;
-    if (!/hitta|leta|sök|kolla|bevaka|lägg till|föreslå|vill ha|ska vara/.test(t)) continue;
+    if (!/hitta|leta|sök|kolla|bevaka|lägg till|föreslå|vill ha|ska vara|vill (?:jag )?att (?:du|vi) /.test(t)) continue;
     return topics.filter(([, pattern]) => pattern.test(t)).map(([name]) => name).slice(0, 5);
   }
   return [];

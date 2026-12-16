@@ -272,6 +272,17 @@ describe("weekly reflection (L-04)", () => {
 });
 
 describe("improvement proposals: accept, edit, dismiss, later, undo (L-05, L-06, L-08)", () => {
+  it("does not offer an existing routine again under a new name", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const rule = { kind: "routine", name: "Källor", task: "Kolla källorna.", schedule: weekly([5], ["09:00"]) };
+    const [p] = await proposals(martin, bot.id, [propose("Källgenomgång", rule),
+      propose("Veckokoll för redaktionen", { ...rule, name: "Fredag" })]);
+    expect(await proposalsOf(martin, bot.id)).toHaveLength(1);
+    expect((await martin.post(`/improvements/${p.id}/accept`, {})).status).toBe(200);
+    expect(await proposals(martin, bot.id, [propose("Nyhetsplanering", rule)])).toHaveLength(0);
+    await martin.del(`/routines/${(await proposalsOf(martin, bot.id))[0].applied.routineId}`);
+  });
+
   it("a routine: accepted as edited, plain (thread, no tier, model or skill); undo removes it; a changed routine cannot be undone", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     const [p] = await proposals(martin, bot.id, [
@@ -506,7 +517,8 @@ describe("improvement proposals: accept, edit, dismiss, later, undo (L-05, L-06,
     expect(new Date(s.nextReflectionAt).getTime()).toBeGreaterThan(Date.now());
     expect(s.lastReflectionAt).not.toBeNull();
     const dm = (await martin.get(`/bots/${bot.id}/messages`)).body.messages;
-    expect(dm.at(-1).text).toBe("Veckoreflektion: Inget att föreslå den här veckan. Inga förbättringsförslag den här veckan.");
+    expect(list[0].summary).toContain("Inget att föreslå den här veckan.");
+    expect(dm.some((m: { text: string }) => m.text.startsWith("Veckoreflektion:"))).toBe(false);
 
     await t.hub.ctx.db.update(bots).set({ proactiveBudgetUsd: 0 }).where(eq(bots.id, bot.id));
     const skipped = await reflect(martin, bot.id);

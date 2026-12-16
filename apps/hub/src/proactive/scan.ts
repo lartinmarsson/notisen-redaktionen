@@ -12,6 +12,8 @@ import { type BlockReason, botBlockReason, findBot, publishBot } from "../servic
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { nextStockholmDay, scanScheduleOf, stockholmDayStart } from "./worktime.js";
 import { discoveryBrief } from "./source-discovery.js";
+import { watchCompetencies } from "@redaktionen/shared";
+import { professionalMemory } from "../services/professional-memory.js";
 
 /** Triggers that count against the proactive budget (P-09; the weekly reflection too, L-04). */
 export const PROACTIVE_TRIGGERS = ["scan", "brief", "reflection"] as const;
@@ -354,6 +356,18 @@ export class ScanService {
     }
     const discovery = await discoveryBrief(db, bot, this.now());
     if (discovery) lines.push("", discovery);
+    // At most one observation on the day's first check. It can focus
+    // attention on a gap, never trigger a scan or stand in for new evidence.
+    const roles = watchCompetencies(bot.scanWatch);
+    if (roles.length && this.app.config.autoMemory &&
+        (!bot.scanLastAt || bot.scanLastAt < stockholmDayStart(this.now()))) {
+      const observed = (await professionalMemory(db, bot)).find(l =>
+        l.focus === "handoff" ? roles.includes("operations") :
+        l.focus === "research" ? roles.includes("reporter") || roles.includes("monitor") :
+          roles.includes("editor") || roles.includes("inbox"));
+      if (observed) lines.push("", "Tidigare erfarenhet i din roll. " + observed.text,
+        "Använd detta för att välja vad som behöver kontrolleras. Avstå från förslag utan nya, verifierade uppgifter.");
+    }
     // Discovery never overrides the owner's "only on changes" setting.
     return { text: lines.join("\n"), hasPosts: posts.length > 0 };
   }

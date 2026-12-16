@@ -11,7 +11,7 @@ import { editorialOrigin } from "./editorial-origin.js";
 
 type Receipt = NonNullable<typeof toolCalls.$inferSelect.editorial>;
 type Args = Record<string, unknown>;
-export type EditorialOperation = "gmail.read" | "bild.upload" | "hub.draft" | "hub.update" | "hub.publish"
+export type EditorialOperation = "leif.search" | "riks.inspect" | "gmail.read" | "bild.upload" | "hub.draft" | "hub.update" | "hub.publish"
   | "riks.draft" | "riks.update" | "riks.publish";
 
 // An app's display name, tool prefix and openWorldHint are never authority.
@@ -23,6 +23,9 @@ export function editorialOperation(
   if (!row.reviewed || !row.reviewedHash || row.reviewedHash !== row.contentHash ||
       row.annotations.destructiveHint === true || connector.kind !== "remote") return;
   switch (connector.url) {
+    case "https://leif.srv1589190.hstgr.cloud/mcp":
+      if (row.name === "search") return "leif.search";
+      break;
     case "https://gmailmcp.googleapis.com/mcp/v1self":
       if (row.annotations.readOnlyHint === true && row.annotations.openWorldHint === false &&
         ["get_thread", "list_drafts", "list_filters", "list_labels"].includes(row.name)) return "gmail.read";
@@ -36,6 +39,7 @@ export function editorialOperation(
       if (row.name === "article_publish") return "hub.publish";
       break;
     case "https://notisen.se/api/mcp":
+      if (row.name === "get_article") return "riks.inspect";
       if (row.name === "create_article") return "riks.draft";
       if (row.name === "update_article") return "riks.update";
       if (row.name === "publish_article") return "riks.publish";
@@ -66,7 +70,15 @@ function envelope(text: string): Args {
 // Do not parse IDs from prose, HTML, prompts or links. A missing receipt just
 // means a later request will need confirmation.
 export function editorialReceipt(op: EditorialOperation | undefined, args: Args, text: string, ownerId: string): Receipt | undefined {
-  if (!op || op === "gmail.read") return;
+  if (!op || op === "gmail.read" || op === "leif.search") return;
+  if (op === "riks.inspect") {
+    const item = object(envelope(text).article);
+    const article = articleId(item.id);
+    if (!article || article !== articleId(args.id) || item.status !== "published" || item.visible_to_readers === false ||
+        typeof item.category !== "string" || typeof item.url !== "string" ||
+        !/^https:\/\/(?:www\.)?notisen\.se\/[\w-]+\/[\w-]+\/?$/i.test(item.url)) return;
+    return { ownerId, site: "riks", article, action: "inspect", linkHash: sha256(item.url), category: item.category };
+  }
   const site = op.startsWith("hub.") ? "hub" : op.startsWith("riks.") ? "riks" : "bild";
   if (op.endsWith(".draft")) {
     const data = envelope(text);
@@ -131,7 +143,7 @@ export async function coveredEditorialAction(
   db: DbOrTx, inv: Invocation, tool: RegisteredTool, args: Args, eff: { rule: ToolRule; isDefault: boolean },
 ): Promise<boolean> {
   const op = tool.connector?.editorial;
-  if (!op || !tool.reviewed || !tool.connector || inv.preApproved || inv.researchPart || inv.scan || inv.reflection ||
+  if (!op || op === "leif.search" || op === "riks.inspect" || !tool.reviewed || !tool.connector || inv.preApproved || inv.researchPart || inv.scan || inv.reflection ||
       inv.slack || inv.exchange?.crossOwner || tool.categories.some(c => c !== "send_external")) return false;
   const granted = eff.rule === "allow" || eff.rule === "allow_within";
   if (!granted && !(eff.isDefault && eff.rule === "ask")) return false;

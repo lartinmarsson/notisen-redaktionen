@@ -1670,6 +1670,7 @@ export class ConnectorService {
         mailSource: /^https:\/\/gmailmcp\.googleapis\.com(?::443)?(?:\/|$)/i.test(connector.url ?? "") ||
           /(?:gmail|outlook|imap|mailbox|inkorg|e-?post|\bmail\b)/i.test([connector.slug, connector.name, row.name.replaceAll("_", " ")].join(" ")),
         editorial: editorialOperation(connector, row),
+        reviewedHash: row.reviewedHash,
       },
       reviewed: row.reviewed,
       changedSinceReview: !row.reviewed && row.reviewedHash !== null && row.reviewedHash !== row.contentHash,

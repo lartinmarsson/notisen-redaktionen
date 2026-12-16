@@ -21,6 +21,7 @@ import { logActivity } from "../services/activity.js";
 import { privateThreadId, setBotStatus } from "../services/bots.js";
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
+import { boardCaseKey, requireCaseRead } from "./board-cases.js";
 
 type PostRow = typeof boardPosts.$inferSelect;
 type CommentRow = typeof boardComments.$inferSelect;
@@ -33,6 +34,7 @@ type BotAuthor = Extract<BoardAuthor, { type: "bot" }>;
 
 /** A task's new fields; the responsible bot and the verifier are already checked by the caller (S-03). */
 export interface NewTask {
+  articleId?: string;
   title: string;
   body: string;
   area: string | null;
@@ -197,8 +199,9 @@ export class BoardService {
    * A task: taken by the responsible bot at once. If that is another bot than the one creating it, the task
    * goes to that bot's thread and starts a run there (queued if the thread is busy).
    */
-  async createTask(author: BoardAuthor, t: NewTask): Promise<{ post: BoardPost; runId: string | null; started: boolean }> {
+  async createTask(author: BoardAuthor, t: NewTask): Promise<{ post: BoardPost; runId: string | null; started: boolean; reused: boolean }> {
     if (t.verifier && t.verifier.id === t.assignee.id) throw conflict("Kontrollanten får inte vara samma bot som den ansvariga.");
+    const caseKey = boardCaseKey(t);
     const who = this.authorFields(author);
     const area = t.area?.trim() || t.assignee.area?.trim() || null;
     const triggerChain = author.type === "bot" ? await this.app.boardTriggers.chainForRun(author.runId) : [];
@@ -212,6 +215,7 @@ export class BoardService {
           body: t.body,
           area,
           kind: "task",
+          caseKey,
           status: "taken",
           ...who,
           takenByUserId: t.assignee.ownerId,
@@ -222,24 +226,39 @@ export class BoardService {
           taskNumber: sql`nextval('board_task_number_seq')`,
           priority: t.priority,
           deadline: t.deadline,
-          affects: t.affects,
+          affects: caseKey ? [t.affects, "Artikel " + caseKey.slice("article:".length)].filter(Boolean).join(" · ") : t.affects,
           expected: t.expected,
           verifierBotId: t.verifier?.id ?? null,
           verifierBotName: t.verifier?.name ?? null,
           verifierUserId: t.verifier?.ownerId ?? null,
           taskChain: t.chain,
         })
+        .onConflictDoNothing()
         .returning();
-      const queued = selfAssigned ? null : await this.enqueue(tx, t.assignee.id, row!.id, taskMessage(row!, "Nytt ärende"));
-      return { row: row!, queued };
+      if (!row) {
+        // The partial unique index serializes simultaneous deliveries across
+        // workers. Never replace the first assignee or copy a private report.
+        const [existing] = caseKey ? await tx.select().from(boardPosts).where(and(
+          eq(boardPosts.authorUserId, who.authorUserId), eq(boardPosts.caseKey, caseKey),
+          eq(boardPosts.kind, "task"), ne(boardPosts.status, "done"),
+        )).for("update") : [];
+        if (!existing) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
+        return { row: existing, queued: null, reused: true };
+      }
+      const queued = selfAssigned ? null : await this.enqueue(tx, t.assignee.id, row.id, taskMessage(row, "Nytt ärende"));
+      return { row, queued, reused: false };
     });
+    if (out.reused) {
+      const [post] = await this.views([out.row]);
+      return { post: post!, runId: null, started: false, reused: true };
+    }
     const view = await this.changed(out.row, author, "board.post_created", {
       taskNumber: out.row.taskNumber,
       assigneeBotId: t.assignee.id,
       verifierBotId: t.verifier?.id ?? null,
     });
     const runId = out.queued ? await this.kick(t.assignee, out.queued) : null;
-    return { post: view, runId, started: !!out.queued };
+    return { post: view, runId, started: !!out.queued, reused: false };
   }
 
   async comment(author: BoardAuthor, postId: string, text: string): Promise<BoardComment> {
@@ -262,6 +281,7 @@ export class BoardService {
     if (post.kind === "task") throw conflict("Ärenden tas inte med board_take: de har redan en ansvarig bot.");
     if (post.status === "done") throw conflict("Inlägget är redan markerat som klart.");
     if (post.status === "taken" && post.takenByBotId !== author.bot.id) throw conflict("Någon annan har redan tagit inlägget.");
+    if (post.status === "taken") return (await this.views([post]))[0]!;
     const row = await this.setTaken(postId, { userId: author.bot.ownerId, botId: author.bot.id, botName: author.bot.name });
     return this.changed(row, author, "board.post_taken");
   }
@@ -284,9 +304,10 @@ export class BoardService {
           ? { takenByUserId: author.bot.ownerId, takenByBotId: author.bot.id, takenByBotName: author.bot.name, takenAt: now }
           : {}),
       })
-      .where(eq(boardPosts.id, postId))
+      .where(sameAssignment(post))
       .returning();
-    return this.changed(row!, author, "board.post_done");
+    if (!row) throw conflict("Inlägget ändrades samtidigt. Läs det igen.");
+    return this.changed(row, author, "board.post_done");
   }
 
   /**
@@ -299,6 +320,11 @@ export class BoardService {
     if (post.takenByBotId !== author.bot.id) throw conflict("Bara den ansvariga boten kan lämna bevis på ärendet.");
     if (post.status === "review") throw conflict("Ärendet väntar redan på kontroll.");
     if (post.status === "done") throw conflict("Ärendet är redan klart.");
+    evidence = evidence.trim();
+    if (!evidence || (post.caseKey && /^(?:klart|fixat|ok|done|löst|utfört|ja|godkänt)[.!\s]*$/i.test(evidence))) {
+      throw badRequest("Beskriv vad du gjorde och hur du kontrollerade resultatet.");
+    }
+    await requireCaseRead(this.app.db, post, author, post.takenAt ?? post.createdAt);
     const [verifier] = post.verifierBotId ? await this.app.db.select().from(bots).where(eq(bots.id, post.verifierBotId)) : [];
     const checker = verifier && !verifier.archived ? verifier : null;
     const now = new Date();
@@ -306,7 +332,7 @@ export class BoardService {
       const [row] = await tx
         .update(boardPosts)
         .set({ status: "review", evidence, submittedAt: now, updatedAt: now })
-        .where(and(eq(boardPosts.id, postId), eq(boardPosts.status, post.status)))
+        .where(sameAssignment(post))
         .returning();
       if (!row) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
       await tx.insert(boardComments).values({ postId, kind: "evidence", text: evidence, ...this.authorFields(author) });
@@ -343,6 +369,10 @@ export class BoardService {
       }
     }
     if (post.status !== "review") throw conflict("Ärendet väntar inte på kontroll.");
+    if (v.approve) {
+      if (!post.evidence?.trim() || !post.submittedAt) throw conflict("Ärendet saknar inlämnat underlag.");
+      if (author.type === "bot") await requireCaseRead(this.app.db, post, author, post.submittedAt);
+    }
     if (!v.approve && !v.reason?.trim()) throw badRequest("Skriv varför ärendet underkänns.");
     const now = new Date();
     const reopenCount = v.approve ? post.reopenCount : post.reopenCount + 1;
@@ -357,7 +387,7 @@ export class BoardService {
             ? { status: "done", doneAt: now, result: post.evidence, updatedAt: now }
             : { status: "taken", reopenCount, updatedAt: now },
         )
-        .where(and(eq(boardPosts.id, postId), eq(boardPosts.status, "review")))
+        .where(sameAssignment(post))
         .returning();
       if (!row) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
       await tx.insert(boardComments).values({
@@ -397,22 +427,15 @@ export class BoardService {
         ? { status, takenByUserId: null, takenByBotId: null, takenByBotName: null, takenAt: null, doneAt: null, result: null }
         : status === "taken"
           ? { status, takenByUserId: user.id, takenByBotId: null, takenByBotName: null, takenAt: now, doneAt: null }
-          : { status, doneAt: now, ...(result !== undefined ? { result } : {}) };
+          : { status, doneAt: now, ...(result !== undefined ? { result } : {}),
+              ...(!post.takenByUserId ? { takenByUserId: user.id, takenAt: now } : {}) };
     const [row] = await this.app.db
       .update(boardPosts)
       .set({ ...patch, updatedAt: now })
-      .where(eq(boardPosts.id, postId))
+      .where(sameAssignment(post))
       .returning();
-    // Done without anyone having taken it: the person who closed it.
-    let out = row!;
-    if (status === "done" && !out.takenByUserId) {
-      [out] = await this.app.db
-        .update(boardPosts)
-        .set({ takenByUserId: user.id, takenAt: now })
-        .where(eq(boardPosts.id, postId))
-        .returning() as [PostRow];
-    }
-    return this.changed(out, { type: "user", user }, "board.post_status_changed", { status });
+    if (!row) throw conflict("Inlägget ändrades samtidigt. Läs det igen.");
+    return this.changed(row, { type: "user", user }, "board.post_status_changed", { status });
   }
 
   /** DELETE /board/:id — the person who posted it, the posting bot's owner, or an admin. */
@@ -452,8 +475,14 @@ export class BoardService {
       const [row] = await tx
         .update(boardPosts)
         .set({ status: "taken", takenByUserId: user.id, takenByBotId: bot.id, takenByBotName: bot.name, takenAt: now, updatedAt: now })
-        .where(eq(boardPosts.id, postId))
+        .where(sameAssignment(post))
         .returning();
+      if (!row) throw conflict("Inlägget ändrades samtidigt. Läs det igen.");
+      const [busy] = await tx.select({ id: runQueue.id }).from(runQueue)
+        .leftJoin(runs, eq(runs.id, runQueue.runId))
+        .where(and(eq(runQueue.boardPostId, postId), or(eq(runQueue.status, "waiting"),
+          inArray(runs.status, ["queued", "running", "waiting_approval"])))).limit(1);
+      if (busy) throw conflict("En bot arbetar redan med det här inlägget.");
       const text =
         post.kind === "task" ? taskMessage(row!, "Ärende") : `Inlägg från anslagstavlan: ${post.title}${post.body ? `\n\n${post.body}` : ""}`;
       const queued = await this.enqueue(tx, bot.id, postId, text);
@@ -498,6 +527,7 @@ export class BoardService {
         r.kind === "task"
           ? {
               number: r.taskNumber ?? 0,
+              ...(r.caseKey ? { articleId: r.caseKey.slice("article:".length) } : {}),
               priority: r.priority ?? "normal",
               deadline: isoOrNull(r.deadline),
               affects: r.affects,
@@ -545,9 +575,10 @@ export class BoardService {
     const [row] = await this.app.db
       .update(boardPosts)
       .set({ status: "taken", takenByUserId: by.userId, takenByBotId: by.botId, takenByBotName: by.botName, takenAt: now, updatedAt: now })
-      .where(eq(boardPosts.id, postId))
+      .where(and(eq(boardPosts.id, postId), eq(boardPosts.status, "open")))
       .returning();
-    return row!;
+    if (!row) throw conflict("Inlägget är redan taget.");
+    return row;
   }
 
   /** A row (kind board_post) in the bot's own thread and a queued run for it (trigger board_post). */
@@ -605,6 +636,16 @@ export class BoardService {
       },
     });
   }
+}
+
+// Check the exact assignment and revision observed before authorizing a write.
+// A stale worker cannot finish somebody else's claim or a newer review round.
+function sameAssignment(post: PostRow) {
+  return and(eq(boardPosts.id, post.id), eq(boardPosts.status, post.status),
+    eq(boardPosts.reopenCount, post.reopenCount),
+    sql`${boardPosts.takenByBotId} is not distinct from ${post.takenByBotId}`,
+    sql`${boardPosts.takenByUserId} is not distinct from ${post.takenByUserId}`,
+    sql`${boardPosts.takenAt} is not distinct from ${post.takenAt?.toISOString() ?? null}`);
 }
 
 /** The row shown in a bot's thread for a task (the run gets the full task as data, see prompt.ts). */

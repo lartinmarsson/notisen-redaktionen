@@ -38,6 +38,7 @@ function taskLine(p: BoardPost): string {
   const t = p.task!;
   return (
     `- #${t.number} [id: ${p.id}] ${p.title} – ärende, ${taskStatusText[p.status]}, prioritet ${priorityText[t.priority]}` +
+    (t.articleId ? `, artikel ${t.articleId}` : "") +
     `${t.deadline ? `, deadline ${formatStockholm(new Date(t.deadline))}` : ""}` +
     `${p.takenBy ? `, ansvarig ${who(p.takenBy)}` : ""}, kontrollant ${t.verifier ? who(t.verifier) : `${p.author.userName} (person)`}` +
     `${t.reopenCount ? `, underkänt ${t.reopenCount} gånger` : ""}${t.stuck ? `, FASTNAT: ${STUCK_TEXT[t.stuck]}` : ""}`
@@ -57,11 +58,11 @@ const IdArg = z.string().uuid();
 
 export const boardPostTool = defineTool({
   name: "board_post",
-  description: "Sätt upp ett fynd eller en fråga på anslagstavlan. Inlägget syns för hela teamet: skriv inget privat.",
+  description: "Inlägg syns för hela teamet. Inget privat.",
   schema: z.object({
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(10000).optional(),
-    area: z.string().trim().max(200).optional().describe("Utelämnat = ditt område."),
+    area: z.string().trim().max(200).optional(),
     kind: BoardNoteKindSchema.optional(),
   }),
   toolClass: "write",
@@ -82,8 +83,7 @@ export const boardPostTool = defineTool({
 
 export const boardReadTool = defineTool({
   name: "board_read",
-  description:
-    "Läs anslagstavlan: senaste inläggen (filter) eller ett inlägg (id eller ärendenummer) med historik.",
+  description: "Lista inlägg. Historik via id/nummer.",
   schema: z.object({
     id: IdArg.optional(),
     number: z.number().int().min(1).optional(),
@@ -130,7 +130,7 @@ export const boardReadTool = defineTool({
 
 export const boardTakeTool = defineTool({
   name: "board_take",
-  description: "Ta ett öppet inlägg på anslagstavlan (du tar hand om det).",
+  description: "Ta öppet inlägg.",
   schema: z.object({ id: IdArg }),
   toolClass: "write",
   categories: [],
@@ -145,7 +145,7 @@ export const boardTakeTool = defineTool({
 
 export const boardCommentTool = defineTool({
   name: "board_comment",
-  description: "Kommentera ett inlägg på anslagstavlan.",
+  description: "Kommentera inlägg.",
   schema: z.object({ id: IdArg, text: z.string().trim().min(1).max(5000) }),
   toolClass: "write",
   categories: [],
@@ -160,7 +160,7 @@ export const boardCommentTool = defineTool({
 
 export const boardDoneTool = defineTool({
   name: "board_done",
-  description: "Markera ett inlägg (inte ärende) som klart.",
+  description: "Avsluta inlägg, ej ärende.",
   schema: z.object({ id: IdArg, result: z.string().trim().min(1).max(2000) }),
   toolClass: "write",
   categories: [],

@@ -183,7 +183,7 @@ export class ImprovementService {
   async createFromReflection(botId: string, runId: string, input: NewProposal): Promise<string> {
     const { db } = this.app;
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
-    if (run?.trigger !== "reflection" || !run.reflectionId) {
+    if (run?.trigger !== "reflection" || run.botId !== botId || !run.reflectionId) {
       throw new ToolError("Förbättringsförslag kan bara göras under en veckoreflektion.", { code: "reflection_only" });
     }
     const bot = await findBot(db, botId);
@@ -201,6 +201,14 @@ export class ImprovementService {
       } catch (err) {
         throw refuse(`Schemat går inte att använda: ${(err as Error).message}`);
       }
+      // The apply path also checks under lock. Avoid sending the owner a
+      // decision that is already known to be impossible to carry out.
+      const [existing] = await db.select({ id: routines.id }).from(routines).where(and(
+        eq(routines.botId, botId), eq(routines.ownerId, bot.ownerId), eq(routines.schedule, change.schedule),
+        inArray(routines.delivery, ["thread", "decision", "updates"]),
+        sql`lower(trim(${routines.task})) = lower(trim(${change.task}))`,
+      )).limit(1);
+      if (existing) throw refuse("Samma rutin finns redan. Behåll ägarens befintliga schema och leverans.");
     }
     if (change.kind === "skill") {
       if (change.skillId) {
@@ -263,7 +271,10 @@ export class ImprovementService {
             ),
           ),
         );
-      const twin = earlier.find((e) => similar(e.dedupeKey, key));
+      const twin = earlier.find((e) => similar(e.dedupeKey, key) ||
+        (change.kind === "routine" && e.proposed.kind === "routine" &&
+          e.proposed.task.trim().toLowerCase() === change.task.trim().toLowerCase() &&
+          sameJson(normalizeSchedule(e.proposed.schedule), change.schedule)));
       if (twin) {
         throw refuse(
           twin.status === "dismissed"

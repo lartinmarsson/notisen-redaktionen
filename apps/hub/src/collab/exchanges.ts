@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { BLOCKED_NEWS } from "../automation/news-outcome.js";
 import type { DecideExchangePermissionRequest, Exchange, ExchangeStatus, InboxItem, ToolCallErrorCode, ToolCallOutcome } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -634,7 +635,8 @@ export class ExchangeService {
     } else if (run.stopKind === "transferred") {
       await this.close(ex, "stopped", { code: "ask_bot_transferred", message: transferredMessage(name) }, { costUsd: run.costUsd });
     } else if (status === "failed") {
-      await this.close(ex, "failed", { code: "ask_failed", message: `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
+      await this.close(ex, "failed", { code: "ask_failed", message:
+        run.error?.startsWith(BLOCKED_NEWS) ? run.error : `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
     } else {
       await this.close(ex, "stopped", { code: "ask_failed", message: `${name}s uppdrag med överlämningen stoppades.` }, { costUsd: run.costUsd });
     }

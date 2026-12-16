@@ -44,11 +44,15 @@ import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
+import { newsDecision } from "./news-mandate.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
 import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
+  /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
+  newsScoped?: boolean;
+  newsSelection?: ReadonlySet<string>;
   untrustedMail?: boolean;
   webReads?: ToolContext["webReads"];
   runId: string;
@@ -742,6 +746,11 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", FORBIDDEN_RESULT, "forbidden");
       return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
     }
+    if (inv.newsSelection && !inv.newsSelection.has(tool.name)) {
+      const why = "Det verktyget ingår inte i nyhetsuppdraget.";
+      await this.recordImmediate(inv, tool, {}, "refused", why, "refused");
+      return result(tool.name, "Fel: " + why);
+    }
     // Connector tools: the bot's access and its owner's own connection (S-05).
     if (resolved?.refusal) {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", resolved.refusal, resolved.refusalCode);
@@ -983,12 +992,21 @@ export class ToolGateway {
     const needsApproval =
       !directRoutine && siteRuleDomain === null && (eff.rule === "ask" || (eff.rule === "ask_once_per_run" && !inv.approvedOnceTools.includes(tool.name)));
     const external = inv.tainted && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c));
+    // Narrow, owner-pinned authorization for a scheduled news desk. Apply
+    // the same target constraints even if no earlier call tainted the run.
+    const news = (inv.newsScoped || inv.memoryBlocked || inv.exchange) ? await newsDecision(this.app.db, inv, tool, args) : null;
+    if (news && !news.allow) {
+      await this.recordImmediate(inv, tool, {}, "refused", news.reason, "refused");
+      return result(tool.name, "Fel: " + news.reason);
+    }
+    if (news?.recipient) args = { ...args, recipient: news.recipient };
     // The operator selected free mode for their own work. Do not let an
     // inbound event, colleague, or a later steering note acquire that grant.
     const freeWork = external && !inv.preApproved && !!tool.connector && connectorWriteRuleCovers(tool) &&
       (eff.rule === "allow" || eff.rule === "allow_within") && (await this.autonomy(inv.botId)) === "free" &&
       !!(await editorialOrigin(this.app.db, inv));
-    const covered = freeWork || ((external || needsApproval) && !!tool.connector?.editorial &&
+    const covered = (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
+      ((external || needsApproval) && !!tool.connector?.editorial &&
       await coveredEditorialAction(this.app.db, inv, tool, args, eff));
     if (external && !inv.preApproved && !covered) {
       return this.park(
@@ -1032,6 +1050,7 @@ export class ToolGateway {
     if (resolved && (resolved.refusal || resolved.needsAuth)) return null;
     const tool = builtin ?? resolved?.tool;
     if (!tool || tool.toolClass !== "read" || isForbidden(tool.categories)) return null;
+    if (inv.newsSelection && !inv.newsSelection.has(tool.name)) return null;
     if (tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) return null;
     if (
       tool.browser || tool.writesMemory || tool.alwaysAsk || tool.approvalPolicy || tool.precheck || tool.startsExchange ||

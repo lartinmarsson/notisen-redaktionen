@@ -55,10 +55,11 @@ export function registerBoardRoutes(app: FastifyInstance, ctx: AppContext): void
     if (!assignee.modelId) throw conflict(`${assignee.name} har ingen modell vald och kan inte arbeta.`);
     const verifier = body.verifierBotId ? await own(body.verifierBotId, "kontrollant") : null;
     if (verifier?.id === assignee.id) throw badRequest("Kontrollanten får inte vara samma bot som den ansvariga.");
-    const { post } = await ctx.board.createTask(
+    const { post, reused } = await ctx.board.createTask(
       { type: "user", user },
       {
         title: body.title,
+        articleId: body.articleId,
         body: body.body,
         area: body.area ?? null,
         expected: body.expected,
@@ -70,6 +71,7 @@ export function registerBoardRoutes(app: FastifyInstance, ctx: AppContext): void
         chain: [],
       },
     );
+    if (reused) return ctx.board.get(post.id);
     reply.code(201);
     return { post, comments: [] };
   });

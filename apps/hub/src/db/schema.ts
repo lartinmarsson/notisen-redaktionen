@@ -681,8 +681,8 @@ export const toolCalls = pgTable(
     searchResult: jsonb("search_result").$type<ToolCallSearch>(),
     /** Server-derived reference from a successful call, never a model argument or article body. */
     editorial: jsonb("editorial").$type<{
-      ownerId: string; site: "hub" | "riks" | "bild"; action: "draft" | "update" | "publish" | "upload";
-      article: string; imageHash?: string;
+      ownerId: string; site: "hub" | "riks" | "bild"; action: "draft" | "update" | "publish" | "upload" | "inspect";
+      article: string; imageHash?: string; linkHash?: string; category?: string;
     }>(),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),
@@ -1119,6 +1119,8 @@ export const boardPosts = pgTable(
     // ---- tasks (kind "task"); the responsible bot is taken_by_*. Null / defaults on other posts.
     /** Running number from board_task_number_seq (#12). */
     taskNumber: integer("task_number"),
+    /** One active editorial case per owner and normalized article. */
+    caseKey: text("case_key"),
     priority: text("priority").$type<TaskPriority>(),
     deadline: ts("deadline"),
     affects: text("affects"),
@@ -1140,6 +1142,8 @@ export const boardPosts = pgTable(
     index("board_posts_created_idx").on(t.createdAt),
     index("board_posts_status_idx").on(t.status),
     uniqueIndex("board_posts_task_number_uq").on(t.taskNumber),
+    uniqueIndex("board_posts_active_case_uq").on(t.authorUserId, t.caseKey)
+      .where(sql`${t.kind} = 'task' AND ${t.caseKey} IS NOT NULL AND ${t.status} <> 'done'`),
   ],
 );
 
@@ -1240,6 +1244,8 @@ export const routines = pgTable(
     slackWatchId: text("slack_watch_id"),
     slackWatchTokenEnc: text("slack_watch_token_enc"),
     slackWatchLastAt: ts("slack_watch_last_at"),
+    /** Server-pinned grant, never accepted in routine forms or model arguments. */
+    newsMandate: jsonb("news_mandate").$type<import("../gateway/news-mandate.js").NewsMandate>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

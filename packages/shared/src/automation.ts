@@ -85,6 +85,13 @@ export type RoutinePausedReason = z.infer<typeof RoutinePausedReasonSchema>;
 export const RoutineSchema = z.object({
   id: IdSchema,
   botId: IdSchema,
+  /** Owner-facing description only. Grant creation is never accepted from a routine payload. */
+  newsMandate: z.object({
+    sourceBotId: IdSchema,
+    targetBotId: IdSchema,
+    category: z.enum(["sverige", "varlden"]),
+    allowFollowups: z.boolean(),
+  }).optional(),
   name: z.string(),
   /** What the bot does each time: the owner's own text (trusted). */
   task: z.string(),
@@ -181,7 +188,9 @@ export const CreateRoutineRequestSchema = z.object({
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 
 /** PATCH /routines/:id — any field; a new schedule recomputes nextRunAt. */
-export const UpdateRoutineRequestSchema = CreateRoutineRequestSchema.partial();
+export const UpdateRoutineRequestSchema = CreateRoutineRequestSchema.partial().extend({
+  revokeNewsMandate: z.literal(true).optional(),
+});
 export type UpdateRoutineRequest = z.infer<typeof UpdateRoutineRequestSchema>;
 
 /** GET /routines/:id, PATCH, POST /routines/:id/pause, /resume (resume also clears the failure count). */

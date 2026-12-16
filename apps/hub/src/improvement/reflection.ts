@@ -24,6 +24,8 @@ import { type BlockReason, botBlockReason, findBot, privateThreadId, publishBot 
 import { postSystemMessage } from "../services/messages.js";
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { weeklyEvidence } from "./weekly-evidence.js";
+import { professionalMemory } from "../services/professional-memory.js";
+import { roleReview } from "../proactive/watch.js";
 
 type ReflectionRow = typeof reflections.$inferSelect;
 
@@ -338,11 +340,20 @@ export class ReflectionService {
           notInArray(runs.trigger, ["reflection", "group_routing"]),
           // A scheduled page check with no AI step has no response to learn from.
           sql`not (${runs.trigger} = 'scan' and ${runs.status} = 'completed' and ${runs.steps} = 0)`,
+          // A verified, empty Slack poll is not a job sample. It must not
+          // push actual work off the list, even for one-minute routines.
+          sql`not (${runs.trigger} = 'routine' and ${runs.status} = 'completed' and exists (
+            select 1 from routine_runs rr where rr.id = ${runs.routineRunId} and rr.run_id = ${runs.id}
+              and rr.slack_window_incomplete is false and rr.delivered_to is null
+              and not exists (select 1 from tool_calls tc where tc.run_id = ${runs.id} and tc.tool_class <> 'read')
+          ))`,
           inArray(runs.status, ["completed", "failed", "stopped"]),
         ),
       )
       .orderBy(desc(runs.createdAt));
     const listed = runRows.slice(0, MAX_RUNS);
+    const lessons = this.app.config.autoMemory
+      ? await professionalMemory(db, bot, listed.map(r => r.id)) : [];
     const expensive = runRows.filter((r) => r.tokensIn >= 40_000 || r.steps >= 12)
       .sort((a, b) => b.tokensIn - a.tokensIn).slice(0, 3);
     // The person's own task text (messages they wrote), for the runs listed.
@@ -442,6 +453,11 @@ export class ReflectionService {
       "Uppgift: gå igenom din vecka nedan. Leta efter mönster: det som gick fel, det ägaren rättade eller ogillade, det du gör om och om igen.",
       "Föreslå förbättringar med propose_improvement (högst fem, bara det som verkligen hjälper) och skriv sist en kort sammanfattning (två–fyra meningar) av veckan och vad du föreslår.",
       "Ingenting ändras förrän ägaren säger ja.",
+      ...roleReview(bot.scanWatch),
+      ...(lessons.length ? [
+        "Erfarenheter från dina egna uppdrag. Granska exemplen. Föreslå bara en konkret, mätbar förbättring om mönstret fortfarande gäller. Inget nytt mandat.",
+        ...lessons.slice(0, 3).map(lesson => lesson.text + " " + lesson.examples.map(id => `[run ${id}]`).join(" ")),
+      ] : []),
       ...(evidence.length ? [
         "Jämför liknande uppdrag. Skilj tekniska fel från avslag och väntetid. Bevara arbetssätt som fått beröm. Tystnad är inget kvalitetsbevis.",
         "Ange konkreta exempel, en liten ändring och hur nästa vecka kan pröva den mot dagens tidsåtgång och antal rättelser. Behåll källkontroll och behörigheter.",
@@ -572,8 +588,12 @@ export class ReflectionService {
     const tail = count
       ? ` ${count === 1 ? "Ett förbättringsförslag väntar" : `${count} förbättringsförslag väntar`} på dig.`
       : " Inga förbättringsförslag den här veckan.";
-    const dm = await privateThreadId(db, bot.id);
-    await postSystemMessage(this.app, bot, dm, `Veckoreflektion: ${summary}${status === "done" ? tail : ""}`);
+    // Keep scheduled zero reports in reflection history. The owner still
+    // receives an answer to a manual check and can see failures.
+    if (count || run.manual || status !== "done") {
+      const dm = await privateThreadId(db, bot.id);
+      await postSystemMessage(this.app, bot, dm, `Veckoreflektion: ${summary}${status === "done" ? tail : ""}`);
+    }
     await this.logRow(row!, "reflection.finished", { status, runId: run.id, proposals: count, costUsd: run.costUsd });
     if (count) {
       await this.app.notifications

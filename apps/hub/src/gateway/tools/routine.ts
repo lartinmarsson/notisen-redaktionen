@@ -76,7 +76,7 @@ async function updateWatch(ctx: ToolContext, args: Proposal, task: string, sched
     if (match.sameTime && prior.delivery === delivery) return prior;
     const now = app.clock.now();
     const [changed] = await tx.update(routines).set({
-      delivery, sourceText: args.text, updatedAt: new Date(),
+      delivery, sourceText: args.text, updatedAt: new Date(), newsMandate: null,
       ...(!match.sameTime && { schedule, anchorAt: now, nextRunAt: nextOccurrence(schedule, now, now) }),
     }).where(and(
       eq(routines.id, prior.id), eq(routines.ownerId, ownerId), eq(routines.botId, botId),

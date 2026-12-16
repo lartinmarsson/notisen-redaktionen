@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot } from "@redaktionen/shared";
+import type { Bot, Routine } from "@redaktionen/shared";
 import { Dialog as RDialog } from "radix-ui";
 import { Pause, Play, X, Zap } from "lucide-react";
 import Link from "next/link";
@@ -29,7 +29,8 @@ function BriefDetailLoaded() {
   return data ? <BriefDetail settings={data} /> : null;
 }
 import { api } from "@/lib/api";
-import { upsertBoardTrigger, upsertConnectorTrigger, upsertWebhook } from "@/lib/proactive-queries";
+import { upsertBoardTrigger, upsertConnectorTrigger, upsertRoutine, upsertWebhook } from "@/lib/proactive-queries";
+import { useBots, useMeId } from "@/lib/queries";
 import { useSkills } from "@/lib/skills-queries";
 import { GroupDialog } from "../ui/group-field";
 import { openSkill, SkillSelect } from "../skills/skill-parts";
@@ -37,6 +38,44 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "../ui/toast";
 import { SlackChannelSetting } from "../slack/slack-channel-fact";
 import { SlackWatch } from "./slack-watch";
+
+function PublicationMandate({ routine }: { routine: Routine }) {
+  const me = useMeId();
+  const bots = useBots();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const grant = routine.newsMandate;
+  const source = bots.data?.find(b => b.id === routine.botId && b.ownerId === me);
+  if (!grant || !source || grant.sourceBotId !== source.id) return null;
+  const target = bots.data?.find(b => b.id === grant.targetBotId && b.ownerId === me);
+  async function revoke() {
+    setBusy(true);
+    try {
+      const updated = await api.updateRoutine(routine.id, { revokeNewsMandate: true });
+      upsertRoutine(qc, updated.routine);
+      toast.info("Publiceringsmandatet är återkallat. Rutinen finns kvar.");
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="space-y-2 rounded-lg border border-line p-3 text-[13.5px]" data-testid="news-mandate">
+      <h3 className="font-medium">Publiceringsmandat</h3>
+      <p className="text-text-2">
+        {source.name} får lämna över tips till {target?.name ?? "den utsedda boten"} för publicering i{" "}
+        {grant.category === "sverige" ? "Sverige och Blåljus" : "Världen"} utan extra godkännande.
+        {grant.allowFollowups && " Mandatet omfattar även uppföljningar."}
+      </p>
+      <p className="text-text-3">Om du ändrar uppgiften, schemat, färdigheten eller leveransen upphör mandatet.</p>
+      <Button variant="secondary" disabled={busy} onClick={() => void revoke()} data-testid="revoke-news-mandate">
+        Återkalla mandat
+      </Button>
+    </section>
+  );
+}
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -147,6 +186,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
       )}
 
       {s.kind === "routine" && <SlackWatch key={s.routine.id} routine={s.routine} />}
+      {s.kind === "routine" && s.routine.newsMandate && <PublicationMandate key={s.routine.id} routine={s.routine} />}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13.5px]">
         {relayInbox ? (

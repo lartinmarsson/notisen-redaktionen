@@ -1,0 +1,167 @@
+import { randomUUID as id } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import { expect, it } from "vitest";
+import { newsFailure } from "../src/automation/news-outcome.js";
+import * as schema from "../src/db/schema.js";
+import { editorialReceipt } from "../src/gateway/editorial.js";
+import type { Invocation } from "../src/gateway/gateway.js";
+import { grantNewsMandate, newsDecision } from "../src/gateway/news-mandate.js";
+import type { RegisteredTool } from "../src/gateway/types.js";
+import { sha256 } from "../src/lib/crypto.js";
+import { TEST_DATABASE_URL } from "./support/env.js";
+
+const { bots, users, threads, threadParticipants, connectors, connectorTools, routineRuns, routines, runs,
+  exchanges, messages, toolCalls } = schema;
+const url = "https://notisen.se/sverige/ett-uppslag";
+const evidence = "https://polisen.se/nyheter/test(1)?ort=Stockholm&ar=2026";
+const handoffText = "Granska uppslag. [Polisen](" + evidence + "#nyhet).";
+const task = "Bevaka svenska nyheter och lämna verifierade tips till redaktören.";
+const ownerId = id(), sourceBotId = id(), targetBotId = id(), routineId = id(), rr = id(), source = id(), target = id();
+const riksConnectorId = id(), leifConnectorId = id(), exchangeId = id(), message = id();
+const grant = { ownerId, sourceBotId, targetBotId, routineId, leifConnectorId, riksConnectorId,
+  taskHash: sha256(task), category: "sverige" as const, allowFollowups: true };
+
+it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single handoff and a proven target", async () => {
+  const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
+  await client.connect();
+  const rollback = new Error("rollback fixtures");
+  try {
+    await drizzle(client, { schema }).transaction(async db => {
+      await db.insert(users).values({ id: ownerId, name: "Test", email: ownerId + "@example.test" });
+      for (const [botId, threadId] of [[sourceBotId, source], [targetBotId, target]] as const) {
+        await db.insert(bots).values({ id: botId, ownerId, name: botId === sourceBotId ? "Bevakare" : "Redaktör",
+          autonomy: "free", avatar: { kind: "initial", initial: "T", color: "#003344" } });
+        await db.insert(threads).values({ id: threadId, type: "private" });
+        await db.insert(threadParticipants).values([{ threadId, userId: ownerId }, { threadId, botId }]);
+      }
+      const tools: Record<string, RegisteredTool> = {};
+      for (const [connectorId, endpoint, names] of [
+        [leifConnectorId, "https://leif.srv1589190.hstgr.cloud/mcp", ["search"]],
+        [riksConnectorId, "https://notisen.se/api/mcp", ["create_article", "publish_article", "get_article", "update_article"]],
+      ] as const) {
+        const slug = "test" + connectorId.slice(0, 8);
+        await db.insert(connectors).values({ id: connectorId, name: slug, slug, authMode: "oauth", kind: "remote",
+          iconColor: "#123456", iconInitial: "S", url: endpoint });
+        for (const name of names) {
+          const contentHash = sha256(name), modelName = slug + "__" + name;
+          const editorial = ({ search: "leif.search", create_article: "riks.draft", get_article: "riks.inspect",
+            update_article: "riks.update", publish_article: "riks.publish" } as const)[name];
+          await db.insert(connectorTools).values({ connectorId, name, modelName, contentHash, description: name,
+            inputSchema: {}, suggestedClass: "write", suggestedCategories: ["send_external"], toolClass: "write", categories: ["send_external"],
+            reviewed: true, reviewedHash: contentHash });
+          tools[name] = { name: modelName, toolClass: "write", categories: ["send_external"], reviewed: true,
+            connector: { id: connectorId, name: slug, reviewedHash: contentHash, editorial } } as RegisteredTool;
+        }
+      }
+      await db.insert(routines).values({ id: routineId, ownerId, botId: sourceBotId, name: task, task,
+        schedule: { kind: "interval", minutes: 30 }, anchorAt: new Date(), delivery: "decision", proposedByBot: true });
+      const binding = await grantNewsMandate(db, grant);
+      const now = new Date(binding.since + 100);
+      const [parent] = await db.insert(runs).values({ botId: sourceBotId, threadId: source, trigger: "routine",
+        routineId, routineRunId: rr, status: "running", startedAt: now, createdAt: now }).returning();
+      await db.insert(routineRuns).values({ id: rr, routineId, botId: sourceBotId, backgroundThreadId: source,
+        trigger: "schedule", status: "running", runId: parent!.id, createdAt: now, startedAt: now, scheduledFor: now });
+      const watch: Invocation = { botId: sourceBotId, ownerId, threadId: source, runId: parent!.id,
+        memoryBlocked: true, tainted: true, approvedOnceTools: [], humanSourceMessageId: null,
+        call: { id: id(), name: "test", arguments: "{}" }, signal: new AbortController().signal };
+      const search = tools.search!, create = tools.create_article!, publish = tools.publish_article!, edit = tools.update_article!;
+      const pass = async (inv: Invocation, tool: RegisteredTool, args: Record<string, unknown>) =>
+        (await newsDecision(db, inv, tool, args))?.allow === true;
+      const handoff = { startsHandoff: true } as RegisteredTool;
+      expect(await pass(watch, search, { q: "nytt" })).toBe(true);
+      expect(await pass(watch, search, { q: "nytt", to: "other" })).toBe(false);
+      expect(await pass({ ...watch, untrustedMail: true }, search, { q: "nytt" })).toBe(false);
+      expect(await pass(watch, { ...search, connector: { ...search.connector!, reviewedHash: "changed" } }, { q: "nytt" })).toBe(false);
+      expect(await pass(watch, handoff, { recipient: "Annan bot" })).toBe(false);
+      expect(await pass(watch, handoff, { recipient: "Redaktör" })).toBe(true);
+      await db.update(routineRuns).set({ trigger: "slack" }).where(eq(routineRuns.id, rr));
+      expect(await pass(watch, search, { q: "nytt" })).toBe(false);
+      await db.update(routineRuns).set({ trigger: "schedule", status: "completed" }).where(eq(routineRuns.id, rr));
+      await db.update(runs).set({ status: "completed" }).where(eq(runs.id, parent!.id));
+      const [child] = await db.insert(runs).values({ botId: targetBotId, threadId: target, trigger: "handoff",
+        exchangeId, status: "running", startedAt: now }).returning();
+      await db.insert(exchanges).values({ id: exchangeId, kind: "handoff", askerBotId: sourceBotId, askerOwnerId: ownerId,
+        askerRunId: parent!.id, targetBotId, targetOwnerId: ownerId, targetRunId: child!.id, threadId: target,
+        question: handoffText, chain: [sourceBotId], depth: 1, crossOwner: false, status: "accepted", expiresAt: now });
+      await db.insert(messages).values({ id: message, threadId: target, senderType: "bot", senderBotId: sourceBotId,
+        runId: child!.id, exchangeId, kind: "handoff", text: handoffText });
+      await db.update(runs).set({ triggerMessageId: message }).where(eq(runs.id, child!.id));
+      const editor: Invocation = { ...watch, botId: targetBotId, threadId: target, runId: child!.id,
+        exchange: { exchangeId, kind: "handoff", askerBotId: sourceBotId, askerOwnerId: ownerId, askerBotName: "Bevakare",
+          askerOwnerName: "Test", chain: [sourceBotId], crossOwner: false } };
+      const data = { status: "draft", title: "Test", author_slug: "test", category: "sverige",
+        sources: [{ url: "https://www.scb.se/nyheter.pdf" }, { url: evidence }] };
+      expect(await pass(editor, create, data)).toBe(true);
+      for (const bad of ["https://?", "https://localhost/", "https://user:pass@www.scb.se/",
+        "http://127.0.0.1/", "http://[::1]/", "https://i.local/", "https://bad-.se/", "file:///test"]) {
+        expect(await pass(editor, create, { ...data, sources: [...data.sources, { url: bad }] })).toBe(false);
+      }
+      expect(await pass(editor, create, { ...data, sources: [{ url: evidence + "1" }] })).toBe(false);
+      expect(await pass(editor, create, { ...data, sources: [{ url: evidence + "#avsnitt" }] })).toBe(true);
+      expect(await pass(editor, create, { ...data, status: "published" })).toBe(false);
+      expect(await pass(editor, create, { ...data, category: "varlden" })).toBe(false);
+      expect(await pass({ ...editor, exchange: { ...editor.exchange!, crossOwner: true } }, create, data)).toBe(false);
+      expect(await pass(editor, handoff, { recipient: sourceBotId })).toBe(false);
+      const article = id();
+      expect(await pass(editor, publish, { id: article })).toBe(false);
+      expect(await pass(editor, edit, { id: article, title: "Fel" })).toBe(false);
+      const action = { botId: targetBotId, runId: child!.id, connectorId: riksConnectorId, categories: [],
+        arguments: {}, toolClass: "write" as const, outcome: "ok" as const };
+      // A previously published article must be proven by this owner's
+      // publication and matching, fresh reads on both sides of the handoff.
+      const old = id();
+      const [previous] = await db.insert(runs).values({ botId: targetBotId, threadId: target,
+        trigger: "message", status: "completed" }).returning();
+      const priorAt = new Date(binding.since - 60000);
+      await db.insert(toolCalls).values({ ...action, runId: previous!.id, modelCallId: id(), tool: publish.name,
+        createdAt: priorAt, editorial: { article: old, ownerId, site: "riks", action: "publish" } });
+      await db.update(exchanges).set({ question: "Följ upp " + url, remaining: "Källa (" + evidence + ")." }).where(eq(exchanges.id, exchangeId));
+      const inspect = { ...action, tool: tools.get_article!.name, toolClass: "read" as const,
+        editorial: editorialReceipt("riks.inspect", { id: old }, JSON.stringify({
+          article: { id: old, status: "published", category: "sverige", url },
+        }), ownerId) };
+      await db.insert(toolCalls).values({ ...inspect, modelCallId: id() });
+      expect(await pass(editor, edit, { id: old, title: "Nytt" })).toBe(false);
+      await db.insert(toolCalls).values({
+        ...inspect, modelCallId: id(), runId: parent!.id, botId: sourceBotId, createdAt: priorAt,
+      });
+      expect(await pass(editor, edit, { id: old, title: "Nytt" })).toBe(true);
+      expect(await pass(editor, edit, { id: old, sources: [{ url }] })).toBe(false);
+      expect(await pass(editor, edit, { id: old, sources: data.sources })).toBe(true);
+      expect(await pass(editor, publish, { id: old })).toBe(false);
+      await db.update(exchanges).set({ question: "Följ upp ett annat uppslag" }).where(eq(exchanges.id, exchangeId));
+      expect(await pass(editor, edit, { id: old, title: "Nytt" })).toBe(false);
+      await db.insert(toolCalls).values({ ...action, modelCallId: id(), tool: create.name,
+        editorial: editorialReceipt("riks.draft", data, JSON.stringify({ article: { id: article, status: "draft" } }), ownerId) });
+      expect(await pass(editor, publish, { id: article })).toBe(true);
+      expect(await pass(editor, publish, { id: id() })).toBe(false);
+      expect(await pass(editor, edit, { id: article, title: "Nytt" })).toBe(true);
+      expect(await pass(editor, edit, { id: article, sources: [{ url: "https://www.scb.se/" }] })).toBe(false);
+      expect(await pass(editor, edit, { id: article, sources: data.sources })).toBe(true);
+      expect(await pass(editor, edit, { id: article, status: "published" })).toBe(false);
+      expect(await pass(editor, create, data)).toBe(false);
+      await db.update(routines).set({ task: "Ändrad uppgift" }).where(eq(routines.id, routineId));
+      expect(await pass(editor, publish, { id: article })).toBe(false);
+      await db.insert(toolCalls).values({ ...action, modelCallId: id(), tool: publish.name,
+        outcome: "refused", error: "Nyhetsmandatet är inaktuellt." });
+      expect((await newsFailure(db, child!))?.error).toContain("Publicering");
+      const [history] = await db.select().from(routineRuns).where(eq(routineRuns.id, rr));
+      expect(history?.status).toBe("failed");
+      expect(history?.error).toContain("inaktuellt");
+      throw rollback;
+    });
+  } catch (error) {
+    if (error !== rollback) throw error;
+  } finally { await client.end(); }
+});
+
+it("retains a server article reference only for the exact published article id and canonical link", () => {
+  const article = { id: id(), url, status: "published", category: "sverige" };
+  const read = (identity: string, value: typeof article) => editorialReceipt("riks.inspect", { id: identity }, JSON.stringify({ article: value }), ownerId);
+  expect(read(article.id, article)?.linkHash).toBe(sha256(url));
+  expect(read(id(), article)).toBeUndefined();
+  expect(read(article.id, { ...article, url: url.replace("notisen.se", "other.test") })).toBeUndefined();
+  expect(read(article.id, { ...article, status: "draft" })).toBeUndefined();
+});

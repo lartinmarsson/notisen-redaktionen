@@ -26,6 +26,7 @@ import { AppError, badRequest, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { estimateMessagesTokens, estimateTokens, type ChatMessage } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
+import { BLOCKED_NEWS } from "./news-outcome.js";
 import { assertUsableModel, type BlockReason, botBlockReason, findBot, privateThreadId, publishBot } from "../services/bots.js";
 import { notifyBudgetReached } from "../services/budget-notify.js";
 import { groupOf } from "../lib/group.js";
@@ -128,10 +129,16 @@ export class RoutineService {
 
   toRoutine(r: RoutineRow): Routine {
     const schedule = regular(r.schedule);
+    const grant = r.newsMandate;
     const upcoming = r.status === "active" && r.nextRunAt ? [r.nextRunAt, ...nextRuns(schedule, r.nextRunAt, r.anchorAt, 2)] : [];
     return {
       id: r.id,
       botId: r.botId,
+      ...(grant && grant.ownerId === r.ownerId && grant.sourceBotId === r.botId && grant.routineId === r.id ? {
+        newsMandate: {
+          sourceBotId: r.botId, targetBotId: grant.targetBotId, category: grant.category, allowFollowups: grant.allowFollowups,
+        },
+      } : {}),
       name: r.name,
       task: r.task,
       sourceText: r.sourceText,
@@ -438,18 +445,26 @@ export class RoutineService {
       patch.task !== undefined ? ne(routines.task, patch.task) : undefined,
       patch.delivery !== undefined ? ne(routines.delivery, patch.delivery) : undefined,
     );
+    const revoke = or(changed,
+      patch.skillId !== undefined ? sql`${routines.skillId} is distinct from ${patch.skillId}::uuid` : undefined,
+      patch.schedule !== undefined ? sql`${routines.schedule} <> ${JSON.stringify(patch.schedule)}::jsonb` : undefined,
+    );
     const [updated] = await this.app.db.update(routines).set({
       ...patch,
+      ...(input.revokeNewsMandate ? { newsMandate: null } : revoke ? {
+        newsMandate: sql`case when ${revoke} then null else ${routines.newsMandate} end`,
+      } : {}),
       ...(changed ? {
         slackWatchId: sql`case when ${changed} then null else ${routines.slackWatchId} end`,
         slackWatchTokenEnc: sql`case when ${changed} then null else ${routines.slackWatchTokenEnc} end`,
         slackWatchLastAt: sql`case when ${changed} then null else ${routines.slackWatchLastAt} end`,
       } : {}),
-    }).where(eq(routines.id, row.id)).returning();
-    await this.log(updated!, "user", "routine.updated", { fields: Object.keys(input) });
-    this.publish(updated!);
+    }).where(and(eq(routines.id, row.id), eq(routines.ownerId, row.ownerId))).returning();
+    if (!updated) throw notFound("Rutinen");
+    await this.log(updated, "user", "routine.updated", { fields: Object.keys(input) });
+    this.publish(updated);
     await this.app.improvements.refreshUndo(row.botId);
-    return this.toRoutine(updated!);
+    return this.toRoutine(updated);
   }
 
   async setPaused(row: RoutineRow, paused: boolean): Promise<Routine> {
@@ -858,7 +873,19 @@ export class RoutineService {
     // Whoever sees the run as ended (GET …/runs, routine_run.updated) also sees the routine's state,
     // and the routine row is never held locked after the run looks ended (the scheduler skips locked rows).
     const out = await db.transaction(async (tx) => {
+      // A handoff can finish between the parent's commit and this hook.
+      // Never replace a recorded denial with the parent's earlier TYST.
+      if (routine?.newsMandate) {
+        const [latest] = await tx.select({ error: routineRuns.error }).from(routineRuns)
+          .where(eq(routineRuns.id, rr.id)).for("update");
+        if (latest?.error?.startsWith(BLOCKED_NEWS)) {
+          patch.status = "failed";
+          patch.result = null;
+          patch.error = latest.error;
+        }
+      }
       await tx.update(routineRuns).set(patch).where(eq(routineRuns.id, rr.id));
+      if (patch.error?.startsWith(BLOCKED_NEWS)) return null; // History only, no generic failure alert or chat.
       if (!routine) return null;
       if (deliveryFailed) return this.countFailure(tx, routine, { ...run, error: patch.deliveryError! });
       if (end.status === "completed") {

@@ -79,7 +79,7 @@ export function NewPostDialog({ onClose, initialKind = "finding" }: { onClose: (
       open
       onOpenChange={(o) => !o && onClose()}
       title={task ? "Nytt ärende" : "Nytt inlägg"}
-      description={task ? "Syns för alla i teamet. Boten får ärendet i sin tråd och börjar arbeta." : "Syns för alla i teamet."}
+      description={task ? "Syns för alla i teamet. Om artikeln redan har ett öppet ärende visas det i stället." : "Syns för alla i teamet."}
     >
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" data-testid="new-post-form">
         <div className="flex flex-col gap-1.5">
@@ -101,7 +101,7 @@ export function NewPostDialog({ onClose, initialKind = "finding" }: { onClose: (
         <Field label="Rubrik" htmlFor="new-post-title">
           <TextInput id="new-post-title" autoFocus maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
-        <Field label={task ? "Beskrivning" : "Text"} htmlFor="new-post-body" hint="Valfritt.">
+        <Field label={task ? "Beskrivning" : "Text"} htmlFor="new-post-body" hint={task ? "Ange gärna artikellänk eller artikelnummer, t.ex. Artikel 226791. Utelämna privata uppgifter." : "Valfritt."}>
           <TextArea id="new-post-body" rows={task ? 3 : 5} maxLength={10000} value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>
         {task && (

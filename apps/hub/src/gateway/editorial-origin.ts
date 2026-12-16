@@ -69,12 +69,27 @@ export async function editorialOrigin(db: DbOrTx, inv: Invocation): Promise<"own
   const row = await privateRun(db, ownerId, botId, runId);
   if (!row || row.status !== "running" || row.threadId !== threadId) return null;
   if (!exchange) return rootOrigin(db, ownerId, botId, runId, row);
+  const link = await handoffParent(db, inv, row);
+  if (!link) return null;
+  const parent = await privateRun(db, ownerId, exchange.askerBotId, link.parent);
+  return parent && await rootOrigin(db, ownerId, exchange.askerBotId, link.parent, parent) ? "handoff" : null;
+}
+
+/** Reuse the same authenticated one-hop edge without treating a silent check
+ * as a general owner order. No task text or inherited history is authority. */
+export async function handoffParent(db: DbOrTx, inv: Invocation, current?: Awaited<ReturnType<typeof privateRun>>) {
+  const { ownerId, botId, runId, threadId, exchange } = inv;
+  if (!exchange || inv.scan || inv.reflection || inv.researchPart || inv.slack || exchange.crossOwner) return null;
+  const row = current ?? await privateRun(db, ownerId, botId, runId);
+  if (!row || row.status !== "running" || row.threadId !== threadId) return null;
   if (exchange.kind !== "handoff" || exchange.askerOwnerId !== ownerId || exchange.askerBotId === botId ||
       row.trigger !== "handoff" || !row.exchangeId || row.exchangeId !== exchange.exchangeId || row.messageExchange !== row.exchangeId ||
       row.sender !== "bot" || row.bot !== exchange.askerBotId || row.kind !== "handoff" || row.user ||
       row.routineId || row.routineRunId || row.messageRoutine) return null;
 
-  const [link] = await db.select({ parent: exchanges.askerRunId, chain: exchanges.chain })
+  const [link] = await db.select({ parent: exchanges.askerRunId, chain: exchanges.chain,
+    status: exchanges.status, question: exchanges.question, remaining: exchanges.remaining, files: exchanges.files,
+    created: exchanges.createdAt })
     .from(exchanges)
     .where(and(
       eq(exchanges.id, row.exchangeId), eq(exchanges.kind, "handoff"), eq(exchanges.threadId, threadId),
@@ -83,6 +98,5 @@ export async function editorialOrigin(db: DbOrTx, inv: Invocation): Promise<"own
       eq(exchanges.crossOwner, false), eq(exchanges.depth, 1), inArray(exchanges.status, ["running", "accepted"]),
     ));
   if (!link?.parent || link.chain.length !== 1 || link.chain[0] !== exchange.askerBotId) return null;
-  const parent = await privateRun(db, ownerId, exchange.askerBotId, link.parent);
-  return parent && await rootOrigin(db, ownerId, exchange.askerBotId, link.parent, parent) ? "handoff" : null;
+  return { ...link, parent: link.parent };
 }

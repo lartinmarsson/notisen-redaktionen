@@ -36,9 +36,14 @@ export interface Compactable {
  * Cuts old tool results and arguments when it is time, or at once with force (keeping fewer).
  * Returns true when something was cut (the state should be saved).
  */
-export function compactTurns(state: Compactable, opts: { force?: boolean } = {}): boolean {
-  if (!opts.force && estimateMessagesTokens(state.turns) < (state.compactedAt ?? 0) + COMPACT_EVERY) return false;
-  const keep = opts.force ? KEEP_RECENT_FORCED : KEEP_RECENT;
+export function compactTurns(state: Compactable, opts: { force?: boolean; news?: boolean } = {}): boolean {
+  const interval = opts.news ? 6000 : COMPACT_EVERY;
+  if (!opts.force && estimateMessagesTokens(state.turns) < (state.compactedAt ?? 0) + interval) return false;
+  // The model must see every page in its latest parallel batch before we shorten older results.
+  const lastBatch = opts.news ? state.turns.findLast(t => t.role === "assistant") : null;
+  const keep = opts.force ? KEEP_RECENT_FORCED : opts.news
+    ? Math.max(3, lastBatch?.role === "assistant" ? lastBatch.toolCalls?.length ?? 0 : 0)
+    : KEEP_RECENT;
   const toolTurns = state.turns.flatMap((t, i) => (t.role === "tool" ? [i] : []));
   let cut = false;
   for (const i of toolTurns.slice(0, -keep)) {

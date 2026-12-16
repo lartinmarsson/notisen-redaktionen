@@ -45,6 +45,8 @@ export type BoardActor = z.infer<typeof BoardActorSchema>;
 
 /** The task part of a post (kind "task"); the responsible bot is the post's takenBy. */
 export const BoardTaskSchema = z.object({
+  /** Public article number or UUID. Unrelated tasks and older posts have no article. */
+  articleId: z.string().optional(),
   /** Running number, shown as #12. */
   number: z.number().int(),
   priority: TaskPrioritySchema,
@@ -146,6 +148,7 @@ export type CreateBoardPostRequest = z.infer<typeof CreateBoardPostRequestSchema
  * bots that checks the work; leave it out and you check it yourself in the app. Response: BoardPostResponse (201).
  */
 export const CreateBoardTaskRequestSchema = z.object({
+  articleId: z.string().trim().min(1).max(64).optional(),
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
   expected: z.string().trim().min(1).max(2000),

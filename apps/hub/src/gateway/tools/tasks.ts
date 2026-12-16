@@ -27,12 +27,12 @@ export function parseDeadline(s: string): Date | null {
  */
 export const taskCreateTool = defineTool({
   name: "task_create",
-  description:
-    "Skapa ett ärende: ansvarig bot, \"Klart när\" och kontrollant. Annan ansvarig bot börjar direkt. Utan kontrollant kontrollerar din ägare.",
+  description: "Teamärende utan privat data. En ansvarig per artikel.",
   schema: z.object({
+    articleId: z.string().trim().min(1).max(64).optional().describe("Artikelnummer eller UUID."),
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(10000).optional(),
-    expected: z.string().trim().min(1).max(2000).describe("Hur man ser att det är löst."),
+    expected: z.string().trim().min(1).max(2000).describe("Klart när"),
     assignee: z.string().trim().min(1).max(200).optional().describe("Bot. Utelämnat = du."),
     verifier: z.string().trim().min(1).max(200).optional().describe("Annan bot än ansvarig."),
     priority: TaskPrioritySchema.optional(),
@@ -68,9 +68,10 @@ export const taskCreateTool = defineTool({
     if (chain.length > MAX_TASK_CHAIN) {
       throw new ToolRefusal(`Kedjan av ärenden är redan ${MAX_TASK_CHAIN} led lång, vilket är taket. Be din ägare om hjälp.`, "ask_too_deep");
     }
-    const { post, started } = await boardCall(() =>
+    const { post, started, reused } = await boardCall(() =>
       ctx.app.board.createTask(author, {
         title: args.title,
+        articleId: args.articleId,
         body: args.body ?? "",
         area: null,
         expected: args.expected,
@@ -83,6 +84,7 @@ export const taskCreateTool = defineTool({
       }),
     );
     const n = post.task!.number;
+    if (reused) return `Ärende #${n} finns redan (id: ${post.id}). Inget nytt uppdrag startades. Gör inget dubbelarbete. Lägg bara till nya sakuppgifter med board_comment, utan privata uppgifter.`;
     return started
       ? `Ärende #${n} är skapat (id: ${post.id}) och ${assignee.name} har fått det i sin tråd. Fortsätt inte själv med uppgiften.`
       : `Ärende #${n} är skapat (id: ${post.id}) med dig som ansvarig. Lämna bevis med task_submit när det är klart.`;
@@ -94,7 +96,7 @@ export const taskSubmitTool: RegisteredTool = {
   name: "task_submit",
   description:
     "Lämna in ett ärende du är ansvarig för: bevis på vad du gjort och hur du själv kontrollerat det mot \"Klart när\". " +
-    "Ärendet väntar sedan på kontroll; säg aldrig att det är klart förrän det är godkänt.",
+    "Läs tillbaka berörd artikel efter ändringar. Ändra inte status till klart förrän ärendet är godkänt.",
   schema: z.object({ id: IdArg, evidence: z.string().trim().min(1).max(5000) }),
   toolClass: "write",
   categories: [],
@@ -115,8 +117,7 @@ export const taskVerifyTool: RegisteredTool = {
   ...defineTool({
   name: "task_verify",
   description:
-    "Som kontrollant: godkänn eller underkänn ett ärende som väntar på kontroll. Kontrollera själv mot \"Klart när\" med dina verktyg " +
-    "(läs sajten, sök …) – lita inte bara på beviset. Underkänn med ett konkret skäl.",
+    "Kontrollera själv mot \"Klart när\" med verktyg och läs tillbaka berörd artikel, lita inte bara på beviset. Motivera avslag.",
   schema: z.object({
     id: IdArg,
     approve: z.boolean(),

@@ -585,6 +585,8 @@ describe("optional source discovery for a news monitor", () => {
   it("uses only known topics and public final URLs of readable pages from this exact run", () => {
     expect(previousTopics(["Hitta fler källor med pressmeddelanden från kommuner i Sverige"])).toEqual(["kommuner", "pressmeddelanden", "Sverige"]);
     expect(previousTopics(["Sluta bevaka polisen", "Hitta källor om polisen"])).toEqual([]);
+    expect(previousTopics(["Bevaka EU-rådets RSS för världsnyheter"])).toEqual(["världsnyheter", "EU-rådet", "RSS"]);
+    expect(previousTopics(["Sluta med världsnyheterna", "Bevaka EU-rådets RSS för världsnyheter"])).toEqual([]);
     for (const text of ["Leta inte efter myndighetskällor", "Tips via mejl, hitta fler kommunala källor", "Kolla källor från polisen på https://privat.example"]) {
       expect(previousTopics([text])).toEqual([]);
     }
@@ -670,6 +672,18 @@ describe("optional source discovery for a news monitor", () => {
 });
 
 describe("bot competencies", () => {
+  it("keeps no-op checks out of the inbox and only asks about a new decision", async () => {
+    const bot = await newBot(martin, { competencies: ["editor"] });
+    await scan(bot.id, suggest("Inget nytt."), suggest("Stängd skola", { action: "Ingen åtgärd behövs." }),
+      suggest("Fler källor", { action: "Lägg till ett RSS-flöde i min bevakning" }),
+      suggest("Inget svar från kommunen", { action: "Följ upp försenade besked om skolstängningen" }),
+      { text: "Klar." });
+    expect((await suggestionsOf(bot.id)).map(s => s.title)).toEqual(["Inget svar från kommunen"]);
+    const prompt = JSON.stringify(t.script.requests[0]);
+    expect(prompt).toContain("rubrik, bild och person");
+    expect(prompt).not.toContain("redan bevakade källor");
+  });
+
   it("uses the chosen competencies in chat and in a manual scan, with no schedule or role escalation", async () => {
     const instructions = "Föreslå vinklar för Luleå.";
     const bot = await newBot(martin, { instructions, competencies: ["operations", "inbox", "monitor"] });

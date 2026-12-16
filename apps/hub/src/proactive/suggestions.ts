@@ -167,6 +167,15 @@ export class SuggestionService {
     const { db } = this.app;
     const bot = await findBot(db, botId);
     if (!bot) return "Fel: Boten finns inte.";
+    // A routine's quiet acknowledgement is not an initiative. Keep this
+    // narrow: "Inget svar från kommunen" may be an actionable finding.
+    const empty = /^(?:tyst|allt (?:är )?(?:ok|lugnt)|avvakta|(?:inga (?:nyheter|ändringar|åtgärder|förslag|beslut)|inget (?:nytt|att (?:göra|föreslå|rapportera))|ingen åtgärd)(?: (?:behövs|krävs|just nu|i dag|sedan sist))?)$/u;
+    if (empty.test(dedupeKey(input.title)) || empty.test(dedupeKey(input.action))) {
+      return "Sparades inte. En kontroll utan en konkret ny åtgärd ska vara tyst.";
+    }
+    if (!input.proposeSources && /^(?:lägg till|anslut|aktivera) (?:(?:en|ett|nya|fler) )?(?:källa|källor|rss flöden?) (?:i|för|till) (?:min |din |den )?bevakning/u.test(dedupeKey(input.action))) {
+      return "Sparades inte. Använd källförslaget med proposeSources när bevakningen tillåter det och källorna har lästs.";
+    }
     if (watchCompetencies(bot.scanWatch).some((role) => role !== "operations") &&
       !input.boardPostId && !input.sources.length) {
       return "Sparades inte. Ange minst en källa i sources. Använd en neutral beteckning för ett konfidentiellt tips utan uppgifter om tipsaren.";

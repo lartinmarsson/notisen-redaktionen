@@ -51,6 +51,7 @@ import {
   spentTodayUsd,
 } from "../services/bots.js";
 import { notesForPrompt } from "../services/memory.js";
+import { professionalMemory, relevantExperience } from "../services/professional-memory.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toModel, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
@@ -70,6 +71,7 @@ import { emptyRunState, type RunState } from "./state.js";
 import { stampPersonText, stampRunStart } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
+import { newsFailure } from "../automation/news-outcome.js";
 import { type SlackPlan, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
@@ -102,6 +104,7 @@ import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCh
 import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckApplies, scheduleReceipt, startQuickAck } from "./ack.js";
 import { wantsReceipt } from "./ack-message.js";
 import { compactTurns } from "./compact.js";
+import { newsContext, newsTools, newsToolNames, type NewsContext } from "./news-context.js";
 import { callWithRetry } from "./model-retry.js";
 import { ModelCooldowns } from "./model-cooldowns.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
@@ -215,7 +218,9 @@ interface ActiveLoop {
 interface RunCtx extends AckRun {
   unfinishedSlack?: SlackPlan;
   readOnlySlackReview?: boolean;
+  news?: NewsContext;
   memorySelection?: RunRow["memorySelection"];
+  experience?: string | null;
   scanHasPosts?: boolean;
   checkedWatch?: BotRow["scanWatch"];
   scanCheck?: BotRow["scanCheck"];
@@ -868,9 +873,13 @@ export class RunEngine implements AgentEngine {
     await publishBot(this.app, bot.id);
 
     try {
+      rc.news = await newsContext(db, claimed, owner.id);
       if (fresh) {
         await this.initState(rc);
-        rc.state.foundTools = await this.app.gateway.rememberedTools(rc.run, rc.owner.id, rc.state);
+        // The small news catalog also works for bots configured for on-demand loading.
+        // No tool from an unrelated earlier conversation needs to be looked up.
+        rc.state.foundTools = rc.news ? [...newsToolNames(rc.news)].filter(n => n.includes("__"))
+          : await this.app.gateway.rememberedTools(rc.run, rc.owner.id, rc.state);
         // R-10: a run that starts with a skill (a skill's run, a routine's or trigger's skill).
         if (rc.run.skillId) {
           const found = await this.app.skills.forRunStart(rc.run.skillId);
@@ -971,7 +980,7 @@ export class RunEngine implements AgentEngine {
       // The last allowed step: no tools, and the bot writes what it has (the work is not lost).
       const finalStep = rc.run.steps >= cap - 1;
       if (finalStep && rc.state.turns.at(-1)?.content !== FINAL_STEP_NOTE) rc.state.turns.push({ role: "user", content: FINAL_STEP_NOTE });
-      if (compactTurns(rc.state)) await this.saveState(rc);
+      if (compactTurns(rc.state, { news: !!rc.news && !rc.state.humanSourceMessageId })) await this.saveState(rc);
       // Not repeated when the run already shows it (drive set it): a repeated "Tänker …" could land after the
       // quick line and replace it.
       const statusLine = (rc.run.steps === 0 && rc.ackLine) || "Tänker …";
@@ -1302,12 +1311,15 @@ export class RunEngine implements AgentEngine {
   private async initFromTrigger(rc: RunCtx, turn: string, opts: { tainted?: boolean } = {}): Promise<void> {
     const { db, config } = this.app;
     // The row may have waited in the queue: the history runs up to the run's start, without it.
-    const h = await buildHistory(db, rc.run.threadId, rc.run.createdAt, config.contextHistoryTokens, {
+    // Checks use recent corrections without moving the chat anchor or replaying past tool responses.
+    const lean = !!rc.news || backgroundRun(rc.run);
+    const budget = lean ? Math.min(1200, config.contextHistoryTokens) : config.contextHistoryTokens;
+    const h = await buildHistory(db, rc.run.threadId, rc.run.createdAt, budget, {
       excludeId: rc.run.triggerMessageId,
       botId: rc.bot.id,
-      traceRuns: config.contextToolTraceRuns,
-      anchor: true,
-      replay: { maxAgeMs: config.contextResultMs, maxTokens: config.contextResultTokens },
+      traceRuns: lean ? 0 : config.contextToolTraceRuns,
+      anchor: lean ? "read" : true,
+      replay: lean ? null : { maxAgeMs: config.contextResultMs, maxTokens: config.contextResultTokens },
     });
     rc.state.history = h.messages;
     rc.state.turns.push({ role: "user", content: turn });
@@ -2058,18 +2070,29 @@ export class RunEngine implements AgentEngine {
         linked: notes.linkedIds ?? [],
       } : null;
     }
-    const tools = runTools.specs;
+    const news = !rc.state.humanSourceMessageId ? rc.news : undefined;
+    const tools = news ? newsTools(runTools.specs, news) : runTools.specs;
     rc.state.toolSearch = runTools.search;
     // Recorded on the run (it outlives the run's state) so the app and debugging see which mode was used.
     const mode = runTools.search ? "search" : "all";
     if (rc.run.toolLoading !== mode && rc.run.trigger !== "brief") await this.updateRun(rc, { toolLoading: mode });
-    const directory = slackReview ? "" : await this.app.exchanges.directoryText(rc.bot);
+    const directory = slackReview || news ? "" : await this.app.exchanges.directoryText(rc.bot);
+    // At most one process hint per run. It is not a saved instruction, does
+    // not cross owners and does not add work to read-only Slack decisions.
+    if (rc.experience === undefined && rc.bot.smartMemory && rc.bot.autoMemory && this.app.config.autoMemory &&
+        !slackReview && !slack && !rc.run.groupId && !exchange?.crossOwner &&
+        (rc.run.trigger === "message" || rc.run.trigger === "routine" || rc.run.trigger === "handoff")) {
+      const lessons = await professionalMemory(db, rc.bot);
+      rc.experience = lessons.length ? relevantExperience(lessons, await this.taskText(rc), rc.run.trigger === "handoff") : null;
+    }
     const system = buildSystemPrompt({
       bot: rc.bot,
       slackReview,
+      news,
       owner: rc.owner,
       notes: notes.profile,
       recalledNotes: notes.recalled,
+      experience: rc.experience,
       // Speed: only the date is in the prompt (the time is on the messages), so its start stays the same between runs.
       now: new Date(),
       directory,
@@ -2083,7 +2106,7 @@ export class RunEngine implements AgentEngine {
       trigger:
         rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" || rc.run.trigger === "connector_trigger" ? rc.run.trigger : null,
       skills:
-        slackReview || rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
+        slackReview || news || rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
       slack,
       toolSearch: runTools.search,
@@ -2092,8 +2115,8 @@ export class RunEngine implements AgentEngine {
       hasApps: runTools.search || tools.some((t) => !this.app.tools.get(t.name)),
       research: tools.some((t) => t.name === "delegate_research"),
       modelSettings: tools.some(t => t.name === "configure_models"),
-      areaHints: slackReview ? [] : await this.areaHints(rc, exchange !== null || slack !== null),
-      workFiles: slackReview ? undefined : await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
+      areaHints: slackReview || news ? [] : await this.areaHints(rc, exchange !== null || slack !== null),
+      workFiles: slackReview || news?.role === "editor" ? undefined : await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
     rc.system = system;
     const buildChat = (): ChatMessage[] => [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
@@ -2464,6 +2487,8 @@ export class RunEngine implements AgentEngine {
 
   private invocationBase(rc: RunCtx) {
     return {
+      newsScoped: !!rc.news,
+      newsSelection: rc.news && !rc.state.humanSourceMessageId ? newsToolNames(rc.news) : undefined,
       webReads: rc.webReads,
       runId: rc.run.id,
       botId: rc.bot.id,
@@ -2627,9 +2652,11 @@ export class RunEngine implements AgentEngine {
       if (rc.unfinishedSlack && rc.run.routineRunId && slackWindowComplete(rc.unfinishedSlack, rc.state.turns)) {
         await tx.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, rc.run.routineRunId));
       }
+      const blocked = await newsFailure(tx, rc.run);
       const [row] = await tx
         .update(runs)
-        .set({ status: "completed", statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true,
+        .set({ status: blocked ? "failed" : "completed", error: blocked?.error ?? null,
+          statusLine: null, endedAt: new Date(), state: null, tainted: rc.state.tainted === true,
           untrustedMail: rc.state.mailSource === true,
           memorySelection: rc.memorySelection })
         .where(eq(runs.id, rc.run.id))
@@ -2646,20 +2673,22 @@ export class RunEngine implements AgentEngine {
       }
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
-      await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
+      if (!blocked) await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
       const notice = rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer);
-      return { run: row!, notice };
+      return { run: row!, notice, blocked };
     });
     if (!finished) return false;
-    const { run: done, notice } = finished;
+    const { run: done, notice, blocked } = finished;
+    if (blocked?.parentHistory) await this.app.routines.publishRun(blocked.parentHistory);
     if (notice) publishMessageCreated(this.app, rc.bot, notice);
     await saveTranscript(db, this.app.config, done, rc.state).catch((err) => console.error("transcript save failed", err));
     rc.run = done;
     this.publishRun(rc);
     await publishBot(this.app, rc.bot.id);
-    await this.logFinished(rc.run, rc.bot, "completed");
-    await this.app.exchanges.runEnded(done, { status: "completed", answer });
-    await this.automationEnded(done, { status: "completed", answer, tainted: rc.state.tainted });
+    const status = blocked ? "failed" : "completed";
+    await this.logFinished(rc.run, rc.bot, status, blocked?.error);
+    await this.app.exchanges.runEnded(done, { status, answer: blocked ? null : answer });
+    await this.automationEnded(done, { status, answer: blocked ? null : answer, tainted: rc.state.tainted });
     // Group chat: @Namn in the reply hands the floor on (queued), then the next turn starts.
     if (done.groupId) await this.app.groups.afterTurn(done);
     await this.drain(done.threadId);

@@ -231,7 +231,7 @@ export class TransferService {
           .where(eq(bots.id, bot.id))
           .returning();
         const own = { ownerId: to.id };
-        await tx.update(routines).set({ ...own, slackWatchId: null, slackWatchTokenEnc: null, slackWatchLastAt: null })
+        await tx.update(routines).set({ ...own, slackWatchId: null, slackWatchTokenEnc: null, slackWatchLastAt: null, newsMandate: null })
           .where(eq(routines.botId, bot.id));
         await tx.update(webhooks).set(own).where(eq(webhooks.botId, bot.id));
         await tx.update(boardTriggers).set(own).where(eq(boardTriggers.botId, bot.id));
