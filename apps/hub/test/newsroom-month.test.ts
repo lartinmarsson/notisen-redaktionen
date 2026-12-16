@@ -120,7 +120,8 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       }
     }
     expect(published.size).toBe(count);
-    expect(await db.select().from(approvals).where(eq(approvals.ownerId, owner.user.id))).toHaveLength(0);
+    // Other test files share the owner. Count every decision for either bot in this simulation.
+    expect(await db.select().from(approvals).where(inArray(approvals.botId, [source.id, target.id]))).toHaveLength(0);
     console.log(JSON.stringify({ days, published: published.size, prevented: days - count, missing }));
   } finally {
     await db.delete(connectors).where(inArray(connectors.id, [leif, riks]));

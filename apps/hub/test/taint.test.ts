@@ -64,13 +64,16 @@ describe("memory after outside content (M-04/G-07)", () => {
     expect(approval.reason).toBe("external_content");
     expect(approval.summary).toContain("Uppdraget har läst innehåll utifrån");
     expect(approval.summary).toContain(`"${PLANTED}"`);
-    expect(approval.arguments).toEqual({ text: PLANTED, scope: "user" });
+    // The page's claim is not a personal fact supplied by the owner.
+    expect(approval.summary).toContain("bara den här boten");
+    expect(approval.arguments).toEqual({ text: PLANTED, scope: "bot" });
     expect(await notesOf(bot.id)).toHaveLength(0);
 
     await martin.post(`/approvals/${approval.id}/decision`, { decision: "allow_once" });
     expect((await martin.waitForRun(sent.runId!)).status).toBe("completed");
     const notes = await notesOf(bot.id);
     expect(notes.map((n) => n.text)).toEqual([PLANTED]);
+    expect(notes[0]).toMatchObject({ scope: "bot", botId: bot.id });
     expect(notes[0]!.sourceMessageId).toBe(sent.messageId);
   });
 
