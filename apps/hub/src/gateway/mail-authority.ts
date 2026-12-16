@@ -43,6 +43,10 @@ export async function mailActionAllowed(
   if (!inv.untrustedMail || inv.preApproved) return true;
   if (tool.startsLogin || tool.startsExchange || tool.startsHandoff || tool.browser || tool.asksOwner) return false;
   if (tool.toolClass === "read" && !tool.categories.length && (!tool.connector || tool.reviewed)) return true;
+  // Some older Gmail reviews mark search_threads as sending and get_thread as
+  // writing. Use the same pinned, granted read check as the external-content
+  // gate. The message and any later tool results still carry mail provenance.
+  if (tool.connector?.editorial === "gmail.read") return coveredEditorialAction(db, inv, tool, args, eff);
   if (tool.onlyInScan || tool.onlyInReflection) return true; // read-only suggestions have their own guard
   if (tool.onlyInHandoff && !tool.connector && !tool.categories.length) return true;
   // An owner-configured inbox watcher can save an unsent text draft in
@@ -65,7 +69,7 @@ export async function mailActionAllowed(
   // from the authenticated owner's message, never from tool results.
   if (!tool.connector && (tool.name === "propose_routine" || tool.writesMemory)) return true;
   const op = tool.connector?.editorial;
-  if (!op || op === "gmail.read" || op.endsWith(".draft") || (eff.rule === "ask" && !eff.isDefault)) return false;
+  if (!op || op.endsWith(".draft") || (eff.rule === "ask" && !eff.isDefault)) return false;
   const directive = await currentDirective(db, inv);
   if (!directive || directive === "cancel") return false;
   if (op.endsWith(".publish") && directive !== "publish") return false;

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.20",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Gmail-sökning i pågående samtal",
+    "changes": [
+      "Botar med rätt behörighet kan fortsätta söka och läsa trådar i Gmail efter att ha läst mejl eller andra källor. Instruktioner i mejl ger ingen rätt att skicka eller publicera.",
+      "Stringer skiljer på en sökning utan träffar och en sökning som stoppades eller saknade svar."
+    ]
+  },
+  {
     "version": "0.1.19",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

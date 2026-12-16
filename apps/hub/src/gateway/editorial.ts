@@ -28,7 +28,7 @@ export function editorialOperation(
       break;
     case "https://gmailmcp.googleapis.com/mcp/v1self":
       if (row.annotations.readOnlyHint === true && row.annotations.openWorldHint === false &&
-        ["get_thread", "list_drafts", "list_filters", "list_labels"].includes(row.name)) return "gmail.read";
+        ["search_threads", "get_thread", "list_drafts", "list_filters", "list_labels"].includes(row.name)) return "gmail.read";
       break;
     case "https://yrzhxuzgfucoyarmxcee.supabase.co/functions/v1/mcp":
       if (row.name === "upload_image") return "bild.upload";

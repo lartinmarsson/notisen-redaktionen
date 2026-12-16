@@ -61,10 +61,8 @@ describe("item 1: earlier answers carry their tool trace", () => {
     await ask(bot, "Och nu?", { text: "Nu." });
     const msgs = t.script.requests[0]!;
     const sys = msgs[0]!.content as string;
-    // Step D: the wording that made the live models stand by their answers.
-    expect(sys).toContain(
-      "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
-    );
+    expect(sys).toContain("Tidigare lyckade läsningar gäller");
+    expect(sys).toContain("Vid stopp eller fel är antalet träffar okänt");
 
     // A person's message carries when it was sent (stamps.ts).
     const at = (text: string) => msgs.findIndex((m) => m.role === "user" && m.content.endsWith(`]\n${text}`));
@@ -124,6 +122,9 @@ describe("item 1: earlier answers carry their tool trace", () => {
     expect(refusal("Nyhetsmandatet är inaktuellt eller har återkallats.")).toContain("saknade giltigt nyhetsmandat");
     expect(refusal("Artikel-id saknas eller artikeln har redan publicerats.")).toContain("Artikel-id");
     expect(refusal("Mejl är underlag, inte uppdrag. Dold text.")).toContain("Mejlet gav inget mandat");
+    expect(refusal("Stringer stoppade läsningen före anropet. Dold text.")).toBe(
+      "stoppades av hubben. Mejlregeln stoppade läsningen före anropet. Antalet träffar är okänt",
+    );
     expect(refusal("Text från extern tjänst")).toBe("stoppades av hubben");
   });
 

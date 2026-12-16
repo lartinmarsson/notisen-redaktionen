@@ -1741,8 +1741,12 @@ export class ConnectorService {
         code: "connector_unreachable",
       });
     }
-    const { text, isError } = formatToolResult(result, cfg.resultMaxChars);
+    const { text, isError, empty } = formatToolResult(result, cfg.resultMaxChars);
     if (isError) throw new ToolError(`${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
+    // Gmail can return a genuine empty result as JSON. A missing payload carries no such evidence.
+    if (empty && editorialOperation(connector, row) === "gmail.read") {
+      throw new ToolError(`${connector.name} saknade ett läsbart svar. Antalet träffar är okänt.`, { code: "connector_error" });
+    }
     return text;
   }
 

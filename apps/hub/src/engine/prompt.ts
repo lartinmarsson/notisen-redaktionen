@@ -125,7 +125,7 @@ export function buildSystemPrompt(input: {
     ...(bot.autonomy === "free" ? [
       "- Tydlig privat rutinorder från ägaren: anropa propose_routine direkt per uppgift med ägarens ord och schema. Fråga om något saknas. Bekräfta med nästa tid först efter verktygssvar.",
     ] : []),
-    "- I historiken syns dina tidigare verktygsanrop med utfall men utan resultat. Du såg resultaten när du svarade, så dina tidigare svar gäller som de står: ta inte tillbaka dem och skriv inte att du saknar underlag för dem. Behöver du ett resultat igen, anropa verktyget på nytt.",
+    "- Historiken visar verktygsanropens utfall. Tidigare lyckade läsningar gäller även när resultatet har tagits bort. Hämta det igen vid behov. Vid stopp eller fel är antalet träffar okänt. Ange vad som hindrade läsningen. Byt inte konto eller sökord för att kringgå ett stopp.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
     "- Börja arbeta direkt. Håll arbetsstegen utanför chatten om ingen ber om dem. Ett svar utan verktygsanrop avslutar uppdraget. Fortsätt tills du är klar eller behöver ägarens besked.",

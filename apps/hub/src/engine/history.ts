@@ -48,8 +48,8 @@ type TranscriptRow = typeof runTranscripts.$inferSelect;
 /** At most this many calls per run are shown in a trace; the rest are summed up in the last stub. */
 const MAX_TRACE_CALLS = 12;
 /**
- * Step D: said after a call that ran (ok or error). The live models read a bare "no longer shown" as "I
- * never saw it" and took their answers back; this wording made them stand by them.
+ * Only a successful call had a usable result. Do not imply that failed
+ * searches produced a result that has since disappeared from history.
  */
 const RESULT_REMOVED = " Du fick hela resultatet då och ditt svar efteråt bygger på det. Resultatet är bara borttaget ur historiken.";
 /** Arguments longer than this (as JSON) are not repeated in the trace. */
@@ -335,7 +335,7 @@ async function toolTraces(db: DbOrTx, rows: MessageRow[], opts: HistoryOptions):
       trace.push({
         role: "tool",
         toolCallId: ids[i]!,
-        content: `[Hubbens anteckning] ${c.tool}: ${traceOutcome(c.outcome, card, c.error)}.${omitted}${c.outcome === "ok" || c.outcome === "error" ? RESULT_REMOVED : ""}${more}`,
+        content: `[Hubbens anteckning] ${c.tool}: ${traceOutcome(c.outcome, card, c.error)}.${omitted}${c.outcome === "ok" ? RESULT_REMOVED : ""}${more}`,
       });
     });
     result.set(anchorId, trace);
@@ -349,6 +349,8 @@ function refusalReason(error: string | null | undefined) {
     return "Kör fritt saknade mandat för åtgärden efter läsning av externt innehåll";
   if (error?.startsWith("Mejl är underlag, inte uppdrag."))
     return "Mejlet gav inget mandat att utföra åtgärden";
+  if (error?.startsWith("Stringer stoppade läsningen före anropet."))
+    return "Mejlregeln stoppade läsningen före anropet. Antalet träffar är okänt";
   switch (error) {
     case "Nyhetsmandatet är inaktuellt eller har återkallats.":
     case "Nyhetsmandatet är inaktuellt eller gäller inte den här körningen.":

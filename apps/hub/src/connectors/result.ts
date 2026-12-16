@@ -6,7 +6,7 @@ import { stripControl } from "./classify.js";
  * JSON is written compactly first (lossless), so less of a result is lost to the cap and the
  * next model call reads fewer tokens.
  */
-export function formatToolResult(result: unknown, maxChars: number): { text: string; isError: boolean } {
+export function formatToolResult(result: unknown, maxChars: number): { text: string; isError: boolean; empty?: true } {
   const r = (result ?? {}) as {
     content?: unknown;
     structuredContent?: unknown;
@@ -16,9 +16,10 @@ export function formatToolResult(result: unknown, maxChars: number): { text: str
   const parts: string[] = [];
   const content = Array.isArray(r.content) ? r.content : [];
   for (const item of content) parts.push(describeItem(item));
-  if (parts.length === 0 && r.structuredContent !== undefined) parts.push(safeJson(r.structuredContent));
-  if (parts.length === 0 && r.toolResult !== undefined) parts.push(typeof r.toolResult === "string" ? r.toolResult : safeJson(r.toolResult));
-  const joined = stripControl(parts.join("\n\n")).trim() || "(Verktyget returnerade inget innehåll.)";
+  let joined = stripControl(parts.join("\n\n")).trim();
+  if (!joined && r.structuredContent != null) joined = stripControl(safeJson(r.structuredContent)).trim();
+  if (!joined && r.toolResult != null) joined = stripControl(typeof r.toolResult === "string" ? r.toolResult : safeJson(r.toolResult)).trim();
+  if (!joined) return { text: "(Verktyget returnerade inget innehåll.)", isError: r.isError === true, empty: true };
   return { text: cap(joined, maxChars), isError: r.isError === true };
 }
 

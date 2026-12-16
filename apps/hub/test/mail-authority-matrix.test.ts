@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import type { AppContext } from "../src/context.js";
 import type { DbOrTx } from "../src/db/client.js";
-import type { EditorialOperation } from "../src/gateway/editorial.js";
+import { coveredEditorialAction, editorialOperation, type EditorialOperation } from "../src/gateway/editorial.js";
 import { ToolGateway, type Invocation } from "../src/gateway/gateway.js";
 import { isMailSource, mailActionAllowed } from "../src/gateway/mail-authority.js";
 import { scheduleFollowupTool } from "../src/gateway/tools/followup.js";
@@ -129,6 +129,42 @@ it("Kör fritt keeps ordinary reads and authorized work but never treats incomin
   expect(checked).toBe(perRound * rounds);
   expect(Object.values(counts).every(n => n > 0)).toBe(true);
   console.info("mail-authority-matrix", JSON.stringify({ checked, perRound, rounds, counts }));
+});
+
+it("recognizes reviewed Gmail reads only at the pinned endpoint and within the existing grant", async () => {
+  const gmail = { kind: "remote", url: "https://gmailmcp.googleapis.com/mcp/v1self" };
+  const annotations = { readOnlyHint: true, openWorldHint: false, destructiveHint: false };
+  const row = { name: "search_threads", reviewed: true, reviewedHash: "v1", contentHash: "v1", annotations };
+  for (const app of [{ ...gmail, kind: "local" }, { ...gmail, url: gmail.url + "/other" }, { ...gmail, url: "https://example.invalid" }]) {
+    expect(editorialOperation(app, row)).toBeUndefined();
+  }
+  for (const override of [
+    { reviewed: false }, { contentHash: "v2" }, { reviewedHash: null }, { name: "send_message" }, { name: "create_draft" },
+    ...[{ openWorldHint: true }, { destructiveHint: true }, { readOnlyHint: false }].map(hints => ({ annotations: { ...annotations, ...hints } })),
+  ]) expect(editorialOperation(gmail, { ...row, ...override })).toBeUndefined();
+
+  for (const name of ["search_threads", "get_thread"]) {
+    const op = editorialOperation(gmail, { ...row, name });
+    expect(op).toBe("gmail.read");
+    const tool = connector(name, name === "search_threads" ? "read" : "write", ["send_external"], op);
+    const inv: Invocation = {
+      botId: "bot", ownerId: "owner", threadId: "thread", runId: "test", signal,
+      humanSourceMessageId: "user", tainted: true, untrustedMail: true, approvedOnceTools: [],
+      call: { id: "read", name, arguments: "{}" },
+    };
+    const check = (args: Record<string, unknown>, rule: ToolRule, overrides: Partial<RegisteredTool> = {}) =>
+      mailActionAllowed({} as DbOrTx, inv, { ...tool, ...overrides }, args, { rule, isDefault: false });
+    // Outside material from another app can precede the very first Gmail search.
+    const external = { ...inv, untrustedMail: false };
+    expect(await coveredEditorialAction({} as DbOrTx, external, tool, {}, { rule: "allow", isDefault: true })).toBe(true);
+    expect(await coveredEditorialAction({} as DbOrTx, external, tool, {}, { rule: "ask", isDefault: false })).toBe(false);
+    expect(await check({}, "allow")).toBe(true);
+    expect(await check({}, "ask")).toBe(false);
+    expect(await check({}, "ask_once_per_run")).toBe(false);
+    expect(await check({}, "allow", { categories: ["send_external", "delete"] })).toBe(false);
+    expect(await check({}, "allow", { reviewed: false })).toBe(false);
+    expect(await check({ nested: ["workspace:/workspace/note.txt"] }, "allow")).toBe(false);
+  }
 });
 
 it("keeps ordinary reads available but rejects other capabilities attached to a read", async () => {
