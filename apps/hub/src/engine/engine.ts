@@ -218,6 +218,7 @@ interface ActiveLoop {
 interface RunCtx extends AckRun {
   unfinishedSlack?: SlackPlan;
   readOnlySlackReview?: boolean;
+  verifiedSlackUpdate?: SlackPlan["privateUpdate"];
   news?: NewsContext;
   memorySelection?: RunRow["memorySelection"];
   experience?: string | null;
@@ -948,6 +949,7 @@ export class RunEngine implements AgentEngine {
           if (empty && await this.tryComplete(rc)) return;
           if (complete) {
             rc.readOnlySlackReview = plan.readOnly === true;
+            if (!empty) rc.verifiedSlackUpdate = plan.privateUpdate;
             // Keep recent instructions without replaying old tool results. Never move the DM's history anchor.
             const recent = await buildHistory(db, rc.run.threadId, rc.run.createdAt,
               Math.min(this.app.config.contextHistoryTokens, 1200), { botId: rc.bot.id, traceRuns: 0, anchor: "read" });
@@ -2661,6 +2663,7 @@ export class RunEngine implements AgentEngine {
       if (waiting.some((m) => !rc.state.injectedMessageIds.includes(m.id))) return null;
       if (rc.unfinishedSlack && rc.run.routineRunId && slackWindowComplete(rc.unfinishedSlack, rc.state.turns)) {
         await tx.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, rc.run.routineRunId));
+        rc.verifiedSlackUpdate = rc.unfinishedSlack.privateUpdate;
       }
       const blocked = await newsFailure(tx, rc.run);
       const [row] = await tx
@@ -2684,7 +2687,7 @@ export class RunEngine implements AgentEngine {
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
       if (!blocked) await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
-      const notice = rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer);
+      const notice = rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer, rc.verifiedSlackUpdate);
       return { run: row!, notice, blocked };
     });
     if (!finished) return false;

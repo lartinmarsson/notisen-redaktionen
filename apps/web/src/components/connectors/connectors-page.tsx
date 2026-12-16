@@ -193,8 +193,7 @@ function AppList() {
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4 px-3 py-5 sm:px-6">
       <p className="text-[14px] text-text-2">
-        Anslut dina konton, så kan dina bots använda dem direkt – alltid med ditt eget konto. Det som skickar, betalar
-        eller raderar frågar dig först.
+        Anslut dina konton och välj vad varje bot får göra under Verktyg och appar. I Kör fritt hoppar boten över steg som kräver godkännande.
       </p>
       {notice && (
         <div

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { MessagesResponse, RoutineResponse, RoutineRunsResponse, RunDetailResponse } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { botConnectors, connectorConnections, connectors, connectorTools } from "../src/db/schema.js";
+import { botConnectors, connectorConnections, connectors, connectorTools, routines as storedRoutines } from "../src/db/schema.js";
 import { startHub } from "./support/harness.js";
 
 const quarter = 15 * 60_000;
@@ -137,6 +137,31 @@ it.each(["updates", "decision"] as const)(
           })));
         }
         expect(delivered).toEqual(delivery === "updates" ? [bulletin, choice] : [question]);
+        // Same proven channel, now with an explicit private, read-only socket watch.
+        // No real token or Socket Mode connection: wake the scheduler locally.
+        const bindingId = "A12345678:T12345678:" + channel + ":" + randomUUID();
+        await db.update(storedRoutines).set({
+          slackWatchId: bindingId, slackWatchTokenEnc: "fixture",
+          task: `Kolla Slack ${label} (${channel}). Läs bara. Meddela mig i min tråd om nya meddelanden.`,
+        }).where(eq(storedRoutines.id, routineId));
+        for (const response of ["", "TYST", "Ogiltig rapport", "NYTT: " + bulletin]) {
+          incoming = response ? "Privat läsartext https://example.test/secret" : "";
+          if (response) t.script.push({ text: response });
+          expect(await routines.wakeSlack({
+            routineId, ownerId: owner.user.id, botId: bot.id, channel, bindingId, ts: (Date.now() / 1000).toFixed(3) + "001",
+          })).toBe("queued");
+          await engine.idle();
+          const fallback = delivery === "updates" && !!response && !response.startsWith("NYTT:");
+          const [latest] = (await owner.get<RoutineRunsResponse>(`/routines/${routineId}/runs`)).body.runs;
+          expect(latest).toMatchObject({ trigger: "slack", status: "completed", deliveredTo: fallback ? "updates" : null });
+          if (fallback) {
+            const run = await owner.waitForRun(latest!.runId!);
+            const time = new Date(run.startedAt!).toLocaleTimeString("sv-SE", { timeZone: "Europe/Stockholm" });
+            delivered.push(`Nytt i [Slack-kanalen](https://app.slack.com/archives/${channel}) vid kontrollen kl. ${time}.`);
+          }
+          const chat = await owner.get<MessagesResponse>(`/bots/${bot.id}/messages`);
+          expect(chat.body.messages.map(m => m.text)).toEqual(delivered);
+        }
         expect(t.script.remaining).toBe(0);
       } finally {
         await owner.del("/routines/" + routineId);

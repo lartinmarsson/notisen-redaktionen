@@ -44,6 +44,7 @@ import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
 import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
+import { checkedRemoval, removalClass } from "./relay-removal.js";
 import { newsDecision } from "./news-mandate.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
@@ -1007,7 +1008,11 @@ export class ToolGateway {
     const freeWork = external && !inv.preApproved && !!tool.connector && connectorWriteRuleCovers(tool) &&
       (eff.rule === "allow" || eff.rule === "allow_within") && (await this.autonomy(inv.botId)) === "free" &&
       !!(await editorialOrigin(this.app.db, inv));
-    const covered = (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
+    // Keep an explicit rule, skill or mandate authoritative. A Relay order is checked
+    // inside execute so that even a refused or inconclusive verification is recorded.
+    const removal = removalClass(tool) && eff.isDefault && !inv.preApproved && !news &&
+      !inv.untrustedMail && (await this.autonomy(inv.botId)) === "free";
+    const covered = removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&
       await coveredEditorialAction(this.app.db, inv, tool, args, eff));
     if (external && !inv.preApproved && !covered) {
@@ -1022,7 +1027,8 @@ export class ToolGateway {
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
     if (tool.startsLogin) return this.startLogin(inv, tool, args, null);
 
-    const out = await this.execute(inv, tool, args, null, { siteRuleDomain, ...(withinLimits ? { withinLimits: eff.limits } : {}) });
+    const out = await this.execute(inv, removal ? checkedRemoval(this.app, inv, tool) : tool, args, null,
+      { siteRuleDomain, ...(withinLimits ? { withinLimits: eff.limits } : {}) });
     return {
       kind: "result",
       content: out.content,

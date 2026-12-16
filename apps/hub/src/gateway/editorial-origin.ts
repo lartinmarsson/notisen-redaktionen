@@ -5,6 +5,8 @@ import type { DbOrTx } from "../db/client.js";
 import { bots, exchanges, messages, routineRuns, routines, runs, threadParticipants, threads } from "../db/schema.js";
 import type { Invocation } from "./gateway.js";
 
+export { ownerDelegation } from "./owner-delegation.js";
+
 const member = alias(threadParticipants, "editorial_owner");
 
 // Use the original trigger, never a later steering message. No conversation,

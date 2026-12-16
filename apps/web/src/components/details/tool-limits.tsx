@@ -93,7 +93,7 @@ export function ToolLimitsEditor({
   return (
     <div className="mt-1 flex flex-col gap-2 rounded-lg border border-line bg-surface-2/50 px-3 py-2.5" data-testid="tool-limits-editor">
       <p className="text-xs text-text-2">
-        {toolLabel} körs utan att fråga när alla villkor stämmer. Annars frågar boten dig och säger vilken gräns som bröts.
+        Alla villkor måste vara uppfyllda för att boten ska få använda {toolLabel} direkt. Om en gräns överskrids krävs godkännande. I Kör fritt hoppar boten då över steget.
       </p>
       <ul className="flex flex-col gap-1.5">
         {rows.map((r, i) => (

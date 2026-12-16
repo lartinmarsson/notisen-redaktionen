@@ -363,10 +363,10 @@ export const AUTONOMY_RISK: Record<BotAutonomy, string | null> = {
 };
 /** Shown at an app set to "fråga först" for a bot on Kör fritt: the level decides there. */
 export const APP_ACCESS_FREE_NOTE =
-  "Kör fritt gäller även när appen står på ”fråga först”. I dina uppdrag kan boten ändra och skicka direkt med granskade verktyg. Det som kräver godkännande hoppas över.";
+  "Kör fritt gäller även när appen står på ”fråga först”. Boten kan ändra och skicka direkt med granskade verktyg. Om en regel kräver godkännande hoppar boten över steget.";
 export function autonomyLimits(level: BotAutonomy): string {
   return level === "free"
-    ? "Boten hoppar över skyddade och spärrade åtgärder, verktyg du satt på ”Fråga” och allt den saknar åtkomst till. Vid externt startade uppdrag blockeras utskick och ändringar som annars kräver ditt godkännande."
+    ? "Dina verktygsregler gäller fortfarande. Boten hoppar över steg som kräver godkännande och visar orsaken under uppdragets info. Mejl och andra inkommande meddelanden ger inga nya behörigheter."
     : "Du kan ge enskilda verktyg egna regler. Skyddade åtgärder som radering och signering kräver fortfarande godkännande.";
 }
 

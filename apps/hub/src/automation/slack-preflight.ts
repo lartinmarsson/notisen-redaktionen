@@ -45,6 +45,8 @@ export function slackWatchTarget(task: string) {
 
 export interface SlackPlan {
   call: ModelToolCall;
+  /** Socket wake-up for an explicit private notification. No Slack message content. */
+  privateUpdate?: { channel: string; binding: string };
   /** The owner explicitly restricted this single-channel job to reading. */
   readOnly?: boolean;
   /** From the owner's task, never from a previous model or a Slack message. */
@@ -62,7 +64,12 @@ export async function slackPreflight(
       run.important || run.skillId || run.triggerMessageId || base.humanSourceMessageId || base.skill || base.exchange || base.slack ||
       base.approvedOnceTools.length || base.signal.aborted) return null;
   const { db } = app;
-  const [routine] = await db.select({ task: routines.task, updated: routines.updatedAt, schedule: routines.schedule })
+  const [routine] = await db.select({
+    task: routines.task, updated: routines.updatedAt, schedule: routines.schedule, anchor: routines.anchorAt,
+    binding: routines.slackWatchId, hasToken: ne(routines.slackWatchTokenEnc, ""),
+    important: routines.important, skillId: routines.skillId,
+    delivery: routines.delivery, trigger: routineRuns.trigger, thread: routineRuns.backgroundThreadId,
+  })
     .from(routines).innerJoin(routineRuns, eq(routineRuns.routineId, routines.id))
     .where(and(eq(routines.id, run.routineId), eq(routines.ownerId, base.ownerId), eq(routines.botId, run.botId),
       inArray(routines.delivery, ["decision", "updates"]), eq(routines.status, "active"),
@@ -71,7 +78,23 @@ export async function slackPreflight(
   const target = slackWatchTarget(routine.task);
   if (!target) return null;
 
-  // An edit, first run, long gap, or a previous run with no successful Slack read needs a fresh baseline.
+  const parts = routine.task.split(/[.;]/u).map(part => part.trim());
+  const readOnly = parts.some(part => /^läs bara$/iu.test(part));
+  // An edit normally invalidates the baseline. For a currently bound, private
+  // read-only watch, accept a verified checkpoint still inside the owner's
+  // explicit initial window. Never cross a reschedule, pause or account change.
+  const initial = parts.filter(part => /^vid första körningen/iu.test(part));
+  const minutes = initial.length === 1
+    ? Number(/^vid första körningen,? läs de senaste ([1-9]\d{0,2}) minuterna$/iu.exec(initial[0]!)?.[1]) : 0;
+  const notify = parts.filter(part => /^(?:avisera|meddela) /iu.test(part));
+  const bound = readOnly && !routine.important && !routine.skillId && routine.schedule.kind === "interval" &&
+    target.channel?.startsWith("C") && routine.hasToken === true && routine.binding?.split(":")[2] === target.channel;
+  const resume = bound && target.label && target.connector && routine.schedule.kind === "interval" &&
+    minutes > 0 && minutes === routine.schedule.minutes && /sedan (?:den )?senaste lyckade kontrollen$/iu.test(parts[0]!) &&
+    notify.length === 1 && /^(?:avisera|meddela) mig i min tråd om nya /iu.test(notify[0]!);
+  const earliest = resume
+    ? new Date(Math.max(routine.anchor.getTime(), run.startedAt.getTime() - minutes * 60_000))
+    : routine.updated;
   const [previous] = await db.select({
     id: runs.id, since: runs.startedAt, incomplete: routineRuns.slackWindowIncomplete,
   }).from(routineRuns)
@@ -80,10 +103,11 @@ export async function slackPreflight(
       eq(routineRuns.status, "completed"), eq(runs.status, "completed"), eq(runs.trigger, "routine"),
       or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
       eq(runs.botId, run.botId), eq(runs.routineId, run.routineId), eq(runs.routineRunId, routineRuns.id),
-      eq(runs.threadId, run.threadId), gte(runs.startedAt, routine.updated), lt(runs.startedAt, run.startedAt),
+      eq(runs.threadId, run.threadId), gte(runs.startedAt, earliest < routine.updated ? earliest : routine.updated), lt(runs.startedAt, run.startedAt),
       gte(runs.startedAt, new Date(run.startedAt.getTime() - 24 * 60 * 60_000))))
     .orderBy(desc(routineRuns.createdAt)).limit(1);
   if (!previous?.since) return null;
+  if (previous.since < routine.updated && previous.incomplete !== false) return null;
 
   const reads = await db.select({
     name: toolCalls.tool, args: toolCalls.arguments, id: connectors.id, source: connectors.name,
@@ -117,6 +141,8 @@ export async function slackPreflight(
   // that boundary once, deriving it from the server clock, never from an
   // arbitrary model time filter. Verified windows already include the start.
   const startMs = previous.since.getTime();
+  if (previous.since < routine.updated && !reads.some(({ args }) =>
+    args.response_format === "concise" && args.latest === (startMs / 1000).toFixed(3) + "001")) return null;
   const minute = Math.floor(startMs / 60_000) * 60;
   const rounded = previous.incomplete === null && reads.some(({ args }) =>
     typeof args.latest === "string" && args.latest.replace(/\.0{1,6}$/, "") === String(minute));
@@ -132,7 +158,11 @@ export async function slackPreflight(
   };
   const allowed = await app.gateway.concurrency({ ...base, call, foundTools: [...(base.foundTools ?? []), call.name] });
   if (allowed?.lane !== "connector:" + read.id || !allowed.taints) return null;
-  const readOnly = routine.task.split(/[.;]/u).some(part => /^läs bara$/iu.test(part.trim()));
+  if (bound && routine.binding && routine.trigger === "slack" && routine.thread === run.threadId &&
+      routine.delivery === "updates" && notify.length === 1 &&
+      /^meddela mig i min tråd om nya meddelanden(?: |$)/iu.test(notify[0]!)) {
+    return { call, label: target.label, readOnly, privateUpdate: { channel, binding: routine.binding } };
+  }
   return { call, label: target.label, readOnly };
 }
 

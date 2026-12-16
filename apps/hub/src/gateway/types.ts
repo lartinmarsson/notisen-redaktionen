@@ -186,6 +186,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
     localDraft?: boolean;
     /** Only set for a pinned, reviewed operation on its canonical endpoint. */
     editorial?: import("./editorial.js").EditorialOperation;
+    /** A reviewed, canonical Relay operation. Never inferred from the model name. */
+    relay?: "get_post" | "unpublish_post";
     /** Exact current tool definition for the owner's restricted background workflow. */
     reviewedHash?: string | null;
   };

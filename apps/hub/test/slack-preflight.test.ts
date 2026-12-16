@@ -187,6 +187,37 @@ it("binds the plan to a successful read in this routine and checks current bot p
     expect(await plan()).toBeNull();
     await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, oldId));
     expect(JSON.parse((await plan())!.call.arguments).oldest).toBe(String(since.getTime() / 1000));
+
+    // The owner changed only the delivery wording. A bound private Slack watch
+    // can still cover the exact next window, without a model guessing dates.
+    const privateTask = task.replace("Slack Redaktionen", name).replace("Avisera Alex", "Meddela mig");
+    const binding = "A12345678:T12345678:" + channel + ":" + randomUUID();
+    const edited = { task: privateTask, updatedAt: new Date(now.getTime() - 1), slackWatchId: binding, slackWatchTokenEnc: "fixture" };
+    const update = (patch: Partial<typeof routines.$inferInsert>) =>
+      db.update(routines).set(patch).where(eq(routines.id, routineId));
+    await update(edited);
+    expect(await plan()).toBeNull(); // rounded model timestamp, not a verified cutoff
+    await db.update(toolCalls).set({ arguments: {
+      channel_id: channel, response_format: "concise", latest: (since.getTime() / 1000).toFixed(3) + "001",
+    } }).where(eq(toolCalls.runId, prior!.id));
+    const resumed = await plan();
+    expect(resumed?.readOnly).toBe(true);
+    expect(resumed?.call.arguments).toBe(explicit!.call.arguments);
+    for (const patch of [
+      { slackWatchId: binding.replace(channel, "C9876543210") }, { slackWatchTokenEnc: null },
+      { task: privateTask.replace("Läs bara;", "") }, { task: privateTask.replace(name, "Slack Annan") },
+      { task: privateTask.replace("Meddela mig", "Meddela Alex") }, { task: privateTask.replace("15 minuterna", "5 minuterna") },
+      { anchorAt: edited.updatedAt }, { important: true },
+    ]) {
+      await update({ ...edited, anchorAt: earlier, important: false, ...patch });
+      expect(await plan()).toBeNull();
+    }
+    await update({ ...edited, important: false });
+    expect(await slackPreflight(app, { ...active!, startedAt: new Date(since.getTime() + 15 * 60_000 + 1) }, base)).toBeNull();
+    await db.update(routineRuns).set({ slackWindowIncomplete: null }).where(eq(routineRuns.id, oldId));
+    expect(await plan()).toBeNull();
+    await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, oldId));
+    await update({ task: task.replace("Slack Redaktionen", name), updatedAt: earlier, slackWatchId: null, slackWatchTokenEnc: null });
     expect(base.foundTools).toEqual([]);
     expect(await slackPreflight(app, active!, { ...base, ownerId: randomUUID() })).toBeNull();
     await db.update(routines).set({ delivery: "thread" }).where(eq(routines.id, routineId));

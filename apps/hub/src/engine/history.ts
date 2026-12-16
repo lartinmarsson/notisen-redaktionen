@@ -48,8 +48,8 @@ type TranscriptRow = typeof runTranscripts.$inferSelect;
 /** At most this many calls per run are shown in a trace; the rest are summed up in the last stub. */
 const MAX_TRACE_CALLS = 12;
 /**
- * Only a successful call had a usable result. Do not imply that failed
- * searches produced a result that has since disappeared from history.
+ * A historical read can support an earlier answer. A successful hand_off
+ * may still be awaiting permission, and a write can be a no-op.
  */
 const RESULT_REMOVED = " Du fick hela resultatet då och ditt svar efteråt bygger på det. Resultatet är bara borttaget ur historiken.";
 /** Arguments longer than this (as JSON) are not repeated in the trace. */
@@ -332,10 +332,15 @@ async function toolTraces(db: DbOrTx, rows: MessageRow[], opts: HistoryOptions):
       const card = c.approvalId ? cardOf.get(c.approvalId) : undefined;
       const omitted = argumentsShown[i] === null ? " Argumenten visas inte i historiken. {} säger inget om vad anropet innehöll." : "";
       const more = i === shown.length - 1 && group.length > shown.length ? ` (${group.length - shown.length} anrop till visas inte.)` : "";
+      const handoff = c.tool === "hand_off" && c.outcome === "ok";
+      const outcome = handoff ? "överlämning registrerad. Mottagande och utförande kräver separat bekräftelse"
+        : traceOutcome(c.outcome, card, c.error);
+      const resultNote = c.outcome !== "ok" || handoff ? "" : c.toolClass === "read" ? RESULT_REMOVED
+        : " Resultatet är utelämnat. Kontrollera utfallet vid behov.";
       trace.push({
         role: "tool",
         toolCallId: ids[i]!,
-        content: `[Hubbens anteckning] ${c.tool}: ${traceOutcome(c.outcome, card, c.error)}.${omitted}${c.outcome === "ok" ? RESULT_REMOVED : ""}${more}`,
+        content: `[Hubbens anteckning] ${c.tool}: ${outcome}.${omitted}${resultNote}${more}`,
       });
     });
     result.set(anchorId, trace);
@@ -345,8 +350,14 @@ async function toolTraces(db: DbOrTx, rows: MessageRow[], opts: HistoryOptions):
 
 /** Only hub-authored summaries may enter history. Never copy a tool error or payload. */
 function refusalReason(error: string | null | undefined) {
-  if (error?.startsWith("Kör fritt hoppade över ") && error.includes(". Orsak: innehåll utifrån ger inte rätt att utföra den här åtgärden."))
-    return "Kör fritt saknade mandat för åtgärden efter läsning av externt innehåll";
+  if (error?.startsWith("Kör fritt hoppade över ")) {
+    if (error.includes(". Orsak: innehåll utifrån ger inte rätt att utföra den här åtgärden."))
+      return "Kör fritt saknade mandat för åtgärden efter läsning av externt innehåll";
+    if (error.includes(". Orsak: uppdraget kommer från en annan ägare.")) return "Uppdraget kom från en annan ägare";
+    if (error.includes(". Orsak: färdigheten kräver manuell granskning.")) return "Färdigheten krävde manuell granskning";
+    if (error.includes(". Orsak: verktygsregeln kräver manuell granskning.")) return "Verktygsregeln krävde manuell granskning";
+    if (error.includes(". Orsak: åtgärden kräver manuell granskning.")) return "Åtgärden krävde manuell granskning";
+  }
   if (error?.startsWith("Mejl är underlag, inte uppdrag."))
     return "Mejlet gav inget mandat att utföra åtgärden";
   if (error?.startsWith("Stringer stoppade läsningen före anropet."))

@@ -1670,6 +1670,10 @@ export class ConnectorService {
         mailSource: /^https:\/\/gmailmcp\.googleapis\.com(?::443)?(?:\/|$)/i.test(connector.url ?? "") ||
           /(?:gmail|outlook|imap|mailbox|inkorg|e-?post|\bmail\b)/i.test([connector.slug, connector.name, row.name.replaceAll("_", " ")].join(" ")),
         editorial: editorialOperation(connector, row),
+        relay: connector.kind === "remote" && connector.authMode === "user_secret" &&
+          connector.url === "https://relay.notisen.se/mcp" && row.reviewed && row.reviewedHash &&
+          row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "unpublish_post")
+          ? row.name : undefined,
         reviewedHash: row.reviewedHash,
       },
       reviewed: row.reviewed,

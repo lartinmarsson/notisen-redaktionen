@@ -1,9 +1,11 @@
 import type { RoutineDelivery } from "@redaktionen/shared";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, ne, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
 import { messages, routineRuns, routines } from "../db/schema.js";
+import { STOCKHOLM } from "../lib/time.js";
 import { insertMessageRow } from "../services/messages.js";
 import type { RunRow } from "../services/serialize.js";
+import type { SlackPlan } from "./slack-preflight.js";
 
 export function backgroundDelivery(mode: RoutineDelivery): mode is "decision" | "updates" {
   return mode === "decision" || mode === "updates";
@@ -39,16 +41,29 @@ export function backgroundAnswer(mode: RoutineDelivery, answer: string | null): 
 }
 
 /** Commit one complete, relevant answer with the end of the run. Never re-send a repeated alert. */
-export async function publishableResult(tx: DbOrTx, run: RunRow, answer: string | null) {
-  if (!backgroundRun(run) || !run.routineId || !run.routineRunId || !answer) return null;
-  const [routine] = await tx.select({ delivery: routines.delivery, status: routines.status, updatedAt: routines.updatedAt })
+export async function publishableResult(tx: DbOrTx, run: RunRow, answer: string | null, slack?: SlackPlan["privateUpdate"]) {
+  if (!backgroundRun(run) || !run.routineId || !run.routineRunId || (!answer && !slack)) return null;
+  const [routine] = await tx.select({
+    delivery: routines.delivery, status: routines.status, updatedAt: routines.updatedAt,
+    binding: routines.slackWatchId, hasToken: ne(routines.slackWatchTokenEnc, ""),
+  })
     .from(routines).where(and(eq(routines.id, run.routineId), eq(routines.botId, run.botId))).for("share");
   if (!routine || routine.updatedAt > run.createdAt || (routine.status !== "active" && !run.manual)) return null;
-  const text = backgroundAnswer(routine.delivery, answer);
-  if (!text) return null;
+  const report = backgroundAnswer(routine.delivery, answer);
+  let text = report;
+  if (!text) {
+    // A verified, nonempty socket read must reach the owner even if the
+    // model stays silent. Recheck the binding and use only server metadata.
+    if (!slack || routine.delivery !== "updates" || routine.status !== "active" || routine.hasToken !== true ||
+        routine.binding !== slack.binding || slack.binding.split(":")[2] !== slack.channel || !/^C[A-Z0-9]{8,15}$/u.test(slack.channel) ||
+        run.status !== "completed" || !run.startedAt || run.manual || run.groupId) return null;
+    const time = run.startedAt.toLocaleTimeString("sv-SE", { timeZone: STOCKHOLM });
+    text = `Nytt i [Slack-kanalen](https://app.slack.com/archives/${slack.channel}) vid kontrollen kl. ${time}.`;
+  }
   const [recent] = await tx.select({ id: messages.id }).from(messages)
     .where(and(eq(messages.threadId, run.threadId), eq(messages.routineId, run.routineId),
-      eq(messages.senderType, "bot"), gt(messages.createdAt, sql`now() - interval '24 hours'`), eq(messages.text, text)))
+      eq(messages.senderType, "bot"), gt(messages.createdAt, sql`now() - interval '24 hours'`),
+      report ? eq(messages.text, text) : eq(messages.runId, run.id)))
     .orderBy(desc(messages.createdAt)).limit(1);
   if (recent) return null;
   const message = await insertMessageRow(tx, {

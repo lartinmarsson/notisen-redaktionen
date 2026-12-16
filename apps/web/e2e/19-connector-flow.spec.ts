@@ -74,7 +74,7 @@ test("admin adds a connector, a bot uses it with approvals, review, access level
     await group.getByTestId("connector-access").selectOption({ label: "Läsa och skriva – fråga först" });
     await expect(group.getByTestId("connector-access")).toHaveValue("read_write");
     await expect(group.getByTestId("tool-item")).toHaveCount(3);
-    await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Inte godkänd av admin – frågar alltid.");
+    await expect(group.getByTestId("unreviewed-note").first()).toHaveText("Verktyget kräver ditt godkännande tills en admin har granskat det.");
     await expect(group.getByTestId("tool-section-summary")).toHaveText(/^Läsa och skriva – fråga först · 3 verktyg · [1-3] frågar först$/);
 
     // The app's page shows what each bot may use.

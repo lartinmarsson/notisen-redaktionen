@@ -58,7 +58,7 @@ function replaceTool(data: BotToolsResponse, tool: BotTool): BotToolsResponse {
  * behind the info mark. The rule choice offers only what the hub allows (BotTool.allowedRules):
  * click, type and key have no "Tillåt" for the whole tool, only per site.
  */
-export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
+export function ToolItem({ bot, tool, host }: { bot: Bot; tool: BotTool; host?: string | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [info, setInfo] = useState(false);
@@ -92,7 +92,10 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
     r === "allow_within" ? !!tool.allowedRules?.includes(r) || r === tool.rule : !tool.allowedRules || tool.allowedRules.includes(r) || r === tool.rule,
   );
   const limits = tool.limits ?? [];
-  const perSiteOnly = !!tool.allowedRules && !tool.allowedRules.includes("allow");
+  const perSiteOnly = !fromConnector && isBrowserTool(tool.name) && !!tool.allowedRules && !tool.allowedRules.includes("allow");
+  const free = bot.autonomy === "free";
+  const relayOrder = free && host === "relay.notisen.se" && connectorToolName(tool.name) === "unpublish_post" &&
+    tool.reviewed && tool.isDefaultRule && tool.offered;
   return (
     <li className="flex flex-col py-2" data-testid="tool-item" data-tool={tool.name}>
       <div className="flex min-h-9 items-center gap-2">
@@ -130,12 +133,14 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
               disabled={!tool.enabled}
               onChange={(e) => chooseRule(e.target.value as ToolRule)}
               data-testid="tool-rule"
-              title={`${RULE_LABELS[tool.rule]}${tool.isDefaultRule ? " (standard)" : ""}${perSiteOnly ? " · tillåts bara per sajt" : ""}`}
+              title={relayOrder
+                ? "Standard · du kan ge en direkt order om ett bestämt Facebook-inlägg"
+                : `${RULE_LABELS[tool.rule]}${tool.isDefaultRule ? " (standard)" : " (egen regel)"}${perSiteOnly ? " · tillåts bara per sajt" : ""}`}
               data-per-site-only={perSiteOnly || undefined}
             >
               {rules.map((r) => (
                 <option key={r} value={r}>
-                  {RULE_LABELS[r]}
+                  {relayOrder && r === tool.rule ? "Standard" : RULE_LABELS[r]}
                 </option>
               ))}
             </Select>
@@ -174,7 +179,7 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
       )}
       {!tool.reviewed && !tool.forbidden && (
         <p className="text-xs text-attention" data-testid="unreviewed-note">
-          Inte godkänd av admin – frågar alltid.
+          {free ? "Kör fritt hoppar över verktyget tills en admin har granskat det." : "Verktyget kräver ditt godkännande tills en admin har granskat det."}
         </p>
       )}
       <div id={infoId} className={info ? "mt-1 flex flex-col gap-1.5 rounded-lg bg-surface-2 px-3 py-2" : "sr-only"} data-testid="tool-description">
@@ -190,7 +195,14 @@ export function ToolItem({ bot, tool }: { bot: Bot; tool: BotTool }) {
           </div>
         )}
         {tool.forbidden && <p className="text-xs text-text-3">Utförs aldrig, oavsett regel eller godkännande.</p>}
-        {!tool.forbidden && tool.isDefaultRule && <p className="text-xs text-text-3">Regeln är standard för verktyget.</p>}
+        {!tool.forbidden && (
+          <p className="text-xs text-text-3">
+            {tool.isDefaultRule ? "Standardregeln gäller." : "Din egen regel för den här boten gäller."}
+            {relayOrder
+              ? " Du kan be boten att avpublicera ett specifikt Facebook-inlägg i din privata chatt. En annan av dina bots i Kör fritt kan också lämna över din order."
+              : free && " I Kör fritt hoppar boten över åtgärder som kräver godkännande."}
+          </p>
+        )}
       </div>
     </li>
   );
@@ -202,8 +214,8 @@ function asksFirst(t: BotTool): boolean {
 }
 
 /** ["12 verktyg", "3 frågar först"]: shown as "12 verktyg · 3 frågar först". */
-function toolCountParts(tools: BotTool[]): string[] {
-  const ask = tools.filter(asksFirst).length;
+function toolCountParts(tools: BotTool[], bot: Bot): string[] {
+  const ask = bot.autonomy === "free" ? 0 : tools.filter(asksFirst).length;
   return [`${tools.length} verktyg`, ...(ask > 0 ? [`${ask} frågar först`] : [])];
 }
 
@@ -318,7 +330,8 @@ function ConnectorGroup({
   const visible = listed.filter((t) => matchesTool(t, query));
   const hidden = tools.length - listed.length;
   const needsConnect = !connected && connector.status !== "disabled";
-  const summary = access === "off" ? [APP_ACCESS_LABELS.off] : [APP_ACCESS_LABELS[choice], ...toolCountParts(listed)];
+  const accessLabel = bot.autonomy === "free" && access === "read_write" ? "Läsa och skriva · Kör fritt" : APP_ACCESS_LABELS[choice];
+  const summary = access === "off" ? [APP_ACCESS_LABELS.off] : [accessLabel, ...toolCountParts(listed, bot)];
 
   const setAccess = async (next: AppAccessChoice) => {
     setBusy(true);
@@ -402,7 +415,7 @@ function ConnectorGroup({
         ) : (
           <ul className="divide-y divide-line" aria-label={`Verktyg från ${connector.name}`}>
             {visible.map((t) => (
-              <ToolItem key={t.name} bot={bot} tool={t} />
+              <ToolItem key={t.name} bot={bot} tool={t} host={connector.host} />
             ))}
           </ul>
         ))}
@@ -534,10 +547,14 @@ export function ToolsTab({ bot, onOpenBrowser }: { bot: Bot; onOpenBrowser?: () 
             </span>
           }
           title="Inbyggda"
-          summary={toolCountParts(builtin)}
+          summary={toolCountParts(builtin, bot)}
           data-testid="builtin-tools"
         >
-          <p className="text-[13px] text-text-3">Det som skickar, betalar, signerar eller raderar frågar dig först.</p>
+          <p className="text-[13px] text-text-3">
+            {bot.autonomy === "free"
+              ? "I Kör fritt hoppar boten över steg som kräver godkännande, även när du har valt ”Fråga” för ett verktyg."
+              : "Boten kan be om godkännande innan den skickar, betalar, signerar eller raderar något."}
+          </p>
           <ul className="divide-y divide-line" aria-label="Inbyggda verktyg">
             {builtinHits.map((t) => (
               <ToolItem key={t.name} bot={bot} tool={t} />
