@@ -13,9 +13,12 @@ const bulletin = "Biblioteket öppnar en timme senare i morgon.";
 const choice = "Två tider för intervjun är lediga.";
 const question = "Ska vi välja förmiddagstiden för intervjun?";
 
-it.each(["updates", "decision"] as const)(
-  "Slack quarter-hour watch (%s) reads once, skips the model on empty intervals and posts only relevant news",
-  async (delivery) => {
+// A busy two-hour shift. Only the counts are from traffic, never messages or identities.
+const shift = [3, 4, 5, 9, 5, 4, 7, 7, 6, 5, 4, 6, 4, 5, 5, 9, 11, 5, 8, 6, 8, 7, 7, 7];
+const disputed = "Två källor ger olika besked om skolan. Ska vi vänta med publicering?";
+it.each([["updates", 15], ["decision", 15], ["decision", 5]] as const)(
+  "Slack watch (%s every %i min) reads once, skips the model on empty intervals and posts only relevant news",
+  async (delivery, minutes) => {
     let now = Date.parse("2024-01-16T08:00:00Z");
     const t = await startHub({ clock: { now: () => new Date(now) } });
     const { db, engine, routines, connectors: service } = t.hub.ctx;
@@ -59,7 +62,7 @@ it.each(["updates", "decision"] as const)(
         },
       });
       const created = await owner.post<RoutineResponse>(`/bots/${bot.id}/routines`, {
-        name: "Kvartskontroll", schedule: { kind: "interval", minutes: 15 }, delivery,
+        name: "Kommentarer", schedule: { kind: "interval", minutes }, delivery,
         task: "Kolla Slack " + label + (delivery === "decision" ? " (" + channel + "). Läs bara." : ""),
       });
       expect(created.status).toBe(201);
@@ -69,14 +72,17 @@ it.each(["updates", "decision"] as const)(
         const delivered: string[] = [];
         // Establish a real successful read, then vary the gaps between new items.
         // The last hit repeats the same decision/news and must not create another alert.
-        const intervals = ["", "", "", bulletin, "", choice, "", "", "", choice];
+        const busy = minutes === 5;
+        const intervals = busy ? ["", ...shift.map((count, i) => Array.from({ length: count }, (_, n) =>
+          i === 15 && n === 0 ? "En uppgift om skolans öppettider motsägs av kommunen." :
+          `Kommentar ${i}.${n} · När går bussen?`).join("\n"))] : ["", "", "", bulletin, "", choice, "", "", "", choice];
         for (const [i, text] of intervals.entries()) {
-          now += quarter;
+          now += minutes * 60_000;
           incoming = text;
-          multiplePages = i === 5;
+          multiplePages = !busy && i === 5;
           const readsBefore = read.mock.calls.length;
           const before = t.script.requests.length;
-          const notice = delivery === "updates" ? text : text === choice ? question : "";
+          const notice = busy ? (i === 16 ? disputed : "") : delivery === "updates" ? text : text === choice ? question : "";
           const publish = !!notice && !delivered.includes(notice);
           if (i === 0) {
             t.script.push(
@@ -85,7 +91,9 @@ it.each(["updates", "decision"] as const)(
             );
           } else if (text) {
             const marker = delivery === "updates" ? "NYTT: " : "BESLUT: ";
-            t.script.push({ chunks: notice ? [marker, notice] : ["TYST"] });
+            const noise = ["TYST", "BESLUT: Läsaren frågar ”När går bussen?”",
+              "BESLUT: Inget i de nya kommentarerna kräver ditt beslut.", "NYTT: Nya kommentarer."];
+            t.script.push({ chunks: notice ? [marker, notice] : busy ? [noise[i % noise.length]!] : ["TYST"] });
           }
           await routines.tick();
           await engine.idle();
@@ -121,7 +129,9 @@ it.each(["updates", "decision"] as const)(
             expect(record.costUsd).toBe(0);
           } else {
             expect(record.costUsd).toBeGreaterThan(0);
-            if (text) expect(t.script.requests.at(-1)?.some((m) => m.role === "tool" && m.content.includes(text))).toBe(true);
+            // Slack's message list is a JSON string inside the tool result.
+            if (text) expect(t.script.requests.at(-1)?.some((m) =>
+              m.role === "tool" && m.content.includes(JSON.stringify(text).slice(1, -1)))).toBe(true);
             if (text && delivery === "decision") {
               expect(t.script.offered.at(-1)).toEqual([]);
               expect(t.script.requests.at(-1)?.[0]?.content).toContain("tyst läsbevakning");
@@ -136,7 +146,12 @@ it.each(["updates", "decision"] as const)(
             senderType: "bot", senderBotId: bot.id, kind: "chat", text: body, routineId,
           })));
         }
-        expect(delivered).toEqual(delivery === "updates" ? [bulletin, choice] : [question]);
+        expect(delivered).toEqual(busy ? [disputed] : delivery === "updates" ? [bulletin, choice] : [question]);
+        if (busy) {
+          expect(shift.reduce((sum, n) => sum + n, 0)).toBe(147);
+          expect(t.script.remaining).toBe(0);
+          return;
+        }
         // Same proven channel, now with an explicit private, read-only socket watch.
         // No real token or Socket Mode connection: wake the scheduler locally.
         const bindingId = "A12345678:T12345678:" + channel + ":" + randomUUID();

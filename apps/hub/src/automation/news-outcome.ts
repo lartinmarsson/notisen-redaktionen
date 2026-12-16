@@ -4,6 +4,31 @@ import { connectorTools, exchanges, routineRuns, routines, runs, toolCalls } fro
 import type { RunRow } from "../services/serialize.js";
 
 export const BLOCKED_NEWS = "Nyhetsuppdraget blev inte klart. ";
+
+// Only repair a missing verification. A failed or inconclusive read stays a failure,
+// as does an ambiguous handoff. Never infer an article from model prose.
+export async function missingArticleRead(db: DbOrTx, run: RunRow, ownerId: string) {
+  if (run.trigger !== "handoff" || !run.exchangeId) return null;
+  const rows = await db.select({ tool: toolCalls.tool, connector: toolCalls.connectorId,
+    result: toolCalls.outcome, ref: toolCalls.editorial, args: toolCalls.arguments })
+    .from(toolCalls).where(and(eq(toolCalls.runId, run.id), eq(toolCalls.botId, run.botId),
+      inArray(toolCalls.tool, ["riks__get_article", "riks__update_article", "riks__publish_article"])))
+    .orderBy(asc(toolCalls.createdAt), asc(toolCalls.finishedAt));
+  let pending: { connector: string; article: string } | null = null;
+  for (const row of rows) {
+    if (row.tool === "riks__get_article") {
+      if (pending && row.connector === pending.connector && row.args.id === pending.article) pending = null;
+      continue;
+    }
+    const ref = row.ref;
+    if (row.result !== "ok" || !row.connector || ref?.site !== "riks" ||
+        ref.ownerId !== ownerId || (ref.action !== "publish" && ref.action !== "update") ||
+        (pending && (pending.connector !== row.connector || pending.article !== ref.article))) return null;
+    pending = { connector: row.connector, article: ref.article };
+  }
+  return pending;
+}
+
 const labels: Record<string, string> = {
   search: "Sökning i Leif", hand_off: "Överlämning", create_article: "Skapa utkast",
   publish_article: "Publicering", update_article: "Ändring av artikel", get_article: "Kontroll av artikel",

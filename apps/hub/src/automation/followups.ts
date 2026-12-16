@@ -78,7 +78,13 @@ export async function createFollowup(
           lt(routines.updatedAt, new Date(now.getTime() - DONE_KEPT_DAYS * 24 * 60 * 60_000)),
         ),
       );
-    const active = await tx.select({ id: routines.id }).from(routines).where(pending(bot.id));
+    // Two retries of the same booking must not wake the bot twice. Only an
+    // exact assignment at the same scheduled minute qualifies. A changed
+    // article, new question or later check stays a separate assignment.
+    const active = await tx.select().from(routines).where(pending(bot.id));
+    const same = active.find(r => r.ownerId === bot.ownerId && r.status === "active" &&
+      r.task === task && r.nextRunAt && Math.floor(r.nextRunAt.getTime() / 60_000) === Math.floor(time.at.getTime() / 60_000));
+    if (same) return { row: same, created: false };
     if (active.length >= FOLLOWUP_MAX_PER_BOT) return null;
     const [row] = await tx
       .insert(routines)
@@ -105,7 +111,7 @@ export async function createFollowup(
       ownerId: bot.ownerId,
       payload: { name, dueAt: iso(time.at), ...(input.runId ? { runId: input.runId } : {}) },
     });
-    return row!;
+    return { row: row!, created: true };
   });
   if (!out) {
     return {
@@ -113,8 +119,8 @@ export async function createFollowup(
       reason: `Du har redan ${FOLLOWUP_MAX_PER_BOT} bokade uppföljningar, vilket är taket. Ta bort en med cancel_followup först.`,
     };
   }
-  app.realtime.toUser(bot.ownerId, { type: "followups.changed", botId: bot.id });
-  return { ok: true, followup: toFollowup(out) };
+  if (out.created) app.realtime.toUser(bot.ownerId, { type: "followups.changed", botId: bot.id });
+  return { ok: true, followup: toFollowup(out.row) };
 }
 
 /** A pending follow-up of this bot by id, or by name (case-insensitive) when exactly one matches. */

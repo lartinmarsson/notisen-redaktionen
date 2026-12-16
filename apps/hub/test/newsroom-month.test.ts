@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import type { RoutineResponse } from "@redaktionen/shared";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, routineRuns, toolCalls, approvals } from "../src/db/schema.js";
@@ -10,7 +10,7 @@ import type { ScriptTurn } from "./support/scripted-provider.js";
 
 // A real scheduler, two real agents and the normal gateway, with all I/O to model & apps replaced.
 // The long run is opt-in. The release gate still tests a successful and a refused handoff.
-const days = process.env.STRINGER_NEWS_MONTH === "1" ? 30 : 2;
+const days = process.env.STRINGER_NEWS_YEAR === "1" ? 365 : process.env.STRINGER_NEWS_MONTH === "1" ? 30 : 5;
 const call = (name: string, args: Record<string, unknown> = {}): ScriptTurn => ({ toolCalls: [{ name, args }] });
 it("checks scheduled newsroom work against connector receipts across simulated days", async () => {
   let now = Date.now();
@@ -20,18 +20,20 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   const published = new Set<string>();
   const http: string[] = [];
   let article = randomUUID();
+  let visible = true;
   vi.spyOn(apps.pool, "warm").mockResolvedValue(undefined);
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (app, _owner, name, args) => {
     if (app !== riks && app !== leif) throw new Error("Unconfigured connector");
     http.push(name);
+    if (name === "get_article" && args.id !== article) throw new Error("Readback must match the current article");
     if (name === "publish_article") {
       if (args.id !== article || published.has(article)) throw new Error("Unverified or duplicate article");
       published.add(article);
     }
     const result = name === "search" ? { source: "https://news.example.test/1" }
       : { article: { id: article, status: published.has(article) ? "published" : "draft", category: "sverige",
-        visible_to_readers: published.has(article), url: "https://notisen.se/sverige/test-" + article } };
+        visible_to_readers: visible && published.has(article), url: "https://notisen.se/sverige/test-" + article } };
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
   });
   try {
@@ -70,24 +72,29 @@ it("checks scheduled newsroom work against connector receipts across simulated d
     const routineId = created.body.routine.id;
     await grantNewsMandate(db, { ownerId: owner.user.id, routineId, sourceBotId: source.id, targetBotId: target.id,
       leifConnectorId: leif, riksConnectorId: riks, taskHash: sha256(task), category: "sverige", allowFollowups: true });
-    let count = 0, missing = 0;
+    let count = 0, missing = 0, automatic = 0, quiet = 0, prevented = 0;
     for (let day = 0; day < days; day++) {
       now += 86_400_000;
       article = randomUUID();
-      const wrong = day % 5 === 1;
-      const noReadback = day === 2;
+      const empty = day % 10 === 5;
+      const badSource = day % 10 === 6;
+      const edit = day % 10 === 7;
+      const wrong = day % 10 === 1;
+      const noReadback = day % 5 === 0 || day % 5 === 2;
+      visible = day % 10 !== 2 && day % 10 !== 4;
       const event = "Verifierat besked " + day;
       const watch = [
         call("leif__search", { q: "myndigheter", limit: 3 }),
-        call("hand_off", { recipient: target.id, summary: event + " https://news.example.test/1" }),
+        ...(empty ? [] : [call("hand_off", { recipient: target.id, summary: event + " https://news.example.test/1" })]),
         { text: "TYST" },
       ];
       const desk = [
         call("handoff_accept"),
         call("riks__create_article", { category: "sverige", status: "draft", author_slug: "test", title: event,
-          sources: [{ name: "Test", title: event, time: "12.00", url: "https://news.example.test/1" }] }),
-        call("riks__publish_article", { id: wrong ? randomUUID() : article }),
-        ...(wrong || noReadback ? [] : [call("riks__get_article", { id: article })]),
+          sources: [{ name: "Test", title: event, time: "12.00", url: "https://news.example.test/" + (badSource ? "2" : "1") }] }),
+        ...(edit ? [call("riks__update_article", { id: article, title: event + " efter kontroll" })] : []),
+        ...(badSource ? [] : [call("riks__publish_article", { id: wrong ? randomUUID() : article })]),
+        ...(badSource || wrong || noReadback ? [] : [call("riks__get_article", { id: article })]),
         { text: "Klart" },
       ];
       t.script.reset();
@@ -96,21 +103,24 @@ it("checks scheduled newsroom work against connector receipts across simulated d
         (messages[0]?.content?.startsWith("Du är " + source.name) ? watch : desk).shift() ?? { text: "TYST" });
       await routines.tick();
       await engine.idle();
-      const [latest] = (await db.select().from(routineRuns).where(eq(routineRuns.routineId, routineId)))
-        .sort((a,b) => b.scheduledFor.getTime() - a.scheduledFor.getTime());
+      const [latest] = await db.select().from(routineRuns).where(eq(routineRuns.routineId, routineId))
+        .orderBy(desc(routineRuns.scheduledFor)).limit(1);
       const rows = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, error: toolCalls.error })
-        .from(toolCalls).where(inArray(toolCalls.botId, [source.id, target.id]));
+        .from(toolCalls).where(inArray(toolCalls.botId, [source.id, target.id])).orderBy(desc(toolCalls.createdAt)).limit(8);
       const info = JSON.stringify({ day, state: latest?.status, http, calls: rows.slice(-7) });
-      expect(http, info).toEqual(wrong ? ["search", "create_article"] :
-        ["search", "create_article", "publish_article", ...(noReadback ? [] : ["get_article"])]);
+      expect(http, info).toEqual(empty || badSource ? ["search"] : wrong ? ["search", "create_article"] :
+        ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article", "get_article"]);
       expect(!!latest?.deliveredTo, info).toBe(false);
-      expect(latest?.status, info).toBe(wrong || noReadback ? "failed" : "completed");
-      if (noReadback) {
+      expect(latest?.status, info).toBe(badSource || wrong || !visible ? "failed" : "completed");
+      if (noReadback && !empty) automatic++;
+      if (!visible) {
         expect(latest?.error).toContain("Läs tillbaka");
         missing++;
       }
-      expect(published.has(article), info).toBe(!wrong);
-      if (!wrong) count++;
+      expect(published.has(article), info).toBe(!empty && !wrong && !badSource);
+      if (empty) quiet++;
+      else if (wrong || badSource) prevented++;
+      else count++;
       for (let i=0; i<t.script.requests.length; i++) {
         const used = t.script.requests[i]![0]?.content?.startsWith("Du är " + source.name);
         expect(t.script.offered[i]).toContain(used ? "hand_off" : "handoff_accept");
@@ -122,9 +132,9 @@ it("checks scheduled newsroom work against connector receipts across simulated d
     expect(published.size).toBe(count);
     // Other test files share the owner. Count every decision for either bot in this simulation.
     expect(await db.select().from(approvals).where(inArray(approvals.botId, [source.id, target.id]))).toHaveLength(0);
-    console.log(JSON.stringify({ days, published: published.size, prevented: days - count, missing }));
+    console.log(JSON.stringify({ days, published: published.size, quiet, prevented, automatic, missing }));
   } finally {
     await db.delete(connectors).where(inArray(connectors.id, [leif, riks]));
     await t.close();
   }
-}, 240_000);
+}, days > 30 ? 900_000 : 240_000);

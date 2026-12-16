@@ -51,6 +51,10 @@ import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-autho
 import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
+  /** An engine-initiated status lookup must stay a reviewed read of the pinned connection. */
+  relayRead?: { connectorId: string; operation: "get_post" | "list_posts" };
+  /** One final inspection of a successful write recorded on this same news handoff. */
+  newsReadConnector?: string;
   /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
   newsScoped?: boolean;
   newsSelection?: ReadonlySet<string>;
@@ -344,6 +348,7 @@ export class ToolGateway {
     const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
     const searchOff = !!tool.needsSearch && !this.app.config.searchApiKey;
     const slackOff = !!tool.needsSlack && !(await this.app.slack.toolsOn(botId));
+    const gmailOff = tool.name === "gmail_get_attachments" && !(await this.gmailAvailable(botId));
     const offered =
       canReach &&
       eff.enabled &&
@@ -359,7 +364,8 @@ export class ToolGateway {
       !browserOff &&
       !imageOff &&
       !searchOff &&
-      !slackOff;
+      !slackOff &&
+      !gmailOff;
     return {
       name: tool.name,
       title: tool.title ?? null,
@@ -386,10 +392,20 @@ export class ToolGateway {
             ? "Sökning är inte inställd. En admin lägger in en söknyckel på servern."
             : slackOff
               ? "Boten har ingen Slack-koppling som är på. Koppla en Slack-app under botens inställningar → Slack."
-              : null,
+              : gmailOff
+                ? "Boten saknar läsåtkomst till Gmail. Anslut Gmail under Appar och ge boten läsrätt."
+                : null,
       // M7 step B: what search_tools can find — exactly the connector tools "all" would offer (the mode changes how, never which).
       ...(tool.connector ? { searchable: offered } : {}),
     };
+  }
+
+  /** Match the model's grant check, including Gmail accounts with custom names. */
+  private async gmailAvailable(botId: string): Promise<boolean> {
+    const { db, config } = this.app;
+    if (!config.gmailRestAttachments) return false;
+    const [bot] = await db.select({ ownerId: bots.ownerId }).from(bots).where(eq(bots.id, botId));
+    return !!bot && (await gmailConnections(db, botId, bot.ownerId).limit(1)).length > 0;
   }
 
   /** create_image reaches a model only while an admin has chosen an image model. */
@@ -773,6 +789,21 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${msg}`);
     }
     const eff = await this.effectiveRule(inv.botId, tool);
+    if (inv.relayRead && (tool.connector?.id !== inv.relayRead.connectorId ||
+        tool.connector.relay !== inv.relayRead.operation || tool.toolClass !== "read" ||
+        tool.categories.length || eff.rule !== "allow" || inv.skill?.askTools.includes(tool.name))) {
+      const message = "Kunde inte verifiera läsbehörigheten för Facebookstatus i Relay.";
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", message, "refused");
+      return result(tool.name, "Fel: " + message);
+    }
+    if (inv.newsReadConnector && (!inv.newsScoped || tool.name !== "riks__get_article" ||
+        tool.connector?.id !== inv.newsReadConnector || tool.connector.editorial !== "riks.inspect" ||
+        tool.toolClass !== "read" || !tool.reviewed || tool.categories.length ||
+        eff.rule !== "allow" || inv.skill?.askTools.includes(tool.name))) {
+      const message = "Kunde inte verifiera läsrätten för artikelns slutkontroll.";
+      await this.recordImmediate(inv, tool, {}, "refused", message, "refused");
+      return result(tool.name, "Fel: " + message);
+    }
     if (!eff.enabled) {
       const msg = "Verktyget är avstängt för den här boten.";
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", msg, "tool_disabled");
@@ -1598,6 +1629,7 @@ export class ToolGateway {
   ): ToolContext {
     return {
       approval: extra.approval ?? null,
+      relayStatusRead: !!inv.relayRead,
       siteRuleDomain: extra.siteRuleDomain ?? null,
       webReads: inv.webReads,
       app: this.app,

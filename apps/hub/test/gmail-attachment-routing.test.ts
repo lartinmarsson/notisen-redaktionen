@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { AdminConnector } from "@redaktionen/shared";
+import { BotToolsResponseSchema, type AdminConnector } from "@redaktionen/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connectorConnections, connectors } from "../src/db/schema.js";
@@ -99,6 +99,38 @@ async function fetchAttachments(connectorSlug?: string, ...reads: ReturnType<typ
 }
 
 describe("Gmail attachment routing", () => {
+  it("reports the model's attachment access on GET and PUT as named inbox grants change", async () => {
+    const bot = await owner.createBot(t, { selfCheck: "off", toolLoading: "all", startWithoutApps: true });
+    const base = "/bots/" + bot.id;
+    const tool = "gmail_get_attachments";
+    const access = async (c: AdminConnector, value: "read" | "off") => {
+      expect((await owner.put(base + "/connectors/" + c.id, { access: value })).status).toBe(200);
+    };
+    const check = async (offered: boolean) => {
+      const { tools } = BotToolsResponseSchema.parse((await owner.get(base + "/tools")).body);
+      const attachment = tools.find(x => x.name === tool);
+      expect(attachment).toMatchObject({ offered, unavailableReason: offered ? null : expect.stringContaining("Gmail") });
+      t.script.push({ text: "Hej." });
+      const run = await owner.waitForRun((await owner.send(bot.id, "Hej")).runId!);
+      expect(run.status).toBe("completed");
+      expect(t.script.offered.at(-1)!.includes(tool)).toBe(offered);
+    };
+
+    await check(false); // connected for the owner, but not granted to this bot
+    const path = base + "/tools/" + tool;
+    expect((await owner.put(path, { enabled: true })).body.tool.offered).toBe(false);
+    await access(desk, "read");
+    await check(true); // the named editorial account alone suffices
+    expect((await owner.put(path, { enabled: false })).body.tool.offered).toBe(false);
+    expect((await owner.put(path, { enabled: true })).body.tool.offered).toBe(true);
+    await access(personal, "read");
+    await access(desk, "off");
+    await check(true); // a separate granted account remains
+    await access(personal, "off");
+    await check(false);
+    expect(seen).toHaveLength(0);
+  });
+
   it("uses the chosen mailbox for both metadata and file even if another mailbox has the same message id", async () => {
     expect(await fetchAttachments(desk.slug)).toContain("desk.txt");
     expect(t.script.offered[0]).toContain("gmail_get_attachments");

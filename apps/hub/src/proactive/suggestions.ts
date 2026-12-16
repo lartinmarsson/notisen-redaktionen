@@ -23,7 +23,7 @@ import { type BlockReason, botBlockReason, findBot, privateThreadId, setBotStatu
 import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, RunRow, UserRow } from "../services/serialize.js";
 import { inWorkHours, nextWorkStart, workHoursOf } from "./worktime.js";
-import { candidateWatch, discoveryBrief, discoveryWatch, isSourceProposal, watchKey } from "./source-discovery.js";
+import { candidateWatch, discoveryBrief, discoveryWatch, isSourceProposal, overlappingSources, watchKey } from "./source-discovery.js";
 
 export type SuggestionRow = typeof suggestions.$inferSelect;
 export type SuggestionRuleRow = typeof suggestionRules.$inferSelect;
@@ -43,6 +43,16 @@ export function dedupeKey(title: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
+}
+
+// A routine's quiet acknowledgement is not an initiative. Keep whole phrases
+// only: "Inget svar från kommunen" may be an actionable finding.
+export function quietSuggestion(text: string): boolean {
+  const key = dedupeKey(text);
+  return /^(?:tyst|allt (?:är )?(?:ok|lugnt|oförändrat)|avvakta)$/u.test(key) ||
+    /^(?:inga (?:nyheter|ändringar|åtgärder|förslag|beslut)|inget (?:nytt|att (?:göra|föreslå|rapportera))|ingen åtgärd)(?: (?:behövs|krävs|just nu|i dag|sedan sist))?$/u.test(key) ||
+    /^(?:inget nytt|inga nya (?:källor|förslag|meddelanden|kommentarer))(?: att (?:föreslå|rapportera))?$/u.test(key) ||
+    /^(?:inget|ingenting)(?: i de nya (?:kommentarerna|meddelandena))? kräver ditt beslut$/u.test(key);
 }
 
 const words = (key: string) => new Set(key.split(" ").filter((w) => w.length >= 3));
@@ -167,10 +177,7 @@ export class SuggestionService {
     const { db } = this.app;
     const bot = await findBot(db, botId);
     if (!bot) return "Fel: Boten finns inte.";
-    // A routine's quiet acknowledgement is not an initiative. Keep this
-    // narrow: "Inget svar från kommunen" may be an actionable finding.
-    const empty = /^(?:tyst|allt (?:är )?(?:ok|lugnt)|avvakta|(?:inga (?:nyheter|ändringar|åtgärder|förslag|beslut)|inget (?:nytt|att (?:göra|föreslå|rapportera))|ingen åtgärd)(?: (?:behövs|krävs|just nu|i dag|sedan sist))?)$/u;
-    if (empty.test(dedupeKey(input.title)) || empty.test(dedupeKey(input.action))) {
+    if (quietSuggestion(input.title) || quietSuggestion(input.action)) {
       return "Sparades inte. En kontroll utan en konkret ny åtgärd ska vara tyst.";
     }
     if (!input.proposeSources && /^(?:lägg till|anslut|aktivera) (?:(?:en|ett|nya|fler) )?(?:källa|källor|rss flöden?) (?:i|för|till) (?:min |din |den )?bevakning/u.test(dedupeKey(input.action))) {
@@ -219,7 +226,7 @@ export class SuggestionService {
         ),
       );
     const dup = existing.find((s) => input.proposeSources
-      ? isSourceProposal(s) && s.sources.some((old) => input.sources.some((source) => source.url === old.url))
+      ? isSourceProposal(s) && overlappingSources(s.sources, input.sources)
       : similar(s.dedupeKey, key) || (!!input.boardPostId && s.boardPostId === input.boardPostId));
     if (dup) {
       return `Sparades inte: det finns redan ett liknande förslag ("${dup.title}", ${statusText[dup.status]}). Upprepa inte förslag.`;

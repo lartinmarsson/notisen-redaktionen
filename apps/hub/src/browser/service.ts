@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { BrowserLiveClientMessage, BrowserLiveServerMessage, BrowserProfileStatus, BrowserQueueEntry } from "@redaktionen/shared";
 import { inArray } from "drizzle-orm";
-import { type BrowserContext, type CDPSession, chromium, type Frame, type Locator, type Page } from "playwright-core";
+import { type BrowserContext, type CDPSession, chromium, type Frame, type Locator, type Page, type Request } from "playwright-core";
 import type { AppContext } from "../context.js";
 import { browserBlockedDomains, runs } from "../db/schema.js";
 import { ToolError, ToolRefusal } from "../gateway/types.js";
@@ -857,9 +857,10 @@ export class BrowserSession {
     return scrubSecrets(text, this.p.secrets);
   }
 
-  /** The latest blocked request since `since` (for a clear message after a navigation). */
-  private blockedSince(since: number): { host: string; reason: string } | null {
-    return [...this.p.blocked].reverse().find((b) => b.at >= since) ?? null;
+  /** Chromium may make unrelated background requests during navigation. */
+  private blockedSince(since: number, target: string): { host: string; reason: string } | null {
+    const host = URL.parse(target)?.hostname.replace(/^\[|\]$/g, "");
+    return [...this.p.blocked].reverse().find((b) => b.at >= since && b.host.replace(/^\[|\]$/g, "") === host) ?? null;
   }
 
   async open(url: string, signal: AbortSignal): Promise<{ url: string; title: string }> {
@@ -868,18 +869,26 @@ export class BrowserSession {
     const page = await this.page(signal);
     const started = Date.now();
     let status: number | null = null;
+    let destination = url;
+    // HTTPS redirects may fail before the page receives a response.
+    const failed = (request: Request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) destination = request.url();
+    };
+    page.on("requestfailed", failed);
     try {
       const res = await page.goto(url, { timeout: 20_000, waitUntil: "domcontentloaded" });
       status = res?.status() ?? null;
       if (res?.headers()["x-redaktionen-blocked"]) {
-        const b = this.blockedSince(started);
+        const b = this.blockedSince(started, res.url());
         throw new ToolRefusal(`Sidan kunde inte öppnas: ${b?.reason ?? "adressen är spärrad."}`, "browser_blocked_address");
       }
     } catch (err) {
       if (err instanceof ToolRefusal) throw err;
-      const b = this.blockedSince(started);
+      const b = this.blockedSince(started, destination);
       if (b) throw new ToolRefusal(`Sidan kunde inte öppnas: ${b.reason}`, "browser_blocked_address");
       throw new ToolError(`Sidan kunde inte öppnas: ${(err as Error).message.split("\n")[0]}`);
+    } finally {
+      page.off("requestfailed", failed);
     }
     this.p.refs.clear();
     if (status !== null && status >= 400) throw new ToolError(`Sidan svarade med HTTP ${status}.`, { external: false });

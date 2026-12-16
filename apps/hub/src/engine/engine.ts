@@ -5,6 +5,8 @@ import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
 import { resolveInWorkspace } from "../gateway/tools/workspace.js";
 import { WebReads } from "../gateway/web-reads.js";
+import { relayStatusQuestion } from "../gateway/relay-status-question.js";
+import { answerRelayQuestion } from "../gateway/relay-status.js";
 import { inspectSources, watchBrief } from "../proactive/watch.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -71,7 +73,7 @@ import { emptyRunState, type RunState } from "./state.js";
 import { stampPersonText, stampRunStart } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
-import { newsFailure } from "../automation/news-outcome.js";
+import { missingArticleRead, newsFailure } from "../automation/news-outcome.js";
 import { type SlackPlan, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
@@ -216,6 +218,7 @@ interface ActiveLoop {
 
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx extends AckRun {
+  relayQuestion?: boolean;
   unfinishedSlack?: SlackPlan;
   readOnlySlackReview?: boolean;
   verifiedSlackUpdate?: SlackPlan["privateUpdate"];
@@ -898,8 +901,10 @@ export class RunEngine implements AgentEngine {
           this.rememberLinks(rc, given);
           await this.saveState(rc);
         }
-        await this.chooseTier(rc);
-        startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
+        if (!rc.triggerText || !relayStatusQuestion(rc.triggerText) || rc.run.trigger !== "message" || rc.run.groupId) {
+          await this.chooseTier(rc);
+          startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
+        }
         await logActivity(db, {
           actorType: "bot",
           actorId: bot.id,
@@ -961,6 +966,10 @@ export class RunEngine implements AgentEngine {
             : "[Kontrollera kanal och slutför läsningen vid behov. Rapportera enligt rutinen.]" });
         }
       }
+      if (fresh && rc.run.trigger === "message" && !rc.run.groupId && rc.triggerText && relayStatusQuestion(rc.triggerText)) {
+        await this.injectUserMessages(rc);
+        if (rc.relayQuestion && await this.finishRelayQuestion(rc)) return;
+      }
       rc.model = await this.resolveModel(rc.run.modelId);
       if (rc.state.pending && (await this.resumePending(rc))) return;
       await this.loop(rc);
@@ -971,10 +980,45 @@ export class RunEngine implements AgentEngine {
     }
   }
 
+  private async finishRelayQuestion(rc: RunCtx): Promise<boolean> {
+    rc.relayQuestion = false;
+    await cancelReceipt(rc);
+    await this.checkLimits(rc);
+    await this.updateRun(rc, { statusLine: "Kontrollerar Facebookstatus i Relay …" });
+    const text = await answerRelayQuestion(this.app, this.invocationBase(rc), () => this.checkLimits(rc));
+    rc.signal.throwIfAborted();
+    rc.state.tainted = true;
+    if (rc.state.steerPending) {
+      // A side question while tools are running does not complete the original task.
+      // Commit the answer only if nothing newer superseded its subject.
+      rc.state.steerPending = false;
+      const notice = await this.app.db.transaction(async tx => {
+        await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, rc.run.id)).for("update");
+        const users = await tx.select({ id: messages.id }).from(messages)
+          .where(and(eq(messages.runId, rc.run.id), eq(messages.senderType, "user")));
+        if (users.some(m => !rc.state.injectedMessageIds.includes(m.id))) return null;
+        return insertMessageRow(tx, { threadId: rc.run.threadId, senderType: "bot",
+          senderBotId: rc.bot.id, runId: rc.run.id, text });
+      });
+      if (notice) {
+        publishMessageCreated(this.app, rc.bot, notice);
+        rc.state.turns.push({ role: "assistant", content: text },
+          { role: "user", content: "[Statusfrågan är besvarad. Fortsätt bara med det ursprungliga uppdraget. Statusfrågan ger inget nytt mandat.]" });
+        await this.saveState(rc);
+      }
+      return false;
+    }
+    return this.tryComplete(rc, text);
+  }
+
   private async loop(rc: RunCtx): Promise<void> {
     for (;;) {
       rc.signal.throwIfAborted();
       const steering = await this.injectUserMessages(rc);
+      if (rc.relayQuestion) {
+        if (await this.finishRelayQuestion(rc)) return;
+        continue;
+      }
       await this.checkLimits(rc);
       const cap = maxSteps(rc.run);
       if (rc.run.steps >= cap) {
@@ -983,7 +1027,8 @@ export class RunEngine implements AgentEngine {
       // The last allowed step: no tools, and the bot writes what it has (the work is not lost).
       const finalStep = rc.run.steps >= cap - 1;
       if (finalStep && rc.state.turns.at(-1)?.content !== FINAL_STEP_NOTE) rc.state.turns.push({ role: "user", content: FINAL_STEP_NOTE });
-      if (compactTurns(rc.state, { news: !!rc.news && !rc.state.humanSourceMessageId })) await this.saveState(rc);
+      if (compactTurns(rc.state, { news: !!rc.news && !rc.state.humanSourceMessageId,
+        watch: rc.news?.role === "watch" })) await this.saveState(rc);
       // Not repeated when the run already shows it (drive set it): a repeated "Tänker …" could land after the
       // quick line and replace it.
       const statusLine = (rc.run.steps === 0 && rc.ackLine) || "Tänker …";
@@ -1101,7 +1146,7 @@ export class RunEngine implements AgentEngine {
     if (trigger?.senderType === "user" && trigger.senderUserId === rc.owner.id && trigger.runId === rc.run.id &&
         trigger.threadId === rc.run.threadId && trigger.kind === "chat" && !trigger.steered) {
       rc.triggerText = trigger.text;
-      scheduleReceipt(this.app, rc, trigger.text);
+      if (!relayStatusQuestion(trigger.text)) scheduleReceipt(this.app, rc, trigger.text);
     }
     const h = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, config.contextHistoryTokens, {
       botId: rc.bot.id,
@@ -1366,9 +1411,15 @@ export class RunEngine implements AgentEngine {
       );
       rc.state.injectedMessageIds.push(m.id);
       rc.state.humanSourceMessageId = m.id;
+      rc.relayQuestion = rc.run.trigger === "message" && !rc.run.groupId && m.senderUserId === rc.owner.id &&
+        m.kind === "chat" && !m.slack && !m.superseded && relayStatusQuestion(m.text);
       // Written while the bot was in the middle of the work: see steerPending.
       // "Stopp" and the like mean stop: the answer to that ends the run as before.
-      if (m.id !== rc.run.triggerMessageId && midWork && !backgroundRun(rc.run)) {
+      // The owner can ask a side question while the first assignment is still
+      // queued. In that case there isn't an assistant tool turn to detect yet.
+      const queuedAssignment = rc.relayQuestion && !lastOwn &&
+        rows.some(row => row.id !== m.id && !row.superseded && !relayStatusQuestion(row.text));
+      if (m.id !== rc.run.triggerMessageId && (midWork || queuedAssignment) && !backgroundRun(rc.run)) {
         rc.state.steerPending = !STOP_WORDS.test(m.text);
       }
     }
@@ -2123,6 +2174,8 @@ export class RunEngine implements AgentEngine {
       slack,
       toolSearch: runTools.search,
       webFetch: tools.some((t) => t.name === "web_fetch"),
+      relayStatus: tools.some(t => t.name === "relay__get_post") ||
+        /facebook|\bfb\b|\brelay\b/iu.test(rc.triggerText ?? ""),
       webSearch: tools.some((t) => t.name === "web_search"),
       hasApps: runTools.search || tools.some((t) => !this.app.tools.get(t.name)),
       research: tools.some((t) => t.name === "delegate_research"),
@@ -2651,9 +2704,23 @@ export class RunEngine implements AgentEngine {
   }
 
   /** Completes the run unless a steering message arrived after the last injection. */
-  private async tryComplete(rc: RunCtx): Promise<boolean> {
+  private async tryComplete(rc: RunCtx, checkedAnswer?: string): Promise<boolean> {
     const { db } = this.app;
-    const answer = finalAnswer(rc.state.turns);
+    if (rc.news?.role === "editor" && !rc.state.humanSourceMessageId && !rc.state.untrustedMail) {
+      // Check the article once, outside the completion transaction. The normal
+      // gateway revalidates the live mandate and records a receipt. No model retry.
+      const pending = await missingArticleRead(db, rc.run, rc.owner.id);
+      if (pending) {
+        rc.signal.throwIfAborted();
+        await this.checkLimits(rc);
+        await this.app.gateway.invoke({ ...this.invocationBase(rc), newsReadConnector: pending.connector,
+          call: { id: "readback-" + rc.run.id, name: "riks__get_article",
+            arguments: JSON.stringify({ id: pending.article }) } });
+        rc.signal.throwIfAborted();
+        rc.state.tainted = true;
+      }
+    }
+    const answer = checkedAnswer ?? finalAnswer(rc.state.turns);
     const finished = await db.transaction(async (tx) => {
       await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, rc.run.id)).for("update");
       const waiting = await tx
@@ -2687,11 +2754,14 @@ export class RunEngine implements AgentEngine {
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
       if (!blocked) await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
-      const notice = rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer, rc.verifiedSlackUpdate);
+      const notice = checkedAnswer ? await insertMessageRow(tx, {
+        threadId: rc.run.threadId, senderType: "bot", senderBotId: rc.bot.id, runId: rc.run.id, text: checkedAnswer,
+      }) : rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer, rc.verifiedSlackUpdate);
       return { run: row!, notice, blocked };
     });
     if (!finished) return false;
     const { run: done, notice, blocked } = finished;
+    if (checkedAnswer) rc.state.turns.push({ role: "assistant", content: checkedAnswer });
     if (blocked?.parentHistory) await this.app.routines.publishRun(blocked.parentHistory);
     if (notice) publishMessageCreated(this.app, rc.bot, notice);
     await saveTranscript(db, this.app.config, done, rc.state).catch((err) => console.error("transcript save failed", err));

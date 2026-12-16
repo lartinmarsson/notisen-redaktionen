@@ -39,9 +39,9 @@ const topics = [
 export function previousTopics(texts: string[]): string[] {
   for (const text of texts) {
     const t = text.trim().toLowerCase();
-    if (!/käll|bevaka|nyhetssajt|världsnyhet|utrikesbevakning|riksnyhet/.test(t)) continue;
+    if (!/käll|bevaka|bevakning|nyhetssajt|världsnyhet|utrikesnyhet|riksnyhet|\brss\b/.test(t)) continue;
     // A newer withdrawal must not revive an older positive request.
-    if (/\b(?:inte|aldrig|sluta|utom|undvik|inga|ingen|utan|nej|avbryt|pausa)\b/u.test(t)) return [];
+    if (/\b(?:inte|aldrig|sluta|utom|undvik|inga|ingen|utan|nej|avbryt|pausa|stäng av|ta bort|avsluta)\b/u.test(t)) return [];
     if (t.length > 420 || /https?:|@|[<>"”\n]|\b(?:mejl|mail|tips|vidarebefordrat)\b/u.test(t)) continue;
     if (!/hitta|leta|sök|kolla|bevaka|lägg till|föreslå|vill ha|ska vara|vill (?:jag )?att (?:du|vi) /.test(t)) continue;
     return topics.filter(([, pattern]) => pattern.test(t)).map(([name]) => name).slice(0, 5);
@@ -64,7 +64,25 @@ export function publicSource(raw: string | null): string | null {
 
 function sourceId(url: string): string {
   const u = new URL(url);
-  return u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/+$/, "");
+  // Only for duplicate comparison. Evidence still requires the exact URL read.
+  const path = u.pathname.replace(/%[0-9a-f]{2}/gi, (hex) => {
+    const char = String.fromCharCode(parseInt(hex.slice(1), 16));
+    return /[a-z0-9._~-]/i.test(char) ? char : hex.toUpperCase();
+  });
+  return u.hostname.replace(/^www\./, "") + path.replace(/\/+$/, "");
+}
+
+/** Match prior offers with the same rules as active sources. */
+export function overlappingSources(a: SuggestionSource[], b: SuggestionSource[]): boolean {
+  const ids = new Set<string>();
+  for (const source of a) {
+    const url = publicSource(source.url);
+    if (url) ids.add(sourceId(url));
+  }
+  return b.some((source) => {
+    const url = publicSource(source.url);
+    return !!url && ids.has(sourceId(url));
+  });
 }
 
 /** Only URLs read by web_fetch in this run may be suggested. Recheck the

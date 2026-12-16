@@ -33,9 +33,14 @@ export function backgroundAnswer(mode: RoutineDelivery, answer: string | null): 
   if (!text || text.length > 1200 || /^(?:TYST|inget nytt|inga nya|inga? (?:beslut|åtgärder)|ingenting nytt|ingen ny|no updates?|nothing new)\b/iu.test(text)) return null;
   if (/^(?:BESLUT:|NYTT:|TYST$)/mu.test(text)) return null;
   if (/^(?:det (?:har inte (?:kommit|hänt)|finns (?:inget|inga))|inga (?:förändringar|ändringar|uppdateringar)|allt (?:är )?oförändrat)[^.!?\n]*[.!]?$/iu.test(text)) return null;
+  // Suppress a standalone all-clear, but keep a requested report with actual news.
+  if (/^(?:inget(?: i [^.!?\n]+)? kräver ditt beslut|ingen åtgärd (?:krävs|behövs)|inget beslut (?:krävs|behövs)|inget att ta ställning till)[.!]?$/iu.test(text)) return null;
   if (mode === "decision") {
-    const plain = text.replace(/https?:\/\/\S+/gi, "");
-    if (!/\p{L}[^?\n]*\?/u.test(plain) || /(?:kräver inget beslut|behöver (?:du )?inte (?:agera|ta ställning)|inget .*kräver ditt beslut)/iu.test(plain)) return null;
+    // A reader's quoted question or a URL query isn't a question for the owner.
+    const plain = text.replace(/https?:\/\/\S+/gi, "").replace(/^[ \t]*>.*$/gmu, "")
+      .replace(/["“”«][^"“”«»\n]*["“”»]/gu, "");
+    if (!/\p{L}[^?\n]*\?/u.test(plain) ||
+        /(?:kräver inget beslut|behöver (?:du )?inte (?:agera|ta ställning|fatta (?:något |ett )?beslut)|inget .*kräver ditt beslut|ingen åtgärd (?:krävs|behövs)|inget beslut (?:krävs|behövs)|inget att ta ställning till)/iu.test(plain)) return null;
   }
   return text;
 }

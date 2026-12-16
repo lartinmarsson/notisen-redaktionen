@@ -36,6 +36,7 @@ export function buildSystemPrompt(input: {
   brief?: boolean;
   /** Finished, verified Slack read. Only a delivery decision remains. */
   slackReview?: boolean;
+  relayStatus?: boolean;
   news?: NewsContext;
   /** The weekly reflection (L-04): read-only, proposes with propose_improvement. */
   reflection?: boolean;
@@ -125,7 +126,10 @@ export function buildSystemPrompt(input: {
     ...(bot.autonomy === "free" ? [
       "- Tydlig privat rutinorder från ägaren: anropa propose_routine direkt per uppgift med ägarens ord och schema. Fråga om något saknas. Bekräfta med nästa tid först efter verktygssvar.",
     ] : []),
-    "- Tidigare lyckade läsningar gäller. Hämta saknade resultat vid behov. Vid stopp eller fel är antalet träffar okänt. Kringgå aldrig stopp med andra konton eller sökord.",
+    "- Tidigare lyckade läsningar gäller för vad du såg då. Kontrollera aktuell status genom att läsa rätt ärende på nytt. En statusfråga är aldrig en ny order. Vid stopp eller fel är antalet träffar okänt. Kringgå aldrig stopp med andra konton eller sökord.",
+    ...(input.relayStatus ? [
+      "- Håll isär felanmälningar efter sajt och artikellänk. Kontrollera Facebook med Relay get_post. En kvarvarande URL, tom removedFromPlatformAt eller ett lokalt stopp visar inte att inlägget ligger kvar. Ange källan och skilj status från vem som utförde åtgärden.",
+    ] : []),
     "- Verifiera utfallet i verktygssvaren. Säg vad som återstår och ange bara kända hinder. Lova aldrig att en ny chatt eller ett direktmeddelande häver en spärr.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",

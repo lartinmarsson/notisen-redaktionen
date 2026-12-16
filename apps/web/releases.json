@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.23",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Rätt artikel, tydligare besked och tystare bevakning",
+    "changes": [
+      "När du frågar om ett Facebookinlägg är borttaget kontrollerar boten aktuell status i Relay. Vid oklar koppling till artikeln ber den om en länk eller ett id.",
+      "Vid överlämnade riksnyheter gör Stringer en sista läsning om boten har missat att kontrollera publiceringen. Kontrollen publicerar aldrig artikeln på nytt.",
+      "Bevakningen filtrerar bort fler tomma rapporter och känner igen tidigare avböjda källor även om länken skrivs på ett annat sätt.",
+      "Samma uppföljning som bokas flera gånger till samma minut hos en bot körs en gång.",
+      "Botens verktygslista visar när den har läsrätt för att hämta bilagor, även när Gmail-kontot har fått ett eget namn."
+    ]
+  },
+  {
     "version": "0.1.22",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

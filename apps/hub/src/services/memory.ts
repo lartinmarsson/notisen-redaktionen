@@ -167,6 +167,14 @@ function taskTerms(query: string) {
   return [query.slice(0, 80), ...terms.slice(0, 2), query.slice(-100), query].join(" ");
 }
 
+// On a general question about linking, publication is context, not a second
+// search for bylines, authors and sources. Keep any other words the owner gave.
+const linkRule = /\b(?:länk(?:policy(?:n)?|regler(?:na)?|riktlinjer(?:na)?)|(?:policy(?:n)?|regler(?:na)?|riktlinjer(?:na)?) (?:för|om) (?:(?:externa|interna) )?länkar(?:na)?)\b/iu;
+function linkRuleTerms(query: string) {
+  const focus = query.replace(/\b(?:inför|vid|före|efter) publicering(?:en)?\b/giu, "");
+  return "länkar länkning länka nofollow dofollow " + focus;
+}
+
 // Names often come after a long brief. Ordinary task words like "artikel" or
 // "kontakt" shouldn't push the actual subject out of the first 15 results.
 const general = new Set("skriv använd gäller uppgift kolla projekt rapport granska rapportera behöver hämta hitta skapa sök nyhet artikel redaktion redaktionen rubrik notisen crm mejl mail kontakt faktura vilket vilken vilka nästa fråga vill gärna enligt svenska sverige förslag publicera underlag".split(" "));
@@ -220,7 +228,8 @@ async function smartMatches(db: DbOrTx, ownerId: string, botId: string, query: s
       .limit(MAX_RECALLED_NOTES);
     if (candidates.some(c => c.direct)) return candidates.map(c => c.note);
   }
-  return recallNotes(db, ownerId, botId, taskTerms(query), opts);
+  const search = !subjects.length && linkRule.test(query) ? linkRuleTerms(query) : taskTerms(query);
+  return recallNotes(db, ownerId, botId, search, opts);
 }
 
 // A single hop through a distinctive name in an already relevant shared note.

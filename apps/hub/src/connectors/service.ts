@@ -1672,7 +1672,7 @@ export class ConnectorService {
         editorial: editorialOperation(connector, row),
         relay: connector.kind === "remote" && connector.authMode === "user_secret" &&
           connector.url === "https://relay.notisen.se/mcp" && row.reviewed && row.reviewedHash &&
-          row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "unpublish_post")
+          row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "list_posts" || row.name === "unpublish_post")
           ? row.name : undefined,
         reviewedHash: row.reviewedHash,
       },
@@ -1745,8 +1745,12 @@ export class ConnectorService {
         code: "connector_unreachable",
       });
     }
-    const { text, isError, empty } = formatToolResult(result, cfg.resultMaxChars);
-    if (isError) throw new ToolError(`${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
+    // A verified, server-only status lookup parses complete pages. Never send these
+    // larger bodies into model context or chat. A truncated page is inconclusive.
+    const statusPage = ctx.relayStatusRead && (row.name === "list_posts" || row.name === "get_post");
+    const { text, isError, empty } = formatToolResult(result, statusPage ? 240_000 : cfg.resultMaxChars);
+    if (isError) throw new ToolError(statusPage ? "Relay kunde inte kontrollera Facebookstatus." :
+      `${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
     // Gmail can return a genuine empty result as JSON. A missing payload carries no such evidence.
     if (empty && editorialOperation(connector, row) === "gmail.read") {
       throw new ToolError(`${connector.name} saknade ett läsbart svar. Antalet träffar är okänt.`, { code: "connector_error" });

@@ -36,19 +36,35 @@ export interface Compactable {
  * Cuts old tool results and arguments when it is time, or at once with force (keeping fewer).
  * Returns true when something was cut (the state should be saved).
  */
-export function compactTurns(state: Compactable, opts: { force?: boolean; news?: boolean } = {}): boolean {
+export function compactTurns(state: Compactable, opts: { force?: boolean; news?: boolean; watch?: boolean } = {}): boolean {
   const interval = opts.news ? 6000 : COMPACT_EVERY;
-  if (!opts.force && estimateMessagesTokens(state.turns) < (state.compactedAt ?? 0) + interval) return false;
+  const growth = estimateMessagesTokens(state.turns) - (state.compactedAt ?? 0);
+  const early = !opts.force && growth < interval;
+  if (early && !(opts.news && opts.watch)) return false;
   // The model must see every page in its latest parallel batch before we shorten older results.
   const lastBatch = opts.news ? state.turns.findLast(t => t.role === "assistant") : null;
   const keep = opts.force ? KEEP_RECENT_FORCED : opts.news
     ? Math.max(3, lastBatch?.role === "assistant" ? lastBatch.toolCalls?.length ?? 0 : 0)
     : KEEP_RECENT;
   const toolTurns = state.turns.flatMap((t, i) => (t.role === "tool" ? [i] : []));
+  // A watch can finish a large parallel search, then make many small calls.
+  // Do not carry all those result lists for a further 6k tokens. Between normal
+  // cuts trim only older indices, never actual articles, source pages or the
+  // three newest results. Keep the existing accounting anchor for normal cuts.
+  const indices = new Set<string>();
+  if (early) {
+    if (toolTurns.length <= keep) return false;
+    for (const turn of state.turns) if (turn.role === "assistant") {
+      for (const call of turn.toolCalls ?? []) {
+        if (["web_search", "leif__search", "riks__search_articles", "table_read"].includes(call.name)) indices.add(call.id);
+      }
+    }
+  }
   let cut = false;
   for (const i of toolTurns.slice(0, -keep)) {
     const t = state.turns[i]!;
     if (t.role !== "tool") continue;
+    if (early && (!indices.has(t.toolCallId) || t.content.length < 4000)) continue;
     const long = t.content.length > KEEP_CHARS + TOOL_RESULT_CLOSE.length + CUT_NOTE.length + 2;
     if (!long && !t.imageIds?.length) continue;
     const wrapped = t.content.trimEnd().endsWith(TOOL_RESULT_CLOSE);
@@ -56,6 +72,10 @@ export function compactTurns(state: Compactable, opts: { force?: boolean; news?:
     // Screenshots of old pages go too.
     state.turns[i] = { role: "tool", toolCallId: t.toolCallId, content };
     cut = true;
+  }
+  if (early) {
+    if (cut) state.compactedAt = Math.max(0, estimateMessagesTokens(state.turns) - growth);
+    return cut;
   }
   // The calls' own arguments: all but the latest `keep` calls, when long.
   const calls = state.turns.flatMap((t, i) => (t.role === "assistant" && t.toolCalls ? t.toolCalls.map((_, k) => [i, k] as const) : []));

@@ -9,6 +9,31 @@ it("keeps the end of long instructions, skips broad task words and bounds SQL se
   expect(memorySubjects("Företag1 Företag2 Företag3 Företag4 Företag5 Företag6 Företag7")).toHaveLength(6);
 });
 
+it("keeps publication context out of general link rules without losing named subjects or ordinary editorial recall", async () => {
+  const t = await startHub();
+  try {
+    const owner = await t.login("Kristoffer");
+    const { id: botId } = await owner.createBot(t, { smartMemory: true });
+    const ownerId = owner.user.id;
+    const bot = { ownerId, botId, scope: "bot" as const, createdBy: "auto" as const };
+    const links = "Utgående länkar märks med nofollow.";
+    const byline = "Inför publicering ska skribent och byline kontrolleras.";
+    const person = "Selma ansvarar för lanseringar.";
+    await t.hub.ctx.db.insert(memoryNotes).values([
+      { ...bot, text: links }, { ...bot, text: byline },
+      { ownerId, scope: "user", createdBy: "auto", text: person },
+    ]);
+    const match = async (q: string, botOnly = false) => (await notesForPrompt(t.hub.ctx.db, {
+      ownerId, botId, botOnly, smart: true, query: async () => q, maxTokens: 600,
+    })).recalled.map(n => n.text);
+    expect(await match("Behöver en länkpolicy inför publicering")).toEqual([links]);
+    expect(await match("Vilka länkregler gäller vid publicering?", true)).toEqual([links]);
+    expect(await match("Vad gäller inför publicering?")).toContain(byline);
+    expect(await match("Vilken länkpolicy gäller för Selma inför publicering?")).toContain(person);
+    expect(await match("Vilken länkpolicy gäller för Selma inför publicering?", true)).not.toContain(person);
+  } finally { await t.close(); }
+});
+
 it("keeps exact company identities separate in the name and fallback paths, including Swedish spellings", async () => {
   const t = await startHub();
   try {

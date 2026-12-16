@@ -16,8 +16,8 @@ async function storedText(t: TestHub): Promise<string> {
 }
 
 /** The centre pixel of a JPEG, decoded by Chromium itself. */
-async function centrePixel(jpeg: Buffer): Promise<[number, number, number]> {
-  const browser = await chromium.launch({ executablePath: "/opt/pw-browsers/chromium", headless: true });
+async function centrePixel(jpeg: Buffer, executablePath: string | null): Promise<[number, number, number]> {
+  const browser = await chromium.launch({ executablePath: executablePath ?? chromium.executablePath(), headless: true });
   try {
     const page = await browser.newPage();
     return await page.evaluate(
@@ -278,7 +278,7 @@ describe("browser: the vault", () => {
       const [shot] = await t.hub.ctx.db.select().from(browserScreenshots).where(eq(browserScreenshots.runId, run.id));
       expect(shot!.purpose).toBe("model");
       // The field fills the page in bright red; masked, the centre is the mask colour (slate).
-      const [r, g, b] = await centrePixel(shot!.data);
+      const [r, g, b] = await centrePixel(shot!.data, t.hub.ctx.config.browser.executablePath);
       expect(r).toBeLessThan(120);
       expect(Math.abs(r - 0x33) + Math.abs(g - 0x41) + Math.abs(b - 0x55)).toBeLessThan(60);
       const tool = t.script.requests.at(-1)!.find((m) => m.role === "tool" && m.content.includes("Skärmbild av"));

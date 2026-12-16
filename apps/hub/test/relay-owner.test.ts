@@ -1,6 +1,6 @@
-import type { RunDetailResponse } from "@redaktionen/shared";
+import type { MessagesResponse, RunDetailResponse } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connectors, connectorTools } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
@@ -20,6 +20,7 @@ const connectorIds: string[] = [];
 let t: TestHub, owner: Client, ralle: string, rille: string;
 let firstComment: string, removed: boolean;
 let staleRead = false;
+let externalStatus: "published" | "cancelled" | undefined;
 
 beforeAll(async () => {
   t = await startHub({ config: { autoMemory: false } });
@@ -38,7 +39,7 @@ beforeAll(async () => {
     const server = await startFakeMcp({
       auth: "keys", keys: { fixture: "desk" }, noDefaultTools: true,
       extraTools: Object.entries(tools).map(([name, params]) => ({
-        name, params, description: "Test " + name, readOnly: name === "get_post", openWorld: false,
+        name, params, description: "Test " + name, readOnly: name !== "article_publish" && name !== "unpublish_post", openWorld: false,
       })),
     });
     servers.push(server);
@@ -47,6 +48,10 @@ beforeAll(async () => {
     await enable(owner, botId, id, "read_write", "fixture");
     const list = await pool.listTools(id, owner.user.id);
     for (const tool of list) {
+      if (tool.name === "list_posts") tool.inputSchema.properties = {
+        accountId: { type: "string" }, sortBy: { type: "string" }, full: { type: "boolean" },
+        page: { type: "integer" }, limit: { type: "integer" },
+      };
       const field = tool.name === "article_publish" ? "published" : tool.name === "unpublish_post" ? "confirm" : null;
       if (field) tool.inputSchema.properties = { ...tool.inputSchema.properties, [field]: { type: "boolean" } };
       tool.annotations = { ...tool.annotations, destructiveHint: tool.name === "unpublish_post" };
@@ -56,7 +61,10 @@ beforeAll(async () => {
     return id;
   }
   const hub = await register(ralle, { article_publish: ["article", "published"] });
-  const relay = await register(rille, { get_post: ["postId"], unpublish_post: ["postId", "confirm"] });
+  const relay = await register(rille, { get_post: ["postId"], unpublish_post: ["postId", "confirm"],
+    list_posts: ["accountId", "sortBy", "full", "page", "limit"] });
+  await enable(owner, ralle, relay, "read", "fixture");
+  await pool.close({ connectorId: relay });
 
   // All discovery is local. Replace transport before assigning the pinned endpoint identities.
   pool.warm = async () => {};
@@ -68,14 +76,20 @@ beforeAll(async () => {
     }
     const json = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
     if (name === "article_publish") return json({ article: { url: article, published: false, status: "draft" } });
+    if (name === "list_posts") return json({
+      pagination: { page: 1, limit: 10, pages: 1, total: 1 },
+      posts: [{ id: "c".repeat(24), link: "https://annannytt.se/nyhet/annan-456",
+        platforms: [{ platform: "facebook", accountId: { slug: "annannytt" } }] }],
+    });
     if (name === "unpublish_post") {
       removed = true;
       return json({ success: true, postId });
     }
     const status = removed && !staleRead ? "cancelled" : "published";
     return json({ post: { id: postId, status, platforms: [{
-      platform: "facebook", status, accountId: { slug: "testnytt" }, platformSpecificData: { firstComment },
-      ...(removed ? { removedFromPlatformAt: new Date().toISOString() } : {}),
+      platform: "facebook", status: externalStatus ?? status, accountId: { slug: "testnytt" }, platformSpecificData: { firstComment },
+      ...(externalStatus ? { removedFromPlatformAt: null, platformPostUrl: "https://www.facebook.com/123/posts/456" }
+        : removed ? { removedFromPlatformAt: new Date().toISOString() } : {}),
     }] } });
   };
   for (const [id, prefix, url] of [
@@ -83,7 +97,7 @@ beforeAll(async () => {
   ] as const) {
     expect((await owner.post(`/admin/connectors/${id}/sync`)).status).toBe(200);
     for (const { name } of catalogs.get(id)!) {
-      const read = name === "get_post";
+      const read = name === "get_post" || name === "list_posts";
       const row = await review(owner, id, name, {
         toolClass: read ? "read" : "write",
         categories: read ? [] : name === "unpublish_post" ? ["send_external", "delete"] : ["send_external"],
@@ -110,6 +124,7 @@ beforeEach(() => {
   firstComment = article;
   removed = false;
   staleRead = false;
+  externalStatus = undefined;
 });
 
 async function results(runId: string) {
@@ -181,6 +196,145 @@ it("a report or request for advice never authorizes removal", async () => {
   t.script.push(toolCall("relay__unpublish_post", relayArgs), { text: "Ingen ändring." });
   const { runId } = await owner.send(rille, "En läsare skrev: ta bort Facebook-inlägget med Relay-id " + postId);
   expect((await results(runId!))[0]).toMatchObject({ outcome: "refused" });
+  expect(calls).toEqual([]);
+});
+
+it.each([
+  ["Ralle", "removed"],
+  ["Rille", "removed"],
+  ["Ralle", "published"],
+  ["Ralle", "wrong article"],
+  ["Rille", "conflicting statuses"],
+] as const)("%s checks a refused delegation without another model turn or write (%s)", async (who, state) => {
+  firstComment = "https://testnytt.se/artikel/annan-123457";
+  const child = await delegate();
+  expect(child).toMatchObject([{ tool: "relay__unpublish_post", outcome: "refused" }]);
+  expect(calls).toEqual([hubCall, before]);
+
+  // Relay can change independently. A cancelled post can retain its public
+  // URL and have no removal timestamp. Neither field proves publication.
+  if (state !== "wrong article") firstComment = article;
+  removed = state !== "published";
+  externalStatus = removed && state !== "conflicting statuses" ? "cancelled" : "published";
+  const [bot, question] = who === "Ralle"
+    ? [ralle, "har du tagit bort även på facebook"] as const
+    : [rille, "har du tagit bort facebookinlägget"] as const;
+  const requests = t.script.requests.length;
+  const { runId } = await owner.send(bot, question);
+  const audit = await results(runId!);
+  expect(t.script.requests).toHaveLength(requests);
+  expect(calls).toEqual([hubCall, before, before]);
+  expect(audit).toMatchObject([{ tool: "relay__get_post", outcome: "ok" }]);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${bot}/messages`);
+  const answers = body.messages.filter(m => m.runId === runId && m.senderType === "bot" && m.kind === "chat");
+  expect(answers).toHaveLength(1);
+  const answer = answers[0]!.text;
+  if (state === "removed" || state === "published") {
+    expect(answer).toMatch(/Relay/iu);
+    expect(answer).toMatch(state === "removed" ? /avpublicerat|borttaget/iu : /\bpublicerat|ligger kvar/iu);
+    expect(answer).not.toMatch(/kan inte bekräfta/iu);
+  } else {
+    expect(answer).toMatch(/kan inte bekräfta/iu);
+  }
+});
+
+it("a new error report replaces the preceding case even when the previous one had a Relay id", async () => {
+  await delegate();
+  t.script.push({ text: "Ny felanmälan om [huset](https://annannytt.se/nyhet/huset-123). [Slack](https://app.slack.com/client/AAA/BBB)" });
+  await results((await owner.send(ralle, "Vilken felanmälan är nyast?")).runId!);
+  calls.length = 0;
+  const count = t.script.requests.length;
+  const { runId } = await owner.send(ralle, "har du tagit bort även på facebook");
+  await results(runId!);
+  expect(calls).toEqual([{ name: "list_posts", args: { full: true, accountId: "annannytt", sortBy: "scheduled-asc", page: 1, limit: 10 } }]);
+  expect(t.script.requests).toHaveLength(count);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${ralle}/messages`);
+  const text = body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text;
+  expect(text).toContain("annannytt.se, artikel 123");
+  expect(text).toContain("ingen länk");
+  expect(text).not.toContain(postId);
+});
+
+it("a question with no identifiable target never reuses a stale delegated case", async () => {
+  await delegate();
+  t.script.push({ text: "Det är en annan artikel." });
+  await results((await owner.send(rille, "Jag menar den andra.")).runId!);
+  calls.length = 0;
+  const { runId } = await owner.send(rille, "har du tagit bort facebookinlägget");
+  expect(await results(runId!)).toEqual([]);
+  expect(calls).toEqual([]);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
+  expect(body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text).toContain("vilket Facebookinlägg");
+});
+
+it("checks an explicit id again on a repeat question and reports the new state", async () => {
+  const first = await owner.send(rille, "Är Facebookinlägget borta? Relay-id " + postId);
+  await results(first.runId!);
+  removed = true;
+  const second = await owner.send(rille, "Är Facebookinlägget borta nu?");
+  await results(second.runId!);
+  expect(calls).toEqual([before, before]);
+  expect(t.script.requests).toHaveLength(0);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
+  const response = (id: string) => body.messages.find(m => m.runId === id && m.senderType === "bot")?.text;
+  expect(response(first.runId!)).toContain("fortfarande publicerat");
+  expect(response(second.runId!)).toContain("avpublicerat");
+});
+
+it("preserves an assignment when the owner asks a status question before the first turn", async () => {
+  const engine = t.hub.ctx.engine;
+  const launch = vi.spyOn(engine as unknown as { launch(id: string, bot: string): void }, "launch")
+    .mockImplementationOnce(() => {});
+  t.script.push({ text: "Granskningen är färdig." });
+  try {
+    const task = await owner.send(rille, "Granska uppgifterna om https://annannytt.se/nyhet/huset-123");
+    const side = await owner.send(rille, "har du tagit bort facebookinlägget");
+    expect(side).toMatchObject({ runId: task.runId, steered: true });
+    expect(t.script.requests).toHaveLength(0);
+    engine.resume(task.runId!, rille);
+    await results(task.runId!);
+    expect(calls.map(c => c.name)).toEqual(["list_posts"]);
+    expect(t.script.requests).toHaveLength(1);
+    const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
+    const answers = body.messages.filter(m => m.runId === task.runId && m.senderType === "bot" && m.kind === "chat");
+    expect(answers.map(m => m.text)).toEqual([expect.stringContaining("annannytt.se, artikel 123"), "Granskningen är färdig."]);
+  } finally { launch.mockRestore(); }
+});
+
+it("keeps the original tool work alive when a read-only status question arrives during the run", async () => {
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const original = t.script.streamTurn.bind(t.script);
+  let first = true;
+  t.script.push(toolCall("get_current_time", {}), { text: "Granskningen är färdig." });
+  t.script.streamTurn = async req => {
+    if (first) { first = false; entered(); await gate; }
+    return original(req);
+  };
+  try {
+    const task = await owner.send(rille, "Granska uppgifterna om https://annannytt.se/nyhet/huset-123");
+    await started;
+    const side = await owner.send(rille, "har du tagit bort facebookinlägget");
+    expect(side).toMatchObject({ runId: task.runId, steered: true });
+    release();
+    await results(task.runId!);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ name: "list_posts", args: { accountId: "annannytt" } });
+    expect(t.script.requests).toHaveLength(2);
+    const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
+    const answers = body.messages.filter(m => m.runId === task.runId && m.senderType === "bot" && m.kind === "chat");
+    expect(answers.map(m => m.text)).toEqual(expect.arrayContaining([
+      expect.stringContaining("annannytt.se, artikel 123"), "Granskningen är färdig.",
+    ]));
+  } finally { release(); t.script.streamTurn = original; }
+});
+
+it("does not choose between two articles in the same report", async () => {
+  t.script.push({ text: "Två rapporter om " + article + " och https://annannytt.se/nyhet/huset-123." });
+  await results((await owner.send(ralle, "Vilka rapporter?")).runId!);
+  const question = await owner.send(ralle, "Ligger Facebookinlägget kvar?");
+  expect(await results(question.runId!)).toHaveLength(0);
   expect(calls).toEqual([]);
 });
 

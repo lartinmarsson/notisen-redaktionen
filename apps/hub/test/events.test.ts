@@ -53,7 +53,12 @@ describe("demo model (no keys)", () => {
     const r1 = await martin.waitForRun((await martin.send(bot.id, "kom ihåg att jag föredrar korta svar")).runId!);
     expect(r1.status).toBe("completed");
     const note = (await martin.get(`/memory?botId=${bot.id}`)).body.notes.find((n: { text: string }) => n.text === "Jag föredrar korta svar");
-    expect(note.scope).toBe("user");
+    // A style preference belongs to the recipient, even when the demo model
+    // proposes sharing it because the sentence starts with "jag".
+    expect(note).toMatchObject({ scope: "bot", botId: bot.id });
+    const peer = await martin.createBot(t, { modelId: t.demoModelId });
+    const otherNotes = (await martin.get(`/memory?botId=${peer.id}`)).body.notes;
+    expect(otherNotes.some((n: { id: string }) => n.id === note.id)).toBe(false);
 
     const r2 = await martin.waitForRun((await martin.send(bot.id, "glöm korta svar")).runId!);
     expect((await martin.get(`/runs/${r2.id}`)).body.toolCalls[0]).toMatchObject({ tool: "forget", outcome: "ok" });

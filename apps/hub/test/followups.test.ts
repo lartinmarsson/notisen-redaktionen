@@ -250,6 +250,27 @@ describe("schedule_followup", () => {
     expect((await martin.get(`/runs/${sent.runId}`)).body.toolCalls[0]).toMatchObject({ outcome: "ok", approvalId: null });
   });
 
+  it("concurrent retries share one booking, without merging different cases, times or colleagues", async () => {
+    const first = await martin.createBot(t);
+    const second = await martin.createBot(t);
+    const row = (await findBot(t.hub.ctx.db, first.id))!;
+    const other = (await findBot(t.hub.ctx.db, second.id))!;
+    const request = { nar: "om 15 minuter", vad: "Kontrollera läget för artikel 300001." };
+    const replies = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+      createFollowup(t.hub.ctx, row, { ...request, namn: "Kontroll " + i })));
+    expect(replies.every(r => r.ok)).toBe(true);
+    expect(new Set(replies.map(r => r.ok && r.followup.id)).size).toBe(1);
+    expect(await followupsOf(martin, first.id)).toHaveLength(1);
+    await createFollowup(t.hub.ctx, row, { ...request, nar: "om 16 minuter" });
+    await createFollowup(t.hub.ctx, row, { ...request, vad: "Kontrollera läget för artikel 300002." });
+    await createFollowup(t.hub.ctx, other, request);
+    expect(await followupsOf(martin, first.id)).toHaveLength(3);
+    expect(await followupsOf(martin, second.id)).toHaveLength(1);
+    for (const id of [first.id, second.id]) {
+      await t.hub.ctx.db.delete(routines).where(eq(routines.botId, id));
+    }
+  });
+
   it("limits: at most 20 pending, at least 5 minutes and at most 180 days ahead", async () => {
     const bot = await martin.createBot(t);
     const row = (await findBot(t.hub.ctx.db, bot.id))!;

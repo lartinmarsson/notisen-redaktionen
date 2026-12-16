@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, exchanges, messages, runs, toolCalls } from "../db/schema.js";
 import { editorialOrigin, ownerDelegation } from "./editorial-origin.js";
+import { hasRelayArticle } from "./relay-history.js";
 import type { Invocation } from "./gateway.js";
 import { type RegisteredTool, ToolError, ToolRefusal } from "./types.js";
 
@@ -46,7 +47,7 @@ export function removalRequest(text: string): Target | null {
   return null;
 }
 
-async function unpublishedArticle(db: DbOrTx, runId: string) {
+export async function unpublishedArticle(db: DbOrTx, runId: string) {
   // The target comes from a successful CMS action in this owner's run, not the bot's summary.
   const calls = await db.select({ args: toolCalls.arguments }).from(toolCalls)
     .innerJoin(connectors, eq(connectors.id, toolCalls.connectorId))
@@ -113,7 +114,7 @@ function object(raw: unknown): Args {
   return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Args : {};
 }
 
-export function relayPost(text: string, id: string, target: Target) {
+export function relayPost(text: string, id: string, target: Target | { type: "statusArticle"; value: string }) {
   let data: Args;
   try { data = object(JSON.parse(text)); } catch { return null; }
   const post = object(data.post);
@@ -122,6 +123,8 @@ export function relayPost(text: string, id: string, target: Target) {
       !Array.isArray(post.platforms) || post.platforms.length !== 1) return null;
   const item = object(post.platforms[0]);
   if (item.platform !== "facebook" || target.type === "case") return null;
+  // Older link posts store the article in post.link. This wider match is read-only.
+  if (target.type === "statusArticle" && !hasRelayArticle(post, item, target.value)) return null;
   if (target.type === "post" && target.value !== id) return null;
   if (target.type === "facebook" && (typeof item.platformPostUrl !== "string" ||
       item.platformPostUrl.replace(/\/$/, "") !== target.value)) return null;

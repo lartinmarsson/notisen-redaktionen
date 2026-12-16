@@ -172,6 +172,9 @@ describe("/admin/users (M7)", () => {
     t.script.push({ chunks: ["Jag tänker"], hang: true });
     const busyRun = (await pc.send(busy.id, "Tänk länge")).runId!;
     await pc.waitForRun(busyRun, ["running"]);
+    // The run can be claimed before it reaches the scripted provider. Wait for
+    // the hanging turn to start so it cannot be consumed by the next bot.
+    await until(async () => t.script.remaining === 0, 8000, "busy model call started");
 
     const res = await martin.patch(`/admin/users/${p.id}`, { active: false });
     expect(res.status).toBe(200);
