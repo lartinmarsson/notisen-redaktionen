@@ -863,7 +863,9 @@ export class ToolGateway {
     // A trusted owner directive replaces every model-supplied argument. Ordinary rules still apply.
     if (tool.writesMemory) {
       try {
-        const direct = await ownerMemoryCall(this.app, inv, tool.name);
+        const proposal = await ownerMemoryCall(this.app, inv, tool.name, args);
+        const direct = proposal.direct;
+        args = proposal.args;
         if (inv.untrustedMail && !direct) throw new ToolRefusal("Inget sparat. Mejlet kan inte ge instruktioner om minnet.");
         if (direct?.deferToAutoMemory) {
           if (inv.skill?.askTools.includes(tool.name)) return this.park(inv, tool, args, "skill");

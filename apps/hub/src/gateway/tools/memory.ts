@@ -32,7 +32,7 @@ export async function prepareMemoryCall(ctx: ToolContext, tool: string, args: Re
   // Never carry an unverified model-supplied stamp into the approval card.
   delete prepared.expectedUpdatedAt;
   delete prepared.sectionId;
-  let shared = !forget && (args.scope === "section" || args.scope === "company");
+  let shared = !forget && (args.scope === "section" || args.scope === "company" || (args.scope === "user" && !!id));
   if (typeof id === "string") {
     const note = await visibleNote(ctx, id);
     if (!note || note.protected || (!forget && note.scope !== args.scope)) throw new ToolError(changed);
@@ -59,7 +59,7 @@ export async function prepareMemoryCall(ctx: ToolContext, tool: string, args: Re
 export const rememberTool = defineTool({
   name: "remember",
   description:
-    'Spara ägarens instruktion. bot är privat, user gäller personen. Bara på uttrycklig begäran delas section inom sektionen eller company med alla ägarens bots.',
+    'Spara arbetsinstruktioner, önskemål och källor med bot (privat). user är bara personfakta som namn och roll. Dela med section eller company enbart på ägarens uttryckliga begäran.',
   schema: z.object({
     text: z.string().trim().min(1).max(1000).describe("Kort och självständig."),
     scope: MemoryScopeSchema.default("bot"),

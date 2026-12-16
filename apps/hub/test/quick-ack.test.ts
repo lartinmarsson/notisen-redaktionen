@@ -82,10 +82,32 @@ describe("the quick line: washing and parsing", () => {
     expect(first).toMatch(/mejl/);
     const second = receiptText(task, "Jag kollar test@example.invalid …", first, "a");
     expect(second).not.toBe(first);
-    expect(first + second).not.toMatch(/@|example|skickat/);
+    expect(second).toMatch(/mejl/);
+    expect([first, second].join(" ")).not.toMatch(/@|example|skickat/);
     expect(receiptText("Testa kopplingen till Desk igen", undefined, null, "b")).toContain("Desk");
     expect(receiptText("Kontrollera budgeten", "Kollar budgeten …", null, "c")).toBe("Jag kollar budgeten.");
     for (const text of ["", "Tack!", "Hej", "Bra", "Avbryt nu", "Stopp."]) expect(wantsReceipt(text)).toBe(false);
+  });
+
+  it("reserves receipts for work and live data, with no boilerplate when context is missing", () => {
+    for (const q of [
+      "så vi försöker undvika att ha samma bilder återkommande",
+      "Slänger du ut nu ett snabbt svar alltid? Även på såna här frågor?",
+      "Varför svarar du alltid så snabbt?", "Har du förstått?", "Vad är CRM?",
+      "Kom ihåg att vi vill ha fler källor", "Använd inte samma bild igen", "Kan du låta bli?",
+      "Kolla inte inkorgen", "Tack för att du kollade mejlen!", "Hur tänkte du där?",
+    ]) {
+      expect(wantsReceipt(q), q).toBe(false);
+      expect(needsAckModel(q), q).toBe(false);
+    }
+    for (const q of [
+      "Har det kommit in några mail på redaktionen som är obesvarade?",
+      "Kan du kolla nu igen koppling till Desk?", "Hitta nya källor", "Sök på nätet efter rapporten",
+      "Jag hade velat att du kan sätta upp en rutin för felanmälningar.",
+    ]) expect(wantsReceipt(q), q).toBe(true);
+    expect(receiptText("Undersök budgeten", undefined, null, "a")).toBeNull();
+    expect(receiptText("Undersök budgeten", "Jag går igenom det nu.", null, "a")).toBeNull();
+    expect(receiptText("Kolla inkorgen", "Jag kollar upp det.", null, "a")).toMatch(/inkorgen|mejlen/);
   });
 
   it("one short line, no quotes or markdown, cut at a word; empty, questions and answers are dropped", () => {
@@ -229,6 +251,19 @@ describe("the quick line with the classification (one call)", () => {
 });
 
 describe("the quick line on its own, next to the real call", () => {
+  it.each([true, false])("no extra bubble or line for a slow conversational reply (locked %s)", async locked => {
+    const bot = await martin.createBot(t, { lightModelId: light, ...(locked ? { lockedTier: "standard" as const } : {}) });
+    if (!locked) script.push({ text: "standard" });
+    script.push({ text: "Jag svarar direkt.", delayMs: RECEIPT_DELAY_MS + 450 });
+    const runId = await send(bot.id, locked ? "så vi försöker undvika att ha samma bilder återkommande" :
+      "Slänger du ut nu ett snabbt svar alltid? Även på såna här frågor?");
+    expect((await martin.waitForRun(runId)).status).toBe("completed");
+    const rows: Message[] = (await martin.get("/bots/" + bot.id + "/messages")).body.messages;
+    expect(rows.filter(m => m.senderType === "bot")).toMatchObject([{ kind: "chat", text: "Jag svarar direkt." }]);
+    expect(ackRequests()).toBe(0);
+    if (!locked) expect(systemOf(script.requests[0]!)).toContain("Svara med exakt ett ord");
+  });
+
   it("saves one stable receipt across tool steps, not an unread answer or future model context", async () => {
     const bot = await martin.createBot(t, { lightModelId: light, lockedTier: "standard" });
     const ws = await martin.ws();
@@ -331,7 +366,7 @@ describe("the quick line on its own, next to the real call", () => {
       route(ack, { text: "Inget hittat.", delayMs: 900 }),
     ];
     script.push(...steps);
-    const runId = await send(bot.id, "Vad vet du om x?");
+    const runId = await send(bot.id, "Undersök vad vi vet om x");
     const r = await martin.waitForRun(runId);
     expect(r.status).toBe("completed");
     await until(() => dbRun(runId), (x) => (x.timings ?? []).some((y) => y.kind === "ack"));

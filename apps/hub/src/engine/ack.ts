@@ -86,6 +86,7 @@ async function writeReceipt(app: AppContext, rc: AckRun, task: string): Promise<
       .orderBy(desc(messages.createdAt)).limit(1);
     if (cancelled()) return;
     const text = receiptText(task, receipt.line ?? rc.ackLine, last?.text ?? null, run.id);
+    if (!text) return;
     return insertMessageRow(tx, {
       threadId: run.threadId, runId: run.id, senderType: "bot", senderBotId: bot.id, kind: "ack", text,
     });

@@ -2,7 +2,7 @@ import type { MemoryScope } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { stockholmParts, stockholmTime } from "../automation/schedule.js";
 import type { AppContext } from "../context.js";
-import { bots, botSections, messages, runs, threads } from "../db/schema.js";
+import { bots, botSections, messages, runs, threads, users } from "../db/schema.js";
 import type { Invocation } from "../gateway/gateway.js";
 import { activeNotesForBot } from "./memory.js";
 import { matchMemoryRule } from "./memory-rules.js";
@@ -49,6 +49,31 @@ function deadline(text: string, at: Date): Date | null | "unclear" {
   return named + 1 === month ? stockholmTime(year, month + 1, 1, 0, 0) : "unclear";
 }
 
+// The owner's identity can be useful to all their bots. A work instruction
+// described as "Martin vill ..." is still specific to the bot that received it.
+const normalized = (s: string) => s.normalize("NFC").toLocaleLowerCase("sv").replace(/\s+/g, " ").trim();
+function identity(source: string, extracting = false) {
+  if (/[\p{Cc}\p{Cf}<>«»“”"'`?]/u.test(source) || isSensitive(source) || declinesMemory(source)) return;
+  const raw = normalized(source);
+  if (/\b(?:inte|bara|endast|privat|lokalt|hemligt|enskilt|enbart|här|mellan oss|för dig|oss emellan|i chatten)\b/u.test(raw)) return;
+  // An extractor may lift just the first fact from a longer message. When
+  // saving the owner's own words verbatim the entire message must qualify.
+  const statement = extracting ? raw.split(/[.!] /, 1)[0]! : raw;
+  const fact = statement.replace(/[.!]$/, "").replace(/^(?:kom ihåg (?:att )?|remember )/, "")
+    .replace(/^(?:mitt namn är|my name is) /, "jag heter ")
+    .replace(/^mitt modersmål är ([\p{L}-]+)$/u, "jag har $1 som modersmål");
+  if (/^jag (?:(?:heter|bor i) [\p{L}-]+(?: [\p{L}-]+){0,2}|har [\p{L}-]+ som modersmål|driver (?:[\p{L}-]+ ){1,4}ab|är (?:vd|ägare|nyhetschef|chefredaktör|redaktör|journalist|reporter|utgivare)(?: på [\p{L}-]+(?: [\p{L}-]+){0,2})?)$/u.test(fact)) return fact;
+}
+
+// Neither a model-selected scope nor a valid name followed by an unrelated
+// sentence authorizes sharing. The proposed fact must match the source.
+export function personalFact(text: string, source: string, owner: string): boolean {
+  const fact = identity(source, true);
+  if (!fact) return false;
+  const candidate = normalized(text).replace(/[.!]$/, "");
+  return [normalized(owner), "ägaren", "personen", "jag"].some(subject => subject && candidate === subject + fact.slice(3));
+}
+
 // "för sektionen Sport att ..." names a recipient. Never silently substitute the
 // bot's own section, including when a name is a prefix of a different section.
 function audience(lower: string, sectionId: string | null, sectionName?: string): MemoryScope | "review" {
@@ -72,9 +97,7 @@ function audience(lower: string, sectionId: string | null, sectionName?: string)
   }
   if (company) return /\b(?:sektionen|redaktionen)\b/.test(command) ? "review" : "company";
   if ((instructed && /^för /.test(recipients)) || /för (?:hela |den här )?(?:företaget|bolaget|sektionen|redaktionen)\b|alla mina (?:botar|bots)/.test(command)) return "review";
-  const personal = /^(?:kom ihåg (?:att )?|remember )?(?:jag heter |jag bor i |mitt namn är |mitt modersmål är |my name is )[\p{L}-]+(?: [\p{L}-]+){0,2}[.!]?$/u.test(command)
-    && !/\b(?:bara|inte|privat|endast|hemligt|enskilt|enbart|här|lokalt|mellan oss|i chatten|för dig|oss emellan)\b/.test(command);
-  return personal ? "user" : "bot";
+  return identity(command) ? "user" : "bot";
 }
 
 // The same opt-out must also cancel any pending background suggestion.
@@ -128,18 +151,33 @@ export function ownerOnlyWrites(bot: { smartMemory: boolean | null; autoMemory: 
   return bot.smartMemory === true || (bot.autoMemory && bot.autonomy === "free");
 }
 
-/** Rebuild the entire call from the latest private owner message, or defer to approval policy. */
-export async function ownerMemoryCall(app: AppContext, inv: Invocation, tool: string) {
+async function ownerSource(app: AppContext, inv: Invocation) {
   if (!inv.humanSourceMessageId || inv.slack || inv.exchange || inv.preApproved || inv.researchPart || inv.memoryBlocked) return;
   const [m] = await app.db.select({ text: messages.text, at: messages.createdAt, sectionId: botSections.id, sectionName: botSections.name,
-    smartMemory: bots.smartMemory, autoMemory: bots.autoMemory, autonomy: bots.autonomy })
+    smartMemory: bots.smartMemory, autoMemory: bots.autoMemory, autonomy: bots.autonomy, ownerName: users.name })
     .from(messages).innerJoin(threads, eq(messages.threadId, threads.id))
+    .innerJoin(users, eq(users.id, messages.senderUserId))
     .innerJoin(runs, eq(runs.threadId, threads.id)).innerJoin(bots, eq(bots.id, runs.botId))
     .leftJoin(botSections, and(eq(botSections.id, bots.sectionId), eq(botSections.ownerId, bots.ownerId)))
     .where(and(eq(threads.id, inv.threadId), eq(threads.type, "private"), eq(runs.id, inv.runId), eq(runs.trigger, "message"),
       eq(messages.id, inv.humanSourceMessageId), eq(messages.runId, inv.runId), eq(messages.senderUserId, inv.ownerId), eq(messages.senderType, "user"),
       eq(messages.kind, "chat"), eq(bots.id, inv.botId), eq(bots.ownerId, inv.ownerId)));
-  if (!m || !ownerOnlyWrites(m)) return;
+  return m;
+}
+
+/** Limit model proposals before they can be stored, shown for approval or replayed.
+ * The existing approval policy still applies to every model-supplied argument. */
+export async function ownerMemoryCall(app: AppContext, inv: Invocation, tool: string, args: Record<string, unknown>) {
+  const m = await ownerSource(app, inv);
+  if (tool === "remember" && args.scope === "user" && !args.replaces &&
+      !(m && typeof args.text === "string" && personalFact(args.text, m.text, m.ownerName))) {
+    args = { ...args, scope: "bot" };
+  }
+  const direct = m && ownerOnlyWrites(m) ? await fromDirective(app, inv, tool, m) : undefined;
+  return { args, direct };
+}
+
+async function fromDirective(app: AppContext, inv: Invocation, tool: string, m: NonNullable<Awaited<ReturnType<typeof ownerSource>>>) {
   const notes = await activeNotesForBot(app.db, inv.ownerId, inv.botId);
   const d = memoryIntent(m.text, m.at, m.sectionId, notes, m.sectionName ?? undefined);
   if (d.kind === "repeat" && tool === "remember") return { alreadyRemembered: d.note.id };

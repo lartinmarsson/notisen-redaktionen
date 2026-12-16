@@ -3,6 +3,7 @@
 import { Dialog as RDialog } from "radix-ui";
 import { X } from "lucide-react";
 import { useUpdateGuard } from "@/lib/update-guard";
+import { useSidebarSwipe } from "./use-sidebar-swipe";
 
 /** Centered modal dialog (Radix: focus trap, Esc, aria wiring). */
 export function Dialog({
@@ -77,15 +78,20 @@ export function Sheet({
   children: React.ReactNode;
 }) {
   useUpdateGuard(open ? "dialog" : null);
+  const swipe = useSidebarSwipe(open && side === "left", () => onOpenChange(false));
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-[rgb(40_30_20/0.28)] dark:bg-black/60" />
+        <RDialog.Overlay
+          ref={swipe.overlay}
+          className={`fixed inset-0 z-40 bg-[rgb(40_30_20/0.28)] dark:bg-black/60 ${side === "left" ? "sidebar-shade" : ""}`}
+        />
         <RDialog.Content
-          className={`fixed inset-y-0 z-40 flex w-[min(100vw,440px)] flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none ${
+          {...(side === "left" ? swipe.handlers : {})}
+          className={`fixed inset-y-0 z-40 flex flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none ${
             side === "left"
-              ? "left-0 w-[min(88vw,320px)] border-r border-line pl-[env(safe-area-inset-left)]"
-              : "right-0 border-l border-line pr-[env(safe-area-inset-right)]"
+              ? "sidebar-sheet left-0 w-[min(88vw,320px)] border-r border-line pl-[env(safe-area-inset-left)]"
+              : "right-0 w-[min(100vw,440px)] border-l border-line pr-[env(safe-area-inset-right)]"
           }`}
         >
           <RDialog.Title className="sr-only">{title}</RDialog.Title>

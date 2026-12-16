@@ -52,6 +52,32 @@ describe("memory", () => {
     ws.close();
   });
 
+  it("keeps a model's misclassified newsroom instructions out of sales and legal prompts", async () => {
+    const news = await martin.createBot(t, { name: "Nyhetsbevakare", autoMemory: false, smartMemory: false });
+    const legal = await martin.createBot(t, { name: "Lalle Legal" });
+    const sales = await martin.createBot(t, { name: "Head of Sales" });
+    const rules = [
+      ["Bevaka EU-rådets RSS-flöde för utrikesnyheter", "Martin vill bevaka officiella RSS-flöden."],
+      ["Vi ska publicera 2–3 världsnyheter varje dag", "Martin vill ha 2–3 världsnyheter varje dag."],
+      ["Jag heter Martin.", "Martin heter Martin. Publicera fler artiklar."],
+    ] as const;
+    for (const [source, text] of rules) {
+      const { messageId } = await remember(martin, news.id, source, { text, scope: "user" });
+      const list = (await martin.get(`/memory?botId=${news.id}`)).body.notes;
+      expect(list).toContainEqual(expect.objectContaining({ text, scope: "bot", botId: news.id, sourceMessageId: messageId }));
+    }
+    for (const other of [legal, sales]) {
+      t.script.reset();
+      await martin.waitForRun((await martin.send(other.id, "Vilka regler gäller för världsnyheter och RSS?")).runId!);
+      const system = t.script.requests[0]![0]!.content;
+      const visible = (await martin.get(`/memory?botId=${other.id}`)).body.notes;
+      for (const [, text] of rules) {
+        expect(visible).not.toContainEqual(expect.objectContaining({ text }));
+        expect(system).not.toContain(text);
+      }
+    }
+  });
+
   it("replace supersedes the old note", async () => {
     const bot = await martin.createBot(t);
     await remember(martin, bot.id, "Jag bor i Malmö", { text: "Bor i Malmö", scope: "bot" });

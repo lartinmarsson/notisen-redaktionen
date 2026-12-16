@@ -45,6 +45,14 @@ async function notes() {
   return MemoryResponseSchema.parse((await owner.get("/memory?botId=" + bot.id)).body).notes;
 }
 
+it("cannot silently replace a shared personal fact with a bot-specific rule", async () => {
+  const old = MemoryNoteSchema.parse((await owner.post("/memory", { botId: bot.id, text: "Jag heter Fredrik", scope: "user" })).body.note);
+  const card = await ask("remember", { text: "Bevaka RSS varje morgon", scope: "user", replaces: old.id });
+  expect((await notes()).find(n => n.id === old.id)?.text).toBe(old.text);
+  await owner.post(decision(card), { decision: "deny" });
+  await owner.waitForRun(card.runId);
+});
+
 it("pins the owner's actual section and never saves to a section joined while waiting", async () => {
   const first = await move();
   const before = await notes(); // Owner-wide notes can exist from earlier tests.

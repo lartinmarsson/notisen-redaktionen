@@ -106,7 +106,8 @@ describe("engine", () => {
   });
 
   /** Runs a bot that is in the middle of a tool job when Martin writes `interjection`; returns the run id. */
-  async function interject(botId: string, interjection: string, afterwards: Parameters<typeof t.script.push>): Promise<string> {
+  async function interject(botId: string, interjection: string, afterwards: Parameters<typeof t.script.push>,
+      task = "Leta fram 300 bolag"): Promise<string> {
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -123,7 +124,7 @@ describe("engine", () => {
       }
       return origStream(req);
     };
-    const first = await martin.send(botId, "Leta fram 300 bolag");
+    const first = await martin.send(botId, task);
     await inFirstCall;
     await martin.send(botId, interjection);
     release();
@@ -131,6 +132,40 @@ describe("engine", () => {
     t.script.streamTurn = origStream;
     return first.runId!;
   }
+
+  it.each([
+    ["så byt till den", "Jag har bytt till den nya bilden."],
+    ["Byt bilden", "**Klart.** Bilden är nu utbytt."],
+    ["Ändra rubriken", "Rubriken är ändrad."],
+  ])("keeps a single completed answer for the correction '%s'", async (steer, confirmation) => {
+    const bot = await martin.createBot(t);
+    const runId = await interject(bot.id, steer, [
+      { text: confirmation },
+      { text: "Ändringen är genomförd." },
+    ], "Uppdatera artikeln.");
+    expect((await martin.get(`/runs/${runId}`)).body.run.status).toBe("completed");
+    expect(t.script.requests).toHaveLength(2);
+    expect(t.script.remaining).toBe(1);
+    const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
+    expect(messages.filter((m: { senderType: string }) => m.senderType === "bot")).toMatchObject([{ text: confirmation }]);
+  });
+
+  it.each([
+    ["så byt till den", "Jag byter till den nu."],
+    ["Byt bilden", "Jag har bytt bilden. Det återstår att kontrollera bylinen."],
+    ["Byt bild även i nästa artikel", "Bilden är bytt."],
+    ["Byt rubrik", "Jag har ändrat 1 av 3 rubriker."],
+    ["Hur går det med bilden?", "Bilden är bytt."],
+  ])("continues after an interim response or an additional request: %s / %s", async (steer, progress) => {
+    const bot = await martin.createBot(t);
+    await interject(bot.id, steer, [
+      { text: progress },
+      { toolCalls: [{ name: "get_current_time", args: {} }] },
+      { text: "Alla artiklar är uppdaterade." },
+    ], "Uppdatera tre artiklar.");
+    expect(t.script.requests[2]!.at(-1)).toEqual({ role: "user", content: CONTINUE_NOTE });
+    expect(t.script.requests).toHaveLength(4);
+  });
 
   it("answering what the owner wrote in the middle of the work does not end the run: the bot is asked to go on", async () => {
     const bot = await martin.createBot(t);

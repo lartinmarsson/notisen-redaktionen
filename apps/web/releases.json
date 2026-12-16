@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.11",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Arbetsregler hos rätt bot och färre extrasvar",
+    "changes": [
+      "Arbetsinstruktioner stannar som standard hos boten som fick dem. I Kunskap ser du vilka bots som får använda ett minne.",
+      "Under Om dig kan du flytta en anteckning till boten som sparade den.",
+      "Vanliga frågor och återkoppling får ett direkt svar. Vid längre uppdrag kan boten bekräfta vad den ska göra.",
+      "På mobilen kan du dra botlistan åt vänster för att återgå till chatten där du var. Det du har börjat skriva finns kvar.",
+      "Dra i en bots avatar om du vill flytta den till en annan sektion."
+    ]
+  },
+  {
     "version": "0.1.10",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

@@ -86,12 +86,13 @@ function UnassignedMemories() {
 /** User-level memory: facts about you that all your bots share. */
 export function AboutYouSection() {
   const memory = useMemory(null);
+  const bots = useBots();
   const [importing, setImporting] = useState(false);
   const [recovering, setRecovering] = useState(false);
   return (
     <div className="flex max-w-xl flex-col gap-3">
       <p className="text-[13.5px] leading-relaxed text-text-2">
-        Dina bots delar de här minnena om dig. Du kan ändra dem här eller under Kunskap hos en bot.
+        Alla dina bots kan använda de här minnena. Arbetsinstruktioner för en enda bot hör hemma under Botens egna i Kunskap.
       </p>
       <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
         <span className="text-[13.5px]">Importera minne från en annan AI-assistent</span>
@@ -111,7 +112,8 @@ export function AboutYouSection() {
       ) : (
         <MemoryList
           notes={memory.data.filter((n) => n.scope === "user")}
-          empty="Inget sparat om dig ännu. Skriv till exempel ”kom ihåg att jag föredrar korta svar” till en bot."
+          sourceBots={bots.data ?? []}
+          empty="Inget sparat om dig ännu. Här kan till exempel din yrkesroll stå."
           testId="memory-about-you"
         />
       )}

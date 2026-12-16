@@ -1,15 +1,18 @@
 import { isSensitive } from "../services/sensitive.js";
 
 type Options = readonly [string, string, string];
-const generic: Options = ["Jag kollar upp det.", "Okej, jag tar en titt.", "Jag går igenom det nu."];
+// A slow first token is not evidence that there is a job to do. Opt in on
+// requests for work or current data. Leave ordinary conversation to the bot.
+const action = /^(?:kolla|kontrollera|testa|sök|leta|hitta|undersök|ta (?:fram|reda på)|hämta|gå igenom|granska|jämför|sammanfatta|summera|analysera|räkna|gör en plan|planera|skriv (?:en|ett|om|ihop)|skapa|sätt(?:a)? upp|lägg(?:a)? (?:in|upp|till)|uppdatera|publicera|ladda upp|följ upp|check|search|find|look up|research|draft|summarize|compare)(?!\p{L})/u;
+const lookup = /^(?:har (?:vi|det)|finns det|vilka|hur många|hur gick|vad (?:finns|har)|när (?:är|har)|kommer (?:du|vi) åt|fungerar|funkar|hur kan vi (?:fånga upp|bevaka|följa upp))\s/u;
+const liveData = /(?:inkorg|mejl|mail|e-?post|kalender|inbokat|nyhetsläget|nyhetstips|felanmäl|koppling|anslutning|försäljning|\bcrm\b|obesvar|bildbibliotek)/u;
 
-/** Skip conversational niceties, cancellations and empty messages. A later
- * steering message must not get a second receipt of its own. */
 export function wantsReceipt(text: string): boolean {
-  const q = text.trim().toLocaleLowerCase("sv").replace(/\s+/gu, " ");
-  return !!q && /[\p{L}\d]/u.test(q) &&
-    !/^(?:hej(?: igen)?|tack(?: så (?:mycket|mkt))?|ok(?:ej)?|absolut|perfekt|toppen|ja|nej|bra|god morgon|hallå|tjena)[\s.!?]*$/u.test(q) &&
-    !/^(?:stopp|stoppa|sluta|avbryt|pausa|vänta|glöm det|låt bli|gör inget|nej[ ,])(?:\b|$)/u.test(q);
+  const q = text.slice(0, 1500).toLocaleLowerCase("sv").trim().replace(/\s+/gu, " ")
+    .replace(/^(?:hej|tack|okej|ok|bra|ja|snälla|please)[,!. ]+/, "");
+  const request = q.replace(/^(?:(?:kan|skulle|vill) du(?: kunna)?|jag (?:vill|hade velat) att du(?: kan)?|(?:could|can) you) (?:gärna |please )?/u, "");
+  if (/^(?:\p{L}+ ){0,3}(?:inte|aldrig)(?!\p{L})/u.test(request)) return false;
+  return action.test(request) || (lookup.test(q) && liveData.test(q)) || /^vad hände (?:i ?går|i ?dag|i natt)/u.test(q);
 }
 
 // Only write a short first-person intention to the conversation. Discard
@@ -31,7 +34,7 @@ const services = ["Desk", "Fortnox", "Gmail", "Slack", "CRM", "Teams", "Instantl
 
 // No extra call or verbatim echo of the user's text. These also work for
 // single-model bots and while a classification is still in flight.
-function localOptions(text: string): Options {
+function localOptions(text: string): Options | null {
   const q = text.slice(0, 1500).toLocaleLowerCase("sv").trim().replace(/\s+/gu, " ");
   if (/(?:inte|aldrig) (?:kolla|testa|läs|sök|öppna|kontrollera)|(?:kolla|testa|läs|sök|öppna|kontrollera) inte/u.test(q)) {
     return ["Jag går igenom det du skrev.", "Okej, jag tänker igenom det.", "Jag ser hur vi kan gå vidare."];
@@ -72,20 +75,19 @@ function localOptions(text: string): Options {
   if (/kalender|inbokat|ledig tid|bokade möten/u.test(q)) return ["Jag tar en titt i kalendern.", "Jag ser vad som är inbokat.", "Jag kollar kalendern."];
   if (/\bcrm\b/u.test(q)) return ["Jag kollar i CRM.", "Jag ser vad vi har i CRM.", "Jag tar en titt på uppgifterna i CRM."];
   if (/sök på nätet|googla|sök online|källa till|hitta källor/u.test(q)) return ["Jag letar efter källor.", "Jag ser vad jag kan hitta på nätet.", "Jag kollar vad som finns publicerat."];
-  if (/^varför /u.test(q)) return ["Jag tittar på vad det kan bero på.", "Jag går igenom möjliga orsaker.", "Jag kollar vad som kan ligga bakom."];
-  if (/^hur (?:kan|ska|skulle|gör)/u.test(q)) return ["Jag ser hur vi kan lösa det.", "Jag går igenom vad vi kan göra.", "Jag tittar på vilka möjligheter vi har."];
-  return generic;
+  return null;
 }
 
 /** Only use a standalone light-model call when there is no topical line locally. */
 export function needsAckModel(task: string): boolean {
-  return wantsReceipt(task) && localOptions(task) === generic;
+  return wantsReceipt(task) && !localOptions(task);
 }
 
-export function receiptText(task: string, line: string | undefined, previous: string | null, seed: string): string {
+export function receiptText(task: string, line: string | undefined, previous: string | null, seed: string): string | null {
   const candidate = personalLine(line);
-  if (candidate && candidate !== previous) return candidate;
+  if (candidate && candidate !== previous && !/^(?:(?:okej|absolut), )?jag (?:kollar(?: upp)?|går igenom|tittar på|undersöker|tar en titt på) (?:det|detta|saken)(?: nu| direkt)?\.$/iu.test(candidate)) return candidate;
   const options = localOptions(task);
+  if (!options) return null;
   const index = seed.charCodeAt(0) % options.length;
   return options[index] === previous ? options[(index + 1) % options.length]! : options[index]!;
 }

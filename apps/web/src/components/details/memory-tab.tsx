@@ -39,11 +39,20 @@ function SmartMemory({ bot }: { bot: Bot }) {
           onCheckedChange={(smartMemory) => update.mutate({ smartMemory })} />
       </div>
       <p className="text-xs leading-relaxed text-text-3">
-        Boten väljer relevanta minnen och följer dina sparade instruktioner.
-        Du väljer om botens egna minnen ska delas med dina andra bots.
-        Minnen arkiveras på din begäran eller automatiskt vid slutdatumet.
-        Automatiskt sparande styr du i Inställningar.
+        Smart minne väljer relevanta minnen för uppgiften.
+        Arbetsinstruktioner stannar som standard mellan dig och {bot.name}.
+        Du väljer om fler av dina bots ska få använda dem.
       </p>
+      <details className="text-xs leading-relaxed text-text-2">
+        <summary className="cursor-pointer font-medium hover:text-text">Vem kan använda mina minnen?</summary>
+        <dl className="mt-1.5 space-y-1">
+          <div><dt className="inline font-medium text-text">Botens egna</dt> <dd className="inline">gäller bara {bot.name}.</dd></div>
+          <div><dt className="inline font-medium text-text">Sektionen</dt> <dd className="inline">gäller dina bots i samma sektion.</dd></div>
+          <div><dt className="inline font-medium text-text">Om dig</dt> <dd className="inline">är uppgifter om dig, som namn och yrkesroll, som alla dina bots får använda.</dd></div>
+          <div><dt className="inline font-medium text-text">Företaget</dt> <dd className="inline">är gemensamma fakta och regler för alla dina bots. Dina kollegors bots får inte tillgång till dem.</dd></div>
+        </dl>
+        <p className="mt-2">Välj Ändra för att byta vem minnet gäller för. Automatiskt sparande styr du i Inställningar.</p>
+      </details>
       <ErrorText error={update.error ? errorMessage(update.error) : null} />
     </div>
   );

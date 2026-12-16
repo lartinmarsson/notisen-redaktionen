@@ -10,7 +10,7 @@ import type { ChatMessage } from "../providers/types.js";
 import { botBlockReason } from "./bots.js";
 import { checkBudgetWarning } from "./budget-notify.js";
 import { activeNotesForBot, archiveNote, botCanSee, runMemoryMaintenance, saveNote } from "./memory.js";
-import { memoryIntent, ownerOnlyWrites } from "./memory-intent.js";
+import { declinesMemory, memoryIntent, ownerOnlyWrites, personalFact } from "./memory-intent.js";
 import { CorrectionWindow, groundedPreference } from "./memory-corrections.js";
 import { feedbackKey, memoryFeedback } from "./memory-feedback.js";
 import { matchMemoryRule } from "./memory-rules.js";
@@ -40,10 +40,11 @@ export const AUTO_MEMORY_PROMPT = [
   "Spara bara varaktiga fakta, önskemål och beslut som hjälper boten senare: vem personen är, vad hen arbetar med, hur hen vill ha saker gjorda. Aldrig innehållet i en enskild uppgift (det som ska göras just nu) och aldrig sådant som bara gäller i dag.",
   "Spara aldrig känsliga uppgifter: hälsa, politiska åsikter, religion, sexuell läggning, fackmedlemskap, personnummer, kontonummer, kortnummer, lösenord, koder eller nycklar.",
   "Ta bara det personen själv har skrivit i <personens_meddelanden>. <botens_senaste_svar> finns bara som sammanhang: inget får sparas därifrån.",
-  "Finns det redan en anteckning som säger samma sak: gör inget. Har ett faktum ändrats: ersätt den gamla anteckningen (replace med dess id).",
-  'scope "user": om personen (delas av alla personens botar). scope "bot": bara för den här boten, till exempel hur den ska arbeta.',
+  "Hoppa över dubbletter. Ersätt bara ett ändrat faktum i botens eget automatiska minne (replace med dess id).",
+  'Välj scope "bot" för arbetsregler, önskemål, källor och format, även när de uttrycks som vad personen vill. Vid tvekan välj "bot".',
+  'Välj "user" enbart för personens eget namn, bostadsort, modersmål eller yrkesroll som personen själv uppgett. Alla personens botar ser dessa uppgifter.',
   `Svara bara med en JSON-lista, högst ${MAX_AUTO_NOTES} poster:`,
-  '[{"op":"add","text":"...","scope":"user","source":1}, {"op":"replace","id":"...","text":"...","source":2}]',
+  '[{"op":"add","text":"...","scope":"bot","source":1}, {"op":"replace","id":"...","text":"...","source":2}]',
   'eller [{"op":"none"}] om inget är värt att spara.',
   "source är numret på personens meddelande som uppgiften kommer från. text är kort, självständig och på svenska, med personens namn (till exempel \"Martin vill ha korta svar\").",
 ].join("\n");
@@ -53,7 +54,7 @@ const clean = (text: string, max: number) => text.replace(TAGS, "").trim().slice
 
 const SourceSchema = z.union([z.number(), z.string().regex(/^[1-9]\d*$/).transform(Number)]).pipe(z.number().int().positive()).optional();
 const ActionSchema = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("add"), text: z.string(), scope: z.enum(["user", "bot"]).catch("user"), source: SourceSchema.catch(undefined) }),
+  z.object({ op: z.literal("add"), text: z.string(), scope: z.enum(["user", "bot"]).catch("bot"), source: SourceSchema.catch(undefined) }),
   z.object({ op: z.literal("replace"), id: z.string(), text: z.string(), source: SourceSchema.catch(undefined) }),
   z.object({ op: z.literal("none") }),
 ]);
@@ -80,6 +81,14 @@ export function parseMemoryActions(text: string): AutoMemoryAction[] {
 }
 
 const norm = (s: string) => s.toLocaleLowerCase("sv").replace(/\s+/g, " ").trim();
+
+// Manual edits leave createdBy intact but advance updatedAt. Never let a model
+// replace those revisions, another bot's work or a shared or temporary note.
+function replaceable(note: MemoryRow, botId: string): boolean {
+  return note.scope === "bot" && note.botId === botId && note.createdByBotId === botId &&
+    note.createdBy === "auto" && !note.protected && !note.expiresAt &&
+    note.createdAt.getTime() === note.updatedAt.getTime();
+}
 
 type Job = typeof memoryJobs.$inferSelect;
 type OwnerMessage = { id: string; text: string; createdAt: Date; runId: string | null; eligible: boolean };
@@ -369,11 +378,9 @@ export class AutoMemoryService {
 
     // The owner can change a rule or turn off learning during the model call.
     // Re-read active constraints, but replacements still require the version shown.
-    if (strict) {
-      const [current] = await db.select().from(bots).where(eq(bots.id, bot.id));
-      if (!current || !ownerOnlyWrites(current) || !current.autoMemory || !this.app.config.autoMemory ||
-          current.ownerId !== bot.ownerId || !(await this.mayUse(bot.id, "remember"))) return finish(true);
-    }
+    const [current] = await db.select().from(bots).where(eq(bots.id, bot.id));
+    if (!current || ownerOnlyWrites(current) !== strict || !current.autoMemory || !this.app.config.autoMemory ||
+        current.ownerId !== bot.ownerId || !(await this.mayUse(bot.id, "remember"))) return finish(true);
     const visible = strict ? await activeNotesForBot(db, bot.ownerId, bot.id) : before;
     const local = visible.filter(n => n.scope === "bot");
     const shown = new Map(notes.map((n) => [n.id, n]));
@@ -387,7 +394,7 @@ export class AutoMemoryService {
       const text = action.text.trim();
       if (!text || text.length > 1000 || isSensitive(text) || seen.has(norm(text))) continue;
       const source = action.source === undefined ? person.at(-1) : person[action.source - 1];
-      if (!source) continue;
+      if (!source || declinesMemory(source.text)) continue;
       if (strict) {
         if (!action.source || usedSources.has(source.id) || !groundedPreference(text, source.text, owner?.name ?? "") ||
             memoryIntent(text, source.createdAt, bot.sectionId, []).kind !== "consider") continue;
@@ -402,14 +409,16 @@ export class AutoMemoryService {
         // Compare the version the model actually saw. saveNote rechecks it under lock.
         old = shown.get(action.id);
         if (!old || old.protected || !botCanSee(old, bot.ownerId, bot.id)) continue;
-        if (strict && (old.scope !== "bot" || old.createdBy !== "auto" || old.expiresAt)) continue;
+        if (!replaceable(old, bot.id)) continue;
         replaced.add(old.id);
       }
+      const personal = !strict && action.op === "add" && action.scope === "user" && action.source !== undefined &&
+        personalFact(text, source.text, owner?.name ?? "");
       try {
         const note = await saveNote(this.app, {
           ownerId: bot.ownerId,
           botId: bot.id,
-          scope: old ? old.scope : strict ? "bot" : action.op === "add" ? action.scope : "user",
+          scope: personal ? "user" : "bot",
           text,
           sourceMessageId: source.id,
           old,

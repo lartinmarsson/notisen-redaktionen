@@ -70,6 +70,52 @@ test("recovery requires an explicit bot and does not widen access or overwrite n
   await expect(panel.getByText(note.text)).toHaveCount(0);
 });
 
+test("an automatic personal note can narrow to its source bot only after an explicit save", async ({ page }) => {
+  await signIn(page, "Martin");
+  const bot = await apiBot(page.request, "Nyhetsbevakaren");
+  const now = new Date().toISOString();
+  const note = {
+    id: "fake-rss", createdAt: now, updatedAt: now, createdBy: "auto", createdByBotId: bot.id,
+    scope: "user", text: "Välj två världsnyheter ur RSS-flödet.", protected: false, expiresAt: null,
+  };
+  const patches: unknown[] = [];
+  await page.route(/\/api\/memory\?/, (route) => route.fulfill({ json: { notes: [
+    ...(patches.length ? [] : [note]),
+    { ...note, id: "asked", createdBy: "request", text: "Välj 2–3 världsnyheter varje dag." },
+    { ...note, id: "manual", createdBy: "manual", text: "Egen anteckning." },
+    { ...note, id: "missing", createdByBotId: "not-an-owned-bot", text: "Okänd källa." },
+  ] } }));
+  await page.route("**/api/memory/fake-rss", (route) => {
+    patches.push(route.request().postDataJSON());
+    return route.fulfill({ json: { note: { ...note, scope: "bot", botId: bot.id } } });
+  });
+  await page.goto(`/bot/${bot.id}`);
+  const panel = await openDetails(page, "Kunskap");
+  await panel.getByText("Vem kan använda mina minnen?").click();
+  await expect(panel.getByText(/Dina kollegors bots får inte/)).toBeVisible();
+  const move = { name: "Flytta till " + bot.name, exact: true };
+  await expect(panel.getByRole("button", move)).toHaveCount(2);
+  await panel.getByTestId("memory-note").filter({ hasText: "2–3 världsnyheter" }).getByRole("button", move).click();
+  await expect(panel.getByTestId("memory-editor")).toContainText("gäller det bara " + bot.name);
+  await panel.getByRole("button", { name: "Avbryt", exact: true }).click();
+  expect(patches).toHaveLength(0);
+
+  await page.goto(`/bot/${bot.id}?installningar=om-dig`);
+  const settings = page.getByTestId("memory-about-you");
+  await expect(settings.getByRole("button", { name: /^Flytta till / })).toHaveCount(2);
+  await settings.getByTestId("memory-note").filter({ hasText: note.text }).getByRole("button", move).click();
+  const editor = settings.getByTestId("memory-editor");
+  await expect(editor.getByLabel("Anteckningens text")).toHaveValue(note.text);
+  await expect(editor).toContainText("gäller det bara " + bot.name);
+  expect(patches).toHaveLength(0);
+  await editor.getByRole("button", { name: "Spara", exact: true }).click();
+  await expect(page.getByText("Minnet gäller nu bara " + bot.name + ".")).toBeVisible();
+  expect(patches).toEqual([{
+    scope: "bot", botId: bot.id, expectedUpdatedAt: now, text: note.text, protected: false, expiresAt: null,
+  }]);
+  await expect(settings.getByTestId("memory-note")).toHaveCount(3);
+});
+
 test("Kunskap keeps protected memories searchable, versioned and recoverable", async ({ page }) => {
   await signIn(page, "Martin");
   await createBot(page, unique("Nyhetsdesk"));

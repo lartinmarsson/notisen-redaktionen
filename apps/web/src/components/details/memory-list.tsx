@@ -7,6 +7,7 @@ import { useId, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatFull, formatWhen } from "@/lib/format";
 import { useUpdateGuard } from "@/lib/update-guard";
+import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
 import { ErrorText, Field, Select, TextArea, TextInput } from "../ui/field";
 import { Switch } from "../ui/switch";
@@ -41,9 +42,10 @@ function localDate(iso: string | null | undefined) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-export function MemoryEditor({ note: latest, audience, onSaved, onCancel }: {
+export function MemoryEditor({ note: latest, audience, moveTo, onSaved, onCancel }: {
   note?: MemoryNote;
   audience?: Audience;
+  moveTo?: Bot;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -73,7 +75,8 @@ export function MemoryEditor({ note: latest, audience, onSaved, onCancel }: {
     setBusy(true);
     try {
       if (note) {
-        const target = audience && scope !== note.scope ? { scope, botId: audience.bot.id } : {};
+        const target = moveTo ? { scope: "bot" as const, botId: moveTo.id }
+          : audience && scope !== note.scope ? { scope, botId: audience.bot.id } : {};
         await api.updateMemory(note.id, { ...fields, ...target, expectedUpdatedAt: note.updatedAt });
       } else if (audience) {
         await api.createMemory({ ...fields, scope, botId: audience.bot.id });
@@ -90,7 +93,13 @@ export function MemoryEditor({ note: latest, audience, onSaved, onCancel }: {
   return (
     <form className="flex min-w-0 flex-col gap-3 rounded-xl border border-line-strong bg-surface p-3" data-testid="memory-editor"
       onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      {moveTo && (
+        <p id={id + "-move"} className="text-sm leading-5 text-text-2 [overflow-wrap:anywhere]">
+          När du sparar flyttas minnet från Om dig till Botens egna. Därefter gäller det bara <strong className="text-text">{moveTo.name}</strong>.
+        </p>
+      )}
       <TextArea rows={3} autoFocus required maxLength={2000} aria-label="Anteckningens text"
+        aria-describedby={moveTo ? id + "-move" : undefined}
         placeholder="Vad ska boten komma ihåg?" value={text} onChange={(e) => setText(e.target.value)} />
       {audience && (
         <Field label="Gäller för" htmlFor={id + "-scope"} hint={appliesTo(scope, audience) + "."}>
@@ -123,16 +132,19 @@ export function MemoryEditor({ note: latest, audience, onSaved, onCancel }: {
   );
 }
 
-function NoteItem({ note, audience, state }: { note: MemoryNote; audience: Audience | undefined; state: MemoryState }) {
+function NoteItem({ note, audience, state, sourceBot }: {
+  note: MemoryNote; audience: Audience | undefined; state: MemoryState; sourceBot: Bot | undefined;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<"edit" | "move" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const sourceBot = audience?.bots.find((b) => b.id === note.createdByBotId);
   const members = audience?.bots.filter((b) => note.scope !== "section" || b.sectionId === note.sectionId);
   const expired = !!note.expiresAt && Date.parse(note.expiresAt) <= Date.now();
   const history = state === "history";
+  const destination = state === "active" && !expired && note.scope === "user" && (note.createdBy === "auto" || note.createdBy === "request")
+    && !note.orphaned && !sourceBot?.archived ? sourceBot : undefined;
 
   const change = async (action: "archive" | "restore" | "trash") => {
     setBusy(true);
@@ -149,8 +161,13 @@ function NoteItem({ note, audience, state }: { note: MemoryNote; audience: Audie
     }
   };
 
-  if (editing) return (
-    <MemoryEditor note={note} {...(audience && { audience })} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+  const moveTo = editing === "move" ? destination : undefined;
+  if (editing === "edit" || moveTo) return (
+    <MemoryEditor note={note} {...(moveTo ? { moveTo } : audience && { audience })}
+      onSaved={() => {
+        setEditing(null);
+        if (moveTo) toast.info("Minnet gäller nu bara " + moveTo.name + ".");
+      }} onCancel={() => setEditing(null)} />
   );
   return (
     <div className="flex min-w-0 flex-col gap-2 text-xs text-text-3 [overflow-wrap:anywhere]" data-testid="memory-note">
@@ -209,7 +226,11 @@ function NoteItem({ note, audience, state }: { note: MemoryNote; audience: Audie
             {state === "active" ? (
               <>
                 <Button size="sm" variant="ghost" className="-ml-2" disabled={busy}
-                  onClick={() => setEditing(true)} aria-label={`Ändra: ${note.text}`}>Ändra</Button>
+                  onClick={() => setEditing("edit")} aria-label={`Ändra: ${note.text}`}>Ändra</Button>
+                {destination && (
+                  <Button size="sm" variant="ghost" className="h-auto min-h-7 max-w-full text-left whitespace-normal text-accent-text"
+                    disabled={busy} onClick={() => setEditing("move")}>Flytta till {destination.name}</Button>
+                )}
                 {audience && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void change("archive")}>
                   <Archive className="size-3.5" aria-hidden /> Arkivera
                 </Button>}
@@ -231,15 +252,17 @@ function NoteItem({ note, audience, state }: { note: MemoryNote; audience: Audie
   );
 }
 
-export function MemoryList({ notes, empty, testId, audience, state = "active" }: {
-  notes: MemoryNote[]; empty: string; testId: string; audience?: Audience; state?: MemoryState;
+export function MemoryList({ notes, empty, testId, audience, sourceBots, state = "active" }: {
+  notes: MemoryNote[]; empty: string; testId: string; audience?: Audience; sourceBots?: Bot[]; state?: MemoryState;
 }) {
+  const { me } = useShell();
   if (!notes.length) return <p className="rounded-lg border border-dashed border-line p-3 text-[13.5px] text-text-3" data-testid={testId}>{empty}</p>;
+  const owned = new Map((audience?.bots ?? sourceBots ?? []).filter((b) => b.ownerId === me.id).map((b) => [b.id, b]));
   return (
     <ul className="flex min-w-0 flex-col gap-2" data-testid={testId}>
       {notes.map((n) => (
         <li key={n.id} data-testid={`memory-${n.scope}`} className="rounded-xl border border-line bg-surface p-3">
-          <NoteItem note={n} audience={audience} state={state} />
+          <NoteItem note={n} audience={audience} state={state} sourceBot={n.createdByBotId ? owned.get(n.createdByBotId) : undefined} />
         </li>
       ))}
     </ul>

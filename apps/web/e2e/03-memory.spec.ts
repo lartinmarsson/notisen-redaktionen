@@ -13,7 +13,8 @@ test("a remembered fact shows up under Minne with its source, and can be edited 
   await closeRunInfo(page);
 
   const panel = await openDetails(page, "Kunskap");
-  const note = panel.getByTestId("memory-user").getByTestId("memory-note").filter({ hasText: "Jag föredrar korta svar" });
+  const note = panel.getByTestId("memory-bot").getByTestId("memory-note").filter({ hasText: "Jag föredrar korta svar" });
+  await expect(panel.getByTestId("memory-user").filter({ hasText: "Jag föredrar korta svar" })).toHaveCount(0);
   await expect(note).toBeVisible();
   await expect(note.getByTestId("memory-source")).toContainText("kom ihåg att jag föredrar korta svar");
 

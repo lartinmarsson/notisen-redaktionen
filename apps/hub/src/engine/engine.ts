@@ -98,6 +98,7 @@ import {
 } from "./review.js";
 import { correctionTurn, parseReview, type ReviewVerdict, reviewMessages, selfCheckApplies, skillCheckApplies } from "./selfcheck.js";
 import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckApplies, scheduleReceipt, startQuickAck } from "./ack.js";
+import { wantsReceipt } from "./ack-message.js";
 import { compactTurns } from "./compact.js";
 import { callWithRetry } from "./model-retry.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
@@ -151,6 +152,23 @@ export function finalAnswer(turns: ChatMessage[]): string | null {
 
 /** A message that starts like this asks the bot to stop, not to do something more. */
 const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
+
+// Skip only the automatic "go on" nudge when a single correction already
+// received its final confirmation. Progress reports, additional work and
+// acknowledgements of intent still need the original task to continue.
+function confirmedChange(steering: string | undefined, reply: string): boolean {
+  if (!steering || steering.length > 180 || reply.length > 600) return false;
+  const order = steering.trim().toLocaleLowerCase("sv");
+  if (!/^(?:så |då |okej,? )?(?:byt|ändra|ersätt|uppdatera|korrigera) /.test(order) ||
+      /[?;\n]|[.!]\s+|(?:^|\s)(?:också|även|dessutom|fortsätt|och|sedan|sen|inte)\b/.test(order)) return false;
+  const result = reply.replace(/[*_]/g, "").trim().toLocaleLowerCase("sv").replace(/^(?:klart|fixat)[.,! –-]+(?=\p{L})/u, "");
+  if (/[?…]|\.\.\.|\d+\s*(?:av|\/)\s*\d+|(?:^|\s)(?:inte|men|hittills|kvar|fortsätter|väntar|behöver|ska|återstår|pågår|först|vidare|nästa)\b/.test(result)) return false;
+  return /^(?:klart|fixat|bytt|ändrat|ersatt|uppdaterat|korrigerat)[.!]?$/.test(result) ||
+    /^(?:bytt|ändrat) till /.test(result) ||
+    /^(?:nu har jag|jag har(?: nu)?) (?:bytt|ändrat|ersatt|uppdaterat|korrigerat)\b/.test(result) ||
+    /^jag (?:bytte|ändrade|ersatte|uppdaterade|korrigerade)\b/.test(result) ||
+    /^(?:nu är )?(?:huvudbilden|artikelbilden|bilden|den|det|rubriken|texten|artikeln) (?:är )?(?:nu )?(?:bytt|utbytt|ändra[dt]|ersatt|uppdatera[dt]|korrigera[dt])\b/.test(result);
+}
 
 const ACTIVE = [...ACTIVE_RUN_STATUSES];
 /** reconcileAutomation leaves a run that ended less than this ago to its own end hook. */
@@ -884,7 +902,7 @@ export class RunEngine implements AgentEngine {
   private async loop(rc: RunCtx): Promise<void> {
     for (;;) {
       rc.signal.throwIfAborted();
-      await this.injectUserMessages(rc);
+      const steering = await this.injectUserMessages(rc);
       await this.checkLimits(rc);
       const cap = maxSteps(rc.run);
       if (rc.run.steps >= cap) {
@@ -926,9 +944,11 @@ export class RunEngine implements AgentEngine {
         // of it. Asked once to go on; an answer without a tool call after that is the task's end.
         if (rc.state.steerPending) {
           rc.state.steerPending = false;
-          rc.state.turns.push({ role: "user", content: CONTINUE_NOTE });
-          await this.saveState(rc);
-          continue;
+          if (!confirmedChange(steering, turn.text)) {
+            rc.state.turns.push({ role: "user", content: CONTINUE_NOTE });
+            await this.saveState(rc);
+            continue;
+          }
         }
         if (await this.shortOfGoal(rc, turn.text)) {
           rc.state.turns.push({ role: "user", content: GOAL_NOTE });
@@ -1238,7 +1258,7 @@ export class RunEngine implements AgentEngine {
   }
 
   /** Adds the trigger and any steering messages (stored with this run's id) to the conversation. */
-  private async injectUserMessages(rc: RunCtx): Promise<void> {
+  private async injectUserMessages(rc: RunCtx): Promise<string | undefined> {
     const rows = await this.app.db
       .select()
       .from(messages)
@@ -1272,6 +1292,8 @@ export class RunEngine implements AgentEngine {
       }
     }
     await this.saveState(rc);
+    if (fresh.length === 1 && midWork && rc.run.trigger === "message" && fresh[0]!.senderUserId === rc.owner.id)
+      return fresh[0]!.text;
   }
 
   private async excerpt(messageId: string): Promise<string | null> {
@@ -1385,7 +1407,7 @@ export class RunEngine implements AgentEngine {
     if (isDemoModel(classifier)) return standard("demo_model", "Demomodellen klassar inte uppgifter, så Standard valdes");
     const text = await this.taskText(rc);
     try {
-      const withLine = quickAckApplies(this.app.config, run);
+      const withLine = quickAckApplies(this.app.config, run) && wantsReceipt(text);
       // Speed: with the quick line the answer is JSON with the tier first. The run goes on as soon as the tier
       // has streamed; the line (and the call's cost) land when the call ends, next to the run's first model call.
       let tell: ((tier: ModelTier) => void) | undefined;

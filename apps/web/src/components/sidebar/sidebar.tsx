@@ -1,7 +1,7 @@
 "use client";
 
 import type { Bot } from "@redaktionen/shared";
-import { ChevronRight, Inbox, Plus, StickyNote } from "lucide-react";
+import { ChevronLeft, ChevronRight, Inbox, Plus, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
@@ -91,10 +91,19 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full w-full flex-col">
       <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2.5 lg:px-4">
-        <span className="flex items-center gap-2 pl-1 text-[19px] font-bold tracking-[-0.045em]">
-          <StringerMark />
-          Stringer
-        </span>
+        {onNavigate ? (
+          <button type="button" aria-label="Stäng sidopanel" onClick={onNavigate}
+            className="-my-2 -ml-2 flex min-h-11 items-center gap-1.5 rounded-lg text-[19px] font-bold tracking-[-0.045em]">
+            <ChevronLeft className="size-4 text-text-2" aria-hidden />
+            <StringerMark />
+            Stringer
+          </button>
+        ) : (
+          <span className="flex items-center gap-2 pl-1 text-[19px] font-bold tracking-[-0.045em]">
+            <StringerMark />
+            Stringer
+          </span>
+        )}
         <NotificationBell onNavigate={onNavigate} />
         <span className="flex-1" />
         <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">

@@ -106,8 +106,9 @@ describe("auto memory: parsing and the sensitive guard", () => {
     expect(parseMemoryActions('```json\n[{"op":"replace","id":"x","text":"B","source":"1"}]\n```')).toEqual([
       { op: "replace", id: "x", text: "B", source: 1 },
     ]);
-    expect(parseMemoryActions('{"actions":[{"op":"add","text":"C","scope":"nonsense"}]}')).toEqual([
-      { op: "add", text: "C", scope: "user", source: undefined },
+    expect(parseMemoryActions('{"actions":[{"op":"add","text":"C","scope":"nonsense"},{"op":"add","text":"D"}]}')).toEqual([
+      { op: "add", text: "C", scope: "bot", source: undefined },
+      { op: "add", text: "D", scope: "bot", source: undefined },
     ]);
     expect(parseMemoryActions('[{"op":"delete","id":"x"},{"op":"add"},42]')).toEqual([]);
     expect(parseMemoryActions("Inget att spara.")).toEqual([]);
@@ -203,21 +204,80 @@ describe("auto memory: extraction after a person's run", () => {
     expect(await notesOf(bot)).toHaveLength(2);
   });
 
-  it("replaces a changed fact (M-05) and shows the existing notes with their ids", async () => {
+  it("keeps RSS, article counts and other work preferences with the bot that learned them", async () => {
+    const bot = await newBot({ smartMemory: false, autonomy: "ask" });
+    const other = await newBot();
+    const sent = await talk(bot, "Jag vill att du läser RSS och väljer 2–3 världsnyheter varje morgon. Skriv kort på svenska.");
+    extractor.push(json([
+      { op: "add", text: "Martin vill att Nyhetsbevakaren använder RSS.", scope: "user", source: 1 },
+      { op: "add", text: "Martin vill ha 2–3 världsnyheter varje morgon.", scope: "user", source: 1 },
+      { op: "add", text: "Martin vill ha korta nyheter.", source: 1 },
+      { op: "add", text: "Martin vill ha nyheter på svenska.", scope: "company", source: 1 },
+    ]));
+    await t.hub.ctx.autoMemory.tick();
+    const own = await notesOf(bot);
+    expect(own).toHaveLength(4);
+    for (const note of own) expect(note).toMatchObject({ scope: "bot", botId: bot.id, sourceMessageId: sent.messageId });
+    const response = await martin.get(`/memory?botId=${other.id}`);
+    expect(response.status).toBe(200);
+    expect((response.body.notes as MemoryNote[]).filter(n => n.createdByBotId === bot.id)).toEqual([]);
+  });
+
+  it("shares only a precisely supported personal fact with an explicit source", async () => {
+    const bot = await newBot({ smartMemory: false, autonomy: "ask" });
+    await talk(bot, "Jag bor i Visby.");
+    await talk(bot, "Jag heter Martin. Det här är bara för dig.");
+    await talk(bot, "Mitt modersmål är svenska.");
+    extractor.push(json([
+      { op: "add", text: "Martin bor i Visby.", scope: "user", source: 1 },
+      { op: "add", text: "Martin bor i Uppsala.", scope: "user", source: 1 },
+      { op: "add", text: "Martin bor i Visby. Läs RSS varje dag.", scope: "user", source: 1 },
+      { op: "add", text: "Martin heter Martin.", scope: "user", source: 2 },
+      { op: "add", text: "Martin har svenska som modersmål.", scope: "user" },
+    ]));
+    await t.hub.ctx.autoMemory.tick();
+    const notes = await notesOf(bot);
+    expect(notes.filter(n => n.scope === "user").map(n => n.text)).toEqual(["Martin bor i Visby."]);
+    expect(notes.find(n => n.text.includes("modersmål"))?.scope).toBe("bot");
+  });
+
+  it("does not replace shared, protected, manual, owner-edited or temporary notes in ordinary mode", async () => {
+    const bot = await newBot({ smartMemory: false, autonomy: "ask" });
+    const { db } = t.hub.ctx;
+    const base = { ownerId: bot.ownerId, botId: bot.id, createdByBotId: bot.id, scope: "bot" as const, createdBy: "auto" as const };
+    const originals = await db.insert(memoryNotes).values([
+      { ...base, text: "Delat", scope: "user", botId: null },
+      { ...base, text: "Skyddat", protected: true },
+      { ...base, text: "Manuellt", createdBy: "manual" },
+      { ...base, text: "På begäran", createdBy: "request" },
+      { ...base, text: "Tillfälligt", expiresAt: new Date(Date.now() + 86_400_000) },
+      { ...base, text: "Automatiskt från början" },
+    ]).returning();
+    const edited = originals.find(n => n.text === "Automatiskt från början")!;
+    expect((await martin.patch("/memory/" + edited.id, { text: "Redigerat av mig" })).status).toBe(200);
+    await talk(bot, "Jag bor i Örebro.");
+    extractor.push(json(originals.map(({ id }) => ({ op: "replace", id, text: "Martin bor i Örebro.", source: 1 }))));
+    await t.hub.ctx.autoMemory.tick();
+    const active = await notesOf(bot);
+    expect(active.map(n => n.id).sort()).toEqual(originals.map(n => n.id).sort());
+    expect(active.find(n => n.id === edited.id)?.text).toBe("Redigerat av mig");
+  });
+
+  it("replaces a changed local automatic fact (M-05) and shows the existing notes with their ids", async () => {
     const bot = await newBot();
     await talk(bot, "Jag bor i Luleå.");
-    extractor.push(json([{ op: "add", text: "Martin bor i Luleå", scope: "user", source: 1 }]));
+    extractor.push(json([{ op: "add", text: "Martin bor i Luleå", scope: "bot", source: 1 }]));
     await t.hub.ctx.autoMemory.tick();
     const [old] = await notesOf(bot);
     expect(old!.text).toBe("Martin bor i Luleå");
 
     const { messageId } = await talk(bot, "Jag har flyttat till Umeå nu.");
     extractor.push((msgs) => {
-      const id = String(msgs[1]?.content).match(/id=(\S+) \(om Martin\) Martin bor i Luleå/)?.[1];
+      const id = String(msgs[1]?.content).match(/id=(\S+) \(botens egen\) Martin bor i Luleå/)?.[1];
       return json([{ op: "replace", id, text: "Martin bor i Umeå", source: 1 }]);
     });
     await t.hub.ctx.autoMemory.tick();
-    expect(extractions()[1]).toContain(`id=${old!.id} (om Martin) Martin bor i Luleå`);
+    expect(extractions()[1]).toContain(`id=${old!.id} (botens egen) Martin bor i Luleå`);
     expect(extractions()[1]).toContain("[1] Jag har flyttat till Umeå nu.");
     expect(extractions()[1]).not.toContain("Jag bor i Luleå.");
 
