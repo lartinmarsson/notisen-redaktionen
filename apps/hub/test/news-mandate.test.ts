@@ -31,7 +31,8 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
     await drizzle(client, { schema }).transaction(async db => {
       await db.insert(users).values({ id: ownerId, name: "Test", email: ownerId + "@example.test" });
       for (const [botId, threadId] of [[sourceBotId, source], [targetBotId, target]] as const) {
-        await db.insert(bots).values({ id: botId, ownerId, name: botId === sourceBotId ? "Bevakare" : "Redaktör",
+        await db.insert(bots).values({ id: botId, ownerId, name: botId === sourceBotId ? "Bevakare" : "Redaktör - Rikstäckande",
+          label: botId === targetBotId ? "Notisen Riksnyheter" : null,
           autonomy: "free", avatar: { kind: "initial", initial: "T", color: "#003344" } });
         await db.insert(threads).values({ id: threadId, type: "private" });
         await db.insert(threadParticipants).values([{ threadId, userId: ownerId }, { threadId, botId }]);
@@ -76,6 +77,8 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       expect(await pass(watch, { ...search, connector: { ...search.connector!, reviewedHash: "changed" } }, { q: "nytt" })).toBe(false);
       expect(await pass(watch, handoff, { recipient: "Annan bot" })).toBe(false);
       expect(await pass(watch, handoff, { recipient: "Redaktör" })).toBe(true);
+      expect(await pass(watch, handoff, { recipient: "Redaktör - Rikstäckande (Notisen Riksnyheter)" })).toBe(true);
+      expect(await pass(watch, handoff, { recipient: "Redaktör (Annan etikett)" })).toBe(false);
       await db.update(routineRuns).set({ trigger: "slack" }).where(eq(routineRuns.id, rr));
       expect(await pass(watch, search, { q: "nytt" })).toBe(false);
       await db.update(routineRuns).set({ trigger: "schedule", status: "completed" }).where(eq(routineRuns.id, rr));

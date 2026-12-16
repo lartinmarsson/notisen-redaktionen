@@ -195,6 +195,42 @@ describe("ask_bot between one person's own bots (S-02)", () => {
     expect((await martin.get(`/bots/${ekonomi.id}/exchanges`)).body.exchanges[0].id).toBe(call.exchangeId);
   });
 
+  it("asks by an exact short name and requires disambiguation when it no longer identifies one teammate", async () => {
+    const asker = await newBot(martin, "Nyhetsbevakaren");
+    const short = `Ricke Riks ${uniq()}`;
+    const target = await martin.createBot(t, { name: short + " - Nyheter", label: "Notisen Riksnyheter" });
+    t.script.push(ask(short, "Vilket tips granskar du?"), { text: "Rikstipset." }, { text: "Tack." });
+    const { runId } = await martin.send(asker.id, "Fråga Ricke.");
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    expect(await askCall(martin, runId!)).toMatchObject({ outcome: "ok" });
+    expect(await outgoing(martin, asker.id)).toMatchObject({ crossOwner: false, target: { botId: target.id } });
+
+    const lookup = (name: string) => t.hub.ctx.exchanges.taskParty(asker.id, name);
+    const other = await martin.createBot(t, { name: short + " – Sport", label: "Sport" });
+    expect(await lookup(short)).toMatchObject({ code: "ask_ambiguous_bot" });
+    expect(await lookup(short + " (Notisen Riksnyheter)")).toMatchObject({ kind: "ok", party: { bot: { id: target.id } } });
+    expect(await lookup(target.name + " (Sport)")).toMatchObject({ code: "ask_unknown_bot" });
+    expect(await lookup(target.name + " (Fredrik)")).toMatchObject({ code: "ask_unknown_bot" });
+    expect(await lookup(target.id)).toMatchObject({ kind: "ok", party: { bot: { id: target.id } } });
+    await martin.post(`/bots/${other.id}/archive`);
+    expect(await lookup(other.name)).toMatchObject({ code: "ask_bot_archived" });
+    expect(await lookup(short)).toMatchObject({ kind: "ok", party: { bot: { id: target.id } } });
+  });
+
+  it("never sends a short name to another owner by accident or skips a colleague's permission", async () => {
+    const asker = await newBot(martin, "Frågare");
+    const short = `Reporter ${uniq()}`;
+    const target = await fredrik.createBot(t, { name: short + " - Handel", label: "Ekonomi" });
+    const lookup = (name: string) => t.hub.ctx.exchanges.taskParty(asker.id, name);
+    expect(await lookup(short)).toMatchObject({ code: "ask_unknown_bot" });
+    expect(await lookup(target.name + " (Ekonomi)")).toMatchObject({ code: "ask_unknown_bot" });
+    expect(await lookup(short + " (Fredrik)")).toMatchObject({ code: "ask_unknown_bot" });
+    expect(await lookup(target.name + " (Fredrik)")).toMatchObject({ code: "ask_not_listed" });
+    // A real owner's name may also be the label that the directory printed.
+    await martin.createBot(t, { name: target.name, label: "Fredrik" });
+    expect(await lookup(target.name + " (Fredrik)")).toMatchObject({ code: "ask_ambiguous_bot" });
+  });
+
   it("resolves names: unknown and ambiguous recipients give clear errors", async () => {
     const shared = `Dubblett-${uniq()}`;
     await martin.createBot(t, { name: shared });

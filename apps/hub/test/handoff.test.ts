@@ -94,6 +94,23 @@ async function runsOf(client: Client, botId: string): Promise<Run[]> {
 }
 
 describe("hand_off between one person's own bots (S-07)", () => {
+  it("accepts the recipient exactly as displayed with its role in the team directory", async () => {
+    const sender = await newBot(martin, "Nyhetsbevakaren");
+    const name = `Ricke ${uniq()} - Rikstäckande`;
+    const target = await martin.createBot(t, { name, label: "Notisen Riksnyheter" });
+    t.script.push(...routed({
+      [sender.name]: [handOff(name + " (Notisen Riksnyheter)", "Granska tipset."), { text: "Skickat." }],
+      [name]: [{ toolCalls: [{ name: "handoff_accept", args: {} }] }, { text: "Granskat." }],
+    }));
+    const { runId } = await martin.send(sender.id, "Lämna över tipset till Ricke.");
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    const [call] = await callsOf(martin, runId!);
+    expect(call).toMatchObject({ tool: "hand_off", outcome: "ok" });
+    expect(await waitExchange(martin, call!.exchangeId!, ["completed"])).toMatchObject({
+      crossOwner: false, target: { botId: target.id },
+    });
+  });
+
   it("delivers to the recipient's own thread, starts a run, and the receipt updates the sender's row", async () => {
     const ws = await martin.ws();
     const ekonomi = await newBot(martin, "Ekonomi");

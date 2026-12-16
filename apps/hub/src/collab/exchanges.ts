@@ -33,6 +33,7 @@ import { getSettings } from "../services/settings.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { askEntryFor } from "./access.js";
 import { safeName } from "../engine/prompt.js";
+import { directoryName, ownRecipient } from "./recipient.js";
 import {
   checkHandoffFiles,
   deliverHandoffFiles,
@@ -116,7 +117,7 @@ export class ExchangeService {
     const asker = await this.party(db, input.askerBotId);
     if (!asker) return { kind: "refused", code: "ask_failed", message: "Den frågande boten finns inte.", exchangeId: null };
 
-    const resolved = await this.resolveRecipient(input.recipient);
+    const resolved = await this.resolveRecipient(input.recipient, asker.bot.ownerId);
     if (resolved.kind !== "ok") return { ...resolved, exchangeId: null };
     const target = resolved.party;
 
@@ -229,7 +230,7 @@ export class ExchangeService {
     const { db } = this.app;
     const asker = await this.party(db, askerBotId);
     if (!asker) return { kind: "refused", code: "ask_failed", message: "Boten finns inte." };
-    const resolved = await this.resolveRecipient(recipient);
+    const resolved = await this.resolveRecipient(recipient, asker.bot.ownerId);
     if (resolved.kind !== "ok") return resolved;
     const target = resolved.party;
     const b = target.bot;
@@ -272,7 +273,7 @@ export class ExchangeService {
       }
       throw err;
     }
-    const resolved = await this.resolveRecipient(input.recipient);
+    const resolved = await this.resolveRecipient(input.recipient, asker.bot.ownerId);
     if (resolved.kind !== "ok") return { ...resolved, exchangeId: null };
     const target = resolved.party;
     const tooBig = await handoffRoomProblem(
@@ -1108,7 +1109,7 @@ export class ExchangeService {
     const own = others.filter((r) => r.ownerId === bot.ownerId);
     const colleagues = others.filter((r) => r.ownerId !== bot.ownerId);
     const line = (r: (typeof rows)[number]) =>
-      `- ${safeName(r.name)}${r.label ? ` (${clip(safeName(r.label), 60)})` : ""} – ägare ${safeName(r.ownerName)}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
+      `- ${directoryName(r)} – ägare ${safeName(r.ownerName)}${r.area ? ` – område: ${clip(r.area.replace(/\s+/g, " "), 140)}` : ""} [id: ${r.id}]`;
     const MAX_LINES = 40;
     const MAX_CHARS = 5000;
     const out: string[] = [];
@@ -1151,17 +1152,20 @@ export class ExchangeService {
 
   // ------------------------------------------------------------------ helpers
 
-  private async resolveRecipient(raw: string): Promise<{ kind: "ok"; party: Party } | { kind: "refused"; code: ToolCallErrorCode; message: string }> {
+  private async resolveRecipient(raw: string, askerOwnerId: string): Promise<{ kind: "ok"; party: Party } | { kind: "refused"; code: ToolCallErrorCode; message: string }> {
     const { db } = this.app;
     const wanted = raw.trim();
     const all = await db.select({ bot: bots, owner: users }).from(bots).innerJoin(users, eq(users.id, bots.ownerId));
     const byId = all.find((r) => r.bot.id === wanted);
     if (byId) return { kind: "ok", party: byId };
-    // "Namn (Ägare)" narrows by owner.
-    const m = wanted.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
-    const name = (m ? m[1]! : wanted).toLocaleLowerCase("sv");
-    const ownerName = m ? m[2]!.trim().toLocaleLowerCase("sv") : null;
-    let hits = all.filter((r) => r.bot.name.toLocaleLowerCase("sv") === name && (!ownerName || r.owner.name.toLocaleLowerCase("sv") === ownerName));
+    // The directory prints "Name (label)" while the tool also accepts "Name (owner)".
+    // Preserve explicit owners. A shorthand alone must never route work to a different owner.
+    const qualified = wanted.match(/^(.*?)\s*\(([^()]+)\)$/u);
+    const name = (qualified?.[1] ?? wanted).toLocaleLowerCase("sv");
+    const suffix = qualified?.[2]?.trim().toLocaleLowerCase("sv");
+    let hits = all.filter(({ bot, owner }) =>
+      (bot.name.toLocaleLowerCase("sv") === name && (!suffix || owner.name.toLocaleLowerCase("sv") === suffix)) ||
+      (bot.ownerId === askerOwnerId && !bot.archived && !owner.deactivatedAt && ownRecipient(bot, wanted)));
     if (hits.length > 1) {
       const active = hits.filter((r) => !r.bot.archived);
       if (active.length > 0) hits = active;

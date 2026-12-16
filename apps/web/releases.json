@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.22",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Hitta rätt kollega vid överlämningar",
+    "changes": [
+      "Dina botar kan använda ett unikt kortnamn eller namnet med yrkesrollen som visas i teamkatalogen när de ställer frågor och lämnar över uppdrag.",
+      "Nyhetsbevakningen känner också igen visningsnamnet på den utsedda mottagaren. Uppdraget går fortfarande bara till den bot som valts för rutinen."
+    ]
+  },
+  {
     "version": "0.1.21",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

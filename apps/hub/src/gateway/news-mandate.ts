@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { and, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { ownRecipient } from "../collab/recipient.js";
 import { hasFileRefs } from "../connectors/file-args.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, exchanges, routineRuns, routines, runs, threadParticipants, threads, toolCalls } from "../db/schema.js";
@@ -28,7 +29,7 @@ type Args = Record<string, unknown>;
 // The routine task, model and handoff summary can never create a grant.
 // This server-side operation pins the bot pair, task and reviewed definitions.
 async function members(db: DbOrTx, input: Request) {
-  const pair = await db.select({ id: bots.id, name: bots.name }).from(bots)
+  const pair = await db.select({ id: bots.id, name: bots.name, label: bots.label }).from(bots)
     .where(and(eq(bots.ownerId, input.ownerId), eq(bots.archived, false), eq(bots.paused, false),
       eq(bots.autonomy, "free"), inArray(bots.id, [input.sourceBotId, input.targetBotId])));
   return pair.length === 2 ? pair.find(b => b.id === input.targetBotId) : undefined;
@@ -184,7 +185,7 @@ export async function newsDecision(
   if (!target) return invalid;
   if (tool.startsHandoff || tool.startsExchange) {
     if (link || !tool.startsHandoff || (Array.isArray(args.files) && args.files.length) ||
-        ![target.id, target.name, target.name.split(/\s+[-–]\s+/u)[0]].includes(String(args.recipient)))
+        typeof args.recipient !== "string" || (args.recipient !== target.id && !ownRecipient(target, args.recipient)))
       return deny("Nyhetsrutinen får bara lämna över ett textuppslag till sin utsedda mottagare.");
     const [existing] = await db.select({ id: exchanges.id }).from(exchanges)
       .where(and(eq(exchanges.askerRunId, inv.runId), eq(exchanges.kind, "handoff"),
