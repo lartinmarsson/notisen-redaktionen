@@ -67,7 +67,7 @@ async function center(locator: Locator) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-test("drag from Mina bots into empty and collapsed sections, across rows, and back without navigating", async ({ page }) => {
+test("drag into empty and collapsed sections, across rows, and back without navigating", async ({ page }) => {
   const { reporter, editor, first, second, mine } = await setup(page);
   const title = page.getByTestId("chat-title");
   const draft = page.getByTestId("composer-input");
@@ -118,7 +118,16 @@ test("drag from Mina bots into empty and collapsed sections, across rows, and ba
   await page.reload();
   await expect(row(second.area, reporter.name)).toBeVisible();
   await expect(link(second.area, editor.name)).toHaveAttribute("aria-current", "page");
-  await saved(page, editor.id, () => link(second.area, editor.name).dragTo(mine.getByRole("heading", { name: "Mina bots" })));
+  // The empty drop target is only shown while dragging a bot out of a section.
+  await expect(mine).toBeHidden();
+  const start = await center(link(second.area, editor.name));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x, start.y - 16, { steps: 3 });
+  await expect(mine).toBeVisible();
+  const top = await center(mine);
+  await page.mouse.move(top.x, top.y, { steps: 8 });
+  await saved(page, editor.id, () => page.mouse.up());
   await expect(link(mine, editor.name)).toHaveAttribute("aria-current", "page");
   await expect.poll(() => writes.at(-1)).toEqual({ sectionId: null });
   await page.reload();

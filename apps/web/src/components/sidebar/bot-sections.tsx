@@ -137,7 +137,7 @@ export function BotSectionBlock({
   // Folded: the heading says if something in it wants you.
   const wantsYou = bots.some((b) => b.attention || (b.unreadCount ?? 0) > 0);
   return (
-    <section className={`mt-3 ${DROP_AREA}`} data-testid="bot-section" data-section-name={section.name}
+    <section className={`mt-3 md:mt-2 ${DROP_AREA}`} data-testid="bot-section" data-section-name={section.name}
       data-section-drop={section.id} data-drop-active={highlighted || undefined}>
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
@@ -231,8 +231,12 @@ export function BotSections({
     <div {...bindings}>
       <div className={DROP_AREA} data-testid="unsectioned-bots" data-section-drop={NO_SECTION}
         data-drop-active={target === NO_SECTION || undefined}>
-        <h2 className="px-2 pb-1 text-[12px] font-semibold tracking-wide text-text-3 uppercase">Mina bots</h2>
-        <ul className="flex flex-col gap-px" data-testid="own-bots">
+        {preview && !unsorted.length && (
+          <div className="rounded-xl border border-dashed border-line-strong px-2 py-2 text-center text-[13px] text-text-2">
+            Släpp här för att ta ur sektionen
+          </div>
+        )}
+        <ul className="flex flex-col gap-px" aria-label="Botar utan sektion" data-testid="own-bots">
           {unsorted.map((b) => (
             <BotRow key={b.id} bot={b} active={b.id === activeId} movable={sections.length > 0} onNavigate={onNavigate} />
           ))}

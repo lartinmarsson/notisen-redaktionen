@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.19",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Mer plats för botar och hela svar i chatten",
+    "changes": [
+      "Botarna tar mindre plats i sidomenyn. Sök med förstoringsglaset bredvid klockan eller med Ctrl+K. Anslagstavla och Väntar på dig delar en rad.",
+      "Som standard ser du skrivprickar tills hela svaret är klart. Du kan välja löpande text under Inställningar → Design."
+    ]
+  },
+  {
     "version": "0.1.18",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

@@ -80,7 +80,7 @@ export function DesignSection() {
       <section className="flex items-center justify-between gap-5 border-t border-line pt-5">
         <div>
           <h3 className="text-[15px] font-semibold">Visa svaret medan det skrivs</h3>
-          <p className="mt-1 text-[13.5px] text-text-2">Stäng av för att läsa hela svaret först när det är klart.</p>
+          <p className="mt-1 text-[13.5px] text-text-2">Som standard visas tre punkter tills hela svaret är klart.</p>
         </div>
         <Switch label="Visa svaret medan det skrivs" checked={live} onCheckedChange={setLiveReplies} />
       </section>

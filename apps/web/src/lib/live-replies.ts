@@ -6,10 +6,11 @@ const KEY = "stringer:live-replies";
 let sessionChoice: boolean | undefined;
 
 function read() {
+  if (sessionChoice !== undefined) return sessionChoice;
   try {
-    return sessionChoice ?? (localStorage.getItem(KEY) !== "off");
+    return localStorage.getItem(KEY) === "on";
   } catch {
-    return sessionChoice ?? true;
+    return false;
   }
 }
 
@@ -33,5 +34,5 @@ function subscribe(change: () => void) {
 }
 
 export function useLiveReplies() {
-  return useSyncExternalStore(subscribe, read, () => true);
+  return useSyncExternalStore(subscribe, read, () => false);
 }

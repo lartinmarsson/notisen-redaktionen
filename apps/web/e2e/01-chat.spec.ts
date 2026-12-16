@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { lastBotMessage, send, sidebarBot, signIn } from "./helpers";
 
-test("Martin signs in, has his default bot and reads the reply as it arrives", async ({ page }) => {
+test("Martin signs in, sees typing dots and gets his default bot's reply all at once", async ({ page }) => {
   await signIn(page, "Martin", { expectNotice: true });
 
   await expect(sidebarBot(page, "Redaktören")).toBeVisible();
@@ -13,12 +13,13 @@ test("Martin signs in, has his default bot and reads the reply as it arrives", a
 
   const reply = lastBotMessage(page);
   await expect(reply).toHaveAttribute("data-status", "streaming");
-  await expect(reply.getByTestId("live-reply")).toContainText("Du skrev");
-  await expect(reply).toHaveAttribute("data-status", "streaming");
+  await expect(reply.getByTestId("typing-bubble")).toBeVisible();
+  await expect(reply.getByTestId("bot-bubble")).toHaveCount(0);
+  await expect(reply).not.toContainText("Du skrev");
   await expect(page.getByTestId("stop-button")).toBeVisible();
 
   await expect(reply).toHaveAttribute("data-status", "complete", { timeout: 20_000 });
-  await expect(reply.getByTestId("live-reply")).toHaveCount(0);
+  await expect(reply.getByTestId("typing-bubble")).toHaveCount(0);
   await expect(reply).toContainText("Du skrev");
   await expect(page.getByTestId("stop-button")).toBeHidden();
 

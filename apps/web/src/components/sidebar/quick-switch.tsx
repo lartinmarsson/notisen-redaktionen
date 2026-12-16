@@ -1,50 +1,76 @@
 "use client";
 
-import { Hash, Search } from "lucide-react";
+import { Hash, Search, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
+import { Popover } from "radix-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useBots, useColleagueBots, useGroups } from "@/lib/queries";
 import { BotAvatar } from "../ui/avatar";
+import { IconButton } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { useThreadIntent } from "./use-thread-intent";
 
 /** Search loaded names and roles locally. A colleague's profile never preloads private conversation data. */
 export function QuickSwitch({ onNavigate }: { onNavigate?: () => void }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"sidebar" | "dialog" | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [mac, setMac] = useState(false);
   useEffect(() => {
     setMac(/Mac|iPad|iPhone/.test(navigator.platform));
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      if (search.current) {
+        e.preventDefault();
+        search.current.select();
+        return;
+      }
       if (document.querySelector('[role="dialog"]') && !onNavigate) return;
       e.preventDefault();
-      setOpen(true);
+      // The desktop sidebar is hidden when a phone's drawer is closed.
+      setOpen(trigger.current?.getClientRects().length ? "sidebar" : "dialog");
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onNavigate]);
+  const results = <SwitchResults search={search} inline={open === "sidebar"} close={() => { setOpen(null); onNavigate?.(); }} />;
   return (
-    <>
-      <button
-        type="button"
-        className="mx-3 mt-1 mb-3 flex items-center gap-2.5 rounded-xl border border-line bg-surface-2/60 px-3 py-2.5 text-[13px] text-text-2 hover:border-line-strong hover:bg-surface-2 lg:mx-4"
-        data-testid="quick-switch"
-        aria-keyshortcuts="Control+k Meta+k"
-        onClick={() => setOpen(true)}
-      >
-        <Search className="size-4" aria-hidden />
-        Sök bot eller grupp
-        <kbd className="ml-auto hidden rounded-md border border-line bg-surface px-1.5 font-sans text-[11px] text-text-3 md:block">{mac ? "⌘ K" : "Ctrl K"}</kbd>
-      </button>
-      <Dialog title="Byt samtal" open={open} onOpenChange={setOpen} width="max-w-lg" initialFocus={search}>
-        <SwitchResults search={search} close={() => { setOpen(false); onNavigate?.(); }} />
-      </Dialog>
-    </>
+    <Popover.Root open={open === "sidebar"} onOpenChange={(show) => setOpen(show ? "sidebar" : null)}>
+      <Popover.Trigger asChild>
+        <IconButton
+          ref={trigger}
+          className="size-8 data-[state=open]:bg-surface-2 data-[state=open]:text-accent-text"
+          data-testid="quick-switch"
+          label="Sök bot eller grupp"
+          title={`Sök bot eller grupp (${mac ? "⌘ K" : "Ctrl K"})`}
+          aria-keyshortcuts="Control+k Meta+k"
+        >
+          <Search className="size-4" aria-hidden />
+        </IconButton>
+      </Popover.Trigger>
+      {/* Anchor the picker to the full row just below the header icons. */}
+      <Popover.Anchor className="col-span-full row-start-2" />
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="Byt samtal"
+          sideOffset={6}
+          collisionPadding={6}
+          className="z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-xl border border-line bg-surface p-1 shadow-pop"
+          onOpenAutoFocus={(event) => { event.preventDefault(); search.current?.focus(); }}
+        >
+          {results}
+        </Popover.Content>
+      </Popover.Portal>
+      {open === "dialog" && (
+        <Dialog title="Byt samtal" open onOpenChange={() => setOpen(null)} width="max-w-lg" initialFocus={search}>
+          {results}
+        </Dialog>
+      )}
+    </Popover.Root>
   );
 }
 
-function SwitchResults({ close, search }: { close: () => void; search: React.RefObject<HTMLInputElement | null> }) {
+function SwitchResults({ close, search, inline }: { close: () => void; search: React.RefObject<HTMLInputElement | null>; inline: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const listId = useId();
@@ -81,11 +107,11 @@ function SwitchResults({ close, search }: { close: () => void; search: React.Ref
   };
   return (
     <>
-      <div className="flex items-center gap-2 rounded-xl border border-line-strong px-3 focus-within:ring-2 focus-within:ring-accent/30">
-        <Search className="size-4 text-text-3" aria-hidden />
+      <div className="flex shrink-0 items-center gap-2 rounded-lg border border-line-strong pr-1 pl-2.5 focus-within:ring-2 focus-within:ring-accent/30">
+        <Search className="size-4 shrink-0 text-text-3" aria-hidden />
         <input
           ref={search}
-          className="min-w-0 flex-1 bg-transparent py-3 text-base outline-none focus-visible:outline-none"
+          className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none focus-visible:outline-none md:text-[14px]"
           role="combobox" aria-label="Sök bot eller grupp" aria-controls={listId} aria-expanded aria-autocomplete="list"
           aria-activedescendant={current ? `${listId}-${active}` : undefined}
           placeholder="Namn, roll eller grupp" value={query} autoComplete="off"
@@ -102,22 +128,27 @@ function SwitchResults({ close, search }: { close: () => void; search: React.Ref
             setIndex((active + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
           }}
         />
+        {inline && (
+          <Popover.Close asChild>
+            <IconButton label="Stäng sökningen" size="sm"><X className="size-4" aria-hidden /></IconButton>
+          </Popover.Close>
+        )}
       </div>
-      <ul role="listbox" id={listId} aria-label="Samtal" className="scroll-thin mt-3 max-h-[50dvh] overflow-y-auto">
+      <ul role="listbox" id={listId} aria-label="Samtal" className="scroll-thin mt-1 max-h-[50dvh] overflow-y-auto overscroll-contain">
         {results.map((r, i) => (
           <li key={r.href} role="option" aria-selected={i === active} id={`${listId}-${i}`}
             onMouseMove={() => setIndex(i)} onClick={() => go(r.href)}
-            className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 aria-selected:bg-accent-soft">
-            {r.avatar ? <BotAvatar avatar={r.avatar} size={32} /> : <Hash className="mx-1.5 size-5" aria-hidden />}
+            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 aria-selected:bg-accent-soft">
+            {r.avatar ? <BotAvatar avatar={r.avatar} size={28} /> : <Hash className="mx-1 size-5" aria-hidden />}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium">{r.name}</span>
               <span className="block truncate text-xs text-text-2">{r.label}</span>
             </span>
-            {r.status && <span className="text-xs font-medium text-text-2">{r.status}</span>}
+            {r.status && <span className="shrink-0 text-xs font-medium text-text-2">{r.status}</span>}
           </li>
         ))}
       </ul>
-      {!current && <p className="py-5 text-center text-sm text-text-2" role="status">{term ? "Ingen träff. Prova ett annat namn." : "Du har inga andra samtal ännu."}</p>}
+      {!current && <p className="px-2 py-5 text-center text-sm text-text-2" role="status">{term ? "Ingen träff. Prova ett annat namn." : "Du har inga andra samtal ännu."}</p>}
     </>
   );
 }

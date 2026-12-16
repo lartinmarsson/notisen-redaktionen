@@ -24,7 +24,7 @@ test("sections: created by right-clicking the menu, bots are moved in, headings 
   await createBot(page, botB);
 
   // Right-click on the menu itself, not on a bot: Skapa sektion.
-  await page.getByTestId("own-bots-area").getByRole("heading", { name: "Mina bots" }).click({ button: "right" });
+  await page.getByTestId("own-bots-area").click({ button: "right", position: { x: 8, y: 4 } });
   await page.getByRole("menuitem", { name: "Skapa sektion" }).click();
   await nameSection(page, "Skapa sektion", first, "Skapa");
   await expect(section(page, first)).toBeVisible();

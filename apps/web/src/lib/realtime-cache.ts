@@ -67,10 +67,11 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
       const i = p.messages.findIndex((m) => m.id === message.id);
       if (i === -1) return p;
       found = true;
+      // A late "created" must neither truncate the draft nor turn a finished reply back into dots.
+      const prev = p.messages[i]!;
+      if (message.status === "streaming" && (prev.status !== "streaming" || prev.text.length > message.text.length)) return p;
       const messages = p.messages.slice();
-      // A late "created" must not overwrite text already streamed in.
-      const prev = messages[i]!;
-      messages[i] = message.status === "streaming" && prev.text.length > message.text.length ? prev : message;
+      messages[i] = message;
       return { ...p, messages };
     });
     if (!found) {

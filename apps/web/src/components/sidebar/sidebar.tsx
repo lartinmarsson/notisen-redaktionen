@@ -89,8 +89,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pendingCount = inbox.data?.count ?? 0;
 
   return (
-    <div className="flex h-full w-full flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2.5 lg:px-4">
+    <div className="@container flex h-full w-full flex-col">
+      <div className="grid shrink-0 grid-cols-[auto_auto_auto_1fr] items-center gap-x-0.5 px-2 pt-3 pb-2 @min-[300px]:gap-x-1 @min-[300px]:px-4">
         {onNavigate ? (
           <button type="button" aria-label="Stäng sidopanel" onClick={onNavigate}
             className="-my-2 -ml-2 flex min-h-11 items-center gap-1.5 rounded-lg text-[19px] font-bold tracking-[-0.045em]">
@@ -104,54 +104,51 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             Stringer
           </span>
         )}
+        <QuickSwitch onNavigate={onNavigate} />
         <NotificationBell onNavigate={onNavigate} />
-        <span className="flex-1" />
-        <Button size="sm" variant="secondary" onClick={shell.openCreateBot} data-testid="new-bot">
+        <Button size="sm" variant="secondary" className="justify-self-end @max-[300px]:px-1.5 @max-[268px]:size-8" aria-label="Ny bot" title="Ny bot" onClick={shell.openCreateBot} data-testid="new-bot">
           <Plus className="size-3.5" aria-hidden />
-          Ny bot
+          <span className="@max-[268px]:hidden">Ny bot</span>
         </Button>
       </div>
 
-      <QuickSwitch onNavigate={onNavigate} />
       {/* Keep absolutely positioned status labels (sr-only) inside the scrolling list. */}
       <nav className="scroll-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain px-2 pb-3 lg:px-3" aria-label="Bots" onKeyDown={onListKeyDown}>
-        <Link
-          href="/vantar"
-          onClick={onNavigate}
-          aria-current={pathname === "/vantar" ? "page" : undefined}
-          data-testid="pending-link"
-          className={`group mb-3 flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-[15px] font-medium ${
-            pathname === "/vantar" ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
-          }`}
-        >
-          <Inbox className="size-[18px] text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
-          Väntar på dig
-          <span
-            data-testid="pending-count"
-            aria-label={`${pendingCount} väntar`}
-            className={`tabular ml-auto min-w-5 rounded-full px-1.5 text-center text-[12px] leading-5 font-semibold ${
-              pendingCount > 0 ? "bg-attention text-white dark:text-[#1c1405]" : "text-text-3"
-            }`}
+        <div className="flex shrink-0 items-center gap-1 border-b border-line pb-2 text-[13px] font-medium whitespace-nowrap @max-[300px]:text-[12px]">
+          <Link
+            href="/anslagstavla"
+            onClick={onNavigate}
+            aria-current={pathname.startsWith("/anslagstavla") ? "page" : undefined}
+            data-testid="board-link"
+            title="Anslagstavla"
+            className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg text-text-2 hover:bg-surface-2 hover:text-text aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-text"
           >
-            {pendingCount}
-          </span>
-        </Link>
+            <StickyNote className="size-4 shrink-0" aria-hidden />
+            <span className="@max-[260px]:sr-only">Anslagstavla</span>
+          </Link>
+          <Link
+            href="/vantar"
+            onClick={onNavigate}
+            aria-current={pathname === "/vantar" ? "page" : undefined}
+            data-testid="pending-link"
+            title="Väntar på dig"
+            className="flex min-h-10 flex-[1.2] items-center justify-center gap-1.5 rounded-lg text-text-2 hover:bg-surface-2 hover:text-text aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-text"
+          >
+            <Inbox className="size-4 shrink-0" aria-hidden />
+            <span className="@max-[260px]:sr-only">Väntar på dig</span>
+            <span
+              data-testid="pending-count"
+              aria-label={`${pendingCount} väntar`}
+              className={`tabular min-w-5 shrink-0 rounded-full px-1 text-center text-[11px] leading-5 font-semibold ${
+                pendingCount > 0 ? "bg-attention text-white dark:text-[#1c1405]" : "bg-surface-3 text-text-2"
+              }`}
+            >
+              {pendingCount}
+            </span>
+          </Link>
+        </div>
 
-        {/* Automationer and Appar are reached from Inställningar (settings-dialog.tsx). */}
-        <Link
-          href="/anslagstavla"
-          onClick={onNavigate}
-          aria-current={pathname.startsWith("/anslagstavla") ? "page" : undefined}
-          data-testid="board-link"
-          className={`group -mt-2 mb-3 flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-[15px] font-medium ${
-            pathname.startsWith("/anslagstavla") ? "bg-accent-soft text-accent-text" : "hover:bg-surface-2"
-          }`}
-        >
-          <StickyNote className="size-[18px] shrink-0 text-text-2 group-aria-[current=page]:text-accent-text" aria-hidden />
-          Anslagstavla
-        </Link>
-
-        <CreateSectionArea testId="own-bots-area">
+        <CreateSectionArea testId="own-bots-area" className="pt-2">
           {bots.isPending ? (
             <div className="px-2 py-3 text-text-3">
               <Spinner label="Laddar bots" />
