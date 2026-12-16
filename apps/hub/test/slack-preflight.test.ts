@@ -122,7 +122,7 @@ it("binds the plan to a successful read in this routine and checks current bot p
     const botId = randomUUID(), ownerId = randomUUID(), threadId = randomUUID(), routineId = randomUUID();
     const connectorId = randomUUID(), oldId = randomUUID(), currentId = randomUUID();
     const earlier = new Date("2026-03-23T08:00:00Z");
-    const since = new Date("2026-03-23T08:15:00.345Z");
+    const since = new Date("2026-03-23T08:15:39.705Z");
     const now = new Date("2026-03-23T08:30:00Z");
     const slug = "test" + connectorId.slice(0, 8), name = "Slack " + slug;
     const modelName = slug + "__slack_read_channel";
@@ -176,9 +176,17 @@ it("binds the plan to a successful read in this routine and checks current bot p
       channel_id: channel, oldest: String(since.getTime() / 1000), latest: String(now.getTime() / 1000) + ".000001",
       limit: 50, response_format: "concise",
     });
+    // The first model-led read stopped at :00 exclusive. A post at :04
+    // must not fall between it and the first verified window at :39.705.
+    const minute = Date.parse("2026-03-23T08:15:00Z") / 1000;
+    for (const latest of [String(minute), minute.toFixed(6)]) {
+      await db.update(toolCalls).set({ arguments: { channel_id: channel, latest } }).where(eq(toolCalls.runId, prior!.id));
+      expect(JSON.parse((await plan())!.call.arguments).oldest).toBe(`${minute - 1}.999999`);
+    }
     await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(eq(routineRuns.id, oldId));
     expect(await plan()).toBeNull();
     await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, oldId));
+    expect(JSON.parse((await plan())!.call.arguments).oldest).toBe(String(since.getTime() / 1000));
     expect(base.foundTools).toEqual([]);
     expect(await slackPreflight(app, active!, { ...base, ownerId: randomUUID() })).toBeNull();
     await db.update(routines).set({ delivery: "thread" }).where(eq(routines.id, routineId));

@@ -72,7 +72,9 @@ export async function slackPreflight(
   if (!target) return null;
 
   // An edit, first run, long gap, or a previous run with no successful Slack read needs a fresh baseline.
-  const [previous] = await db.select({ id: runs.id, since: runs.startedAt }).from(routineRuns)
+  const [previous] = await db.select({
+    id: runs.id, since: runs.startedAt, incomplete: routineRuns.slackWindowIncomplete,
+  }).from(routineRuns)
     .innerJoin(runs, eq(runs.id, routineRuns.runId))
     .where(and(eq(routineRuns.routineId, run.routineId), eq(routineRuns.botId, run.botId),
       eq(routineRuns.status, "completed"), eq(runs.status, "completed"), eq(runs.trigger, "routine"),
@@ -110,11 +112,20 @@ export async function slackPreflight(
         ne(connectors.id, read.id), eq(connectors.enabled, true), inArray(connectors.url, slackUrls))).limit(1);
     if (other) return null;
   }
+  // A first, model-led read can stop at the whole minute (e.g. 11:18:00
+  // for a run started at 11:18:39). Both Slack bounds are exclusive. Cover
+  // that boundary once, deriving it from the server clock, never from an
+  // arbitrary model time filter. Verified windows already include the start.
+  const startMs = previous.since.getTime();
+  const minute = Math.floor(startMs / 60_000) * 60;
+  const rounded = previous.incomplete === null && reads.some(({ args }) =>
+    typeof args.latest === "string" && args.latest.replace(/\.0{1,6}$/, "") === String(minute));
+  const oldest = rounded ? `${minute - 1}.999999` : String(startMs / 1000);
   // Never replay prior model arguments (cursors, other channels, time filters or arbitrary data).
   const call: ModelToolCall = {
     id: randomUUID(), name: read.name,
     arguments: JSON.stringify({
-      channel_id: channel, oldest: String(previous.since.getTime() / 1000),
+      channel_id: channel, oldest,
       // Both Slack bounds are exclusive. Include exactly this start by adding one Slack microsecond.
       latest: (run.startedAt.getTime() / 1000).toFixed(3) + "001", limit: 50, response_format: "concise",
     }),
