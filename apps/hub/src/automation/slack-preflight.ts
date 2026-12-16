@@ -45,6 +45,8 @@ export function slackWatchTarget(task: string) {
 
 export interface SlackPlan {
   call: ModelToolCall;
+  /** The owner explicitly restricted this single-channel job to reading. */
+  readOnly?: boolean;
   /** From the owner's task, never from a previous model or a Slack message. */
   label: string | null;
 }
@@ -118,7 +120,9 @@ export async function slackPreflight(
     }),
   };
   const allowed = await app.gateway.concurrency({ ...base, call, foundTools: [...(base.foundTools ?? []), call.name] });
-  return allowed?.lane === "connector:" + read.id && allowed.taints ? { call, label: target.label } : null;
+  if (allowed?.lane !== "connector:" + read.id || !allowed.taints) return null;
+  const readOnly = routine.task.split(/[.;]/u).some(part => /^läs bara$/iu.test(part.trim()));
+  return { call, label: target.label, readOnly };
 }
 
 const endOfPages = "There are no more messages available.\n";

@@ -214,6 +214,7 @@ interface ActiveLoop {
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx extends AckRun {
   unfinishedSlack?: SlackPlan;
+  readOnlySlackReview?: boolean;
   memorySelection?: RunRow["memorySelection"];
   scanHasPosts?: boolean;
   checkedWatch?: BotRow["scanWatch"];
@@ -936,6 +937,7 @@ export class RunEngine implements AgentEngine {
           else rc.unfinishedSlack = plan;
           if (empty && await this.tryComplete(rc)) return;
           if (complete) {
+            rc.readOnlySlackReview = plan.readOnly === true;
             // Keep recent instructions without replaying old tool results. Never move the DM's history anchor.
             const recent = await buildHistory(db, rc.run.threadId, rc.run.createdAt,
               Math.min(this.app.config.contextHistoryTokens, 1200), { botId: rc.bot.id, traceRuns: 0, anchor: "read" });
@@ -2034,13 +2036,15 @@ export class RunEngine implements AgentEngine {
     const modelSettings = privateTask && (rc.state.turns.some(t => t.role === "user" && modelTopic.test(t.content)) ||
       modelTopic.test(rc.state.history.findLast(t => t.role === "user")?.content ?? ""));
     // M7 step B: with many connector tools they are loaded on demand (search_tools); found ones stay for the run.
+    // Only after every page was verified. An owner steering the run gets the usual context again.
+    const slackReview = rc.readOnlySlackReview && backgroundRun(rc.run) && !rc.state.humanSourceMessageId;
     const [notes, runTools] = await Promise.all([this.promptNotes(rc), this.app.gateway.toolsForRun(rc.bot.id, rc.owner.id, {
       exchange: exchange !== null || slack?.crossOwner === true,
       memoryBlocked: rc.state.memoryBlocked === true,
       handoff: exchange?.kind === "handoff",
       scan: rc.run.trigger === "scan",
       reflection: rc.run.trigger === "reflection",
-      noTools: rc.run.trigger === "brief",
+      noTools: rc.run.trigger === "brief" || slackReview === true,
       crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
       foundTools: rc.state.foundTools ?? [],
       research: privateTask,
@@ -2059,9 +2063,10 @@ export class RunEngine implements AgentEngine {
     // Recorded on the run (it outlives the run's state) so the app and debugging see which mode was used.
     const mode = runTools.search ? "search" : "all";
     if (rc.run.toolLoading !== mode && rc.run.trigger !== "brief") await this.updateRun(rc, { toolLoading: mode });
-    const directory = await this.app.exchanges.directoryText(rc.bot);
+    const directory = slackReview ? "" : await this.app.exchanges.directoryText(rc.bot);
     const system = buildSystemPrompt({
       bot: rc.bot,
+      slackReview,
       owner: rc.owner,
       notes: notes.profile,
       recalledNotes: notes.recalled,
@@ -2078,7 +2083,7 @@ export class RunEngine implements AgentEngine {
       trigger:
         rc.run.trigger === "suggestion" || rc.run.trigger === "board_trigger" || rc.run.trigger === "connector_trigger" ? rc.run.trigger : null,
       skills:
-        rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
+        slackReview || rc.run.trigger === "scan" || rc.run.trigger === "brief" || rc.run.trigger === "reflection" ? [] : await this.app.skills.promptList(rc.bot.id),
       skill: rc.state.skill ?? null,
       slack,
       toolSearch: runTools.search,
@@ -2087,8 +2092,8 @@ export class RunEngine implements AgentEngine {
       hasApps: runTools.search || tools.some((t) => !this.app.tools.get(t.name)),
       research: tools.some((t) => t.name === "delegate_research"),
       modelSettings: tools.some(t => t.name === "configure_models"),
-      areaHints: await this.areaHints(rc, exchange !== null || slack !== null),
-      workFiles: await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
+      areaHints: slackReview ? [] : await this.areaHints(rc, exchange !== null || slack !== null),
+      workFiles: slackReview ? undefined : await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
     rc.system = system;
     const buildChat = (): ChatMessage[] => [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
@@ -2197,6 +2202,7 @@ export class RunEngine implements AgentEngine {
     };
     await this.account(rc, model, usage, estimated);
     await recordTiming(db, rc.run.id, timingOf("model", model.displayName, started, ended, turn, usage, firstDeltaMs));
+    if (slackReview && turn.toolCalls.length) throw new RunFailure("Slack-bevakningen tillåter bara läsning. Inget extra verktyg kördes.");
     await finishMessage(turn.text, "complete");
     return turn;
   }

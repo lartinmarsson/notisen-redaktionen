@@ -251,8 +251,8 @@ export const AutomationSkipReasonSchema = z.enum([
 ]);
 export type AutomationSkipReason = z.infer<typeof AutomationSkipReasonSchema>;
 
-/** schedule: on time; catch_up: the one late run after the hub was down (< 1 h late); manual: "Kör nu". */
-export const RoutineRunTriggerSchema = z.enum(["schedule", "catch_up", "manual"]);
+/** schedule: on time; catch_up: one late run after downtime; manual: "Kör nu"; slack: a channel event. */
+export const RoutineRunTriggerSchema = z.enum(["schedule", "catch_up", "manual", "slack"]);
 export type RoutineRunTrigger = z.infer<typeof RoutineRunTriggerSchema>;
 
 /** The self-check's outcome on a task (L-01, B-06). */
@@ -266,7 +266,7 @@ export const RoutineRunSchema = z.object({
   trigger: RoutineRunTriggerSchema,
   status: AutomationRunStatusSchema,
   skipReason: AutomationSkipReasonSchema.nullable(),
-  /** The time it was due (manual: when asked). */
+  /** The time it was due (manual: when asked, slack: channel event time). */
   scheduledFor: TimestampSchema,
   /** The task (GET /runs/:id); null when skipped. */
   runId: IdSchema.nullable(),

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RoutineResponse, RoutineRunsResponse } from "@redaktionen/shared";
+import { RoutineRunsResponseSchema, type RoutineResponse } from "@redaktionen/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { bots, routineRuns, routines } from "../src/db/schema.js";
@@ -47,7 +47,7 @@ async function stored() {
   return (await t.hub.ctx.db.select().from(routines).where(eq(routines.id, routineId)))[0]!;
 }
 async function history() {
-  return (await owner.get<RoutineRunsResponse>(`/routines/${routineId}/runs`)).body.runs;
+  return RoutineRunsResponseSchema.parse((await owner.get(`/routines/${routineId}/runs`)).body).runs;
 }
 function wake(overrides: Partial<Parameters<typeof t.hub.ctx.routines.wakeSlack>[0]> = {}) {
   return t.hub.ctx.routines.wakeSlack({
@@ -66,7 +66,9 @@ it("coalesces a burst through the normal background engine, leaves the quarter-h
   expect(t.script.requests).toHaveLength(1);
   expect((await stored()).nextRunAt).toEqual(before.nextRunAt);
   const rows = await history();
-  expect(rows).toMatchObject([{ trigger: "schedule", status: "completed", deliveredTo: "updates" }]);
+  expect(rows).toMatchObject([{
+    trigger: "slack", scheduledFor: new Date(now + 123).toISOString(), status: "completed", deliveredTo: "updates",
+  }]);
   const run = await owner.waitForRun(rows[0]!.runId!);
   expect(run).toMatchObject({ trigger: "routine", manual: false, triggerMessageId: null });
   expect((await owner.get(`/bots/${botId}/messages`)).body.messages).toMatchObject([
@@ -76,13 +78,34 @@ it("coalesces a burst through the normal background engine, leaves the quarter-h
   t.script.push({ text: "TYST" });
   expect(await wake({ ts: stamp(run.startedAt!) + "001" })).toBe("queued");
   await t.hub.ctx.engine.idle();
-  expect(await history()).toHaveLength(2);
+  expect(await history()).toMatchObject([
+    { trigger: "slack", scheduledFor: run.startedAt, deliveredTo: null }, { trigger: "slack" },
+  ]);
   t.script.push({ text: "TYST" });
   now += 15 * 60_000;
   await t.hub.ctx.routines.tick();
   await t.hub.ctx.engine.idle();
-  expect(await history()).toHaveLength(3);
-  expect((await history())[0]?.scheduledFor).toBe(before.nextRunAt!.toISOString());
+  expect(await history()).toMatchObject([
+    { trigger: "schedule", scheduledFor: before.nextRunAt!.toISOString() }, { trigger: "slack" }, { trigger: "slack" },
+  ]);
+});
+
+it("expires a Slack wake waiting behind foreground work one hour after the channel event", async () => {
+  const eventAt = now - 2 * 60_000;
+  t.script.push({ hang: true });
+  const foreground = await owner.send(botId, "Sammanfatta anteckningarna.");
+  try {
+    await owner.waitForRun(foreground.runId!, ["running"]);
+    expect(await wake({ ts: stamp(new Date(eventAt).toISOString()) })).toBe("queued");
+    expect(await history()).toMatchObject([{
+      trigger: "slack", scheduledFor: new Date(eventAt).toISOString(), status: "queued",
+    }]);
+    now += 59 * 60_000;
+    await t.hub.ctx.engine.drainAll();
+    expect(await history()).toMatchObject([{ trigger: "slack", status: "skipped", skipReason: "stale", runId: null }]);
+  } finally {
+    await owner.post(`/runs/${foreground.runId}/stop`);
+  }
 });
 
 it("does not flood the history behind a queued schedule or a manual run that started too early", async () => {

@@ -61,6 +61,8 @@ function dayMonth(d: Date): string {
 export const CATCH_UP_WINDOW_MS = 60 * 60_000;
 /** Later than this counts as a catch-up run rather than on time. */
 const LATE_MS = 2 * 60_000;
+/** Both scheduled checks and Slack wakes expire in the queue. Manual runs do not. */
+const EXPIRING_TRIGGERS: RoutineRunTrigger[] = ["schedule", "catch_up", "slack"];
 /** Failed runs in a row that pause a routine (R-05). */
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -541,9 +543,12 @@ export class RoutineService {
         ![input.routineId, input.botId, input.ownerId].every((id) => IdSchema.safeParse(id).success)) return "ignored";
     const stamp = /^(\d{10})(?:\.(\d{1,6}))?$/.exec(input.ts);
     if (!stamp) return "ignored";
-    // Slack uses microseconds. The read's inclusive upper bound is the engine
-    // start truncated to milliseconds, so the very next microsecond is new.
-    const since = new Date(Number(stamp[1]) * 1000 + Math.ceil(Number((stamp[2] ?? "").padEnd(6, "0")) / 1000));
+    // History records the event at millisecond precision. Round up only for
+    // coverage so an event one microsecond after the last read stays new.
+    const secondsMs = Number(stamp[1]) * 1000;
+    const fractionMs = Number((stamp[2] ?? "").padEnd(6, "0")) / 1000;
+    const eventAt = new Date(secondsMs + Math.floor(fractionMs));
+    const since = new Date(secondsMs + Math.ceil(fractionMs));
     const out = await this.app.db.transaction(async (tx) => {
       const [locked] = await tx.select({ routine: routines }).from(routines)
         .innerJoin(bots, and(eq(bots.id, routines.botId), eq(bots.ownerId, routines.ownerId)))
@@ -564,7 +569,7 @@ export class RoutineService {
               or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false))),
           ))).limit(1);
       if (covered) return "covered" as const;
-      return this.startInTx(tx, routine, "schedule", this.now(),
+      return this.startInTx(tx, routine, "slack", eventAt,
         (reason) => reason === "previous_active" ? "busy" as const : "ignored" as const);
     });
     if (typeof out === "string") return out;
@@ -754,7 +759,7 @@ export class RoutineService {
     const cutoff = new Date(this.now().getTime() - CATCH_UP_WINDOW_MS);
     const expired = await db.update(routineRuns).set({ status: "skipped", skipReason: "stale", endedAt: new Date() })
       .where(and(eq(routineRuns.backgroundThreadId, threadId), eq(routineRuns.status, "queued"),
-        inArray(routineRuns.trigger, ["schedule", "catch_up"]), lt(routineRuns.scheduledFor, cutoff))).returning();
+        inArray(routineRuns.trigger, EXPIRING_TRIGGERS), lt(routineRuns.scheduledFor, cutoff))).returning();
     for (const rr of expired) await this.publishRun(rr.id);
     const stale = await db
       .select({ queueId: runQueue.id, rr: routineRuns, routine: routines })
@@ -766,7 +771,7 @@ export class RoutineService {
           eq(runQueue.threadId, threadId),
           eq(runQueue.status, "waiting"),
           eq(routineRuns.status, "queued"),
-          inArray(routineRuns.trigger, ["schedule", "catch_up"]),
+          inArray(routineRuns.trigger, EXPIRING_TRIGGERS),
           lt(routineRuns.scheduledFor, cutoff),
           NOT_FOLLOWUP,
         ),

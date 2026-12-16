@@ -1073,6 +1073,7 @@ export const ROUTINE_RUN_TRIGGER_LABELS: Record<RoutineRunTrigger, string> = {
   schedule: "Enligt schema",
   catch_up: "Ikappkörning",
   manual: "Kört för hand",
+  slack: "Via Slack",
 };
 
 export const SUGGESTION_STATUS_LABELS: Record<SuggestionStatus, string> = {

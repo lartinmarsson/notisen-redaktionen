@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.16",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Tystare Slack-bevakning",
+    "changes": [
+      "Nya körningar från Slack visas som ”Via Slack” i rutinens historik. Reservkontroller visas fortfarande som ”Enligt schema”.",
+      "När en läsbevakning har hämtat alla nya inlägg får boten ett kortare underlag utan extra verktyg. En tom kontroll kan hoppa över AI-anropet helt."
+    ]
+  },
+  {
     "version": "0.1.15",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

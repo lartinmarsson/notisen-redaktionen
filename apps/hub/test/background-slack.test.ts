@@ -59,7 +59,8 @@ it.each(["updates", "decision"] as const)(
         },
       });
       const created = await owner.post<RoutineResponse>(`/bots/${bot.id}/routines`, {
-        name: "Kvartskontroll", schedule: { kind: "interval", minutes: 15 }, delivery, task: "Kolla Slack " + label,
+        name: "Kvartskontroll", schedule: { kind: "interval", minutes: 15 }, delivery,
+        task: "Kolla Slack " + label + (delivery === "decision" ? " (" + channel + "). Läs bara." : ""),
       });
       expect(created.status).toBe(201);
       const routineId = created.body.routine.id;
@@ -121,6 +122,12 @@ it.each(["updates", "decision"] as const)(
           } else {
             expect(record.costUsd).toBeGreaterThan(0);
             if (text) expect(t.script.requests.at(-1)?.some((m) => m.role === "tool" && m.content.includes(text))).toBe(true);
+            if (text && delivery === "decision") {
+              expect(t.script.offered.at(-1)).toEqual([]);
+              expect(t.script.requests.at(-1)?.[0]?.content).toContain("tyst läsbevakning");
+              expect(t.script.requests.at(-1)?.some(m => m.role === "user" && m.content.includes("BESLUT:"))).toBe(true);
+            }
+            if (text && delivery === "updates") expect(t.script.offered.at(-1)).toContain(modelName);
           }
           if (publish) delivered.push(notice);
           const chat = await owner.get<MessagesResponse>(`/bots/${bot.id}/messages`);
