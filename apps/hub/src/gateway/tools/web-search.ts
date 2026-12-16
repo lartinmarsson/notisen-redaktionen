@@ -14,11 +14,17 @@ type Json = Record<string, unknown>;
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, MAX_FIELD) : null);
 const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x): x is Json => typeof x === "object" && x !== null) : []);
+// A shortened path can return 404 or point at a different source. Keep a
+// complete address within web_fetch's limit, never a 300-character excerpt.
+function sourceLink(value: unknown) {
+  const url = typeof value === "string" ? value.trim() : "";
+  return url.length <= 2000 && /^https?:\/\/\S+$/i.test(url) && URL.canParse(url) ? url : null;
+}
 
 /** Ordinary hits as text: one numbered block per hit. */
 export function formatWebHits(body: Json): string[] {
   return list(body.organic).flatMap((hit, i) => {
-    const link = str(hit.link);
+    const link = sourceLink(hit.link);
     if (!link) return [];
     const date = str(hit.date);
     return [[`${i + 1}. ${str(hit.title) ?? link}`, `   ${link}${date ? ` (${date})` : ""}`, str(hit.snippet) ? `   ${str(hit.snippet)}` : null].filter((l) => l !== null).join("\n")];
@@ -28,7 +34,7 @@ export function formatWebHits(body: Json): string[] {
 /** News hits as text: title with source and date, address, excerpt. */
 export function formatNews(body: Json): string[] {
   return list(body.news).flatMap((hit, i) => {
-    const link = str(hit.link);
+    const link = sourceLink(hit.link);
     if (!link) return [];
     const meta = [str(hit.source), str(hit.date)].filter((m) => m !== null).join(", ");
     return [[`${i + 1}. ${str(hit.title) ?? link}${meta ? ` – ${meta}` : ""}`, `   ${link}`, str(hit.snippet) ? `   ${str(hit.snippet)}` : null].filter((l) => l !== null).join("\n")];
@@ -122,9 +128,10 @@ export const webSearchTool = defineTool({
       return hits.length ? hits.join("\n\n") : `Inga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
     };
     const hits = await (ctx.webReads?.searches.get(JSON.stringify([path, req]), !!args.uppdatera, read) ?? read());
-    const blocks = args.antal ? hits.split("\n\n") : null;
-    if (blocks && args.antal && blocks.length > args.antal) {
-      return `${head}\n\n${blocks.slice(0, args.antal).join("\n\n")}\n[Visar ${args.antal} av ${blocks.length} träffar.]`;
+    const count = args.antal ?? (ctx.newsDiscovery && !places ? 3 : undefined);
+    const blocks = count ? hits.split("\n\n") : null;
+    if (blocks && count && blocks.length > count) {
+      return `${head}\n\n${blocks.slice(0, count).join("\n\n")}\n[Visar ${count} av ${blocks.length} träffar.]`;
     }
     return `${head}\n\n${hits}`;
   },

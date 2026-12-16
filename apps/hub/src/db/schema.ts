@@ -496,6 +496,7 @@ export const messages = pgTable(
     senderType: text("sender_type").$type<SenderType>().notNull(),
     senderUserId: uuid("sender_user_id").references(() => users.id, { onDelete: "set null" }),
     senderBotId: uuid("sender_bot_id").references(() => bots.id, { onDelete: "set null" }),
+    reportDecision: jsonb("report_decision").$type<import("@redaktionen/shared").ReportDecision>(),
     text: text("text").notNull(),
     replyToId: uuid("reply_to_id"),
     runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
@@ -1244,6 +1245,7 @@ export const routines = pgTable(
     slackWatchLastAt: ts("slack_watch_last_at"),
     /** Server-pinned grant, never accepted in routine forms or model arguments. */
     newsMandate: jsonb("news_mandate").$type<import("../gateway/news-mandate.js").NewsMandate>(),
+    reportMandate: jsonb("report_mandate").$type<import("../automation/report-mandate.js").ReportMandate>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1256,6 +1258,28 @@ export const routines = pgTable(
 );
 
 /** History per routine (R-04): one row per due time or "Kör nu", also when skipped. */
+// Keep durable receipts separate from the model's transcript and routine history.
+export const reportCases = pgTable("report_cases", {
+  id: id(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  botId: uuid("bot_id").notNull().references(() => bots.id, { onDelete: "cascade" }),
+  routineId: uuid("routine_id").notNull().references(() => routines.id, { onDelete: "cascade" }),
+  runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+  messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
+  sourceKey: text("source_key").notNull(),
+  reportId: uuid("report_id"),
+  articleId: uuid("article_id"),
+  phase: text("phase").notNull(),
+  payload: jsonb("payload").$type<import("../automation/reports.js").ReportPayload>().notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, t => [
+  uniqueIndex("report_cases_source").on(t.ownerId, t.sourceKey),
+  uniqueIndex("report_cases_report").on(t.ownerId, t.reportId),
+  uniqueIndex("report_cases_message").on(t.messageId),
+  uniqueIndex("report_cases_writer").on(t.ownerId, t.articleId).where(sql`${t.phase} = 'applying'`),
+]);
+
 export const routineRuns = pgTable(
   "routine_runs",
   {

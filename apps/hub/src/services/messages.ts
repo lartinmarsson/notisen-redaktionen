@@ -21,6 +21,7 @@ import { type BotRow, type MessageRow, toApproval, toMessage, toRun, toToolCall 
 export const THUMBS_DOWN_FOLLOW_UP = "Tack för att du säger till. Vad blev fel? Berätta gärna, så gör jag bättre nästa gång.";
 
 export interface NewMessage {
+  reportDecision?: MessageRow["reportDecision"];
   threadId: string;
   senderType: SenderType;
   senderUserId?: string | null;
@@ -57,6 +58,7 @@ export async function insertMessageRow(db: DbOrTx, m: NewMessage): Promise<Messa
       senderUserId: m.senderUserId ?? null,
       senderBotId: m.senderBotId ?? null,
       text: m.text,
+      reportDecision: m.reportDecision ?? null,
       replyToId: m.replyToId ?? null,
       runId: m.runId ?? null,
       status: m.status ?? "complete",

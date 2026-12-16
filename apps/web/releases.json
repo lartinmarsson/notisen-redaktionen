@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.24",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Från felanmälan till redaktionellt beslut",
+    "changes": [
+      "När du ber en bot hantera en felanmälan får den stöd att kontrollera originalkällan, rätta styrkta fel inom sitt mandat och läsa tillbaka ändringen.",
+      "När en felanmälan kräver ditt beslut kan du välja mellan konkreta alternativ direkt under rapporten i chatten. Ditt val visas på samma plats.",
+      "Om du bara frågar om status eller ber om ett förslag ska boten lämna artikeln oförändrad."
+    ]
+  },
+  {
     "version": "0.1.23",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

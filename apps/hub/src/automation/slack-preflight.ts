@@ -6,6 +6,7 @@ import type { Invocation } from "../gateway/gateway.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import type { ChatMessage, ModelToolCall } from "../providers/types.js";
 import type { RunRow } from "../services/serialize.js";
+import { reportPage, type ReportInput } from "./report-input.js";
 
 // Only skip an AI turn when a single channel's new top-level messages are the whole task.
 // In particular, a thread check, another source, or another task needs the ordinary model.
@@ -45,8 +46,10 @@ export function slackWatchTarget(task: string) {
 
 export interface SlackPlan {
   call: ModelToolCall;
-  /** Socket wake-up for an explicit private notification. No Slack message content. */
+  /** Socket wake-up or its report reconciliation. No Slack message content. */
   privateUpdate?: { channel: string; binding: string };
+  /** Only the separately enabled, bound error channel includes Slack timestamps. */
+  reports?: boolean;
   /** The owner explicitly restricted this single-channel job to reading. */
   readOnly?: boolean;
   /** From the owner's task, never from a previous model or a Slack message. */
@@ -58,6 +61,7 @@ export async function slackPreflight(
   app: Pick<AppContext, "db" | "gateway">,
   run: RunRow,
   base: Omit<Invocation, "call">,
+  incident = false,
 ): Promise<SlackPlan | null> {
   if (run.trigger !== "routine" || !run.routineId || !run.routineRunId || !run.startedAt || run.status !== "running" ||
       run.botId !== base.botId || run.threadId !== base.threadId || run.id !== base.runId ||
@@ -89,6 +93,8 @@ export async function slackPreflight(
   const notify = parts.filter(part => /^(?:avisera|meddela) /iu.test(part));
   const bound = readOnly && !routine.important && !routine.skillId && routine.schedule.kind === "interval" &&
     target.channel?.startsWith("C") && routine.hasToken === true && routine.binding?.split(":")[2] === target.channel;
+  if (incident && (!bound || target.label !== "#error-reports" || routine.thread !== run.threadId ||
+      routine.delivery !== "updates" || routine.trigger === "manual" || run.manual)) return null;
   const resume = bound && target.label && target.connector && routine.schedule.kind === "interval" &&
     minutes > 0 && minutes === routine.schedule.minutes && /sedan (?:den )?senaste lyckade kontrollen$/iu.test(parts[0]!) &&
     notify.length === 1 && /^(?:avisera|meddela) mig i min tråd om nya /iu.test(notify[0]!);
@@ -101,12 +107,55 @@ export async function slackPreflight(
     .innerJoin(runs, eq(runs.id, routineRuns.runId))
     .where(and(eq(routineRuns.routineId, run.routineId), eq(routineRuns.botId, run.botId),
       eq(routineRuns.status, "completed"), eq(runs.status, "completed"), eq(runs.trigger, "routine"),
-      or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
+      incident ? eq(routineRuns.slackWindowIncomplete, false) :
+        or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
       eq(runs.botId, run.botId), eq(runs.routineId, run.routineId), eq(runs.routineRunId, routineRuns.id),
       eq(runs.threadId, run.threadId), gte(runs.startedAt, earliest < routine.updated ? earliest : routine.updated), lt(runs.startedAt, run.startedAt),
       gte(runs.startedAt, new Date(run.startedAt.getTime() - 24 * 60 * 60_000))))
     .orderBy(desc(routineRuns.createdAt)).limit(1);
-  if (!previous?.since) return null;
+  const latest = (run.startedAt.getTime() / 1000).toFixed(3) + "001";
+  const issue = async (read: { id: string; name: string }, channel: string, oldest: string): Promise<SlackPlan | null> => {
+    // Both Slack bounds are exclusive. Include exactly this start by adding one Slack microsecond.
+    const call = {
+      id: randomUUID(), name: read.name,
+      arguments: JSON.stringify({ channel_id: channel, oldest, latest, limit: incident ? 8 : 50,
+        response_format: incident ? "detailed" : "concise" }),
+    };
+    const allowed = await app.gateway.concurrency({ ...base, call, foundTools: [...(base.foundTools ?? []), call.name] });
+    if (allowed?.lane !== "connector:" + read.id || !allowed.taints) return null;
+    const plan: SlackPlan = { call, label: target.label, readOnly };
+    if (incident) plan.reports = true;
+    if (bound && routine.binding && (incident || (routine.trigger === "slack" && routine.thread === run.threadId &&
+        routine.delivery === "updates" && notify.length === 1 &&
+        /^meddela mig i min tråd om nya meddelanden(?: |$)/iu.test(notify[0]!)))) {
+      plan.privateUpdate = { channel, binding: routine.binding };
+    }
+    return plan;
+  };
+  const reviewedSlack = and(eq(connectorTools.name, "slack_read_channel"), eq(connectorTools.toolClass, "read"),
+    eq(connectorTools.reviewed, true), eq(connectorTools.contentHash, connectorTools.reviewedHash), eq(connectorTools.available, true),
+    eq(connectors.kind, "remote"), eq(connectors.authMode, "oauth"), eq(connectors.enabled, true),
+    inArray(connectors.url, slackUrls), eq(connectorConnections.status, "connected"));
+  if (!previous?.since) {
+    // A cold start needs an unambiguous owner grant. Never select a connection
+    // or a time range from a prior model turn, a Slack post or a guessed name.
+    if (!incident || !target.channel || routine.schedule.kind !== "interval") return null;
+    const readers = await db.select({
+      id: connectors.id, name: connectorTools.modelName, source: connectors.name,
+      categories: connectorTools.categories, connected: connectorConnections.connectedAt,
+    }).from(botConnectors)
+      .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
+      .innerJoin(connectorTools, eq(connectorTools.connectorId, connectors.id))
+      .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, base.ownerId)))
+      .where(and(eq(botConnectors.botId, run.botId), ne(botConnectors.access, "off"), reviewedSlack,
+        lte(connectorConnections.connectedAt, run.startedAt)));
+    const [reader, other] = readers.filter(r => !target.connector || r.source.toLowerCase() === target.connector);
+    if (!reader?.connected || other || reader.categories.length) return null;
+    const window = Math.min(15, minutes || routine.schedule.minutes) * 60_000;
+    const start = Math.max(routine.updated.getTime(), routine.anchor.getTime(), reader.connected.getTime(), run.startedAt.getTime() - window);
+    if (start >= run.startedAt.getTime()) return null;
+    return issue(reader, target.channel, String(start / 1000));
+  }
   if (previous.since < routine.updated && previous.incomplete !== false) return null;
 
   const reads = await db.select({
@@ -117,11 +166,7 @@ export async function slackPreflight(
     .innerJoin(connectors, eq(connectors.id, connectorTools.connectorId))
     .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id), eq(connectorConnections.userId, base.ownerId)))
     .where(and(eq(toolCalls.runId, previous.id), eq(toolCalls.botId, run.botId), eq(toolCalls.outcome, "ok"),
-      eq(toolCalls.toolClass, "read"), eq(connectorTools.name, "slack_read_channel"), eq(connectorTools.toolClass, "read"),
-      eq(connectorTools.reviewed, true), eq(connectorTools.contentHash, connectorTools.reviewedHash), eq(connectorTools.available, true),
-      eq(connectors.kind, "remote"), eq(connectors.authMode, "oauth"), eq(connectors.enabled, true),
-      inArray(connectors.url, slackUrls),
-      eq(connectorConnections.status, "connected"), lte(connectorConnections.connectedAt, previous.since)));
+      eq(toolCalls.toolClass, "read"), reviewedSlack, lte(connectorConnections.connectedAt, previous.since)));
   const read = reads[0];
   if (!read || read.categories.length || (target.connector && target.connector !== read.source.toLowerCase())) return null;
   // A prior read supplies only a candidate id. A name alone is ambiguous
@@ -141,29 +186,14 @@ export async function slackPreflight(
   // that boundary once, deriving it from the server clock, never from an
   // arbitrary model time filter. Verified windows already include the start.
   const startMs = previous.since.getTime();
-  if (previous.since < routine.updated && !reads.some(({ args }) =>
-    args.response_format === "concise" && args.latest === (startMs / 1000).toFixed(3) + "001")) return null;
+  if ((incident || previous.since < routine.updated) && !reads.some(({ args }) =>
+    (args.response_format === "concise" || (incident && args.response_format === "detailed")) &&
+    args.latest === (startMs / 1000).toFixed(3) + "001")) return null;
   const minute = Math.floor(startMs / 60_000) * 60;
   const rounded = previous.incomplete === null && reads.some(({ args }) =>
     typeof args.latest === "string" && args.latest.replace(/\.0{1,6}$/, "") === String(minute));
   const oldest = rounded ? `${minute - 1}.999999` : String(startMs / 1000);
-  // Never replay prior model arguments (cursors, other channels, time filters or arbitrary data).
-  const call: ModelToolCall = {
-    id: randomUUID(), name: read.name,
-    arguments: JSON.stringify({
-      channel_id: channel, oldest,
-      // Both Slack bounds are exclusive. Include exactly this start by adding one Slack microsecond.
-      latest: (run.startedAt.getTime() / 1000).toFixed(3) + "001", limit: 50, response_format: "concise",
-    }),
-  };
-  const allowed = await app.gateway.concurrency({ ...base, call, foundTools: [...(base.foundTools ?? []), call.name] });
-  if (allowed?.lane !== "connector:" + read.id || !allowed.taints) return null;
-  if (bound && routine.binding && routine.trigger === "slack" && routine.thread === run.threadId &&
-      routine.delivery === "updates" && notify.length === 1 &&
-      /^meddela mig i min tråd om nya meddelanden(?: |$)/iu.test(notify[0]!)) {
-    return { call, label: target.label, readOnly, privateUpdate: { channel, binding: routine.binding } };
-  }
-  return { call, label: target.label, readOnly };
+  return issue(read, channel, oldest);
 }
 
 const endOfPages = "There are no more messages available.\n";
@@ -175,10 +205,15 @@ function page(plan: SlackPlan, turn: ChatMessage | undefined) {
   if (!call.name.endsWith("__slack_read_channel") || turn?.role !== "tool" || turn.imageIds?.length || turn.images?.length) return null;
   try {
     const args = JSON.parse(call.arguments);
-    if (args?.response_format !== "concise" || typeof args.channel_id !== "string" || !channelId.test(args.channel_id)) return null;
-    const { messages, pagination_info } = JSON.parse(turn.content.split("\n")[2]!);
-    if (typeof messages !== "string" || typeof pagination_info !== "string" ||
-        turn.content !== wrapToolResult(call.name, JSON.stringify({ messages, pagination_info }))) return null;
+    if (args?.response_format !== (plan.reports ? "detailed" : "concise") ||
+        typeof args.channel_id !== "string" || !channelId.test(args.channel_id)) return null;
+    const data = JSON.parse(turn.content.split("\n")[2]!);
+    const { messages, pagination_info } = data;
+    if (typeof messages !== "string" || typeof pagination_info !== "string") return null;
+    if (plan.reports && (plan.label !== "#error-reports" || !plan.readOnly || args.limit !== 8 ||
+        plan.privateUpdate?.channel !== args.channel_id || plan.privateUpdate?.binding.split(":")[2] !== args.channel_id ||
+        Object.keys(data).some(key => !["messages", "pagination_info", "owner_id", "owner_name"].includes(key)))) return null;
+    if (turn.content !== wrapToolResult(call.name, JSON.stringify(plan.reports ? data : { messages, pagination_info }))) return null;
     const header = /^Channel: (#[\p{L}\d_-]{1,80}) \(([CG][A-Z0-9]{8,15})\)\n\n/u.exec(messages);
     if (!header || header[2] !== args.channel_id || (plan.label !== null && header[1] !== plan.label)) return null;
     if (pagination_info === endOfPages) return { empty: messages === header[0], cursor: null };
@@ -195,7 +230,7 @@ export function slackResultEmpty(plan: SlackPlan, turn: ChatMessage | undefined)
 
 // Only a continuous chain of matched calls can advance the watermark. In
 // particular, an empty last page alone must never suppress earlier results.
-function progress(plan: SlackPlan, turns: readonly ChatMessage[]): true | string | null {
+function progress(plan: SlackPlan, turns: readonly ChatMessage[], pages?: string[]): true | string | null {
   const first = JSON.parse(plan.call.arguments);
   const seen = new Set<string>();
   let id: string | null = plan.call.id;
@@ -207,13 +242,15 @@ function progress(plan: SlackPlan, turns: readonly ChatMessage[]): true | string
         try {
           const args = JSON.parse(call.arguments);
           if (args.cursor === cursor && args.channel_id === first.channel_id && args.oldest === first.oldest &&
-              args.latest === first.latest && args.response_format === "concise") { id = call.id; break; }
+              args.latest === first.latest && args.response_format === first.response_format &&
+              (!plan.reports || (args.limit === first.limit && Object.keys(args).length === 6))) { id = call.id; break; }
         } catch { /* malformed model call cannot complete the window */ }
       }
     }
     if (turn.role !== "tool" || turn.toolCallId !== id) continue;
     const result = page(plan, turn);
     if (!result) return null;
+    pages?.push(turn.content);
     if (!result.cursor) return true;
     if (seen.has(result.cursor)) return null;
     seen.add(result.cursor);
@@ -224,7 +261,52 @@ function progress(plan: SlackPlan, turns: readonly ChatMessage[]): true | string
 }
 
 export function slackWindowComplete(plan: SlackPlan, turns: readonly ChatMessage[]): boolean {
-  return progress(plan, turns) === true;
+  return plan.reports ? readReports(plan, turns).valid : progress(plan, turns) === true;
+}
+
+/** Only the exact tool results in the verified, complete cursor chain. */
+export function conciseSlackPages(plan: SlackPlan, turns: readonly ChatMessage[]): string[] {
+  const pages: string[] = [];
+  return !plan.reports && progress(plan, turns, pages) === true ? pages : [];
+}
+
+/** Match only the planned, wrapped tool results. A valid block on a partial
+ * page can still open a case, but the next check must cover the gap again. */
+export function readReports(plan: SlackPlan, turns: readonly ChatMessage[]): { valid: boolean; inputs: ReportInput[] } {
+  const invalid = { valid: false, inputs: [] };
+  if (!plan.reports || !plan.privateUpdate) return invalid;
+  const pages: string[] = [];
+  let valid: boolean;
+  let oldest: number, latest: number;
+  try {
+    const args = JSON.parse(plan.call.arguments);
+    if (!/^\d{10}(?:\.\d{1,6})?$/u.test(args.oldest) || !/^\d{10}\.\d{6}$/u.test(args.latest) ||
+        Object.keys(args).length !== 5) return invalid;
+    oldest = Number(args.oldest);
+    latest = Number(args.latest);
+    if (oldest >= latest) return invalid;
+    valid = progress(plan, turns, pages) === true;
+  } catch {
+    return invalid;
+  }
+  const byTime = new Map<string, ReportInput | null>();
+  for (const content of pages) {
+    const parsed = reportPage(content, plan.privateUpdate.channel, plan.call.name);
+    if (!parsed.valid || parsed.inputs.length > 8) valid = false;
+    for (const input of parsed.inputs) {
+      if (Number(input.ts) <= oldest || Number(input.ts) >= latest) {
+        valid = false;
+        continue;
+      }
+      if (byTime.has(input.ts)) {
+        if (byTime.get(input.ts)?.text !== input.text) {
+          valid = false;
+          byTime.set(input.ts, null);
+        }
+      } else byTime.set(input.ts, input);
+    }
+  }
+  return { valid, inputs: [...byTime.values()].filter(input => input !== null) };
 }
 
 export function slackNextPage(plan: SlackPlan, turns: readonly ChatMessage[]): ModelToolCall | null {

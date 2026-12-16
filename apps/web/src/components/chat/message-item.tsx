@@ -14,6 +14,7 @@ import { BotAvatar } from "../ui/avatar";
 import { Button, IconButton } from "../ui/button";
 import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
+import { ReportDecisionCard } from "./report-decision-card";
 import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
 import { ImportantMark, ReviewLine } from "../review/review-parts";
@@ -433,6 +434,10 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
         {!streaming && <FileChips files={message.files} className="mt-1.5" />}
+        {message.reportDecision && message.status === "complete" && message.senderBotId === bot.id &&
+          !readOnly && !groupNames && !message.slack && (!threadKey || threadKey[0] === "messages") && (
+            <ReportDecisionCard key={message.id} botId={bot.id} messageId={message.id} decision={message.reportDecision} />
+          )}
         <StatusMarker status={message.status} />
         {run && !streaming && run.review && (
           <div className="mt-1">

@@ -55,7 +55,7 @@ export class WebReads {
   }
 }
 
-/** Coalesce identical requests even before the first one finishes. Failures are always retryable. */
+/** Coalesce identical requests. Only explicitly cacheable misses survive a rejection. */
 export class RecentReads<T> {
   private readonly entries = new Map<string, { pending: Promise<T>; expires: number }>();
 
@@ -65,7 +65,7 @@ export class RecentReads<T> {
     private readonly keep: (value: T) => boolean,
   ) {}
 
-  get(key: string, refresh: boolean, read: () => Promise<T>): Promise<T> {
+  get(key: string, refresh: boolean, read: () => Promise<T>, keepMiss?: (error: unknown) => boolean): Promise<T> {
     const prev = this.entries.get(key);
     if (prev && !refresh && prev.expires > Date.now()) return prev.pending;
     this.entries.delete(key);
@@ -78,7 +78,9 @@ export class RecentReads<T> {
     };
     void pending.then((v) => {
       if (!this.keep(v)) discard();
-    }, discard);
+    }, (error) => {
+      if (!keepMiss?.(error)) discard();
+    });
     return pending;
   }
 }

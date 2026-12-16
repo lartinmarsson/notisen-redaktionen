@@ -116,6 +116,7 @@ export function toMessage(m: MessageRow, feedback: { rating: "up" | "down"; comm
     exchangeId: m.exchangeId,
     boardPostId: m.boardPostId,
     routineId: m.routineId,
+    ...(m.reportDecision ? { reportDecision: m.reportDecision } : {}),
     webhookId: m.webhookId,
     suggestionId: m.suggestionId,
     briefId: m.briefId,

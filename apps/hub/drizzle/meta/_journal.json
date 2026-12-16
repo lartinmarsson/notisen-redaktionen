@@ -421,6 +421,13 @@
       "when": 1798387200000,
       "tag": "0060_nyhetsmandat",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798473600000,
+      "tag": "0061_felanmalningar",
+      "breakpoints": true
     }
   ]
 }

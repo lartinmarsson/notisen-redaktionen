@@ -18,6 +18,8 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
+import { z } from "zod";
+import { decideReport } from "../automation/reports.js";
 import { ruleAllowed } from "../gateway/gateway.js";
 import { argInSchema } from "../gateway/limits.js";
 import { jsonSchemaOf } from "../gateway/registry.js";
@@ -44,6 +46,12 @@ import { duplicateBot } from "../services/duplicate.js";
 import { instructionTemplate } from "../services/instruction-template.js";
 
 export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
+  app.post("/bots/:id/reports/:messageId/decision", async req => {
+    const user = requireUser(req);
+    const { id, messageId } = parse(z.object({ id: z.string().uuid(), messageId: z.string().uuid() }), req.params);
+    const { choice } = parse(z.strictObject({ choice: z.enum(["apply", "leave", "draft", "unpublish"]) }), req.body);
+    return decideReport(ctx, user.id, id, messageId, choice);
+  });
   const { db } = ctx;
 
   async function log(user: UserRow, bot: BotRow, type: Parameters<typeof logActivity>[1]["type"], payload = {}) {

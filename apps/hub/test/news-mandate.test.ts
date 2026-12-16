@@ -123,7 +123,7 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       await db.update(exchanges).set({ question: "Följ upp " + url, remaining: "Källa (" + evidence + ")." }).where(eq(exchanges.id, exchangeId));
       const inspect = { ...action, tool: tools.get_article!.name, toolClass: "read" as const,
         editorial: editorialReceipt("riks.inspect", { id: old }, JSON.stringify({
-          article: { id: old, status: "published", category: "sverige", url },
+          article: { id: old, status: "published", visible_to_readers: true, category: "sverige", url },
         }), ownerId) };
       await db.insert(toolCalls).values({ ...inspect, modelCallId: id() });
       expect(await pass(editor, edit, { id: old, title: "Nytt" })).toBe(false);
@@ -149,7 +149,9 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       expect(await pass(editor, publish, { id: article })).toBe(false);
       await db.insert(toolCalls).values({ ...action, modelCallId: id(), tool: publish.name,
         outcome: "refused", error: "Nyhetsmandatet är inaktuellt." });
-      expect((await newsFailure(db, child!))?.error).toContain("Publicering");
+      const refused = await newsFailure(db, child!);
+      expect(refused?.error).toContain("Publicering");
+      expect(refused?.alert).toBeNull();
       const [history] = await db.select().from(routineRuns).where(eq(routineRuns.id, rr));
       expect(history?.status).toBe("failed");
       expect(history?.error).toContain("inaktuellt");
@@ -162,9 +164,13 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
 
 it("retains a server article reference only for the exact published article id and canonical link", () => {
   const article = { id: id(), url, status: "published", category: "sverige" };
-  const read = (identity: string, value: typeof article) => editorialReceipt("riks.inspect", { id: identity }, JSON.stringify({ article: value }), ownerId);
-  expect(read(article.id, article)?.linkHash).toBe(sha256(url));
-  expect(read(id(), article)).toBeUndefined();
-  expect(read(article.id, { ...article, url: url.replace("notisen.se", "other.test") })).toBeUndefined();
-  expect(read(article.id, { ...article, status: "draft" })).toBeUndefined();
+  const read = (identity: string, value: typeof article & { visible_to_readers?: unknown }) =>
+    editorialReceipt("riks.inspect", { id: identity }, JSON.stringify({ article: value }), ownerId);
+  const live = { ...article, visible_to_readers: true };
+  expect(read(article.id, live)?.linkHash).toBe(sha256(url));
+  for (const visible_to_readers of [undefined, null, false, "true", 1, {}])
+    expect(read(article.id, { ...article, visible_to_readers })).toBeUndefined();
+  expect(read(id(), live)).toBeUndefined();
+  expect(read(article.id, { ...live, url: url.replace("notisen.se", "other.test") })).toBeUndefined();
+  expect(read(article.id, { ...live, status: "draft" })).toBeUndefined();
 });

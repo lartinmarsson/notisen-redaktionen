@@ -26,6 +26,8 @@ export interface SpecOpts {
 export interface ToolContext {
   /** Private engine check. The result is reduced to a status before reaching chat. */
   relayStatusRead?: boolean;
+  /** Smaller web results only while running a server-selected news assignment. */
+  newsDiscovery?: boolean;
   webReads?: WebReads;
   app: AppContext;
   botId: string;

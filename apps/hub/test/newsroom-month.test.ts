@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { desc, eq, inArray } from "drizzle-orm";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import type { RoutineResponse } from "@redaktionen/shared";
-import { bots, botConnectors, connectorConnections, connectors, connectorTools, routineRuns, toolCalls, approvals } from "../src/db/schema.js";
+import { newsFailure } from "../src/automation/news-outcome.js";
+import { bots, botConnectors, connectorConnections, connectors, connectorTools, exchanges, messages, routineRuns, runs, toolCalls, approvals } from "../src/db/schema.js";
 import { grantNewsMandate } from "../src/gateway/news-mandate.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { startHub } from "./support/harness.js";
 import type { ScriptTurn } from "./support/scripted-provider.js";
 
 // A real scheduler, two real agents and the normal gateway, with all I/O to model & apps replaced.
-// The long run is opt-in. The release gate still tests a successful and a refused handoff.
-const days = process.env.STRINGER_NEWS_YEAR === "1" ? 365 : process.env.STRINGER_NEWS_MONTH === "1" ? 30 : 5;
+// One cycle includes late, failed, missing and recovered confirmations as well as quiet checks.
+const days = process.env.STRINGER_NEWS_YEAR === "1" ? 365 : process.env.STRINGER_NEWS_MONTH === "1" ? 30 : 10;
 const call = (name: string, args: Record<string, unknown> = {}): ScriptTurn => ({ toolCalls: [{ name, args }] });
 it("checks scheduled newsroom work against connector receipts across simulated days", async () => {
   let now = Date.now();
@@ -20,20 +22,27 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   const published = new Set<string>();
   const http: string[] = [];
   let article = randomUUID();
-  let visible = true;
+  let visible: boolean | undefined = true;
+  let failRead = false;
+  let lostWrite: "create_article" | "publish_article" | undefined;
   vi.spyOn(apps.pool, "warm").mockResolvedValue(undefined);
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (app, _owner, name, args) => {
     if (app !== riks && app !== leif) throw new Error("Unconfigured connector");
     http.push(name);
     if (name === "get_article" && args.id !== article) throw new Error("Readback must match the current article");
+    if (name === "get_article" && failRead) {
+      failRead = false;
+      return { isError: true, content: [{ type: "text", text: "PRIVATE CONNECTOR ERROR https://untrusted.example.test" }] };
+    }
     if (name === "publish_article") {
       if (args.id !== article || published.has(article)) throw new Error("Unverified or duplicate article");
       published.add(article);
     }
+    if (name === lostWrite) throw new McpError(ErrorCode.RequestTimeout, "PRIVATE CONNECTOR ERROR");
     const result = name === "search" ? { source: "https://news.example.test/1" }
       : { article: { id: article, status: published.has(article) ? "published" : "draft", category: "sverige",
-        visible_to_readers: visible && published.has(article), url: "https://notisen.se/sverige/test-" + article } };
+        visible_to_readers: published.has(article) ? visible : false, url: "https://notisen.se/sverige/test-" + article } };
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
   });
   try {
@@ -78,10 +87,15 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       article = randomUUID();
       const empty = day % 10 === 5;
       const badSource = day % 10 === 6;
-      const edit = day % 10 === 7;
+      const draftError = day % 10 === 3;
+      lostWrite = draftError ? "create_article" : day % 10 === 2 ? "publish_article" : undefined;
       const wrong = day % 10 === 1;
+      const edit = wrong || day % 10 === 7;
       const noReadback = day % 5 === 0 || day % 5 === 2;
-      visible = day % 10 !== 2 && day % 10 !== 4;
+      const recovered = day % 10 === 9;
+      failRead = day % 10 === 8 || recovered;
+      visible = day % 10 === 2 ? undefined : day % 10 !== 4;
+      const needsDecision = !visible || (failRead && !recovered);
       const event = "Verifierat besked " + day;
       const watch = [
         call("leif__search", { q: "myndigheter", limit: 3 }),
@@ -93,8 +107,9 @@ it("checks scheduled newsroom work against connector receipts across simulated d
         call("riks__create_article", { category: "sverige", status: "draft", author_slug: "test", title: event,
           sources: [{ name: "Test", title: event, time: "12.00", url: "https://news.example.test/" + (badSource ? "2" : "1") }] }),
         ...(edit ? [call("riks__update_article", { id: article, title: event + " efter kontroll" })] : []),
-        ...(badSource ? [] : [call("riks__publish_article", { id: wrong ? randomUUID() : article })]),
-        ...(badSource || wrong || noReadback ? [] : [call("riks__get_article", { id: article })]),
+        ...(badSource || draftError ? [] : [call("riks__publish_article", { id: wrong ? randomUUID() : article })]),
+        ...(badSource || wrong || draftError || noReadback ? [] : [call("riks__get_article", { id: article })]),
+        ...(recovered ? [call("riks__get_article", { id: article })] : []),
         { text: "Klart" },
       ];
       t.script.reset();
@@ -108,18 +123,36 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       const rows = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, error: toolCalls.error })
         .from(toolCalls).where(inArray(toolCalls.botId, [source.id, target.id])).orderBy(desc(toolCalls.createdAt)).limit(8);
       const info = JSON.stringify({ day, state: latest?.status, http, calls: rows.slice(-7) });
-      expect(http, info).toEqual(empty || badSource ? ["search"] : wrong ? ["search", "create_article"] :
-        ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article", "get_article"]);
-      expect(!!latest?.deliveredTo, info).toBe(false);
-      expect(latest?.status, info).toBe(badSource || wrong || !visible ? "failed" : "completed");
+      expect(http, info).toEqual(empty || badSource ? ["search"] : draftError ? ["search", "create_article"] :
+        wrong ? ["search", "create_article", "update_article"] :
+        ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article", "get_article", ...(recovered ? ["get_article"] : [])]);
+      expect(latest?.deliveredTo, info).toBe(needsDecision ? "decision" : null);
+      expect(latest?.status, info).toBe(badSource || draftError || wrong || needsDecision ? "failed" : "completed");
       if (noReadback && !empty) automatic++;
-      if (!visible) {
+      if (needsDecision) {
         expect(latest?.error).toContain("Läs tillbaka");
         missing++;
+        if (day === 2) {
+          // A duplicate end notification must not create another question.
+          const [child] = await db.select({ run: runs }).from(runs)
+            .innerJoin(exchanges, eq(exchanges.targetRunId, runs.id))
+            .where(eq(exchanges.askerRunId, latest!.runId!));
+          expect((await db.transaction(tx => newsFailure(tx, child!.run)))?.alert).toBeNull();
+        }
       }
-      expect(published.has(article), info).toBe(!empty && !wrong && !badSource);
+      const notices = await db.select().from(messages).where(and(eq(messages.runId, latest!.runId!),
+        eq(messages.senderType, "bot"), eq(messages.kind, "chat")));
+      expect(notices, info).toHaveLength(needsDecision ? 1 : 0);
+      if (needsDecision) {
+        expect(notices[0]).toMatchObject({ threadId: latest!.backgroundThreadId, routineId, senderBotId: source.id, important: true });
+        expect(notices[0]?.text).toContain(article);
+        if (lostWrite) expect(notices[0]?.text).toContain("kan ha gått igenom");
+        expect(notices[0]?.text).not.toMatch(/PRIVATE|untrusted|Klart|Verifierat besked/);
+        expect(notices[0]?.text.endsWith("?")).toBe(true);
+      }
+      expect(published.has(article), info).toBe(!empty && !wrong && !badSource && !draftError);
       if (empty) quiet++;
-      else if (wrong || badSource) prevented++;
+      else if (wrong || badSource || draftError) prevented++;
       else count++;
       for (let i=0; i<t.script.requests.length; i++) {
         const used = t.script.requests[i]![0]?.content?.startsWith("Du är " + source.name);

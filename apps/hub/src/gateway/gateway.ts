@@ -51,6 +51,8 @@ import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-autho
 import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
+  /** Server-side report processor only. Never copied from tool args or persisted state. */
+  reportTool?: "web" | { id: string; hash: string; write: boolean; url: string };
   /** An engine-initiated status lookup must stay a reviewed read of the pinned connection. */
   relayRead?: { connectorId: string; operation: "get_post" | "list_posts" };
   /** One final inspection of a successful write recorded on this same news handoff. */
@@ -789,6 +791,21 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${msg}`);
     }
     const eff = await this.effectiveRule(inv.botId, tool);
+    if (inv.reportTool) {
+      const pin = inv.reportTool;
+      const match = pin === "web"
+        ? !!builtin && ["web_fetch", "web_search"].includes(tool.name) && tool.toolClass === "read"
+        : resolved?.connector.kind === "remote" && resolved.connector.url === pin.url && resolved.connector.enabled &&
+          tool.reviewed && tool.connector?.id === pin.id && tool.connector.reviewedHash === pin.hash &&
+          tool.toolClass === (pin.write ? "write" : "read") &&
+          !tool.categories.some(c => !pin.write || c !== "send_external");
+      if (!match || eff.rule !== "allow" || inv.exchange || inv.skill || inv.slack || inv.humanSourceMessageId ||
+          inv.preApproved || !inv.memoryBlocked || !inv.tainted || (await this.autonomy(inv.botId)) !== "free") {
+        const reason = "Ärendets verktyg eller åtkomst har ändrats.";
+        await this.recordImmediate(inv, tool, {}, "refused", reason, "refused");
+        return result(tool.name, "Fel: " + reason);
+      }
+    }
     if (inv.relayRead && (tool.connector?.id !== inv.relayRead.connectorId ||
         tool.connector.relay !== inv.relayRead.operation || tool.toolClass !== "read" ||
         tool.categories.length || eff.rule !== "allow" || inv.skill?.askTools.includes(tool.name))) {
@@ -1043,7 +1060,8 @@ export class ToolGateway {
     // inside execute so that even a refused or inconclusive verification is recorded.
     const removal = removalClass(tool) && eff.isDefault && !inv.preApproved && !news &&
       !inv.untrustedMail && (await this.autonomy(inv.botId)) === "free";
-    const covered = removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
+    const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
+    const covered = reportWrite || removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&
       await coveredEditorialAction(this.app.db, inv, tool, args, eff));
     if (external && !inv.preApproved && !covered) {
@@ -1497,6 +1515,11 @@ export class ToolGateway {
     note?: string,
     choice?: ApprovalChoice,
   ): Promise<GatewayOutcome> {
+    if (inv.reportTool) {
+      const why = "Åtgärden kräver ett separat beslut i ärendet.";
+      await this.recordImmediate(inv, tool, {}, "refused", why, "refused");
+      return result(tool.name, "Fel: " + why);
+    }
     // R5: a part of delegate_research never makes a card (the leak guard, a skill's askTools …): refused instead.
     if (inv.researchPart) {
       await this.recordImmediate(inv, tool, args, "refused", PART_REFUSED_RESULT, "refused");
@@ -1630,6 +1653,7 @@ export class ToolGateway {
     return {
       approval: extra.approval ?? null,
       relayStatusRead: !!inv.relayRead,
+      newsDiscovery: !!inv.newsSelection,
       siteRuleDomain: extra.siteRuleDomain ?? null,
       webReads: inv.webReads,
       app: this.app,

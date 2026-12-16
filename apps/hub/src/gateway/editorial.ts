@@ -74,7 +74,7 @@ export function editorialReceipt(op: EditorialOperation | undefined, args: Args,
   if (op === "riks.inspect") {
     const item = object(envelope(text).article);
     const article = articleId(item.id);
-    if (!article || article !== articleId(args.id) || item.status !== "published" || item.visible_to_readers === false ||
+    if (!article || article !== articleId(args.id) || item.status !== "published" || item.visible_to_readers !== true ||
         typeof item.category !== "string" || typeof item.url !== "string" ||
         !/^https:\/\/(?:www\.)?notisen\.se\/[\w-]+\/[\w-]+\/?$/i.test(item.url)) return;
     return { ownerId, site: "riks", article, action: "inspect", linkHash: sha256(item.url), category: item.category };

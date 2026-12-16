@@ -146,6 +146,12 @@ export interface FetchedPage {
   truncated: boolean;
 }
 
+export class MissingPage extends ToolError {
+  constructor(status: 404 | 410, readonly reuse: boolean) {
+    super(`Sidan svarade med HTTP ${status}.`);
+  }
+}
+
 export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: AbortSignal): Promise<FetchedPage> {
   let url: URL;
   try {
@@ -166,6 +172,7 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
         url = new URL(res.location, url);
         continue;
       }
+      if (res.status === 404 || res.status === 410) throw new MissingPage(res.status, reuse);
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
       const kind = contentKind(res.contentType, res.body);
       if (kind === "pdf") return { ...(await pdfPage(url, res)), reuse };
@@ -416,6 +423,21 @@ export function directContacts(question?: string): boolean {
   return /^(?:(?:visa|hitta|hämta|lista|ge mig|find|show)\s+)?(?:kontakt(?:uppgifter|information)?|e-?post(?:adress(?:er)?)?|mejl(?:adress(?:er)?)?|email(?: addresses)?|contact details)(?: på sidan| på webbplatsen)?[.?!]?$/iu.test(question?.trim() ?? "");
 }
 
+// Never pass an error page to the reader model or treat it as source evidence.
+// The web cache and all negative results are confined to this run. Explicit
+// refreshes and subsequent owner instructions can always recheck the address.
+export async function readSource(ctx: Pick<ToolContext, "webReads" | "newsDiscovery">, source: string,
+  refresh: boolean, read: () => Promise<FetchedPage>) {
+  if (!ctx.newsDiscovery) return ctx.webReads?.pages.get(source, refresh, read) ?? read();
+  try {
+    return await (ctx.webReads?.pages.get("news:" + source, refresh, read,
+      error => error instanceof MissingPage && error.reuse) ?? read());
+  } catch (error) {
+    if (!(error instanceof MissingPage)) throw error;
+    throw new ToolError(error.message + " Sök en gång på rubriken hos originalkällan. Följ en exakt träff, gissa inga adresser.");
+  }
+}
+
 export const webFetchTool = defineTool({
   name: "web_fetch",
   description:
@@ -447,7 +469,7 @@ export const webFetchTool = defineTool({
     const housing = housingSelection(args.url);
     const source = housing ? HOUSING_SOURCE : args.url;
     const read = () => fetchPage(source, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
-    const page = await (ctx.webReads?.pages.get(source, !!args.uppdatera, read) ?? read());
+    const page = await readSource(ctx, source, !!args.uppdatera, read);
     if (housing) {
       if (page.truncated || page.url !== HOUSING_SOURCE) throw new ToolError("Kunde inte läsa hela SCB-tabellen.");
       return housingEvidence(page.text, housing);

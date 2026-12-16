@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { BotToolsResponse, ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   addBoardComment,
+  keepReportDecision,
   type MessagesData,
   qk,
   refreshColleagues,
@@ -71,7 +72,7 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
       const prev = p.messages[i]!;
       if (message.status === "streaming" && (prev.status !== "streaming" || prev.text.length > message.text.length)) return p;
       const messages = p.messages.slice();
-      messages[i] = message;
+      messages[i] = keepReportDecision(prev, message);
       return { ...p, messages };
     });
     if (!found) {

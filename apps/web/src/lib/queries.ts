@@ -39,6 +39,7 @@ import {
   type Message,
   type MemoryState,
   type MessagesResponse,
+  type ReportDecision,
   type Run,
   type RunDetailResponse,
   type RunsResponse,
@@ -621,6 +622,34 @@ function messageAhead(held: Message, fetched: Message): boolean {
   return held.status !== "streaming" || (held.text.length > fetched.text.length && held.text.startsWith(fetched.text));
 }
 
+/** A late page or message.completed must not re-open a decision made in this or another tab. */
+export function keepReportDecision(held: Message, next: Message): Message {
+  const previous = held.reportDecision;
+  const incoming = next.reportDecision;
+  if (!previous?.selected && !previous?.draft) return next;
+  if (!incoming) return { ...next, reportDecision: previous };
+  const stale = previous.selected && (previous.selected !== incoming.selected || (previous.result && !incoming.result));
+  const current = stale ? previous : incoming;
+  const draft = previous.draft ?? incoming.draft;
+  if (current === incoming && current.draft === draft) return next;
+  return { ...next, reportDecision: { ...current, draft } };
+}
+
+/** Patch just the decision on the original report, preserving any concurrent feedback. */
+export function storeReportDecision(qc: QueryClient, botId: string, messageId: string, decision: ReportDecision): void {
+  qc.setQueryData<MessagesData>(qk.messages(botId), (old) => old && ({
+    ...old,
+    pages: old.pages.map((p) => {
+      const i = p.messages.findIndex((m) => m.id === messageId);
+      if (i < 0) return p;
+      const held = p.messages[i]!;
+      const messages = p.messages.slice();
+      messages[i] = keepReportDecision(held, { ...held, reportDecision: decision });
+      return { ...p, messages };
+    }),
+  }));
+}
+
 /**
  * Merges a fetched page with what the cache holds when the answer lands: the answer may have
  * been read before events that arrived meanwhile. Newer runs and messages further along are
@@ -652,7 +681,11 @@ function keepNewerRunsInPage(old: MessagesData | undefined, page: MessagesRespon
   return {
     ...page,
     runs: [...page.runs.map((r) => { const h = held.get(r.id); return h && isNewer(h, r) ? h : r; }), ...missingRuns],
-    messages: page.messages.map((m) => { const h = heldMessages.get(m.id); return h && messageAhead(h, m) ? h : m; }),
+    messages: page.messages.map((m) => {
+      const held = heldMessages.get(m.id);
+      if (!held) return m;
+      return messageAhead(held, m) ? held : keepReportDecision(held, m);
+    }),
     toolCalls: [...calls.values()],
     approvals: [...cards.values()],
   };

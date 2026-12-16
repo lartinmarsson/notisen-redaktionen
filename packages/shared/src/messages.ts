@@ -92,12 +92,31 @@ export const SlackMessageInfoSchema = z.object({
 });
 export type SlackMessageInfo = z.infer<typeof SlackMessageInfoSchema>;
 
+/** Only the hub may attach a verified editorial decision to a report. */
+export const ReportDecisionSchema = z.object({
+  question: z.string().min(1),
+  options: z.array(z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    detail: z.string().optional(),
+  })).min(2).max(4),
+  /** Prepared locally for review. Requesting this does not settle the report. */
+  draft: z.string().min(1).optional(),
+  selected: z.string().optional(),
+  result: z.string().optional(),
+}).refine(({ options, selected }) =>
+  new Set(options.map(({ id }) => id)).size === options.length &&
+  (selected === undefined || options.some(({ id }) => id === selected)),
+);
+export type ReportDecision = z.infer<typeof ReportDecisionSchema>;
+
 export const MessageSchema = z.object({
   id: IdSchema,
   threadId: IdSchema,
   senderType: SenderTypeSchema,
   senderUserId: IdSchema.nullable(),
   senderBotId: IdSchema.nullable(),
+  reportDecision: ReportDecisionSchema.nullable().optional(),
   text: z.string(),
   replyToId: IdSchema.nullable(),
   runId: IdSchema.nullable(),

@@ -74,7 +74,10 @@ import { stampPersonText, stampRunStart } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
 import { missingArticleRead, newsFailure } from "../automation/news-outcome.js";
-import { type SlackPlan, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
+import { type SlackPlan, readReports, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
+import { reportGrant, reportTools } from "../automation/report-mandate.js";
+import { processReports } from "../automation/reports.js";
+import { socialTriage } from "../automation/social-triage.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
 import {
@@ -934,7 +937,11 @@ export class RunEngine implements AgentEngine {
       }
       if (fresh && backgroundRun(rc.run)) {
         await this.checkLimits(rc);
-        const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc));
+        const grant = await reportGrant(db, rc.run, rc.owner.id);
+        const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc), !!grant);
+        if (grant && (!plan?.reports || plan.privateUpdate?.binding !== grant.binding)) {
+          throw new RunFailure("Det gick inte att verifiera kopplingen till felanmälningarna.");
+        }
         if (plan && rc.run.routineRunId) {
           const rr = eq(routineRuns.id, rc.run.routineRunId);
           await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(rr);
@@ -949,11 +956,33 @@ export class RunEngine implements AgentEngine {
           }
           const empty = slackResultEmpty(plan, rc.state.turns.at(-1));
           const complete = empty || slackWindowComplete(plan, rc.state.turns);
+          const review = async (system: string, data: string) => {
+            await this.checkLimits(rc);
+            rc.model ??= await this.resolveModel(rc.run.modelId);
+            const turn = await this.callModel(rc, { noTools: true, review: { system, data } });
+            if (turn.toolCalls.length) throw new RunFailure("Källgranskningen kan inte utföra verktygsanrop.");
+            return turn.text;
+          };
+          if (grant && plan.reports) {
+            rc.readOnlySlackReview = true;
+            rc.state.tainted = true;
+            rc.state.memoryBlocked = true;
+            const page = readReports(plan, rc.state.turns);
+            await processReports(this.app, rc.run, grant, page.inputs,
+              reportTools(this.app, rc.run, grant, rc.signal), review);
+            if (!page.valid) throw new RunFailure("Alla felanmälningar kunde inte läsas. Intervallet ligger kvar för kontroll.");
+            await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(rr);
+            if (await this.tryComplete(rc)) return;
+          }
           if (complete) await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(rr);
           else rc.unfinishedSlack = plan;
           if (empty && await this.tryComplete(rc)) return;
           if (complete) {
             rc.readOnlySlackReview = plan.readOnly === true;
+            if (!empty && plan.readOnly && plan.label === "#facebook-comments" && rc.run.routineId) {
+              const advice = await socialTriage(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns, review);
+              if (advice) rc.state.turns.push({ role: "user", content: advice });
+            }
             if (!empty) rc.verifiedSlackUpdate = plan.privateUpdate;
             // Keep recent instructions without replaying old tool results. Never move the DM's history anchor.
             const recent = await buildHistory(db, rc.run.threadId, rc.run.createdAt,
@@ -2099,7 +2128,7 @@ export class RunEngine implements AgentEngine {
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
-  private async callModel(rc: RunCtx, opts: { noTools?: boolean } = {}): Promise<ModelTurn> {
+  private async callModel(rc: RunCtx, opts: { noTools?: boolean; review?: {system: string; data: string} } = {}): Promise<ModelTurn> {
     let { model } = rc.model!;
     const { db } = this.app;
     const exchange = rc.state.exchange ?? null;
@@ -2150,6 +2179,7 @@ export class RunEngine implements AgentEngine {
     }
     const system = buildSystemPrompt({
       bot: rc.bot,
+      ownerTopic: privateTask ? [rc.triggerText, rc.state.turns.findLast(t => t.role === "user")?.content].join(" ") : undefined,
       slackReview,
       news,
       owner: rc.owner,
@@ -2184,7 +2214,9 @@ export class RunEngine implements AgentEngine {
       workFiles: slackReview || news?.role === "editor" ? undefined : await workFilesLine(this.app.config.dataDir, rc.owner.id, rc.run.id),
     });
     rc.system = system;
-    const buildChat = (): ChatMessage[] => [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
+    const buildChat = (): ChatMessage[] => opts.review
+      ? [{ role: "system", content: opts.review.system }, { role: "user", content: opts.review.data }]
+      : [{ role: "system", content: system }, ...rc.state.history, ...rc.state.turns];
     let chat = buildChat();
     // The last allowed step offers no tools (the prompt still describes them).
     const offered = opts.noTools ? [] : tools;
@@ -2198,7 +2230,7 @@ export class RunEngine implements AgentEngine {
       text += delta;
       firstDeltaMs ??= Date.now() - started;
       // Do not leak partial answers, quiet markers or intermediate tool chatter to the DM.
-      if (backgroundRun(rc.run) && !rc.state.humanSourceMessageId) return;
+      if (opts.review || ((backgroundRun(rc.run) || rc.news?.role === "editor") && !rc.state.humanSourceMessageId)) return;
       if (!created) {
         const writing = cancelReceipt(rc);
         const begin = () => insertMessageRow(db, {
@@ -2754,7 +2786,7 @@ export class RunEngine implements AgentEngine {
       await recomputeBotStatus(tx, rc.bot.id, "idle");
       // M1: a person's run queues the background memory extraction in the same commit (it decides; never throws).
       if (!blocked) await this.app.autoMemory.runCompleted(row!, rc.bot, tx);
-      const notice = checkedAnswer ? await insertMessageRow(tx, {
+      const notice = blocked ? null : checkedAnswer ? await insertMessageRow(tx, {
         threadId: rc.run.threadId, senderType: "bot", senderBotId: rc.bot.id, runId: rc.run.id, text: checkedAnswer,
       }) : rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer, rc.verifiedSlackUpdate);
       return { run: row!, notice, blocked };
@@ -2763,6 +2795,7 @@ export class RunEngine implements AgentEngine {
     const { run: done, notice, blocked } = finished;
     if (checkedAnswer) rc.state.turns.push({ role: "assistant", content: checkedAnswer });
     if (blocked?.parentHistory) await this.app.routines.publishRun(blocked.parentHistory);
+    if (blocked?.alert) publishMessageCreated(this.app, blocked.alert.bot, blocked.alert.message);
     if (notice) publishMessageCreated(this.app, rc.bot, notice);
     await saveTranscript(db, this.app.config, done, rc.state).catch((err) => console.error("transcript save failed", err));
     rc.run = done;
@@ -2847,7 +2880,7 @@ export class RunEngine implements AgentEngine {
   }
 
   private async finalizeFailed(run: RunRow, bot: BotRow, message: string): Promise<void> {
-    await this.endRun(run, bot, {
+    const handled = await this.endRun(run, bot, {
       status: "failed",
       statusLine: "Misslyckades",
       error: message,
@@ -2855,7 +2888,7 @@ export class RunEngine implements AgentEngine {
       botStatus: "error",
       reason: "failed",
     });
-    // N-01, N-02: a failed run always notifies the owner.
+    if (handled) return;
     await this.app.notifications
       .notify({
         userId: bot.ownerId,
@@ -2879,19 +2912,22 @@ export class RunEngine implements AgentEngine {
       botStatus: "idle" | "error" | null;
       reason: string;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { db, realtime } = this.app;
     // One commit: the run's end, what it left open, its system message and the bot's status. Whoever
     // sees the run as ended (GET /runs/:id, run.updated) also sees the rest.
     const out = await db.transaction(async (tx) => {
       // Speed: what the run said and fetched is kept for the thread's next runs (cleared from runs.state below).
-      const [prev] = await tx.select({ state: runs.state }).from(runs).where(eq(runs.id, run.id)).for("update");
+      const [prev] = await tx.select({ state: runs.state }).from(runs)
+        .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE))).for("update");
+      if (!prev) return null;
+      const blocked = end.status === "failed" && run.trigger === "handoff" ? await newsFailure(tx, run) : null;
       const [row] = await tx
         .update(runs)
         .set({
           status: end.status,
           statusLine: end.statusLine,
-          error: end.error,
+          error: blocked?.error ?? end.error,
           endedAt: new Date(),
           // Step E: keep whether the run read outside content once its state is cleared.
           tainted: sql`coalesce(${runs.tainted}, false) or coalesce((${runs.state}->>'tainted')::boolean, false)`,
@@ -2917,14 +2953,16 @@ export class RunEngine implements AgentEngine {
         .set({ status: end.status === "failed" ? "failed" : "stopped", updatedAt: new Date() })
         .where(and(eq(messages.runId, run.id), eq(messages.status, "streaming")))
         .returning();
-      const system = end.systemMessage
+      const system = end.systemMessage && !blocked
         ? await insertMessageRow(tx, { threadId: run.threadId, senderType: "system", text: end.systemMessage, runId: run.id })
         : null;
       if (end.botStatus) await recomputeBotStatus(tx, bot.id, end.botStatus, end.botStatus === "error" ? end.error : null);
-      return { row, cancelled, streaming, system, prev };
+      return { row, cancelled, streaming, system, prev, blocked };
     });
-    if (!out) return;
-    const { row, cancelled, streaming, system, prev } = out;
+    if (!out) return true;
+    const { row, cancelled, streaming, system, prev, blocked } = out;
+    if (blocked?.parentHistory) await this.app.routines.publishRun(blocked.parentHistory);
+    if (blocked?.alert) publishMessageCreated(this.app, blocked.alert.bot, blocked.alert.message);
     // Never for a bot moving to a new owner: the old owner's fetched data stays with the old owner.
     if (end.reason !== "transferred") {
       await saveTranscript(db, this.app.config, row, prev?.state ?? null).catch((err) => console.error("transcript save failed", err));
@@ -2941,6 +2979,7 @@ export class RunEngine implements AgentEngine {
     // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
     await this.drain(row.threadId);
     if (row.groupId) await this.app.groups.publishById(row.groupId);
+    return !!blocked;
   }
 
   /** A routine's or webhook's run ended: history, delivery, failure count. */
