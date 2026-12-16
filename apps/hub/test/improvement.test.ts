@@ -541,6 +541,10 @@ describe("metrics per bot (L-07)", () => {
     await martin.post(`/runs/${stopped}/stop`);
     await martin.waitForRun(stopped);
     await db.update(runs).set({ checkStatus: "corrected" }).where(eq(runs.id, down));
+    for (const id of ["one", "two"]) {
+      await db.insert(toolCalls).values({ runId: down, botId: bot.id, modelCallId: id,
+        tool: "riks__create_article", toolClass: "write", categories: [], arguments: {}, outcome: "refused" });
+    }
     const base = { botId: bot.id, ownerId: martin.user.id, why: "w", action: "a", dedupeKey: "k", day: "2026-01-01" };
     await db.insert(suggestions).values([
       { ...base, title: "A", status: "accepted" },
@@ -555,7 +559,7 @@ describe("metrics per bot (L-07)", () => {
       botId: bot.id,
       days: 7,
       suggestions: { accepted: 2, decided: 3, share: 0.6667 },
-      runs: { counted: 3, withoutCorrection: 1, share: 0.3333, thumbsDown: 1, selfCheckCorrected: 1, reviewRemarks: 0, stoppedByOwner: 1 },
+      runs: { counted: 3, withoutCorrection: 1, share: 0.3333, thumbsDown: 1, selfCheckCorrected: 1, reviewRemarks: 0, stoppedByOwner: 1, withRefusal: 1, failed: 0 },
       cost: { runs: 3 },
     });
     expect(m.cost.perRunUsd).toBeCloseTo(m.cost.totalUsd / 3, 6);

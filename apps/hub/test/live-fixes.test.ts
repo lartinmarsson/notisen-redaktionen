@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, inArray, notInArray } from "drizzle-orm";
-import { bots, models, providers, settings } from "../src/db/schema.js";
+import { bots, models, providers, settings, toolCalls } from "../src/db/schema.js";
+import { traceOutcome } from "../src/engine/history.js";
 import { DEMO_REVIEW_MODEL_NAME, seed } from "../src/db/seed.js";
 import { costOf } from "../src/engine/tiers.js";
 import { isOpenRouter, OpenAICompatibleProvider } from "../src/providers/openai-compatible.js";
@@ -101,6 +102,29 @@ describe("item 1: earlier answers carry their tool trace", () => {
     });
     // The old trace never carries a result: no stub is longer than a line or two.
     for (const m of msgs) if (m.role === "tool") expect(m.content.length).toBeLessThan(300);
+  });
+
+  it("explains a refused article call without replaying its payload or implying that {} was submitted", async () => {
+    const bot = await martin.createBot(t);
+    const run = await ask(bot, "Skapa ett utkast", { toolCalls: [{ name: "get_current_time", args: {} }] }, { text: "Stoppat." });
+    await t.hub.ctx.db.update(toolCalls).set({
+      tool: "riks__create_article", outcome: "refused", arguments: { title: "dold-rubrik" },
+      error: "Kör fritt hoppade över riks__create_article. Orsak: innehåll utifrån ger inte rätt att utföra den här åtgärden. Hemlig feltext.",
+    }).where(eq(toolCalls.runId, run.id));
+    t.script.reset();
+    await ask(bot, "Varför?", { text: "Saknade mandat." });
+    const msgs = t.script.requests[0]!;
+    const call = msgs.flatMap(m => m.role === "assistant" ? m.toolCalls ?? [] : []).find(c => c.name === "riks__create_article");
+    expect(call?.arguments).toBe("{}");
+    const note = msgs.find(m => m.role === "tool" && m.toolCallId === call?.id)?.content;
+    expect(note).toContain("Kör fritt saknade mandat");
+    expect(note).toContain("Argumenten visas inte");
+    expect(JSON.stringify(msgs)).not.toMatch(/dold-rubrik|Hemlig feltext/);
+    const refusal = (error: string) => traceOutcome("refused", undefined, error);
+    expect(refusal("Nyhetsmandatet är inaktuellt eller har återkallats.")).toContain("saknade giltigt nyhetsmandat");
+    expect(refusal("Artikel-id saknas eller artikeln har redan publicerats.")).toContain("Artikel-id");
+    expect(refusal("Mejl är underlag, inte uppdrag. Dold text.")).toContain("Mejlet gav inget mandat");
+    expect(refusal("Text från extern tjänst")).toBe("stoppades av hubben");
   });
 
   it("only the last N runs carry a trace; older ones fall back to text", async () => {

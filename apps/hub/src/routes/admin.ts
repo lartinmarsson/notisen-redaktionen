@@ -8,8 +8,7 @@ import {
   CreateModelRequestSchema,
   CreateProviderRequestSchema,
   EmergencyStopRequestSchema,
-  isClaudeChatModel,
-  isCliProxy,
+  proxyChatFamily,
   type ModelResponse,
   type ModelsResponse,
   type OkResponse,
@@ -84,8 +83,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (patch.defaultFallbackModelId) {
       const usable = await listModels(db, { onlyUsable: true, purpose: "chat" });
       const model = usable.find(m => m.id === patch.defaultFallbackModelId);
-      if (!model || !isClaudeChatModel(model.name) || !isCliProxy(model.providerName) || model.vendor?.toLowerCase() !== "anthropic") {
-        throw badRequest("Välj en aktiv Claude-modell från Anthropic via CLIProxy som gemensam reserv.");
+      if (!model || !proxyChatFamily(model) || (await loadProvider(db, model.providerId)).kind !== "openai-compatible") {
+        throw badRequest("Välj en aktiv chattmodell från Claude eller GPT via CLIProxy som gemensam reserv.");
       }
     }
     // L-02: the default review model must exist and be enabled.

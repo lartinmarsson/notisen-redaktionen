@@ -1,4 +1,4 @@
-import { ModelTierSchema, type UpdateBotRequest } from "@redaktionen/shared";
+import { ModelTierSchema, sharedProxyFallback, type UpdateBotRequest } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { approvals, bots, messages, runs, threads, users } from "../../db/schema.js";
@@ -41,7 +41,18 @@ async function catalogue(ctx: ToolContext) {
   const usable = await listModels(ctx.app.db, { onlyUsable: true, purpose: "chat" });
   const names = new Map(usable.map(m => [m.id, `${m.displayName} (${m.providerName})`]));
   const label = (id: string | null) => id ? names.get(id) ?? "Otillgänglig" : "Ingen";
-  return { names, label };
+  const shared = async (standard: string | null, light: string | null, heavy: string | null) => {
+    const settings = await getSettings(ctx.app.db);
+    const model = (id: string | null) => usable.find(m => m.id === id);
+    const forTier = (id: string | null) =>
+      label(sharedProxyFallback(model(id ?? standard), model(settings.defaultFallbackModelId), model(settings.defaultModelId))?.id ?? null);
+    const main = forTier(standard);
+    return ["Gemensam för Standard (" + main + ")",
+      ...(light && forTier(light) !== main ? ["Lätt (" + forTier(light) + ")"] : []),
+      ...(heavy && forTier(heavy) !== main ? ["Tung (" + forTier(heavy) + ")"] : []),
+    ].join(", ");
+  };
+  return { names, label, shared };
 }
 
 export const listModelsTool = defineTool({
@@ -55,13 +66,14 @@ export const listModelsTool = defineTool({
     const chat = await ownerChat(ctx);
     if (!chat) throw new ToolRefusal(privateOnly);
     const { bot } = chat;
-    const { names, label } = await catalogue(ctx);
-    const shared = (await getSettings(ctx.app.db)).defaultFallbackModelId;
+    const { names, label, shared } = await catalogue(ctx);
+    const reserve = bot.standardFallbackModelId ? label(bot.standardFallbackModelId) : bot.useDefaultFallback === false ? "Av" :
+      await shared(bot.modelId, bot.lightFallbackModelId ? null : bot.lightModelId, bot.heavyFallbackModelId ? null : bot.heavyModelId);
     return [
       `Standard: ${label(bot.modelId)}. Lätt: ${label(bot.lightModelId ?? bot.modelId)}. Tung: ${label(bot.heavyModelId ?? bot.modelId)}.`,
       `Lås: ${bot.lockedModelId ? label(bot.lockedModelId) : tiers[bot.lockedTier ?? "auto"]}.`,
       ...(bot.lockedModelId ? ["Byte till reserv är pausat medan du är låst till en viss modell."] : []),
-      `Reserv: ${bot.standardFallbackModelId ? label(bot.standardFallbackModelId) : bot.useDefaultFallback === false ? "Av" : "Gemensam där den gäller (" + label(shared) + ")"}.`,
+      `Reserv: ${reserve}.`,
       ...(bot.lightFallbackModelId ? ["Egen reserv Lätt: " + label(bot.lightFallbackModelId)] : []),
       ...(bot.heavyFallbackModelId ? ["Egen reserv Tung: " + label(bot.heavyFallbackModelId)] : []),
       ...Array.from(names, ([id, name]) => id + " " + name),
@@ -72,7 +84,7 @@ export const listModelsTool = defineTool({
 async function proposal(args: Changes, ctx: ToolContext) {
   const chat = await ownerChat(ctx);
   if (!chat) return privateOnly;
-  const { names, label } = await catalogue(ctx);
+  const { names, label, shared } = await catalogue(ctx);
   const { bot } = chat;
   const patch: UpdateBotRequest = {};
   const lines: string[] = [];
@@ -95,8 +107,10 @@ async function proposal(args: Changes, ctx: ToolContext) {
     patch.useDefaultFallback = id === "shared";
     patch.standardFallbackModelId = id === "none" || id === "shared" ? null : id;
     patch.lightFallbackModelId = patch.heavyFallbackModelId = null;
-    const shared = id === "shared" ? (await getSettings(ctx.app.db)).defaultFallbackModelId : null;
-    const name = id === "shared" ? `Gemensam där den gäller (${label(shared)})` : id === "none" ? "Av" : label(id);
+    const name = id === "shared" ? await shared(patch.modelId ?? bot.modelId,
+      args.lightFallback && args.lightFallback !== "standard" ? null : patch.lightModelId === undefined ? bot.lightModelId : patch.lightModelId,
+      args.heavyFallback && args.heavyFallback !== "standard" ? null : patch.heavyModelId === undefined ? bot.heavyModelId : patch.heavyModelId,
+    ) : id === "none" ? "Av" : label(id);
     lines.push("Gemensamt reservval för boten: " + name);
     if (bot.lightFallbackModelId && !args.lightFallback) lines.push("Separat reserv för Lätt tas bort.");
     if (bot.heavyFallbackModelId && !args.heavyFallback) lines.push("Separat reserv för Tung tas bort.");

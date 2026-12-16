@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES, eligibleForClaudeFallback, type ModelTier, type RunStatus } from "@redaktionen/shared";
+import { ACTIVE_RUN_STATUSES, proxyChatFamily, sharedProxyFallback, type ModelTier, type RunStatus } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { runReadMail } from "../db/mail-source.js";
 import { readFile, stat } from "node:fs/promises";
@@ -234,6 +234,7 @@ interface RunCtx extends AckRun {
   /** B-07: the switch to the fallback model, shared by calls that fail at the same time (research parts). */
   switching?: Promise<ResolvedModel | null>;
   /** Refreshed along with the emergency stop, with no extra lookup on successful turns. */
+  defaultModelId?: string | null;
   defaultFallbackModelId?: string | null;
   /** Immutable during a run. Reuse across tier selection, acknowledgements and recall. */
   triggerText?: string;
@@ -1385,6 +1386,7 @@ export class RunEngine implements AgentEngine {
     const { db } = this.app;
     const settings = await getSettings(db);
     if (settings.emergencyStop) throw new StopSignal("emergency");
+    rc.defaultModelId = settings.defaultModelId;
     rc.defaultFallbackModelId = settings.defaultFallbackModelId;
     const [bot] = await db.select().from(bots).where(eq(bots.id, rc.bot.id));
     if (bot) rc.bot = bot;
@@ -1952,15 +1954,23 @@ export class RunEngine implements AgentEngine {
     if (rc.bot.lockedModelId) return null;
     const own = fallbackModelId(rc.bot, rc.run.tier);
     const fbId = own ?? (rc.bot.useDefaultFallback === false ? null : rc.defaultFallbackModelId);
-    if (!fbId || fbId === rc.model.model.id) return null;
-    const fb = await loadUsableModel(this.app, fbId);
-    if (!fb || this.cooldowns.current(fb)) return null;
+    if (!fbId || (own && fbId === rc.model.model.id)) return null;
+    let fb = await loadUsableModel(this.app, fbId);
+    if (!fb) return null;
     if (!own) {
+      const primary = toModel(rc.model.model, rc.model.providerRow.name);
+      const reserve = toModel(fb.model, fb.providerRow.name);
+      const standard = rc.defaultModelId && proxyChatFamily(primary) === proxyChatFamily(reserve)
+        ? await loadUsableModel(this.app, rc.defaultModelId) : null;
+      const target = sharedProxyFallback(primary, reserve, standard ? toModel(standard.model, standard.providerRow.name) : undefined);
+      if (!target) return null;
+      if (target.id !== fbId) fb = standard;
+      if (!fb) return null;
       const before = rc.model.providerRow, after = fb.providerRow;
       if (before.kind !== "openai-compatible" || after.kind !== before.kind ||
-          before.baseUrl !== after.baseUrl || before.apiKeyEncrypted !== after.apiKeyEncrypted ||
-          !eligibleForClaudeFallback(toModel(rc.model.model, before.name), toModel(fb.model, after.name))) return null;
+          before.baseUrl !== after.baseUrl || before.apiKeyEncrypted !== after.apiKeyEncrypted) return null;
     }
+    if (this.cooldowns.current(fb)) return null;
     rc.signal.throwIfAborted();
     const failed = rc.model.model.displayName;
     if (own && !backgroundRun(rc.run)) {

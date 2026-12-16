@@ -75,15 +75,23 @@ export function isClaudeChatModel(name: string): boolean {
   return /^(?:anthropic\/)?claude-(?:(?:sonnet|haiku|opus|fable)-\d+(?:[.-]\d+)*|\d+(?:[.-]\d+)*-(?:sonnet|haiku|opus)(?:-\d+)?)(?:-latest)?$/i.test(name);
 }
 
-export function isGptProxyModel(primary: Model | undefined): boolean {
-  return !!primary?.enabled && primary.purpose === "chat" && isCliProxy(primary.providerName) &&
-    primary.vendor?.toLowerCase() === "openai" && /^(?:openai\/)?(?:gpt|codex)(?:-|$)/i.test(primary.name);
+export function proxyChatFamily(model: Model | undefined): "GPT" | "Claude" | undefined {
+  if (!model?.enabled || model.purpose !== "chat" || !isCliProxy(model.providerName)) return;
+  const maker = model.vendor?.toLowerCase();
+  if (maker === "openai" && /^(?:openai\/)?(?:gpt|codex)(?:-|$)/i.test(model.name)) return "GPT";
+  if (maker === "anthropic" && isClaudeChatModel(model.name)) return "Claude";
 }
 
-/** The shared reserve must use the exact same connection as the failing GPT model. */
-export function eligibleForClaudeFallback(primary: Model | undefined, backup: Model | undefined): boolean {
-  return isGptProxyModel(primary) && !!backup?.enabled && backup.purpose === "chat" && backup.providerId === primary?.providerId &&
-    backup.vendor?.toLowerCase() === "anthropic" && isClaudeChatModel(backup.name);
+/** Only cross families on the same connection. If a tier already uses the
+ * reserve's family, the other side of the configured pair can back it up.
+ * No active reserve means no automatic switching in either direction. */
+export function sharedProxyFallback(primary: Model | undefined, reserve: Model | undefined, standard?: Model): Model | undefined {
+  const family = proxyChatFamily(primary);
+  const backup = proxyChatFamily(reserve);
+  if (!primary || !reserve || !family || !backup || primary.providerId !== reserve.providerId) return;
+  const target = family === backup ? standard : reserve;
+  const other = proxyChatFamily(target);
+  if (target && other && other !== family && target.providerId === primary.providerId && target.id !== primary.id) return target;
 }
 
 /** Preserve custom names and include the date when distinct snapshots are listed. */

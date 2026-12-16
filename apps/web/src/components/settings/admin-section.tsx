@@ -1,6 +1,6 @@
 "use client";
 
-import { isClaudeChatModel, isCliProxy, modelDisplayName, type Settings, type SettingsResponse } from "@redaktionen/shared";
+import { proxyChatFamily, isCliProxy, modelDisplayName, type Settings, type SettingsResponse } from "@redaktionen/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { OctagonAlert } from "lucide-react";
 import { useState } from "react";
@@ -96,8 +96,7 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
   const activeProxies = new Set(providers.data?.providers
     .filter(p => p.enabled && p.kind === "openai-compatible" && isCliProxy(p.name))
     .map(p => p.id));
-  const backups = chatModels.filter(m => m.enabled && activeProxies.has(m.providerId) &&
-    m.vendor?.toLowerCase() === "anthropic" && isClaudeChatModel(m.name));
+  const backups = chatModels.filter(m => activeProxies.has(m.providerId) && proxyChatFamily(m));
   const fallbackId = settings.defaultFallbackModelId;
   const unavailable = !backups.some(m => m.id === fallbackId);
   const loading = models.isPending || providers.isPending;
@@ -160,8 +159,8 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
         </Field>
       </div>
       <div className="max-w-md">
-        <Field label="Gemensam reserv för GPT" htmlFor="default-fallback-model"
-          hint="Gäller befintliga och nya GPT-botar på samma anslutning. Egna reservval och modellås gäller först.">
+        <Field label="Gemensam reserv för GPT och Claude" htmlFor="default-fallback-model"
+          hint="Välj GPT som reserv för Claude eller tvärtom. Med båda som standard och reserv på samma CLIProxy kan de ersätta varandra. Egna reservval och modellås gäller först.">
           <Select id="default-fallback-model" data-testid="default-fallback-model"
             value={fallbackId ?? ""} disabled={loading || savingFallback}
             onChange={(e) => void save({ defaultFallbackModelId: e.target.value || null })}>
@@ -176,8 +175,8 @@ function GeneralAdmin({ settings }: { settings: Settings }) {
         </Field>
         {!loading && !backups.length && !models.error && !providers.error && (
           <p className="mt-1.5 text-xs text-text-2">
-            {activeProxies.size ? "Välj Hämta Claude under Modelleverantörer → CLIProxy och aktivera en chattmodell."
-              : "Lägg till eller aktivera CLIProxy under Modelleverantörer och välj Hämta Claude."}
+            {activeProxies.size ? "Hämta modeller under Modelleverantörer → CLIProxy och aktivera GPT eller Claude."
+              : "Lägg till eller aktivera CLIProxy under Modelleverantörer och hämta modeller."}
           </p>
         )}
         <ModelStatus models={chatModels} />

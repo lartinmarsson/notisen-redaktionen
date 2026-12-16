@@ -27,7 +27,7 @@ function figures(m: MetricFigures): Figure[] {
       label: "Utan rättning",
       value: pct(m.runs.share),
       detail: m.runs.counted === 0 ? "Inga uppdrag" : `${m.runs.withoutCorrection} av ${m.runs.counted} uppdrag`,
-      title: "Uppdrag som blev klara utan tumme ner, rättning vid självgranskning eller anmärkningar vid granskning.",
+      title: "Andel svar utan tumme ner, rättning eller anmärkning. Siffran visar hur svaren granskades. Verktygsstopp och misslyckade uppdrag visas separat.",
     },
     {
       key: "suggestions",
@@ -48,6 +48,7 @@ function figures(m: MetricFigures): Figure[] {
 
 function FigureGrid({ m, testId }: { m: MetricFigures; testId: string }) {
   return (
+    <>
     <dl className="grid grid-cols-3 divide-x divide-line rounded-lg border border-line" data-testid={testId}>
       {figures(m).map((f) => (
         <div key={f.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2" title={f.title} data-testid="metric" data-metric={f.key}>
@@ -61,6 +62,12 @@ function FigureGrid({ m, testId }: { m: MetricFigures; testId: string }) {
         </div>
       ))}
     </dl>
+    {(!!m.runs.failed || !!m.runs.withRefusal) && (
+      <p className="text-xs text-text-2" title="Ett uppdrag kan ha ett nekat steg och ändå slutföras. Varje uppdrag räknas högst en gång per grupp.">
+        {m.runs.failed ?? 0} misslyckade uppdrag · {m.runs.withRefusal ?? 0} med nekat steg
+      </p>
+    )}
+    </>
   );
 }
 

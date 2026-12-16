@@ -1,7 +1,7 @@
 import { coveredMs, type BotMetrics, type MetricFigures } from "@redaktionen/shared";
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, messageFeedback, messages, runs, suggestions } from "../db/schema.js";
+import { approvals, messageFeedback, messages, runs, suggestions, toolCalls } from "../db/schema.js";
 import { stockholmParts, stockholmTime } from "../automation/schedule.js";
 
 /**
@@ -27,6 +27,7 @@ interface RunFact {
   reviewStatus: string | null;
   costUsd: number;
   thumbsDown: boolean;
+  refused: boolean;
 }
 
 function figures(runRows: RunFact[], sugg: { status: string }[]): MetricFigures {
@@ -46,6 +47,8 @@ function figures(runRows: RunFact[], sugg: { status: string }[]): MetricFigures 
     suggestions: { accepted, decided, share: share(accepted, decided) },
     runs: {
       withoutCorrection,
+      failed: tasks.filter(r => r.status === "failed").length,
+      withRefusal: tasks.filter(r => r.refused).length,
       counted: counted.length,
       share: share(withoutCorrection, counted.length),
       thumbsDown,
@@ -87,6 +90,10 @@ export async function botMetrics(db: DbOrTx, botId: string, days: number, now: D
       checkStatus: runs.checkStatus,
       reviewStatus: runs.reviewStatus,
       costUsd: runs.costUsd,
+      // Qualify both sides. Drizzle otherwise removes the outer table from a single-table SELECT.
+      refused: sql<boolean>`exists (select 1 from ${toolCalls} tc
+        where tc.run_id = "runs"."id" and tc.bot_id = "runs"."bot_id"
+          and tc.outcome = 'refused' and tc.error_code is distinct from 'memory_deferred')`,
     })
     .from(runs)
     .where(and(eq(runs.botId, botId), gte(runs.createdAt, from), lt(runs.createdAt, until)));

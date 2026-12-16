@@ -312,6 +312,9 @@ export const MetricFiguresSchema = z.object({
    */
   runs: z.object({
     withoutCorrection: z.number().int(),
+    /** Separate operational counts. These may overlap, including in history predating mandate checks. */
+    failed: z.number().int().nonnegative().optional(),
+    withRefusal: z.number().int().nonnegative().optional(),
     counted: z.number().int(),
     share: z.number().nullable(),
     thumbsDown: z.number().int(),

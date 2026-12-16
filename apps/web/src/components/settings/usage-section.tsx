@@ -29,7 +29,7 @@ function Reserve({ models, loading }: { models: Model[]; loading: boolean }) {
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-text-2 hover:bg-surface-2">
       <ArrowRightLeft className="size-4 shrink-0" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        Gemensam reserv för GPT
+        Gemensam reserv för GPT och Claude
         <span className="font-medium text-text [overflow-wrap:anywhere]">{label}</span>
       </span>
       <ChevronRight className="size-4 shrink-0" aria-hidden />

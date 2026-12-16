@@ -208,6 +208,18 @@ export class BoardService {
     const selfAssigned = author.type === "bot" && author.bot.id === t.assignee.id;
     const now = new Date();
     const out = await this.app.db.transaction(async (tx) => {
+      if (caseKey) {
+        // All task creation enters here. Lock even when no task row exists yet.
+        // Separate SELECT after the lock sees the winner's commit under READ COMMITTED.
+        // A hash collision only serializes unrelated requests, never matches their keys.
+        const key = "board:task:" + who.authorUserId + ":" + caseKey;
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+        const [existing] = await tx.select().from(boardPosts).where(and(
+          eq(boardPosts.authorUserId, who.authorUserId), eq(boardPosts.caseKey, caseKey),
+          eq(boardPosts.kind, "task"), ne(boardPosts.status, "done"),
+        )).for("update");
+        if (existing) return { row: existing, queued: null, reused: true };
+      }
       const [row] = await tx
         .insert(boardPosts)
         .values({
@@ -233,18 +245,8 @@ export class BoardService {
           verifierUserId: t.verifier?.ownerId ?? null,
           taskChain: t.chain,
         })
-        .onConflictDoNothing()
         .returning();
-      if (!row) {
-        // The partial unique index serializes simultaneous deliveries across
-        // workers. Never replace the first assignee or copy a private report.
-        const [existing] = caseKey ? await tx.select().from(boardPosts).where(and(
-          eq(boardPosts.authorUserId, who.authorUserId), eq(boardPosts.caseKey, caseKey),
-          eq(boardPosts.kind, "task"), ne(boardPosts.status, "done"),
-        )).for("update") : [];
-        if (!existing) throw conflict("Ärendet ändrades samtidigt. Läs det igen.");
-        return { row: existing, queued: null, reused: true };
-      }
+      if (!row) throw conflict("Ärendet kunde inte sparas.");
       const queued = selfAssigned ? null : await this.enqueue(tx, t.assignee.id, row.id, taskMessage(row, "Nytt ärende"));
       return { row, queued, reused: false };
     });

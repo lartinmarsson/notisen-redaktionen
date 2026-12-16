@@ -241,12 +241,45 @@ it("respects the explicitly selected reserve even when Sonnet is available", asy
   expect(requests.map(r => r.model)).not.toContain(sonnet);
 });
 
+it("uses GPT for Claude on cooldown and keeps Claude as the reserve for existing GPT bots", async () => {
+  const id = await provider();
+  const primary = await add(id, sonnet);
+  const backup = await add(id, gpt);
+  const old = await martin.createBot(t, { modelId: backup });
+  const before = (await martin.get("/admin/settings")).body.settings.defaultModelId;
+  try {
+    expect((await martin.patch("/admin/settings", { defaultModelId: primary, defaultFallbackModelId: backup })).status).toBe(200);
+    expect(await martin.waitForRun((await martin.send(old.id, "Skriv utkastet")).runId!))
+      .toMatchObject({ status: "completed", modelId: primary, fallbackFromModelName: "Primär GPT" });
+    expect(requests.map(r => r.model)).toEqual([gpt, sonnet]);
+    next429 = { retryAfter: "120", error: { code: "model_cooldown", message: "Try again later" } };
+    const switched = { status: "completed", modelId: backup, fallbackFromModelName: sonnet };
+    expect(await run(primary)).toMatchObject(switched);
+    expect(await run(primary)).toMatchObject(switched);
+    expect(requests.map(r => r.model)).toEqual([gpt, sonnet, sonnet, gpt, gpt]);
+    expect(authorizations.every(value => value === "Bearer " + key)).toBe(true);
+    expect(await run(primary, { useDefaultFallback: false })).toMatchObject({ modelId: primary, fallbackFromModelName: null });
+  } finally {
+    await martin.patch("/admin/settings", { defaultModelId: before });
+  }
+});
+
+it("rejects a mismatched GPT vendor, image model and unrelated provider", async () => {
+  const id = await provider();
+  const wrongVendor = await add(id, gpt);
+  expect((await martin.patch("/admin/models/" + wrongVendor, { vendor: "Anthropic" })).status).toBe(200);
+  for (const candidate of [wrongVendor, await add(id, "gpt-image-2"), await add(await provider("Other"), gpt)]) {
+    expect((await martin.patch("/admin/settings", { defaultFallbackModelId: candidate })).status).toBe(400);
+  }
+});
+
 it("never overrides a disabled model or borrows a different provider's key at the same address", async () => {
   const id = await provider("CLIProxy");
   const primary = await add(id, gpt);
   const disabled = await add(id, sonnet, false);
   expect((await martin.patch("/admin/settings", { defaultFallbackModelId: disabled })).status).toBe(400);
-  expect((await martin.patch("/admin/settings", { defaultFallbackModelId: primary })).status).toBe(400);
+  await setDefault(await add(id, "gpt-5-codex"));
+  expect(await run(primary)).toMatchObject({ status: "failed", modelId: primary, fallbackFromModelName: null });
   const other = await add(await provider("CLIProxyAPI", "another-test-key"), sonnet);
   expect((await (await t.login("Fredrik")).patch("/admin/settings", { defaultFallbackModelId: other })).status).toBe(403);
   await setDefault(other);

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  eligibleForClaudeFallback, isGptProxyModel, modelDisplayName,
+  sharedProxyFallback, proxyChatFamily, modelDisplayName,
   type Bot, type Model, type ModelTier, type SelfCheckMode, type UpdateBotRequest,
 } from "@redaktionen/shared";
 import { useState } from "react";
@@ -112,7 +112,7 @@ const FALLBACK_FIELD: Record<ModelTier, "lightFallbackModelId" | "standardFallba
   heavy: "heavyFallbackModelId",
 };
 
-type SharedReserve = { id: string | null; model?: Model };
+type SharedReserve = { id: string | null; model?: Model; standard?: Model };
 
 /** B-06/B-07: a model and a fallback model per tier. */
 function TierRow({ bot, tier, models, update, shared }: {
@@ -127,13 +127,13 @@ function TierRow({ bot, tier, models, update, shared }: {
   // The tier can inherit the primary model as well as a manually selected reserve.
   // The shared reserve only applies to the actual model used on this tier.
   const primary = modelId ? current : models.find(m => m.id === bot.modelId);
-  const eligible = shared?.model && eligibleForClaudeFallback(primary, shared.model) ? shared.model : undefined;
+  const eligible = sharedProxyFallback(primary, shared?.model, shared?.standard);
   const optOut = isStandard && shared && bot.useDefaultFallback === false;
   let inherited = isStandard ? "Ingen reserv" : "Samma reserv som Standard";
   if (shared && (isStandard || (!bot.standardFallbackModelId && bot.useDefaultFallback !== false))) {
     if (eligible) inherited = "Gemensam · " + modelDisplayName(eligible);
     else if (!isStandard) inherited = "Ingen gemensam reserv för nivån";
-    else if (!isGptProxyModel(primary)) inherited = "Följ gemensamt val på GPT-nivåer";
+    else if (!proxyChatFamily(primary)) inherited = "Följ gemensamt val för GPT och Claude";
     else inherited = shared.id ? "Gemensam · inte tillgänglig" : "Gemensam · ingen vald";
   }
   const chooseFallback = (value: string) => {
@@ -189,8 +189,8 @@ function TierRow({ bot, tier, models, update, shared }: {
         {isStandard && shared && !fallbackId && !optOut && !eligible && (
           <p className="text-xs text-text-3">
             {!shared.id
-              ? "En administratör kan välja Gemensam reserv för GPT under Inställningar → Admin."
-              : "Den gemensamma reserven gäller bara GPT-modeller på samma aktiva CLIProxy-anslutning."}
+              ? "En administratör kan välja en gemensam reserv under Inställningar → Admin."
+              : "Gemensam reserv kräver en aktiv modell från den andra modellfamiljen på samma CLIProxy-anslutning."}
           </p>
         )}
       </div>
@@ -300,9 +300,9 @@ export function ModelSettings({ bot }: { bot: Bot }) {
       </p>
     );
   const defaultId = settings.data?.defaultFallbackModelId;
-  const hasGpt = [bot.modelId, bot.lightModelId, bot.heavyModelId].some(id => isGptProxyModel(models.data.find(m => m.id === id)));
-  const shared = hasGpt && !bot.lockedModelId && defaultId !== undefined
-    ? { id: defaultId, model: models.data.find(m => m.id === defaultId) }
+  const hasProxy = [bot.modelId, bot.lightModelId, bot.heavyModelId].some(id => proxyChatFamily(models.data.find(m => m.id === id)));
+  const shared = hasProxy && !bot.lockedModelId && defaultId !== undefined
+    ? { id: defaultId, model: models.data.find(m => m.id === defaultId), standard: models.data.find(m => m.id === settings.data?.defaultModelId) }
     : undefined;
   return (
     <div className="flex flex-col gap-4" data-testid="model-settings">

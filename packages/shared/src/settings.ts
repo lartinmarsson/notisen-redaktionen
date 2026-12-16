@@ -6,7 +6,7 @@ export const SettingsSchema = z.object({
   emergencyStop: z.boolean(),
   /** Model used for new bots (including the default "Redaktören") when none is given. */
   defaultModelId: IdSchema.nullable(),
-  /** Shared Claude reserve via CLIProxy. Null disables the shared reserve. */
+  /** Shared GPT/Claude reserve via CLIProxy. Null disables both directions. */
   defaultFallbackModelId: IdSchema.nullable().default(null),
   /**
    * M6 (L-02): the review model for people who have not chosen their own (GET/PUT /review/settings). It must come

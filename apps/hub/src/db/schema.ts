@@ -1142,8 +1142,6 @@ export const boardPosts = pgTable(
     index("board_posts_created_idx").on(t.createdAt),
     index("board_posts_status_idx").on(t.status),
     uniqueIndex("board_posts_task_number_uq").on(t.taskNumber),
-    uniqueIndex("board_posts_active_case_uq").on(t.authorUserId, t.caseKey)
-      .where(sql`${t.kind} = 'task' AND ${t.caseKey} IS NOT NULL AND ${t.status} <> 'done'`),
   ],
 );
 
