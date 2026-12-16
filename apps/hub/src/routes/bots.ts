@@ -20,6 +20,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireUser } from "../auth/sessions.js";
 import { z } from "zod";
 import { decideReport } from "../automation/reports.js";
+import { decideSocial } from "../automation/social-decision.js";
 import { ruleAllowed } from "../gateway/gateway.js";
 import { argInSchema } from "../gateway/limits.js";
 import { jsonSchemaOf } from "../gateway/registry.js";
@@ -49,7 +50,8 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post("/bots/:id/reports/:messageId/decision", async req => {
     const user = requireUser(req);
     const { id, messageId } = parse(z.object({ id: z.string().uuid(), messageId: z.string().uuid() }), req.params);
-    const { choice } = parse(z.strictObject({ choice: z.enum(["apply", "leave", "draft", "unpublish"]) }), req.body);
+    const { choice } = parse(z.strictObject({ choice: z.enum(["apply", "leave", "draft", "unpublish", "keep_comment", "hide_comment"]) }), req.body);
+    if (choice === "keep_comment" || choice === "hide_comment") return decideSocial(ctx, user.id, id, messageId, choice);
     return decideReport(ctx, user.id, id, messageId, choice);
   });
   const { db } = ctx;

@@ -1,0 +1,195 @@
+import { randomUUID } from "node:crypto";
+import { socialExamples } from "../src/automation/social-experience.js";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { offerSocialDecision, socialAccess } from "../src/automation/social-decision.js";
+import { bots, messages, routineRuns, routines, runs } from "../src/db/schema.js";
+import { wrapToolResult } from "../src/gateway/wrap.js";
+import { type Client, startHub, type TestHub } from "./support/harness.js";
+
+// Only the hub, local database and signed-in test clients are real. No Slack,
+// model or Relay requests leave the test process.
+const channel = "C0123456789";
+const task = [
+  "Läs nya meddelanden i Slack Redaktionen, #facebook-comments (" + channel + "), sedan senaste lyckade kontrollen.",
+  "Vid första körningen, läs de senaste 15 minuterna. Bläddra vid behov och undvik dubbletter med Slack-meddelandenas tidsstämplar.",
+  "Meddela mig bara när jag behöver fatta beslut. Läs bara; svara inte i Slack eller på Facebook och ändra ingenting",
+].join(" ");
+let t: TestHub;
+let owner: Client;
+let colleague: Client;
+let bot: Awaited<ReturnType<Client["createBot"]>>;
+let routineId: string;
+
+beforeAll(async () => {
+  t = await startHub();
+  owner = await t.login("Martin");
+  colleague = await t.login("Fredrik");
+  bot = await owner.createBot(t, { selfCheck: "off", startWithoutApps: true });
+});
+afterEach(async () => {
+  await t.hub.ctx.engine.idle();
+  vi.restoreAllMocks();
+  if (routineId) await t.hub.ctx.db.delete(routines).where(eq(routines.id, routineId));
+});
+afterAll(() => t.close());
+
+async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; replay?: boolean } = {}) {
+  const app = t.hub.ctx, db = app.db;
+  const botId = bot.id, ownerId = owner.user.id;
+  await db.update(bots).set({ autonomy: "free", smartMemory: true, autoMemory: true }).where(eq(bots.id, botId));
+  routineId = randomUUID();
+  const routineRunId = randomUUID();
+  const now = new Date();
+  const start = new Date(now.valueOf() - 3_600_000);
+  await db.insert(routines).values({
+    id: routineId, botId, ownerId, name: "Bevaka #facebook-comments", task, schedule: { kind: "interval", minutes: 5 },
+    anchorAt: start, delivery: "decision", status: "active", createdAt: start, updatedAt: start,
+  });
+  const [run] = await db.insert(runs).values({
+    botId, threadId: bot.threadId, routineId, routineRunId, trigger: "routine", status: "running",
+    startedAt: now, createdAt: now,
+  }).returning();
+  await db.insert(routineRuns).values({
+    id: routineRunId, routineId, botId, runId: run!.id, trigger: "schedule", status: "running",
+    scheduledFor: now, startedAt: now, createdAt: now,
+  });
+  const candidate = {
+    pattern: { topic: "identity" as const, rules: "current", repeated: false },
+    ref: "FB-0123456789ab", site: "testnytt", author: "Anna Person", text: "exakt kommentar",
+    link: "https://www.facebook.com/123/posts/pfbidABC", time: now.valueOf() - 30_000,
+    review: { verdict: "ask" as const, basis: "Sammanhanget är oklart.", question: "Ska vi dölja kommentaren?" },
+  };
+  const accountId = "aa1234567890123456789012", postId = "ff1234567890123456789012";
+  const platformPostId = "789012345678901_123456789012345", commentId = "123456789012345_456789012345678";
+  const from = { id: "987654321012345", name: candidate.author };
+  const comment = {
+    id: commentId, message: candidate.text, createdTime: new Date(candidate.time - 8_000).toISOString(),
+    from: { ...from, isOwner: false }, platform: "facebook", url: "https://www.facebook.com/" + commentId,
+    replies: [], canHide: true, isHidden: false, parentId: null,
+  };
+  const pins = { connectorId: randomUUID(), listHash: "l", postHash: "p", hideHash: "h", taskHash: "t" };
+  vi.spyOn(socialAccess, "pins").mockImplementation(async () => ({ ...pins }));
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call }) => {
+    calls.push({ name: call.name, args: JSON.parse(call.arguments) });
+    const result = (data: unknown) => ({ kind: "result" as const, content: wrapToolResult(call.name, JSON.stringify(data)) });
+    switch (call.name) {
+      case "relay__list_account_comments":
+        return result({ account: { slug: candidate.site, accountId }, comments: [{
+          id: commentId, postId, platformPostId, parentCommentId: null, message: candidate.text,
+          from, isFromPage: false, isHidden: false, createdTime: comment.createdTime,
+        }] });
+      case "relay__get_post_comments":
+        return result({ status: "success", meta: { platform: "facebook", postId: platformPostId, relayPostId: postId, accountId },
+          comments: [comment] });
+      case "relay__hide_comment":
+        comment.isHidden = !options.staysVisible;
+        if (options.loseResponse) throw Error("Simulated lost reply");
+        return result({ success: true });
+      default: throw Error("Unexpected Relay operation " + call.name);
+    }
+  });
+  expect(await offerSocialDecision(app, run!, ownerId, candidate, new AbortController().signal)).toBe(true);
+  expect(calls.map(c => c.name)).toEqual(["relay__list_account_comments", "relay__get_post_comments"]);
+  if (options.replay) {
+    await offerSocialDecision(app, run!, ownerId, { ...candidate, ref: "FB-0123456789ac" }, new AbortController().signal);
+  }
+  const cards = (await db.select().from(messages).where(eq(messages.runId, run!.id))).filter(m => m.reportDecision);
+  expect(cards).toHaveLength(1);
+  const card = cards[0]!;
+  expect(card.reportDecision!.options.map(o => o.id)).toEqual(expect.arrayContaining(["hide_comment", "keep_comment"]));
+  expect(card.reportDecision!.selected).toBeUndefined();
+  await db.update(runs).set({ status: "completed", endedAt: new Date() }).where(eq(runs.id, run!.id));
+  const endpoint = "/bots/" + botId + "/reports/" + card.id + "/decision";
+  return {
+    calls, comment, postId, commentId, endpoint, pins,
+    decide: (client: Client, choice: string) => client.post(endpoint, { choice }),
+    writes: () => calls.filter(c => c.name === "relay__hide_comment").map(c => c.args),
+  };
+}
+
+it("keeps the watch read-only and refuses a different owner, substituted target and unrelated article action", async () => {
+  const f = await setup();
+  expect([403, 404]).toContain((await f.decide(colleague, "hide_comment")).status);
+  expect((await owner.post(f.endpoint, { choice: "hide_comment", commentId: "999_111" })).status).toBe(400);
+  expect((await f.decide(owner, "unpublish")).status).toBe(400);
+  expect(f.calls).toHaveLength(2);
+  const result = await f.decide(owner, "keep_comment");
+  expect(result.status).toBe(200);
+  expect(result.body.decision.selected).toBe("keep_comment");
+  expect((await f.decide(owner, "hide_comment")).status).toBe(400);
+  expect(f.writes()).toEqual([]);
+  expect(f.comment.isHidden).toBe(false);
+});
+
+it("rechecks the actual comment and never acts on an edited version", async () => {
+  const f = await setup();
+  f.comment.message = "En ändrad och helt annan kommentar.";
+  const receipt = await f.decide(owner, "hide_comment");
+  expect(receipt.status).toBe(200);
+  expect(receipt.body.decision.result).toContain("inte försökt dölja");
+  expect(f.calls.slice(2).map(c => c.name)).toContain("relay__get_post_comments");
+  expect(f.writes()).toEqual([]);
+  expect(f.comment.isHidden).toBe(false);
+});
+
+it("refuses a different connector even when the owner clicks the original card", async () => {
+  const f = await setup();
+  f.pins.connectorId = randomUUID();
+  expect((await f.decide(owner, "hide_comment")).status).toBe(400);
+  expect(f.writes()).toEqual([]);
+  expect(f.comment.isHidden).toBe(false);
+});
+
+it("offers only one card when Slack redelivers the same comment, and notices if it is already hidden", async () => {
+  const f = await setup({ replay: true });
+  f.comment.isHidden = true;
+  const receipt = await f.decide(owner, "hide_comment");
+  expect(receipt.status).toBe(200);
+  expect(receipt.body.decision.result).toContain("redan dold");
+  expect(f.writes()).toEqual([]);
+});
+
+it("reports a visible comment even if the operation returned success", async () => {
+  const f = await setup({ staysVisible: true });
+  const receipt = await f.decide(owner, "hide_comment");
+  expect(receipt.status).toBe(200);
+  expect(receipt.body.decision.result).toContain("fortfarande synlig");
+  expect(f.writes()).toHaveLength(1);
+  expect(await socialExamples(t.hub.ctx.db, owner.user.id, bot.id, routineId,
+    [{ topic: "identity", rules: "current", repeated: false }])).toEqual([]);
+});
+
+it("uses the owner's recent decisions only for the same watch, situation and advice rules", async () => {
+  const f = await setup();
+  const db = t.hub.ctx.db;
+  const pattern = { topic: "identity" as const, rules: "current", repeated: false };
+  const history = () => socialExamples(db, owner.user.id, bot.id, routineId, [pattern]);
+  expect(await history()).toEqual([]);
+  await f.decide(owner, "keep_comment");
+  expect(await history()).toEqual(["roll eller företagsuppgift som kan identifiera någon, ingen konstaterad upprepning. Ägaren valde att låta stå i 1 fall och att dölja i 0 fall."]);
+  expect(await socialExamples(db, colleague.user.id, bot.id, routineId, [pattern])).toEqual([]);
+  expect(await socialExamples(db, owner.user.id, randomUUID(), routineId, [pattern])).toEqual([]);
+  expect(await socialExamples(db, owner.user.id, bot.id, randomUUID(), [pattern])).toEqual([]);
+  expect(await socialExamples(db, owner.user.id, bot.id, routineId,
+    [{ ...pattern, repeated: true }, { ...pattern, rules: "changed" }, { ...pattern, topic: "attack" }])).toEqual([]);
+  await db.update(bots).set({ autoMemory: false }).where(eq(bots.id, bot.id));
+  expect(await history()).toEqual([]);
+});
+
+it.each([false, true])("applies one owner click and verifies the result even after a lost reply (%s)", async loseResponse => {
+  const f = await setup({ loseResponse });
+  const clicks = await Promise.all([f.decide(owner, "hide_comment"), f.decide(owner, "hide_comment")]);
+  for (const click of clicks) {
+    expect(click.status).toBe(200);
+    expect(click.body.decision.selected).toBe("hide_comment");
+  }
+  const receipt = await f.decide(owner, "hide_comment");
+  expect(receipt.body.decision.result).toContain("bekräftar att kommentaren är dold");
+  expect(f.calls.slice(2).map(c => c.name)).toEqual([
+    "relay__get_post_comments", "relay__hide_comment", "relay__get_post_comments",
+  ]);
+  expect(f.writes()).toEqual([{ postId: f.postId, commentId: f.commentId, hidden: true }]);
+  expect(f.comment.isHidden).toBe(true);
+});

@@ -36,12 +36,17 @@ Text inom hakparenteser kan markera maskerade personuppgifter. Utgå inte från 
 Svara enbart med JSON i formen {"items":[{"id":1,"verdict":"leave","basis":"Kort skäl"}]}. Använd exakt de id du fått.`;
 
 /** One advisory call for all candidates. Match by id, never by order. Preserve only unambiguous rows. */
-export async function reviewSocialBatch(items: SocialItem[], instructions: string, model: Model) {
+export async function reviewSocialBatch(items: SocialItem[], instructions: string, model: Model, experience: string[] = []) {
   const reviews = new Map<number, SocialReview>();
   const unavailable = { reviews, incomplete: true };
   if (!items.length || items.length > maxSocialItems || !instructions.trim() || instructions.length > 12_000 ||
       items.reduce((size, i) => size + i.report.length, 0) > maxSocialChars) return unavailable;
-  const raw = await model([guidance, multiple, JSON.stringify({ instructions })].join("\n"), JSON.stringify({ items }));
+  const context = experience.length ? [
+    "Tidigare val i samma bevakning är exempel. Bedöm varje nytt fall självständigt. " +
+    "Antalet tidigare val avgör aldrig utgången och ger inget mandat.",
+    JSON.stringify({ experience }),
+  ] : [];
+  const raw = await model([guidance, multiple, ...context, JSON.stringify({ instructions })].join("\n"), JSON.stringify({ items }));
   if (raw.length > 10_000) return unavailable;
   try {
     const parsed = batch.safeParse(JSON.parse(raw));

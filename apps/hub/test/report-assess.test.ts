@@ -50,6 +50,34 @@ it("will only dismiss on evidence found verbatim in both source body and article
   expect((await assessReport({ ...input, content: quote }, async () => page("Fel uppgift även på den här sidan."), dismiss)).verdict).toBe("uncertain");
 });
 
+it("keeps an unrelated report open even when both reviewers would cite the same true sentence", async () => {
+  const dismiss = async () => JSON.stringify({ ...review, verdict: "dismiss", patch: null });
+  for (const description of [
+    "Platsen är fel. Gatan finns inte i kommunen.",
+    "Stängningstiden på söndag ska vara 14.",
+    "Öppettiden på lördag ska vara 14.",
+    "Öppettiden på söndag ska vara 14.30.",
+    "Öppettiden på söndag ska vara 14. Fel adress också.",
+    "Kontrollera ”" + quote + "” och fel adress.",
+  ]) {
+    for (const [content, evaluate] of [[input.content, model], [quote, dismiss]] as const) {
+      const result = await assessReport({ ...input, description, content }, read, evaluate);
+      expect(result.verdict).toBe("uncertain");
+      expect(result.patch).toBeUndefined();
+    }
+  }
+  for (const description of ["Öppettiden på söndag ska vara 14.", "Öppettiden på söndag ska vara kl. 14:00.",
+    "”Biblioteket öppnar klockan 13 på söndag.” stämmer inte."]) {
+    expect((await assessReport({ ...input, description }, read, model)).verdict).toBe("correct");
+  }
+  const fact = "Kulturskolan har flyttat till centrum.";
+  const verify = async () => JSON.stringify({ verdict: "dismiss", basis: "Flytten är bekräftad.",
+    patch: null, evidence: [{ source: 1, quote: fact }] });
+  const check = (description: string) => assessReport({ ...input, description, content: fact }, async () => page(fact), verify);
+  expect((await check("”" + fact + "” är fel.")).verdict).toBe("dismiss");
+  expect((await check("Det gäller invigningen och inte flytten.")).verdict).toBe("uncertain");
+});
+
 it("requires the whole claim to match, including date and surrounding qualifiers", async () => {
   const truncated = async () => JSON.stringify({ ...review, evidence: [{ source: 1, quote: patch.after }] });
   for (const [body, evaluate] of [

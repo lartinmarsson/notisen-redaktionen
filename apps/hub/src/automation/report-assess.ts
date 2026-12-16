@@ -133,10 +133,39 @@ function completeQuote(text: string, quote: string): boolean {
     (end === plain.length || /[.!?]$/u.test(quote) && plain[end] === " " || /^[.!?](?: |$)/u.test(plain.slice(end)));
 }
 
+const time = /\b(?:klockan|kl\.) (?:[01]?\d|2[0-3])(?:[.:][0-5]\d)?(?![.:]\d)(?=[\s<.,!?]|$)/giu;
+const event: Record<string, RegExp> = {
+  öppettid: /(?:^| )öppnar /u, öppningstid: /(?:^| )öppnar /u, stängningstid: /(?:^| )stänger /u,
+  starttid: /(?:^| )(?:börjar|startar) /u, sluttid: /(?:^| )slutar /u,
+  avgångstid: /(?:^| )avgår /u, ankomsttid: /(?:^| )anländer /u,
+};
+const day = /(?:^| )(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag|\d{4}-\d\d-\d\d)(?= |[.,!?]|$)/gu;
+const claimText = (s: string) => normalized(s).toLowerCase().replace(/[.!?]$/u, "");
+const clock = (s: string) => {
+  const [h, m] = s.replace(/^(?:klockan|kl\.) /u, "").split(/[.:]/u);
+  return Number(h) * 60 + Number(m ?? 0);
+};
+
+// Two reviewers may agree on an unrelated fact. The reader must identify the
+// disputed sentence itself, or name the same single event and day. Do not
+// silently close a second allegation embedded in a longer report.
+function sameIssue(input: Input, quote: string, patch?: Patch): boolean {
+  const request = claimText(input.description);
+  const claim = claimText(request.replace(/^(?:kontrollera |fel uppgift: |fel: )/u, "")
+    .replace(/ (?:är fel|stämmer inte)$/u, "").replace(/^[”"“]|[”"“]$/gu, ""));
+  if (claim === claimText(quote) || (patch && claim === claimText(quote.replace(patch.after, patch.before)))) return true;
+  const question = /^(?:kontrollera )?(\p{L}+tid)(?:en)? (?:på|den) (\p{L}+|\d{4}-\d\d-\d\d)(?: är fel)?(?:[.,]? (?:det )?ska vara (?:(?:klockan|kl\.) )?((?:[01]?\d|2[0-3])(?:[.:][0-5]\d)?))?$/u.exec(request);
+  if (!question) return false;
+  const sentence = claimText(quote);
+  const dates = sentence.match(day), times = sentence.match(time);
+  return event[question[1]!]?.test(sentence) === true && dates?.length === 1 && dates[0]!.trim() === question[2] &&
+    times?.length === 1 && (!question[3] || clock(question[3]) === clock(times[0]!)) &&
+    [input.title, input.excerpt, input.content].join("\n").match(time)?.length === 1;
+}
+
 // Only an isolated, low-risk timetable discrepancy can be applied without a
 // person. Other well-supported changes may still be proposed for review.
 function timetable(input: Input, patch: Patch, quote: string): boolean {
-  const time = /\b(?:klockan|kl\.) (?:[01]?\d|2[0-3])(?:[.:][0-5]\d)?(?![.:]\d)(?=[\s<.,!?]|$)/giu;
   const old = patch.before.match(time), next = patch.after.match(time);
   // The quotation must also fit the article *around* the proposed change.
   // Opening on Saturday is not evidence of opening at the same time on Sunday.
@@ -184,10 +213,14 @@ export async function assessReport(input: Input, read: Read, model: Model): Prom
       completeQuote(updated, normalized(e.quote)) && completeQuote(pages[e.source - 1]!.body, normalized(e.quote)))
       && !pages.some(page => normalized(page.body).includes(patch.before)) ? patch : undefined;
     const quote = normalized(first.evidence[0]?.quote ?? "");
+    const timeChange = supported && timetable(input, supported, quote);
+    if ((first.verdict === "dismiss" || timeChange) && !sameIssue(input, quote, timeChange ? supported : undefined)) {
+      return uncertain("Jag kunde inte knyta uppgiften i källan till just den här anmälan. Kontrollera vilken uppgift läsaren avser.");
+    }
     if (first.verdict === "uncertain" || first.evidence.length !== 1 || !primary || !completeQuote(pages[0]!.body, quote) ||
         input.content.length > 12000 || input.description.length > 2400 || input.title.length > 300 || input.excerpt.length > 1000 ||
         sensitive.test([input.title, input.excerpt, input.content, input.description, quote].join("\n")) ||
-        (first.verdict === "correct" ? !supported || !timetable(input, supported, quote) : patch ||
+        (first.verdict === "correct" ? !timeChange : patch ||
           ![input.title, input.excerpt, input.content].some(text => completeQuote(text, quote)))) {
       return uncertain(first.basis, first.verdict === "dismiss" ? undefined : supported);
     }

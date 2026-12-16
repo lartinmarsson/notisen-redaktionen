@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.26",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Beslut om enskilda kommentarer",
+    "changes": [
+      "Rille skiljer läsarens kommentar från inlägget i Slack och tar med upprepade svar i samma tråd i bedömningen.",
+      "När en kommentar behöver ditt beslut och har verifierats i Relay kan du välja att dölja den eller låta den stå kvar. Rille kontrollerar kommentaren igen före en ändring och läser tillbaka resultatet.",
+      "Med smart minne och automatiskt sparande kan tidigare beslut i samma bevakning användas som jämförelse. Varje kommentar får en egen bedömning.",
+      "Ralle kontrollerar sajt och tid vid matchning av felanmälningar. Källan måste styrka just den uppgift som läsaren ifrågasätter."
+    ]
+  },
+  {
     "version": "0.1.25",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

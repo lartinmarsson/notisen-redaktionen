@@ -77,7 +77,8 @@ import { missingArticleRead, newsFailure } from "../automation/news-outcome.js";
 import { type SlackPlan, readReports, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
 import { reportGrant, reportTools } from "../automation/report-mandate.js";
 import { processReports } from "../automation/reports.js";
-import { socialTriage } from "../automation/social-triage.js";
+import { socialTriage, type SocialCandidate } from "../automation/social-triage.js";
+import { offerSocialDecision, recoverSocial } from "../automation/social-decision.js";
 import { routineFacts } from "../automation/routine-facts.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
@@ -956,6 +957,9 @@ export class RunEngine implements AgentEngine {
             call = slackNextPage(plan, rc.state.turns);
           }
           const empty = slackResultEmpty(plan, rc.state.turns.at(-1));
+          if (plan.readOnly && plan.label === "#facebook-comments") {
+            await recoverSocial(this.app, rc.run, rc.owner.id, rc.signal);
+          }
           const complete = empty || slackWindowComplete(plan, rc.state.turns);
           const review = async (system: string, data: string) => {
             await this.checkLimits(rc);
@@ -981,8 +985,21 @@ export class RunEngine implements AgentEngine {
           if (complete) {
             rc.readOnlySlackReview = plan.readOnly === true;
             if (!empty && plan.readOnly && plan.label === "#facebook-comments" && rc.run.routineId) {
-              const advice = await socialTriage(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns, review);
+              const candidates: SocialCandidate[] = [];
+              const advice = await socialTriage(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns, review,
+                item => candidates.push(item));
               if (advice) rc.state.turns.push({ role: "user", content: advice });
+              const offered: string[] = [];
+              for (const item of candidates.slice(0, 3)) {
+                await this.checkLimits(rc);
+                if (await offerSocialDecision(this.app, rc.run, rc.owner.id, item,
+                  AbortSignal.any([rc.signal, AbortSignal.timeout(18_000)])).catch(() => false)) offered.push(item.ref);
+              }
+              if (offered.length) rc.state.turns.push({ role: "user", content:
+                "Stringer har redan lagt ett eget beslutskort för " + offered.join(", ") +
+                ". Ta inte upp dem igen. Ingen kommentar ändrades. Bedöm övriga kommentarer enligt uppdraget." });
+              if (offered.length < candidates.length) rc.state.turns.push({ role: "user", content:
+                "Alla kommentarer gick inte att knyta till ett verifierat beslutskort. Vid behov av beslut, ange sidans namn, en länk och en konkret fråga. Inga ändringar har gjorts." });
             }
             if (!empty) rc.verifiedSlackUpdate = plan.privateUpdate;
             // Keep recent instructions without replaying old tool results. Never move the DM's history anchor.

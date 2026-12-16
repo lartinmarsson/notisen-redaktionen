@@ -1748,7 +1748,10 @@ export class ConnectorService {
     // A verified, server-only status lookup parses complete pages. Never send these
     // larger bodies into model context or chat. A truncated page is inconclusive.
     const statusPage = ctx.relayStatusRead && (row.name === "list_posts" || row.name === "get_post");
-    const { text, isError, empty } = formatToolResult(result, statusPage ? 240_000 : cfg.resultMaxChars);
+    const casePage = ctx.caseRead && (
+      (connector.slug === "relay" && ["list_account_comments", "get_post_comments"].includes(row.name)) ||
+      (connector.slug === "hub" && ["article", "error_report", "error_reports"].includes(row.name)));
+    const { text, isError, empty } = formatToolResult(result, statusPage || casePage ? 240_000 : cfg.resultMaxChars);
     if (isError) throw new ToolError(statusPage ? "Relay kunde inte kontrollera Facebookstatus." :
       `${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
     // Gmail can return a genuine empty result as JSON. A missing payload carries no such evidence.

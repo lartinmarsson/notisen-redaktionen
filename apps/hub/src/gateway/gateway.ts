@@ -1653,6 +1653,7 @@ export class ToolGateway {
     return {
       approval: extra.approval ?? null,
       relayStatusRead: !!inv.relayRead,
+      caseRead: !!inv.reportTool && inv.reportTool !== "web" && !inv.reportTool.write,
       newsDiscovery: !!inv.newsSelection,
       siteRuleDomain: extra.siteRuleDomain ?? null,
       webReads: inv.webReads,

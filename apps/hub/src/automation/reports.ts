@@ -32,6 +32,7 @@ const full = z.object({ article: identity.extend({
 type Article = z.infer<typeof full>["article"];
 type Snapshot = { article: Article; reportHash: string };
 export type ReportPayload = {
+  social?: import("./social-decision.js").SocialPayload;
   link: string; since: number; snapshot?: Snapshot; assessment?: Assessment; result?: string;
   choice?: string; postId?: string; concern?: string;
 };
@@ -58,17 +59,30 @@ export async function locateReport(input: ReportInput, since: number, read: Read
   // of the event to one server record, then fetch its article by internal UUID.
   const lines = input.text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
   const path = lines.at(-2)?.trim();
-  const stamp = lines.at(-1)?.split("|")[1]?.trim();
-  if (!path || !/^\/[\p{L}\d%/_-]+-\d+$/u.test(path) || !stamp ||
+  const [site, stamp] = lines.at(-1)?.split("|").map(s => s.trim()) ?? [];
+  if (!site || !path || !/^\/[\p{L}\d%/_-]+-\d+$/u.test(path) || !stamp ||
       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(stamp) || !Number.isFinite(Date.parse(stamp)) ||
       Date.parse(stamp) < since || Math.abs(Date.parse(stamp) - Number(input.ts) * 1000) > 300_000) return null;
-  let offset = 0;
+  // HUB lists newest first. A tie may extend across pages. Stop only after
+  // the timestamp group is complete, never on a truncated or shifting window.
+  const ids = new Set<string>();
+  let total: number | undefined, hit: z.infer<typeof report> | null = null;
+  let last = Infinity;
   for (let i = 0; i < 6; i++) {
-    const page = index.parse(await read("hub__error_reports", { status: "all", limit: 8, offset }));
-    const hits = page.reports.filter(r => r.articleUrl === path && r.createdAt === stamp);
-    if (hits.length) return hits.length === 1 ? hits[0]! : null;
-    offset += page.reports.length;
-    if (!page.reports.length || offset >= page.total) break;
+    const page = index.parse(await read("hub__error_reports", { status: "all", limit: 8, offset: ids.size }));
+    total ??= page.total;
+    if (total !== page.total || !page.reports.length || ids.size + page.reports.length > total) return null;
+    for (const r of page.reports) {
+      const time = Date.parse(r.createdAt);
+      if (!Number.isFinite(time) || time > last || ids.has(r.id)) return null;
+      last = time;
+      ids.add(r.id);
+      if (r.articleUrl === path && r.createdAt === stamp && r.site.name.normalize("NFC") === site.normalize("NFC")) {
+        if (hit) return null;
+        hit = r;
+      }
+    }
+    if (ids.size === total || last < Date.parse(stamp)) return hit;
   }
   return null;
 }
