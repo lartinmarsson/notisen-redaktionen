@@ -84,7 +84,8 @@ describe("editorial guidance for an owner's private task", () => {
       expect(guide).toContain("stämmer eller redan är rättad");
       expect(guide).toContain("mandatet omfattar rättelse och felet är styrkt");
       expect(guide).toContain("Läs tillbaka ändringen");
-      expect(guide).toContain("lämna uppgiften oförändrad");
+      expect(guide).toContain("otillräckliga belägg, skriv ingen ny sakuppgift");
+      expect(guide).toContain("Följ ändå ett uttryckligt beslut från ägaren om avpublicering");
       expect(guide).toContain("konkret fråga här i Stringer");
     }
   });
