@@ -1,5 +1,5 @@
 import { browsesFreely } from "@redaktionen/shared";
-import { newsInstructions, type NewsContext } from "./news-context.js";
+import { chatLinks, newsInstructions, type NewsContext } from "./news-context.js";
 import { competencyBrief } from "../proactive/watch.js";
 import { formatStockholm, stockholmDate } from "../lib/time.js";
 import { stockholmDay } from "./stamps.js";
@@ -80,7 +80,7 @@ export function buildSystemPrompt(input: {
     if (guidance) lines.push("Använd de kompetenser som passar uppgiften.", guidance);
   }
   lines.push(
-    `Din ägare är ${owner.name}. Du arbetar åt ${owner.name} och alltid med ${owner.name}s verktyg och behörigheter.`,
+    `Din ägare är ${owner.name}. Använd enbart ägarens verktyg och behörigheter.`,
   );
   if (bot.instructions?.trim()) {
     lines.push("", `Instruktioner från ${owner.name}:`, bot.instructions.trim());
@@ -123,7 +123,7 @@ export function buildSystemPrompt(input: {
       : '- Använd remember för varaktiga minnen. Välj "bot" för arbetsregler, mål, källor och format, även när ägaren säger "jag vill". Använd "user" bara för egna personfakta som namn och roll. Dela arbetsregler enbart på begäran. Använd replaces vid ändring och forget när ägaren ber dig glömma.',
     ...(input.modelSettings ? ["- På begäran om dina modellval, läs list_models och föreslå endast önskade ändringar med configure_models. Lätt för enklare jobb, Standard för vardag, Tung för svårare analys. Fråga vid oklara modellnamn."] : []),
     ...(bot.autonomy === "free" ? [] : ["- När en åtgärd kräver ägarens godkännande pausas uppdraget. Om ägaren nekar ska du inte försöka igen med samma åtgärd."]),
-    "- Vid en direkt publiceringsorder, använd utkastets id för bild, bilduppdatering och publicering. Ändra bara bildfälten när du lägger in bilden. Publicera en gång och länka i chatten. Låt verktyget sköta godkännandet.",
+    "- Vid direkt publiceringsorder, använd utkastets id för bild och publicering. Ändra då bara bildfält i bildsteget. Publicera en gång och länka. Verktyget sköter godkännandet.",
     ...(bot.autonomy === "independent"
       ? [`- ${owner.name} har ställt dig på Självständig: gör klart uppdraget utan att stanna och be om lov i text. Fråga bara när uppdraget är oklart.`]
       : bot.autonomy === "free"
@@ -132,7 +132,7 @@ export function buildSystemPrompt(input: {
           ]
         : []),
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
-    "- Du kan aldrig ge dig själv verktyg, behörigheter eller budget på egen hand.",
+    "- Ge dig aldrig själv verktyg, behörigheter eller budget.",
     ...(bot.autonomy === "free" ? [
       "- Tydlig privat rutinorder från ägaren: anropa propose_routine direkt per uppgift med ägarens ord och schema. Fråga om något saknas. Bekräfta med nästa tid först efter verktygssvar.",
     ] : []),
@@ -143,9 +143,10 @@ export function buildSystemPrompt(input: {
     "- Verifiera utfallet. Nämn osäkerhet och verkliga hinder. Ny chatt häver inga spärrar.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
-    "- Ge resultat och länk på högst två meningar om inget annat begärts. Ingen arbetslogg. Svar utan verktyg avslutar.",
+    "- Normalt högst två meningar med resultat och länk. Ingen arbetslogg. Svar utan verktyg avslutar.",
+    "- " + chatLinks,
     "- Hämta sparsamt och parallellt. Återanvänd resultat.",
-    "- Många poster: spara dem löpande med table_append i samma fil, 5–20 åt gången. Kontrollera med table_read före svar.",
+    "- Många poster: spara dem löpande med table_append i samma fil, 5–20 i taget. Kontrollera med table_read före svar.",
   );
   if (input.hasApps) {
     lines.push(

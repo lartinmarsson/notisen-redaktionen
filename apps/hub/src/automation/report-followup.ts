@@ -1,5 +1,6 @@
 import { canonicalArticle, findRelayPosts } from "../gateway/relay-history.js";
 import { relayPost } from "../gateway/relay-removal.js";
+import { facebookLink } from "./report-links.js";
 
 type Report = { externalId: string; url: string; siteName: string; change: string };
 type Row = Record<string, unknown>;
@@ -62,7 +63,7 @@ async function logCorrection(input: Report, read: Call) {
   }
 }
 
-async function checkSocial(url: string, read: Call): Promise<Omit<Result, "atlas" | "atlasVerified">> {
+async function checkSocial(url: string, siteName: string, read: Call): Promise<Omit<Result, "atlas" | "atlasVerified">> {
   const unknown = { complete: false, social: relayUnknown };
   const found = await findRelayPosts(url, args => read("relay__list_posts", args));
   if (!found.complete) return unknown;
@@ -75,8 +76,7 @@ async function checkSocial(url: string, read: Call): Promise<Omit<Result, "atlas
   if (state !== "live") return unknown;
   const item: unknown = object(data.post) && Array.isArray(data.post.platforms) ? data.post.platforms[0] : null;
   const link = object(item) ? item.platformPostUrl : null;
-  const label = typeof link === "string" && /^https:\/\/(?:www\.)?facebook\.com\/\d+\/posts\/\d+\/?$/.test(link)
-    ? "[Facebookinlägget](" + link + ")" : "Facebookinlägget";
+  const label = facebookLink(link, url, siteName) ?? "Facebookinlägget";
   return { complete: false, postId, social: label + " med Relay-id " + postId +
     " är publicerat enligt Relay. Det återstår att kontrollera innehållet och länken." };
 }
@@ -92,6 +92,6 @@ export async function followReport(input: Report, read: Call): Promise<Result> {
       social: "Facebookstatus har inte kontrollerats." };
   }
   const log = await logCorrection({ ...input, url }, read);
-  const result = await checkSocial(url, read).catch(() => ({ complete: false, social: relayUnknown }));
+  const result = await checkSocial(url, input.siteName, read).catch(() => ({ complete: false, social: relayUnknown }));
   return { atlas: log.atlas, atlasVerified: log.complete, ...result, complete: log.complete && result.complete };
 }

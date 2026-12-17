@@ -75,7 +75,10 @@ it("keeps the active assignment and earlier owner corrections but no stale hando
     { role: "assistant", content: "En gammal rapport om allt jag gjorde i går." },
   ], [current]);
   expect(messages).toEqual([owner, current]);
-  expect(newsInstructions({ role: "editor", recipient: "abc", followups: false, section: "sverige" })).toContain("en mening");
+  const editor = newsInstructions({ role: "editor", recipient: "abc", followups: false, section: "sverige" });
+  expect(editor).toContain("en mening");
+  expect(editor).toContain("[Sajt.se – kort ämne](URL)");
+  expect(editor).toContain("exakt URL inklusive frågedel");
   expect(newsInstructions({ role: "watch", recipient: "abc", followups: false, section: "varlden" })).toContain("60 ord");
 });
 

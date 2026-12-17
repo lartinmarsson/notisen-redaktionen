@@ -174,6 +174,34 @@ body {
 .prose-msg ol { list-style: decimal; padding-left: 1.3em; }
 .prose-msg li + li { margin-top: 0.2em; }
 .prose-msg a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.prose-msg a.source-link {
+  color: inherit;
+  font-weight: 550;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+.prose-msg a.source-link:is(:hover, :focus-visible) { color: var(--accent-text); text-decoration-color: currentColor; }
+.source-link [data-link-icon] {
+  display: inline-block;
+  vertical-align: -0.14em;
+  margin-inline-end: 0.25em;
+  user-select: none;
+}
+.source-link [data-link-icon="local"] {
+  display: inline-grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  border-radius: 0.25em;
+  background: #1764b3;
+  color: white;
+  line-height: 1;
+}
+.source-link [data-link-icon="local"]::before {
+  content: attr(data-initial);
+  font-size: 0.72em;
+  font-weight: 800;
+}
 .prose-msg code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.88em;

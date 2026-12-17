@@ -12,6 +12,14 @@ const prompt = (ownerTopic: string, context: Partial<Input> = {}) =>
   buildSystemPrompt({ ...base, ...context, ownerTopic });
 
 describe("editorial guidance for an owner's private task", () => {
+  it("uses link templates without claiming a particular page or story", () => {
+    const guide = prompt("Länka till inlägget");
+    expect(guide).toContain("[Sidans FB-inlägg](URL)");
+    expect(guide).toContain("[Sajt.se – kort ämne](URL)");
+    expect(guide).toContain("exakt URL inklusive frågedel");
+    expect(guide).not.toMatch(/Stegra|LommaNytt|BodenNytt/u);
+  });
+
   it("adds the verification steps only for the relevant work and keeps the cacheable prefix", () => {
     const ordinary = prompt("Hur mycket är klockan?");
     expect(ordinary).not.toContain("Vid felanmälan");

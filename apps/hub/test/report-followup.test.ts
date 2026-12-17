@@ -91,6 +91,7 @@ it("returns only a unique live Relay id and a safe post URL for follow-up, never
     expect(result).toMatchObject({ complete: false, atlasVerified: true, postId });
     expect(result.social).toContain(postId);
     expect(result.social.includes("https://")).toBe(platformPostUrl === facebook);
+    if (platformPostUrl === facebook) expect(result.social).toContain("[ExempelNytts FB-inlägg](" + facebook + ")");
     expect(result.social).not.toMatch(/private|invalid|javascript/);
     expect(f.calls.at(-1)).toEqual({ tool: "relay__get_post", args: { postId } });
     expect(f.names()).toEqual(["atlas__fellogg", "relay__list_posts", "relay__get_post"]);

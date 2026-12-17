@@ -1,7 +1,8 @@
 import { canonicalArticle } from "../gateway/relay-history.js";
 import { relayPost } from "../gateway/relay-removal.js";
+import { facebookLink } from "./report-links.js";
 
-type Input = { url: string; postId: string; before: string; after: string; down: boolean };
+type Input = { url: string; siteName?: string; postId: string; before: string; after: string; down: boolean };
 type Row = Record<string, unknown>;
 type Result = { verified: boolean; summary: string };
 const object = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
@@ -48,8 +49,7 @@ export async function checkSocialPost(input: Input,
     const page: unknown = Array.isArray(post.platforms) ? post.platforms[0] : null;
     if (!object(page) || page.truncated) return unknown;
     const link = page.platformPostUrl;
-    const label = typeof link === "string" && /^https:\/\/(?:www\.)?facebook\.com\/\d+\/posts\/\d+\/?$/u.test(link)
-      ? "[Facebookinlägget](" + link + ")" : "Facebookinlägget med Relay-id " + input.postId;
+    const label = facebookLink(link, article, input.siteName) ?? "Facebookinlägget med Relay-id " + input.postId;
     if (input.down) return { verified: false, summary: label + " är kvar enligt Relay och länkar till den avpublicerade artikeln." };
 
     const incomplete = { verified: false, summary: label + " är publicerat men jag fick ingen fullständig text från Relay." };

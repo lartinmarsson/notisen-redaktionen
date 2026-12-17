@@ -10,6 +10,7 @@ import { insertMessageRow, publishMessageCompleted, publishMessageCreated } from
 import type { RunRow } from "../services/serialize.js";
 import { applyPatch, assessReport, type Assessment } from "./report-assess.js";
 import { followReport } from "./report-followup.js";
+import { articleLink, sourceLink } from "./report-links.js";
 import { checkSocialPost } from "./report-social.js";
 import type { ReportInput } from "./report-input.js";
 import { type ReportMandate, reportGrant, reportTools } from "./report-mandate.js";
@@ -49,7 +50,6 @@ function subject(text: string) {
 }
 const simple = (s: string) => s.replace(/[\p{C}[\]()*_<>~§#]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 360);
 const open = (s: string) => s === "pending";
-const sourceLink = (url: string) => /^https:\/\/[a-z0-9.-]+\/[^\s<>()\[\]\\]*$/iu.test(url);
 const heading = (a: Article) => simple(a.siteName) + " " + a.externalId;
 const match = (a: Article, r: z.infer<typeof report>) => a.siteId === r.site.id && a.siteName === r.site.name &&
   /^[a-z0-9.-]+\.se$/iu.test(r.site.domain) && sourceLink(a.url) && r.articleUrl.endsWith("-" + a.externalId) &&
@@ -111,7 +111,7 @@ function explanation(a: Article, review: Assessment, concern: string) {
   const diff = p ? "\n\n**Mitt förslag i " + ({ title: "rubriken", excerpt: "ingressen", content: "brödtexten" })[p.field] +
     "**\n\nFrån ”" + p.before + "” till ”" + p.after + "”." : "";
   const sources = review.sources.filter(sourceLink).map((u, i) => "[Källa " + (i + 1) + "](" + u + ")");
-  return "**" + heading(a) + "** · [" + simple(a.title) + "](" + a.url + ")\n\n" +
+  return "**" + articleLink(a) + "** · artikel " + a.externalId + "\n\n" +
     "Frågan gäller " + concern + ". " + simple(review.basis) +
     diff + "\n\n" + (p ? "Jag rekommenderar att du kontrollerar förslaget mot källan innan vi ändrar." :
       "Jag rekommenderar att vi ber om originalunderlaget innan vi ändrar.") +
@@ -185,7 +185,7 @@ async function execute(row: Case, choice: string, read: Read): Promise<Outcome> 
     return { complete: false, text: "HUB visar inte exakt den väntade versionen. Jag har stoppat här utan ett nytt skrivförsök." };
   }
   const after = await followReport({ externalId: a.externalId, url: a.url, siteName: a.siteName, change }, read);
-  const social = after.postId ? await checkSocialPost({ postId: after.postId, down, url: a.url,
+  const social = after.postId ? await checkSocialPost({ postId: after.postId, down, url: a.url, siteName: a.siteName,
     before: p?.before ?? "", after: p?.after ?? "" }, read) : null;
   const complete = after.complete || (after.atlasVerified && social?.verified === true);
   const closed = await status(read, row.reportId, complete && !down ? "resolved" : "reviewed", change).catch(() => false);

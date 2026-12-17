@@ -91,3 +91,68 @@ test("only long automatic answers are folded, leaving manual answers and owner d
   await expect(bubbles.nth(3)).toHaveText("Publicerat.");
   await expect(page.getByTestId("report-decision").getByRole("button")).toHaveCount(2);
 });
+
+test("news links give the local site and a short topic, including in a folded report", async ({ page }) => {
+  const post = "https://www.facebook.com/LommaNytt/posts/123456789?ref=page";
+  const article = "https://bodennytt.se/ekonomi/stegra-varslar-123456?ref=relay&test=a%2Fb#nyhet";
+  const links = "Texten i [LommaNytts FB-inlägg](" + post + ") är rättad.\n\n" +
+    "Läs [Stegra varslar](" + article + ").\n\n" +
+    "[MalmöDirekt.se – Ny rubrik](https://malmodirekt.se/nyheter/gammal-rubrik-234567)";
+  await show(page, [
+    { trigger: "message", text: links },
+    { trigger: "routine", text: post + "\n\n" + article + "\n\n" + "Detaljer. ".repeat(55) },
+  ]);
+  const bubbles = page.getByTestId("bot-bubble");
+  for (const bubble of [bubbles.first(), bubbles.last()]) {
+    await expect(bubble.getByRole("link", { name: "LommaNytts FB-inlägg", exact: true })).toHaveAttribute("href", post);
+    const news = bubble.getByRole("link", { name: "BodenNytt.se – Stegra varslar", exact: true });
+    await expect(news).toHaveAttribute("href", article);
+    await expect(news.locator('[data-link-icon="local"]')).toBeVisible();
+  }
+  await expect(bubbles.first().getByRole("link").last()).toHaveText("MalmöDirekt.se – Ny rubrik");
+  await bubbles.last().getByRole("button", { name: "Visa hela rapporten" }).click();
+  await expect(bubbles.last().getByRole("link").last()).toHaveAttribute("href", article);
+});
+
+test("chat uses local link icons and keeps names, destinations and narrow screens intact", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const external: string[] = [];
+  await page.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => {
+    external.push(route.request().url());
+    return route.abort();
+  });
+  const facebook = "https://www.facebook.com/123/posts/456";
+  const bare = "https://www.facebook.com/123/posts/pfbid" + "A".repeat(90);
+  const slack = "https://app.slack.com/archives/C0123456789/p1234567890123456";
+  const text = [
+    "[LommaNytts FB-inlägg](" + facebook + ")", bare,
+    "[Felanmälan i Slack](" + slack + ")",
+    "[Arbetsförmedlingens prognos](" + link + ")",
+    "[Annan domän](https://facebook.com.example.org/123/posts/456)",
+    "[Användarnamn](https://facebook.com@evil.example/123/posts/456)",
+  ].join("\n\n");
+  await show(page, [{ trigger: "message", text }]);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const bubble = page.getByTestId("bot-bubble");
+  const named = (name: string) => bubble.getByRole("link", { name, exact: true });
+  const fbIcon = '[data-link-icon="facebook"]';
+  const post = named("LommaNytts FB-inlägg");
+  await expect(post).toHaveAttribute("href", facebook);
+  await expect(post.locator(fbIcon)).toHaveAttribute("aria-hidden", "true");
+  const shortened = named("Facebook-inlägg");
+  await expect(shortened).toHaveAttribute("href", bare);
+  await expect(shortened).toHaveAttribute("title", bare);
+  await expect(shortened.locator(fbIcon)).toBeVisible();
+  await expect(named("Felanmälan i Slack")).toHaveAttribute("href", slack);
+  await expect(named("Felanmälan i Slack").locator('[data-link-icon="slack"]')).toHaveAttribute("aria-hidden", "true");
+  const source = named("Arbetsförmedlingens prognos");
+  await expect(source).toHaveAttribute("href", link);
+  await expect(source.locator('[data-link-icon]:not([data-link-icon="facebook"], [data-link-icon="slack"])')).toBeVisible();
+  for (const name of ["Annan domän", "Användarnamn"]) {
+    await expect(named(name)).toBeVisible();
+    await expect(named(name).locator(fbIcon)).toHaveCount(0);
+  }
+  await expect(bubble.locator(fbIcon)).toHaveCount(2);
+  expect(await bubble.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  expect(external).toEqual([]);
+});

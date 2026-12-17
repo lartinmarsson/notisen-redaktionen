@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { checkSocialPost } from "../src/automation/report-social.js";
+import { articleLink, facebookLink } from "../src/automation/report-links.js";
 
 const url = "https://exempelnytt.se/nyheter/oppet-18-12345";
 const postId = "a".repeat(24);
@@ -9,6 +10,27 @@ const facebook = { platform: "facebook", status: "published", accountId: { slug:
   platformPostUrl: link, platformSpecificData: { firstComment: "Läs mer " + url + "?utm_source=facebook" } };
 const post = { id: postId, _id: postId, status: "published", content: "Ändrade öppettider från i morgon.", platforms: [facebook] };
 const withBody = (content: unknown) => async () => ({ post: { ...post, content } });
+
+it("labels only the matched Facebook page and preserves the exact permalink", async () => {
+  const source = "https://lommanytt.se/test-12345";
+  const permalink = "https://www.facebook.com/123/posts/pfbid" + "A".repeat(90) + "/";
+  expect(facebookLink(permalink, source, "LommaNytt")).toBe("[LommaNytts FB-inlägg](" + permalink + ")");
+  for (const name of ["FelNytt", "LommaNytt](https://annan.test)", undefined]) {
+    expect(facebookLink(link, source, name)).toBe("[Facebookinlägget](" + link + ")");
+  }
+  const result = await checkSocialPost({ ...target, siteName: "ExempelNytt.se" }, withBody(target.before));
+  expect(result.summary).toContain("[ExempelNytts FB-inlägg](" + link + ")");
+});
+
+it("uses the verified article title and preserves queries without interpolating unsafe Markdown", () => {
+  const article = { url: "https://bodennytt.se/test-12345?utm_source=x&ref=a%20b", externalId: "12345",
+    siteName: "BodenNytt", title: "Stegra varslar" };
+  expect(articleLink(article)).toBe("[BodenNytt.se – Stegra varslar](" + article.url + ")");
+  for (const title of ["", "Nyhet](https://annan.test)", "Rubrik\n### länk", "<img src=x>", "Fel\u202e"]) {
+    expect(articleLink({ ...article, title })).toBe("[BodenNytt.se – Artikel 12345](" + article.url + ")");
+  }
+  expect(articleLink({ ...article, url: article.url + ")[annan](https://annan.test" })).toBe("Artikel 12345");
+});
 
 it("does one read of the already matched post, keeping the conclusion limited to text", async () => {
   const read = vi.fn(async () => ({ post: { ...post, title: target.before, mediaItems: [{ caption: target.before }] } }));
