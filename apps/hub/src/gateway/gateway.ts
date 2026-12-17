@@ -30,7 +30,7 @@ import { describeFieldErrors, validateToolArgs } from "./args.js";
 import { jsonSchemaOf, modelSchemaOf } from "./registry.js";
 import { connectorWriteRuleCovers, defaultRule, freeRunCovers, isForbidden } from "./rules.js";
 import { brokenLimits, limitsAllowed, limitsText, outsideLimitsNote } from "./limits.js";
-import { type RegisteredTool, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
+import { type RegisteredTool, type SourceReader, type SpecOpts, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "./types.js";
 import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool-search.js";
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
@@ -119,7 +119,9 @@ export function specOptsOf(inv: Omit<Invocation, "call">): SpecOpts {
 /** The tool specs for one model call and whether connector tools are loaded on demand. */
 export interface RunTools {
   specs: ToolSpec[];
-  /** True: connector tools reach the model only through search_tools (and those found so far). */
+  /** Source readers selected from this run's already filtered catalog. */
+  preloaded?: string[];
+  /** True: only discovered or preloaded connector tools reach the model. */
   search: boolean;
 }
 
@@ -546,17 +548,28 @@ export class ToolGateway {
 
   /**
    * M7 step B: the specs for one model call of a run. With tool search in effect the built-in tools
-   * come as before, plus search_tools, plus only the connector tools the run has found (and that are
-   * still offered and reviewed); otherwise every offered tool except search_tools.
+   * come as before, plus search_tools and the connector tools discovered or preloaded for this run
+   * that are still offered. Otherwise, every offered tool except search_tools.
    */
-  async toolsForRun(botId: string, ownerId: string, opts: SpecOpts & { foundTools?: readonly string[] } = {}): Promise<RunTools> {
+  async toolsForRun(botId: string, ownerId: string, opts: SpecOpts & { foundTools?: readonly string[]; sourceReads?: readonly SourceReader[] } = {}): Promise<RunTools> {
     const offered = await this.offeredTools(botId, ownerId, opts);
     const connectorTools = offered.filter((t) => t.connector);
     const loading = await this.loadingFor(botId, connectorTools.map(specOf));
     if (loading.effective === "all") return { specs: offered.filter((t) => !t.onlyInToolSearch).map(specOf), search: false };
     const found = new Set(opts.foundTools ?? []);
+    // Saving a search round changes only discovery. Invoke still checks the current rule and authority.
+    const preloaded: string[] = [];
+    if (opts.research && opts.sourceReads?.length) {
+      for (const t of connectorTools) {
+        const reader = t.connector?.sourceReader;
+        if (!t.reviewed || found.has(t.name) || !reader || !opts.sourceReads.includes(reader)) continue;
+        found.add(t.name);
+        preloaded.push(t.name);
+      }
+    }
     return {
       specs: offered.filter((t) => (t.connector ? found.has(t.name) : true)).map(specOf),
+      ...(preloaded.length ? { preloaded } : {}),
       search: true,
     };
   }

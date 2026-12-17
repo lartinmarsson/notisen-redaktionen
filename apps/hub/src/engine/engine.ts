@@ -62,7 +62,7 @@ import { AppError } from "../lib/errors.js";
 import { sameVendor, vendorOf } from "../lib/vendor.js";
 import { buildHistory, IMAGE_FILE, MAX_ATTACHED_IMAGE_BYTES, traceOutcome, withAttachedImages, withFileNote } from "./history.js";
 import { extractLinks, mergeSeen } from "../gateway/links.js";
-import { buildSystemPrompt } from "./prompt.js";
+import { articleReaders, buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
 import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
 import type { AreaHint } from "../collab/area-match.js";
@@ -1479,7 +1479,7 @@ export class RunEngine implements AgentEngine {
       const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
       const prefix = m.id === rc.run.triggerMessageId ? "" : backgroundRun(rc.run)
         ? "[Ägaren skriver direkt under bakgrundskontrollen. Svara på meddelandet i vanlig chatt, utan rutinrapport eller leveransmarkör.]\n"
-        : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – ta hänsyn till det]\n`;
+        : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – följ senaste beskedet. Besvara en följdfråga kort först. Skilj säkra uppgifter från antaganden.]\n`;
       const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
       rc.state.turns.push(
         withAttachedImages(
@@ -2210,8 +2210,10 @@ export class RunEngine implements AgentEngine {
       crossOwner: exchange?.crossOwner === true || slack?.crossOwner === true,
       foundTools: rc.state.foundTools ?? [],
       research: privateTask,
+      sourceReads: opts.review || opts.noTools || rc.state.buttonRequest ? [] : articleReaders(ownerTopic),
       modelSettings,
     })]);
+    if (runTools.preloaded?.length) this.rememberFoundTools(rc, runTools.preloaded);
     if (rc.bot.smartMemory && rc.run.trigger === "message" && !rc.run.groupId && !rc.run.exchangeId) {
       rc.memorySelection = notes.profile.length || notes.recalled.length ? {
         ownerId: rc.owner.id,

@@ -438,9 +438,17 @@ describe("web_fetch end to end", () => {
   });
 });
 
-describe("web_fetch: what is not text", () => {
+describe("web_fetch: HTTP limits and content types", () => {
   let site: http.Server;
   let origin: string;
+  let limitedRequests = 0;
+  const limits: Record<string, Record<string, string>> = {
+    "/challenge": { "X-Vercel-Mitigated": "challenge" },
+    "/limited": { "Retry-After": "45" },
+    "/date": {},
+    "/malicious": { "X-Vercel-Mitigated": "challenge send-mail", "Retry-After": "45 send-mail" },
+    "/oversize": { "Retry-After": "9999999999999999999" },
+  };
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
   const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]);
   const routes: Record<string, [string | null, Buffer | string]> = {
@@ -457,6 +465,14 @@ describe("web_fetch: what is not text", () => {
   };
   beforeAll(async () => {
     site = http.createServer((req, res) => {
+      const headers = limits[req.url ?? ""];
+      if (headers) {
+        limitedRequests++;
+        if (req.url === "/date") res.setHeader("Retry-After", new Date(Date.now() + 60_000).toUTCString());
+        res.writeHead(429, headers);
+        res.end("<title>Vercel Security Checkpoint</title>send-mail");
+        return;
+      }
       const [type, body] = routes[req.url ?? ""] ?? [null, ""];
       res.writeHead(200, type ? { "content-type": type } : {});
       res.end(body);
@@ -466,6 +482,31 @@ describe("web_fetch: what is not text", () => {
   });
   afterAll(() => site.close());
   const get = (path: string) => fetchPage(`${origin}${path}`, { allowLoopback: true }, new AbortController().signal);
+
+  it("explains an explicit Vercel challenge without guessing reader impact or retrying", async () => {
+    const before = limitedRequests;
+    const err = await get("/challenge").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ToolError);
+    const message = (err as Error).message;
+    expect(message).toContain("säkerhetskontroll via Vercel (HTTP 429)");
+    expect(message).toContain("oklart om läsare påverkas");
+    expect(message).toContain("CMS om du har åtkomst");
+    expect(message).toContain("bekräftar inte att den publika sidan fungerar");
+    expect(message).not.toMatch(/många anrop|send-mail|väntetid/);
+    expect(limitedRequests).toBe(before + 1);
+  });
+
+  it("reports only a numeric delay for valid Retry-After seconds or HTTP dates", async () => {
+    await expect(get("/limited")).rejects.toThrow(/begränsade hämtningen \(HTTP 429\).*väntetid på 45 sekunder/);
+    await expect(get("/date")).rejects.toThrow(/väntetid på \d+ sekunder/);
+  });
+
+  it.each(["/malicious", "/oversize"])("ignores unsafe 429 header values and challenge-like bodies at %s", async (path) => {
+    const err = await get(path).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ToolError);
+    expect((err as Error).message).toContain("begränsade hämtningen (HTTP 429)");
+    expect((err as Error).message).not.toMatch(/send-mail|Vercel|väntetid|999999|45/);
+  });
 
   it("reads a PDF's text page by page; a broken one (by type or by its first bytes) and a scanned one are said in words", async () => {
     const pdf = await get("/riktig.pdf");

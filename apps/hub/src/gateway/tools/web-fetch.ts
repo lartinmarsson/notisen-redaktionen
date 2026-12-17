@@ -31,10 +31,33 @@ export const BROWSER_USER_AGENT =
 interface RawResponse {
   reuse: boolean;
   status: number;
+  pageLimitMessage?: string;
   location: string | undefined;
   contentType: string;
   body: Buffer;
   truncated: boolean;
+}
+
+// Only report a bounded delay, never send a server's raw headers or challenge body to the model.
+function retrySeconds(value: string | undefined): number | undefined {
+  if (!value) return;
+  let seconds: number;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else {
+    const date = new Date(value);
+    if (date.toUTCString() !== value) return;
+    seconds = Math.ceil((date.getTime() - Date.now()) / 1000);
+  }
+  return seconds > 0 && seconds <= 86_400 ? seconds : undefined;
+}
+
+function pageLimitMessage(headers: http.IncomingHttpHeaders): string {
+  const reason = headers["x-vercel-mitigated"] === "challenge"
+    ? "Webbplatsen krävde en säkerhetskontroll via Vercel (HTTP 429)."
+    : "Webbplatsen begränsade hämtningen (HTTP 429). Det kan bero på många anrop på kort tid.";
+  const seconds = retrySeconds(headers["retry-after"]);
+  const wait = seconds ? " Servern anger en väntetid på " + seconds + (seconds === 1 ? " sekund." : " sekunder.") : "";
+  return reason + wait + " Det är oklart om läsare påverkas. För egna artiklar kan du kontrollera innehållet i CMS om du har åtkomst. Det bekräftar inte att den publika sidan fungerar.";
 }
 
 function checkScheme(url: URL): void {
@@ -89,6 +112,7 @@ async function requestOnce(url: URL, policy: AddressPolicy, signal: AbortSignal,
           resolve({
             reuse: reusableResponse(res.headers),
             status: res.statusCode ?? 0,
+            pageLimitMessage: res.statusCode === 429 ? pageLimitMessage(res.headers) : undefined,
             location: res.headers.location,
             contentType: String(res.headers["content-type"] ?? ""),
             body: Buffer.concat(chunks),
@@ -173,6 +197,7 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
         continue;
       }
       if (res.status === 404 || res.status === 410) throw new MissingPage(res.status, reuse);
+      if (res.pageLimitMessage) throw new ToolError(res.pageLimitMessage);
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
       const kind = contentKind(res.contentType, res.body);
       if (kind === "pdf") return { ...(await pdfPage(url, res)), reuse };

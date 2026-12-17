@@ -6,6 +6,8 @@ import type { SkillSnapshot } from "../skills/service.js";
 import type { ResearchRunner } from "../engine/research.js";
 import type { WebReads } from "./web-reads.js";
 
+export type SourceReader = "hub" | "riks" | "gmail";
+
 /** Which run the tools are offered for (the gateway's filters; see ToolGateway.specsForBot). */
 export interface SpecOpts {
   exchange?: boolean;
@@ -192,6 +194,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
     localDraft?: boolean;
     /** Only set for a pinned, reviewed operation on its canonical endpoint. */
     editorial?: import("./editorial.js").EditorialOperation;
+    /** Discovery hint only. Carries no authority. */
+    sourceReader?: SourceReader;
     /** A reviewed, canonical Relay operation. Never inferred from the model name. */
     relay?: "get_post" | "list_posts" | "unpublish_post";
     /** Exact current tool definition for the owner's restricted background workflow. */

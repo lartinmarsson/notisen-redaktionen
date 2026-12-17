@@ -1,4 +1,5 @@
 import { browsesFreely } from "@redaktionen/shared";
+import type { SourceReader } from "../gateway/types.js";
 import { chatLinks, newsInstructions, type NewsContext } from "./news-context.js";
 import { competencyBrief } from "../proactive/watch.js";
 import { formatStockholm, stockholmDate } from "../lib/time.js";
@@ -11,6 +12,23 @@ import { type SkillSnapshot, skillText } from "../skills/service.js";
 // A topic hint chooses fixed guidance only. It can never grant permission or
 // promote a pasted report, name or reader request into the system message.
 const reportTopic = /felanm[äa]l|error[-_ ]reports?|sakfel|bildfel|faktafel|rättelse|faktagransk|fel(?:aktig)? (?:uppgift|person|artikel|bild|rubrik)|(?:fel|rätta|granska) (?:i |på )?(?:den här |den )?(?:artik|bild|rubrik|ingress)|(?:artikeln|bilden|rubriken|uppgiften) (?:är|visar|har) fel/iu;
+
+// Hints for a private comparison, never a tool call or a grant of access.
+export function articleReaders(topic?: string): SourceReader[] {
+  const task = topic?.normalize("NFC");
+  if (!task) return [];
+  const mail = /mejl|mail|e-post|inkorg/iu.test(task);
+  const article = /\b(?:riks)?artik(?:el|eln|lar|larna)\b/iu.test(task);
+  const own = /\b(?:vår[at]?|egen|egna|hub|hubben|vi (?:redan )?(?:gjort|skrivit|publicerat))\b/iu.test(task);
+  // A name match only offers a reader. Never infer ownership or send a URL from this match.
+  const local = /(?:^|[\s(<\[])(?:https?:\/\/)?(?:(?:www\.)?[\p{L}\d-]+(?:nytt|direkt|idag)\.se|(?!www\.)[\p{L}\d-]+\.notisen\.se)\/\S/iu.test(task);
+  const national = /(?:^|[\s(<\[])(?:https?:\/\/)?(?:www\.)?notisen\.se(?:\/|\s|$)|\briksartik/iu.test(task);
+  const readers: SourceReader[] = [];
+  if (local || (article && !national && (own || (mail && /fråg|jämför|besvar|redan svar/iu.test(task))))) readers.push("hub");
+  if (national) readers.push("riks");
+  if (readers.length && mail) readers.push("gmail");
+  return readers;
+}
 
 /** The Swedish system prompt: who the bot is, standing rules, and its memory with ids. */
 export function buildSystemPrompt(input: {
@@ -151,6 +169,7 @@ export function buildSystemPrompt(input: {
   if (input.hasApps) {
     lines.push(
       "- Använd appens MCP-verktyg först. Saknas ett filter eller avvisas det? Kontrollera tillåtna värden. Behåll övriga avgränsningar, läs en liten sida och sålla lokalt om fältet finns. Fortsätt sida för sida tills målet nåtts eller sidorna är slut. Upprepa inte samma fel och byt inte till webbläsaren för ett saknat filter.",
+      "- Läs egna artiklar i CMS först om du har åtkomst. Använd UUID eller offentlig artikellänk. Verifiera sajt och artikel mot svaret. Testa läsarvyn separat vid behov.",
       "- Vid uppdateringar som ändrar urvalet, samla först unika id:n. Kontrollera varje träff mot urvalet före ändring. Saknas nödvändiga fält eller åtkomst, förklara begränsningen.",
     );
   }
@@ -158,7 +177,7 @@ export function buildSystemPrompt(input: {
     lines.push("- Sök med offentliga sökord. Börja med primärkällor, kontrollera datum och identitet, ange källa. Fördjupa vid luckor eller motstridiga uppgifter.");
   }
   if (input.webFetch && (input.webSearch || input.hasApps || bot.browserEnabled)) {
-    lines.push('- Känd webbplats? Läs direkt med web_fetch. För kontaktuppgifter, använd fraga="kontakt" på företagets egen sida. Skicka orgnr för lokal jämförelse. Vid konflikt, avstå. Kontrollera namn och roll i källan. Skilj person från funktionsbrevlåda. Gissa aldrig mejladresser.');
+    lines.push('- Använd web_fetch för öppna webbkällor. För kontaktuppgifter, använd fraga="kontakt" på företagets egen sida. Skicka orgnr för lokal jämförelse. Vid konflikt, avstå. Kontrollera namn och roll i källan. Skilj person från funktionsbrevlåda. Gissa aldrig mejladresser.');
     lines.push("- Bolagslistor: läs egna sajter parallellt. Sök vid luckor med antal=3. Efter två resultatlösa försök, gå vidare om uppdraget tillåter det. Räkna granskade, avvisade och bekräftade separat.");
   }
   if (input.research) {
@@ -436,6 +455,18 @@ export function buildSystemPrompt(input: {
     );
   }
   // Keep the task-specific guidance out of the cacheable prefix.
+  if (ownerTask && input.hasApps) {
+    const readers = articleReaders(ownerTask);
+    if (readers.length) {
+      lines.push(
+        "",
+        "För egna lokala artiklar använd Hub article, för Notisen.se Riks get_article. Ta bort spårning från länkar. CMS bekräftar inte att webbsidan går att öppna. Vid webbfel, förklara kort bara om det påverkar uppgiften eller ägaren frågar.",
+      );
+      if (readers.includes("gmail")) {
+        lines.push("Vid jämförelse med mejl, läs hela den berörda tråden. Sökutdrag räcker inte. Föreslå bara obesvarade frågor. Nämn kort om något underlag saknas. Skicka inget utan uppdrag.");
+      }
+    }
+  }
   if (ownerTask && reportTopic.test(ownerTask.normalize("NFC"))) {
     lines.push(
       "",

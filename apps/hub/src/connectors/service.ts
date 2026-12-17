@@ -1645,6 +1645,11 @@ export class ConnectorService {
         "Uppgifter som skickas:",
         formatArgs(args),
       ].join("\n");
+    const editorial = editorialOperation(connector, row);
+    const hubReader = connector.kind === "remote" && connector.url === "https://hub.notisen.se/api/mcp" &&
+      row.name === "article" && row.reviewed && row.reviewedHash === row.contentHash &&
+      row.annotations.readOnlyHint === true && row.annotations.destructiveHint !== true &&
+      eff.toolClass === "read" && eff.categories.length === 0;
     return {
       name: row.modelName,
       // The gateway puts "[connector name] " in front of this for the model only. A tool that writes and takes a
@@ -1669,7 +1674,10 @@ export class ConnectorService {
           eff.toolClass === "write" && eff.categories.length === 0,
         mailSource: /^https:\/\/gmailmcp\.googleapis\.com(?::443)?(?:\/|$)/i.test(connector.url ?? "") ||
           /(?:gmail|outlook|imap|mailbox|inkorg|e-?post|\bmail\b)/i.test([connector.slug, connector.name, row.name.replaceAll("_", " ")].join(" ")),
-        editorial: editorialOperation(connector, row),
+        editorial,
+        sourceReader: hubReader ? "hub"
+          : editorial === "riks.inspect" && eff.toolClass === "read" && !eff.categories.length ? "riks"
+          : editorial === "gmail.read" && (row.name === "get_thread" || row.name === "search_threads") ? "gmail" : undefined,
         relay: connector.kind === "remote" && connector.authMode === "user_secret" &&
           connector.url === "https://relay.notisen.se/mcp" && row.reviewed && row.reviewedHash &&
           row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "list_posts" || row.name === "unpublish_post")

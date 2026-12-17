@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSystemPrompt } from "../src/engine/prompt.js";
+import { articleReaders, buildSystemPrompt } from "../src/engine/prompt.js";
 
 type Input = Parameters<typeof buildSystemPrompt>[0];
 const base: Input = {
@@ -12,6 +12,32 @@ const prompt = (ownerTopic: string, context: Partial<Input> = {}) =>
   buildSystemPrompt({ ...base, ...context, ownerTopic });
 
 describe("editorial guidance for an owner's private task", () => {
+  it("uses the original article and full correspondence, never a search excerpt as proof", () => {
+    const topic = "Finns det inte redan svar på mycket av dom frågorna i mailet eller i vår artikel vi redan gjort?";
+    const guide = prompt(topic, { hasApps: true, webFetch: true });
+    expect(articleReaders(topic)).toEqual(["hub", "gmail"]);
+    expect(guide).toContain("Läs egna artiklar i CMS först");
+    expect(guide).toContain("CMS bekräftar inte att webbsidan går att öppna");
+    expect(guide).toContain("Föreslå bara obesvarade frågor");
+    expect(guide).not.toContain("Känd webbplats? Läs direkt");
+    expect(prompt(topic, { hasApps: true, trigger: "connector_trigger" })).not.toContain("hela den berörda tråden");
+    expect(prompt(topic)).not.toContain("hela den berörda tråden");
+  });
+
+  it("selects only the relevant readers and does not include URL contents in instructions", () => {
+    const local = "Läs https://knivstadirekt.se/fastigheter/projekt-123?ref=privat123";
+    expect(articleReaders(local)).toEqual(["hub"]);
+    expect(articleReaders("Läs vår artikel i hub.notisen.se")).toEqual(["hub"]);
+    expect(articleReaders("Kolla https://notisen.se/riks/nyhet")).toEqual(["riks"]);
+    expect(articleReaders("Kolla https://www.notisen.se/riks/nyhet")).toEqual(["riks"]);
+    expect(articleReaders("Kolla https://teststad.notisen.se/lokalt/nyhet")).toEqual(["hub"]);
+    expect(articleReaders(local + " och https://notisen.se/riks/nyhet")).toEqual(["hub", "riks"]);
+    expect(articleReaders("Kolla https://nytt.se.example.org/ och https://notisen.se.example.org/")).toEqual([]);
+    expect(articleReaders("Läs artikeln på https://example.org/a")).toEqual([]);
+    expect(articleReaders("Skicka ett mejl")).toEqual([]);
+    expect(prompt(local, { hasApps: true })).not.toContain("privat123");
+  });
+
   it("uses link templates without claiming a particular page or story", () => {
     const guide = prompt("Länka till inlägget");
     expect(guide).toContain("[Sidans FB-inlägg](URL)");

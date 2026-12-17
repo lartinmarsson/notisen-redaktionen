@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.30",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Egna artiklar läses direkt i Hub",
+    "changes": [
+      "Botarna kan slå upp en artikel med länken i Hub eller Riks och jämföra texten med hela mejltråden innan de föreslår frågor.",
+      "Om en webbsida svarar med 429 skiljer Stringer på en säkerhetskontroll från Vercel och en vanlig begränsning av anrop."
+    ]
+  },
+  {
     "version": "0.1.29",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",
