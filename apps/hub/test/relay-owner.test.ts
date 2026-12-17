@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { MessagesResponse, RunDetailResponse } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { connectors, connectorTools, messages, runs, toolCalls, toolRules } from "../src/db/schema.js";
+import { botConnectors, connectorConnections, connectors, connectorTools, messages, runs, toolCalls, toolRules } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
 import { directRemovalId } from "../src/gateway/relay-direct.js";
 import { choiceTarget } from "../src/gateway/relay-choice.js";
+import { encryptSecret } from "../src/lib/crypto.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -211,6 +212,58 @@ it("accepts a direct owner order for an exact Relay id with a before and after r
   expect(t.script.requests).toHaveLength(0);
   const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
   expect(body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text).toBe("Relay bekräftar att inlägget är borttaget från Facebook.");
+});
+
+it.each(["other owner", "another bot", "read only", "needs auth", "no key", "changed tool", "two writable"] as const)(
+  "scopes an exact order to the owner's connected, writable Relay accounts (%s)", async scenario => {
+    const { db, config } = t.hub.ctx;
+    const [tool] = await db.select().from(connectorTools).where(and(
+      eq(connectorTools.connectorId, relayId), eq(connectorTools.name, "unpublish_post"),
+    ));
+    const id = randomUUID();
+    const slug = "slot" + id.slice(0, 8);
+    // Transport was stubbed above. A second account has the same tool name and definition.
+    await db.insert(connectors).values({
+      id, slug, name: slug, iconInitial: "R", iconColor: "#123456", kind: "remote",
+      url: "https://relay.notisen.se/mcp", authMode: "user_secret",
+    });
+    try {
+      await db.insert(connectorTools).values({
+        ...tool!, id: randomUUID(), connectorId: id, modelName: slug + "__unpublish_post",
+        reviewedHash: scenario === "changed tool" ? "obsolete" : tool!.reviewedHash,
+      });
+      await db.insert(connectorConnections).values({
+        connectorId: id, userId: scenario === "other owner" ? t.users.Fredrik!.id : owner.user.id,
+        status: scenario === "needs auth" ? "needs_auth" : "connected",
+        secretEnc: scenario === "no key" ? null : encryptSecret("second-fixture", config.secretsKey),
+      });
+      await db.insert(botConnectors).values({
+        connectorId: id, botId: scenario === "another bot" ? ralle : rille,
+        access: scenario === "read only" ? "read" : "read_write",
+      });
+      const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
+      const log = await results(runId!);
+      if (scenario === "two writable") {
+        expect(log).toEqual([]);
+        expect(calls).toEqual([]);
+        const { body } = await owner.get<MessagesResponse>("/bots/" + rille + "/messages");
+        expect(body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text).toContain("ingen entydig");
+      } else {
+        expect(log).toMatchObject([{ tool: "relay__unpublish_post", outcome: "ok" }]);
+        expect(calls).toEqual([before, remove, before]);
+      }
+      expect(t.script.requests).toHaveLength(0);
+    } finally {
+      await db.delete(connectors).where(eq(connectors.id, id));
+    }
+  },
+);
+
+it("does not borrow a colleague bot's write access when only a read-only Relay slot is available", async () => {
+  const { runId } = await owner.send(ralle, "Ta bort Facebook-inlägget med Relay-id " + postId);
+  expect(await results(runId!)).toEqual([]);
+  expect(calls).toEqual([]);
+  expect(t.script.requests).toHaveLength(0);
 });
 
 it("handles an exact order even with tool search and no available model, without retrying an uncertain outcome", async () => {

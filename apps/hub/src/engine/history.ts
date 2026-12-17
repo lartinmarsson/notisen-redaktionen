@@ -1,7 +1,7 @@
 import type { ApprovalStatus, MessageFile, ToolCallOutcome } from "@redaktionen/shared";
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lt, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, ne, notExists, or } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
-import { approvals, messages, runs, runTranscripts, threads, toolCalls } from "../db/schema.js";
+import { approvals, messages, runQueue, runs, runTranscripts, threads, toolCalls } from "../db/schema.js";
 import { runReadMail } from "../db/mail-source.js";
 import { mergeSeen } from "../gateway/links.js";
 import { type ChatMessage, estimateTokens } from "../providers/types.js";
@@ -90,6 +90,12 @@ export async function buildHistory(
       and(
         eq(messages.threadId, threadId),
         lt(messages.createdAt, before),
+        // A pending (or cancelled) private instruction is not context for
+        // unrelated work. Only its eventual owner run should consume it.
+        or(ne(messages.senderType, "user"), isNotNull(messages.runId), isNotNull(messages.addressedBotIds),
+          notExists(db.select({ id: runQueue.id }).from(runQueue).where(and(
+            eq(runQueue.threadId, threadId), eq(runQueue.messageId, messages.id),
+            eq(runQueue.trigger, "message"), inArray(runQueue.status, ["waiting", "cancelled"]))))),
         anchorAt ? gte(messages.createdAt, anchorAt) : undefined,
         or(ne(messages.senderType, "system"), ne(messages.kind, "chat")),
         ne(messages.kind, "ack"),

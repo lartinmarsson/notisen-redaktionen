@@ -169,6 +169,15 @@ export function finalAnswer(turns: ChatMessage[]): string | null {
 /** A message that starts like this asks the bot to stop, not to do something more. */
 const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
 
+/** Separate server-initiated work in a private DM from the owner's actual conversation.
+ * A chat about a connector must neither acquire an automation grant nor steer its tools. */
+function separateOwnerChat(run: RunRow): boolean {
+  return !run.groupId && !run.slackThreadId && (
+    backgroundRun(run) || run.trigger === "handoff" || run.trigger === "webhook" ||
+    run.trigger === "connector_trigger" || run.trigger === "board_trigger" || run.trigger === "brief"
+  );
+}
+
 // Skip only the automatic "go on" nudge when a single correction already
 // received its final confirmation. Progress reports, additional work and
 // acknowledgements of intent still need the original task to continue.
@@ -277,7 +286,7 @@ export class RunEngine implements AgentEngine {
 
   /**
    * Stores a message from the bot's owner and starts a run — or, if a run is already active
-   * in the thread, hands the message to that run (steering). A quiet news check has a
+   * in the thread, hands the message to that run (steering). An automated check has a
    * separate mandate, so private chat waits for its own turn. Never two active runs per thread.
    */
   async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
@@ -316,9 +325,8 @@ export class RunEngine implements AgentEngine {
             if (input.skillId || claimDecision) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
             // Steering would invalidate the watch's grant and give the owner its
             // restricted tools. Keep these messages out of the watch altogether.
-            if (backgroundRun(active) && active.botId === bot.id && bot.ownerId === user.id &&
-                active.status !== "waiting_approval" && !reopened.has(active.id) &&
-                (await newsContext(tx, active, user.id))?.role === "watch") {
+            if (separateOwnerChat(active) && active.botId === bot.id && bot.ownerId === user.id &&
+                active.status !== "waiting_approval" && !reopened.has(active.id)) {
               if (!STOP_WORDS.test(input.text)) {
                 const message = await insertMessageRow(tx, base);
                 await tx.insert(runQueue).values({ botId: bot.id, threadId, messageId: message.id,
@@ -645,7 +653,9 @@ export class RunEngine implements AgentEngine {
           .select()
           .from(runQueue)
           .where(and(eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting")))
-          .orderBy(asc(runQueue.createdAt), asc(runQueue.id))
+          .orderBy(sql`case when ${runQueue.trigger} = 'message' and not exists
+            (select 1 from ${groups} where ${groups.threadId} = ${threadId}) then 0 else 1 end`,
+            asc(runQueue.createdAt), asc(runQueue.id))
           .limit(1)
           .for("update");
         // Foreground work takes priority. A quiet routine's history row is itself the queue item.
@@ -1301,9 +1311,10 @@ export class RunEngine implements AgentEngine {
           !rc.run.slackThreadId && rc.bot.autonomy === "free") {
         rc.relayRemovalId = directRemovalId(trigger.text);
         rc.resumeWatch = isRoutineResume(trigger.text);
-        // The pause notice and exact routine are checked from the database.
-        // Replaying older work here can incorrectly attach another task.
-        if (rc.resumeWatch) return;
+        // These exact commands verify the current user message and the
+        // target again server-side. Replaying a previous inbox or unrelated
+        // task would attach its provenance to the new instruction.
+        if (rc.resumeWatch || rc.relayRemovalId) return;
       }
       if (!rc.state.buttonRequest && !rc.relayRemovalId && !relayStatusQuestion(trigger.text)) scheduleReceipt(this.app, rc, trigger.text);
     }
@@ -2482,6 +2493,14 @@ export class RunEngine implements AgentEngine {
       throw new RunFailure("Jag kunde inte visa valen. Inga åtgärder utfördes.");
     }
     if (slackReview && turn.toolCalls.length) throw new RunFailure("Slack-bevakningen tillåter bara läsning. Inget extra verktyg kördes.");
+    // The model may already know a tool's exact name from this conversation.
+    // Resolve only reviewed names in this turn's filtered catalog. As after
+    // search_tools, the gateway still verifies access, current rules, target
+    // and arguments on every invocation, including after a revocation.
+    if (privateTask && rc.bot.autonomy === "free" && !opts.review && !opts.noTools && !presentChoices &&
+        !rc.state.untrustedMail && runTools.reviewedNames && turn.toolCalls.length) {
+      this.rememberFoundTools(rc, turn.toolCalls.map(c => c.name).filter(n => runTools.reviewedNames!.has(n)));
+    }
     await finishMessage(turn.text, "complete");
     return turn;
   }
@@ -3089,7 +3108,7 @@ export class RunEngine implements AgentEngine {
       const [prev] = await tx.select({ state: runs.state }).from(runs)
         .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE))).for("update");
       if (!prev) return null;
-      if (backgroundRun(run) && (end.reason === "user" || end.reason === "emergency")) {
+      if (separateOwnerChat(run) && (end.reason === "user" || end.reason === "emergency")) {
         await tx.update(runQueue).set({ status: "cancelled" }).where(and(
           eq(runQueue.threadId, run.threadId), eq(runQueue.botId, run.botId),
           eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));

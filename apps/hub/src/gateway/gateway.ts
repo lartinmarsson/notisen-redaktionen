@@ -123,6 +123,8 @@ export function specOptsOf(inv: Omit<Invocation, "call">): SpecOpts {
 /** The tool specs for one model call and whether connector tools are loaded on demand. */
 export interface RunTools {
   specs: ToolSpec[];
+  /** Local lookup only, never included in the prompt or persisted as a tool grant. */
+  reviewedNames?: ReadonlySet<string>;
   /** Source readers selected from this run's already filtered catalog. */
   preloaded?: string[];
   /** True: only discovered or preloaded connector tools reach the model. */
@@ -573,6 +575,8 @@ export class ToolGateway {
     }
     return {
       specs: offered.filter((t) => (t.connector ? found.has(t.name) : true)).map(specOf),
+      ...(opts.research && !opts.researchPart && !opts.memoryBlocked && !opts.exchange
+        ? { reviewedNames: new Set(connectorTools.filter(t => t.reviewed).map(t => t.name)) } : {}),
       ...(preloaded.length ? { preloaded } : {}),
       search: true,
     };

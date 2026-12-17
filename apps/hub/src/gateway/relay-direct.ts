@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { connectors, connectorTools } from "../db/schema.js";
+import { botConnectors, bots, connectorConnections, connectors, connectorTools } from "../db/schema.js";
 import type { Invocation } from "./gateway.js";
 import { removalReceipts, removalRequest } from "./relay-removal.js";
 import { wrapToolResult } from "./wrap.js";
@@ -14,10 +14,19 @@ export function directRemovalId(text: string): string | undefined {
 }
 
 export async function removeByOwnerId(app: AppContext, base: Omit<Invocation, "call">, id: string, choiceId?: string) {
+  // Other people's accounts and this bot's read-only slots cannot serve this order.
+  // Never pick between two eligible slots, or fall back to another after a refusal.
   const [pin, extra] = await app.db.select({
     connectorId: connectors.id, name: connectorTools.modelName, hash: connectorTools.reviewedHash,
-  }).from(connectors).innerJoin(connectorTools, eq(connectorTools.connectorId, connectors.id))
-    .where(and(eq(connectors.url, "https://relay.notisen.se/mcp"), eq(connectors.kind, "remote"),
+  }).from(bots)
+    .innerJoin(botConnectors, eq(botConnectors.botId, bots.id))
+    .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
+    .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id),
+      eq(connectorConnections.userId, bots.ownerId)))
+    .innerJoin(connectorTools, eq(connectorTools.connectorId, connectors.id))
+    .where(and(eq(bots.id, base.botId), eq(bots.ownerId, base.ownerId), eq(botConnectors.access, "read_write"),
+      eq(connectorConnections.status, "connected"), ne(connectorConnections.secretEnc, ""),
+      eq(connectors.url, "https://relay.notisen.se/mcp"), eq(connectors.kind, "remote"),
       eq(connectors.authMode, "user_secret"), eq(connectors.enabled, true), eq(connectorTools.available, true),
       eq(connectorTools.name, "unpublish_post"), eq(connectorTools.reviewed, true),
       eq(connectorTools.reviewedHash, connectorTools.contentHash))).limit(2);

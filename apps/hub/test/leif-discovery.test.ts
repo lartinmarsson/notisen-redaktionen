@@ -68,7 +68,7 @@ async function setup() {
 it.each(["complete", "interrupt"] as const)("separates private Leif requests from a news watch (%s)", async mode => {
   const { id, service, list, discover } = await setup();
   const { db, engine } = t.hub.ctx;
-  const bot = await admin.createBot(t, { selfCheck: "off" });
+  const bot = await admin.createBot(t, { selfCheck: "off", toolLoading: "search" });
   expect((await admin.patch("/bots/" + bot.id, { autonomy: "free" })).body.bot.autonomy).toBe("free");
   const task = "Bevaka världsnyheter";
   const routineId = randomUUID();
@@ -133,12 +133,39 @@ it.each(["complete", "interrupt"] as const)("separates private Leif requests fro
     expect(await db.select().from(toolCalls).where(eq(toolCalls.botId, bot.id)))
       .toMatchObject([{ tool: "leif__sources", outcome: "ok", runId: rows[1]!.id }]);
     expect(remote).toHaveBeenCalledTimes(1);
+    expect(t.script.offered[1]).toContain("search_tools");
+    expect(t.script.offered[1]).not.toContain("leif__sources");
+    expect(t.script.offered[2]).toContain("leif__sources");
     expect(remote).toHaveBeenCalledWith(id, admin.user.id, "sources", { q: "digg" }, expect.anything());
   } finally {
     release();
     await engine.idle();
     await db.delete(routines).where(eq(routines.id, routineId));
   }
+});
+
+it.each(["changed", "blocked", "disconnected"] as const)("never loads %s tools by name alone in free mode", async mode => {
+  const { id, service, list, discover } = await setup();
+  const bot = await admin.createBot(t, { selfCheck: "off", toolLoading: "search" });
+  await admin.patch("/bots/" + bot.id, { autonomy: "free" });
+  await t.hub.ctx.db.insert(botConnectors).values({ botId: bot.id, connectorId: id, access: "read_write" });
+  const name = "leif__lookup_0";
+  if (mode === "changed") {
+    list.mockResolvedValue(original.map((tool, i) => i ? tool : { ...tool, description: "New behavior" }));
+    await discover();
+  } else if (mode === "blocked") {
+    expect((await admin.put("/bots/" + bot.id + "/tools/" + name, { rule: "block" })).status).toBe(200);
+  } else {
+    await t.hub.ctx.db.delete(connectorConnections).where(eq(connectorConnections.connectorId, id));
+  }
+  const remote = vi.spyOn(service.pool, "callTool").mockResolvedValue({ content: [] });
+  t.script.reset();
+  t.script.push({ toolCalls: [{ name, args: {} }] }, { text: "Ingen ändring." });
+  const { runId } = await admin.send(bot.id, "Kontrollera källan i Leif.");
+  await t.hub.ctx.engine.idle();
+  expect(remote).not.toHaveBeenCalled();
+  const [call] = await t.hub.ctx.db.select().from(toolCalls).where(eq(toolCalls.runId, runId!));
+  expect(["refused", "error"]).toContain(call?.outcome);
 });
 
 it("shares one passive discovery, preserves seven reviews and exposes three new tools for review", async () => {

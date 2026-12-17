@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.35",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Egna chattuppdrag när boten arbetar i bakgrunden",
+    "changes": [
+      "Dina frågor får ett eget uppdrag när boten kör en tyst bevakning eller tar emot en överlämning. Du kan fortfarande avbryta med Stopp.",
+      "I Kör fritt kan boten använda ett känt, granskat appverktyg utan en separat sökning. Stringer kontrollerar åtkomsten vid varje anrop.",
+      "Vid en direkt order med Relay-id kontrollerar Stringer vilka Relay-konton just den boten kan använda."
+    ]
+  },
+  {
     "version": "0.1.34",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",
