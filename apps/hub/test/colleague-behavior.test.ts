@@ -12,6 +12,17 @@ const prompt = (ownerTopic: string, context: Partial<Input> = {}) =>
   buildSystemPrompt({ ...base, ...context, ownerTopic });
 
 describe("editorial guidance for an owner's private task", () => {
+  it("uses the owner's own team for direct work without extending this to incoming events or other modes", () => {
+    const topic = "Kontrollera kommentaren med juridik.";
+    const directory = "Lalle – Legal";
+    const auto = prompt(topic, { directory });
+    expect(auto).toContain("direkt inom samma ägares team");
+    expect(auto).not.toContain("Lämna bara över på uppdrag");
+    expect(auto).toContain("först när du verifierat resultatet");
+    expect(prompt(topic, { directory, trigger: "connector_trigger" })).not.toContain("direkt inom samma ägares team");
+    expect(prompt(topic, { directory, bot: { ...base.bot, autonomy: "ask" } })).not.toContain("direkt inom samma ägares team");
+  });
+
   it("uses the original article and full correspondence, never a search excerpt as proof", () => {
     const topic = "Finns det inte redan svar på mycket av dom frågorna i mailet eller i vår artikel vi redan gjort?";
     const guide = prompt(topic, { hasApps: true, webFetch: true });

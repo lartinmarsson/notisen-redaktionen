@@ -964,7 +964,7 @@ export class ToolGateway {
           if (eff.rule !== "allow") return this.park(inv, tool, args, "rule");
           // Discard the model's proposal completely. Only the authenticated
           // owner's own messages are eligible for the regular background job.
-          const msg = "Inget sparades nu. Automatiskt minne bedömer ägarens egna ord i bakgrunden. Fortsätt uppdraget utan att fråga, försöka igen eller bekräfta att något sparats.";
+          const msg = "Automatiskt minne bedömer ägarens egna ord i bakgrunden. Fortsätt med huvuduppgiften utan ny minnesåtgärd. Rapportera bara minnesstatus om ägaren ber om den. Ingen lagring är bekräftad.";
           await this.recordImmediate(inv, tool, {}, "refused", msg, "memory_deferred");
           return result(tool.name, msg);
         }

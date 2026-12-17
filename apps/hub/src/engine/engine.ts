@@ -301,6 +301,7 @@ export class RunEngine implements AgentEngine {
       steered: boolean;
       blocked: BlockReason | null;
       start: boolean;
+      drain?: boolean;
     };
     for (let attempt = 0; ; attempt++) {
       try {
@@ -320,24 +321,29 @@ export class RunEngine implements AgentEngine {
             .from(runs)
             .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)))
             .for("update");
-          if (active) {
-            // A skill's run starts fresh with the skill attached; it never steers another run.
-            if (input.skillId || claimDecision) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
-            // Steering would invalidate the watch's grant and give the owner its
-            // restricted tools. Keep these messages out of the watch altogether.
-            if (separateOwnerChat(active) && active.botId === bot.id && bot.ownerId === user.id &&
-                active.status !== "waiting_approval" && !reopened.has(active.id)) {
-              if (!STOP_WORDS.test(input.text)) {
-                const message = await insertMessageRow(tx, base);
-                await tx.insert(runQueue).values({ botId: bot.id, threadId, messageId: message.id,
-                  trigger: "message", requestedTier: input.tier ?? null });
-                return { message, runId: null, steered: false, blocked: null, start: false };
-              }
-              // An explicit interruption must still reach the current job immediately.
-              await tx.update(runQueue).set({ status: "cancelled" }).where(and(
-                eq(runQueue.threadId, threadId), eq(runQueue.botId, bot.id),
-                eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));
+          // A skill or a decision starts fresh, never as steering.
+          if (active && (input.skillId || claimDecision)) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
+          const ownerChat = bot.ownerId === user.id && !input.skillId && !claimDecision;
+          const waiting = and(eq(runQueue.threadId, threadId), eq(runQueue.botId, bot.id),
+            eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting"));
+          // The previous run can be complete while its end hooks are still
+          // running. Lock the same first DM as drain() so a follow-up cannot
+          // overtake its question in that gap, even with concurrent drains.
+          const [pending] = !active && ownerChat ? await tx.select({ id: runQueue.id })
+            .from(runQueue).where(waiting).orderBy(asc(runQueue.createdAt), asc(runQueue.id))
+            .limit(1).for("update") : [];
+          if (pending || (ownerChat && active && separateOwnerChat(active) && active.botId === bot.id &&
+              active.status !== "waiting_approval" && !reopened.has(active.id))) {
+            if (!STOP_WORDS.test(input.text)) {
+              const message = await insertMessageRow(tx, base);
+              await tx.insert(runQueue).values({ botId: bot.id, threadId, messageId: message.id,
+                trigger: "message", requestedTier: input.tier ?? null });
+              return { message, runId: null, steered: false, blocked: null, start: false, drain: !active };
             }
+            // An explicit interruption must still reach the current job immediately.
+            await tx.update(runQueue).set({ status: "cancelled" }).where(waiting);
+          }
+          if (active) {
             const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
             if (input.important && !active.important) await tx.update(runs).set({ important: true }).where(eq(runs.id, active.id));
             return { message, runId: active.id, steered: true, blocked: null, start: false };
@@ -378,6 +384,7 @@ export class RunEngine implements AgentEngine {
     }
 
     publishMessageCreated(this.app, bot, outcome.message);
+    if (outcome.drain) await this.drain(threadId);
     if (outcome.blocked) await this.explainBlocked(bot, threadId, outcome.blocked);
     if (outcome.runId && (outcome.start || reopened.has(outcome.runId))) this.launch(outcome.runId, bot.id);
     return { message: outcome.message, runId: outcome.runId, steered: outcome.steered };

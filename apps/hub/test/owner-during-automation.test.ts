@@ -50,7 +50,7 @@ async function handoff(botId: string, routineId: string) {
   expect(result.kind).toBe("started");
 }
 
-it.each(["social", "handoff", "stop"] as const)(
+it.each(["social", "handoff", "stop", "before drain"] as const)(
   "keeps private owner messages separate during background work (%s)", async mode => {
     const { db, engine } = t.hub.ctx;
     const bot = await owner.createBot(t, { selfCheck: "off" });
@@ -67,8 +67,7 @@ it.each(["social", "handoff", "stop"] as const)(
     }
     t.script.push({ text: "Här är anteckningen." });
 
-    // Hold the first model turn so the two authenticated DM requests overlap a
-    // running automation deterministically, without timers or live Slack access.
+    // Hold the first model turn until at least one authenticated DM is queued.
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const stream = t.script.streamTurn.bind(t.script);
@@ -76,6 +75,8 @@ it.each(["social", "handoff", "stop"] as const)(
       await gate;
       return stream(req);
     });
+    let finish!: () => void;
+    const beforeDrain = new Promise<void>(resolve => { finish = resolve; });
     try {
       if (mode === "handoff") {
         await handoff(bot.id, id);
@@ -92,12 +93,30 @@ it.each(["social", "handoff", "stop"] as const)(
       expect(active!.trigger).toBe(mode === "handoff" ? "handoff" : "routine");
       if (mode === "handoff") expect(await newsContext(db, active!, owner.user.id)).toMatchObject({ role: "editor" });
       const first = await owner.send(bot.id, one);
+      expect(first).toMatchObject({ runId: null, steered: false });
+      if (mode === "before drain") {
+        // The run has committed its terminal state, but its final bookkeeping
+        // has not yet started the earlier DM. A follow-up must not overtake it.
+        const service = t.hub.ctx.routines;
+        const runEnded = service.runEnded.bind(service);
+        const ending = vi.spyOn(service, "runEnded").mockImplementationOnce(async (run, end) => {
+          await beforeDrain;
+          return runEnded(run, end);
+        });
+        release();
+        await vi.waitFor(() => expect(ending).toHaveBeenCalled(), { timeout: 5000 });
+        expect(await jobs()).toMatchObject([{ id: active!.id, status: "completed" }]);
+        expect(await queued()).toMatchObject([{ messageId: first.messageId, status: "waiting" }]);
+      }
       const second = await owner.send(bot.id, two);
       const ids = [first.messageId, second.messageId];
-      for (const dm of [first, second]) expect(dm).toMatchObject({ runId: null, steered: false });
-      await engine.drainAll();
-      expect(await jobs()).toHaveLength(1);
-      expect(await queued()).toMatchObject(ids.map(messageId => ({ messageId, status: "waiting" })));
+      expect(second.steered).toBe(false);
+      if (mode !== "before drain") {
+        expect(second.runId).toBeNull();
+        await engine.drainAll();
+        expect(await jobs()).toHaveLength(1);
+        expect(await queued()).toMatchObject(ids.map(messageId => ({ messageId, status: "waiting" })));
+      }
 
       if (mode === "stop") {
         expect(await owner.send(bot.id, "Stopp!")).toMatchObject({ steered: true, runId: active!.id });
@@ -105,6 +124,7 @@ it.each(["social", "handoff", "stop"] as const)(
         t.script.push({ text: "Stoppat." }, { text: "Stoppat." });
       }
       release();
+      finish();
       await engine.idle();
       await engine.drainAll();
       await engine.idle();
@@ -149,6 +169,7 @@ it.each(["social", "handoff", "stop"] as const)(
       }
     } finally {
       release();
+      finish();
       await engine.idle();
       await db.delete(routines).where(eq(routines.id, id));
     }

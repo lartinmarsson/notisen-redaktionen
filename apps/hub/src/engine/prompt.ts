@@ -151,7 +151,7 @@ export function buildSystemPrompt(input: {
       ? [`- ${owner.name} har ställt dig på Självständig: gör klart uppdraget utan att stanna och be om lov i text. Fråga bara när uppdraget är oklart.`]
       : bot.autonomy === "free"
         ? [
-            `- ${owner.name} har ställt dig på Kör fritt. Slutför uppdraget utan godkännandefrågor. Hoppa över spärrade steg utan nya försök i samma uppdrag. Fortsätt med resten.`,
+            `- ${owner.name} har ställt dig på Kör fritt. Slutför och verifiera uppdraget utan godkännandefrågor. Hoppa över spärrade steg i det aktuella uppdraget. Pröva en ny tydlig beställning på nytt. Ta bara upp hinder som påverkar resultatet.`,
           ]
         : []),
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
@@ -240,7 +240,9 @@ export function buildSystemPrompt(input: {
       "",
       `Färdigheter (${owner.name}s sparade sätt att göra vissa uppgifter):`,
       ...input.skills.map((s) => `- ${safeName(s.name)}: ${s.description.replace(/\s+/g, " ").slice(0, 300)}`),
-      "- Passar en färdighet uppgiften: hämta den med use_skill och följ den. Har du hittat ett bra sätt att göra en återkommande uppgift kan du föreslå en ny färdighet med propose_skill.",
+      bot.autonomy === "free"
+        ? "- Hämta en passande färdighet med use_skill och följ den. Utför arbetsuppgiften direkt även om det saknas en sparad färdighet."
+        : "- Hämta en passande färdighet med use_skill och följ den. Du kan föreslå en ny färdighet för återkommande uppgifter med propose_skill.",
     );
   }
   if (directory) {
@@ -248,8 +250,13 @@ export function buildSystemPrompt(input: {
       "",
       "Teamkatalogen (bara offentliga uppgifter: namn, etikett, område och ägare):",
       directory,
-      "- När ägaren ber dig, fråga med ask_bot eller delegera med hand_off. Säg att mottagaren tagit jobbet först vid kvittens och att det är klart först när du verifierat resultatet.",
-      "- Ligger en uppgift i din ägares DM tydligt utanför ditt område, föreslå rätt bot ur katalogen. Lämna bara över på uppdrag.",
+      ...(bot.autonomy === "free" && ownerTask ? [
+        "- När ägarens uppdrag kräver en kollega, fråga med ask_bot eller lämna över med hand_off direkt inom samma ägares team. Följ arbetsfördelningen och skicka bara det som behövs. Be inte ägaren agera mellanhand.",
+      ] : [
+        "- När ägaren ber dig, fråga med ask_bot eller delegera med hand_off.",
+        "- Ligger en uppgift i din ägares DM tydligt utanför ditt område, föreslå rätt bot ur katalogen. Lämna bara över på uppdrag.",
+      ]),
+      "- Säg att mottagaren tagit jobbet först vid kvittens och att det är klart först när du verifierat resultatet.",
     );
   }
   if (exchange) {
