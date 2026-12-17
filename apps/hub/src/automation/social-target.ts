@@ -24,11 +24,13 @@ const account = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
 const post = z.string().regex(/^[0-9a-f]{24}$/u);
 const pair = z.string().regex(/^\d{1,32}_\d{1,32}$/u);
 const link = (id: string) => "https://www.facebook.com/" + id;
-const author = z.object({ id: z.string().regex(/^\d{1,32}$/u), name: z.string().min(1) });
+// Relay can omit the name of an unrelated account or send a sticker without text.
+// The target itself must still have its exact byline and message on both reads.
+const author = z.object({ id: z.string().regex(/^\d{1,32}$/u), name: z.string().min(1).nullable() });
 const created = z.string().transform(s => s.replace(/([+-]\d\d)(\d\d)$/u, "$1:$2"))
   .pipe(z.iso.datetime({ offset: true })).transform(s => Date.parse(s)).pipe(z.int());
 const comment = z.object({
-  id: pair, message: z.string(), from: author, createdTime: created, isHidden: z.boolean(),
+  id: pair, message: z.string().nullable(), from: author, createdTime: created, isHidden: z.boolean(),
   truncated: z.literal(false).optional(),
 });
 const listed = comment.extend({
@@ -86,7 +88,7 @@ export async function resolveSocialTarget(candidate: Candidate | CommentLookup, 
     if (owner.slug !== site) return null;
     const rows = data.comments.map(row => listed.parse(row));
     if (new Set(rows.map(row => row.id)).size !== rows.length) return null;
-    const [item, duplicate] = rows.filter(row => commentDigest(row.from.name, row.message) === digest &&
+    const [item, duplicate] = rows.filter(row => row.from.name && row.message && commentDigest(row.from.name, row.message) === digest &&
       row.createdTime >= time - 90_000 && row.createdTime <= time + 5_000);
     if (!item || duplicate || item.isFromPage || (item.isHidden && !includeHidden) || item.parentCommentId === item.id) return null;
     const origin = { site, accountId: owner.accountId, postId: item.postId, platformPostId: item.platformPostId };
@@ -121,7 +123,8 @@ export async function socialState(target: SocialTarget, read: Read): Promise<"hi
       if (seen.size + pending.length + item.replies.length >= limit) return "unknown";
       for (const reply of item.replies) pending.push({ raw: reply, parent: item.id });
       if (item.id !== t.commentId) continue;
-      if (item.url !== t.link || item.from.isOwner || fingerprint(t, item, item.parentId) !== t.digest) return "unknown";
+      if (!item.from.name || !item.message || item.url !== t.link || item.from.isOwner ||
+          fingerprint(t, item, item.parentId) !== t.digest) return "unknown";
       state = item.isHidden ? "hidden" : item.canHide ? "visible" : "unknown";
     }
     return state;

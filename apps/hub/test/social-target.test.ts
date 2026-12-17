@@ -55,6 +55,19 @@ it("finds replies only with the verified parent and rejects duplicates throughou
   expect(await resolveSocialTarget(candidate, stub(listed, { ...post, comments: [tree] }))).toBeNull();
 });
 
+it("handles an unrelated sticker and deleted byline but requires complete target data", async () => {
+  const sticker = { ...item, id: "101_800", message: null };
+  const noName = { ...item, id: "101_801", from: { ...item.from, name: null } };
+  const tree = { ...post, comments: [sticker, noName, { ...item, isHidden: true }] };
+  const input = { ...listed, comments: [{ ...feed, isHidden: true }] };
+  const result = await resolveSocialTarget(candidate, stub(input, tree), true);
+  expect(result?.alreadyHidden).toBe(true);
+  for (const bad of [sticker, noName]) {
+    const broken = { ...post, comments: [{ ...bad, id: item.id, isHidden: true }] };
+    expect(await resolveSocialTarget(candidate, stub(input, broken), true)).toBeNull();
+  }
+});
+
 it("requires a unique, eligible, exact account match in the Slack time window", async () => {
   for (const delta of [-90_001, -90_000, 5_000, 5_001]) {
     const createdTime = new Date(time + delta).toISOString();

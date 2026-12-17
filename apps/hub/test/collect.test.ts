@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { signWebhook } from "../src/automation/webhooks.js";
-import { bots, botConnectors, connectorConnections, connectors, connectorTools, toolCalls, webhookEvents } from "../src/db/schema.js";
+import { bots, botConnectors, connectorConnections, connectors, connectorTools, toolCalls, webhookEvents, webhooks } from "../src/db/schema.js";
 import { collectNames, grantCollect, parseCollect } from "../src/gateway/collect.js";
 import { webFetchTool, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
 import { sha256 } from "../src/lib/crypto.js";
@@ -73,22 +73,24 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
     }
     const task = "Läs verifierade händelser för Notisen";
     const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ name, args }] });
-    for (const scenario of ["success", "missing", "lost", "invisible", "nosync", "existing", "wrong"]) {
+    for (const scenario of ["success", "missing", "lost", "invisible", "nosync", "existing", "wrong", "stalled"]) {
       id = "sty_" + scenario;
       article = randomUUID();
       live = done = false;
       writes.length = 0;
       const { webhook, secret } = (await owner.post("/bots/" + bot.id + "/webhooks", { name: id, task })).body;
       await grantCollect(db, { ownerId: owner.user.id, botId: bot.id, hookId: webhook.id, automatic: true, taskHash: sha256(task) });
-      t.script.push(call("leif__story", { id }), call("web_fetch", { url }), call("riks__search_articles", { query: "bank" }),
+      const publish = () => t.script.push(call("leif__story", { id }), call("web_fetch", { url }), call("riks__search_articles", { query: "bank" }),
         call("riks__search_images", { query: "bank" }), call("riks__create_article", { event_id: scenario === "wrong" ? "sty_fake" : id,
           title: "Test", lede: "En nyhet", content_html: "<p>Artikel</p>", status: "draft", image_ok: true,
           author_slug: "martin-larsson", image: scenario === "missing" ? null : image }), { text: "Klar" });
+      if (scenario === "stalled") t.script.push(call("leif__story", { id }), { text: "Signaturen kunde inte verifieras." });
+      else publish();
       const body = JSON.stringify({ ...sample, story_id: id });
-      const ts = String(Math.floor(Date.now() / 1000));
-      const send = () => fetch(t.baseUrl + "/hooks/" + webhook.id, { method: "POST", body, headers: { "content-type": "application/json",
+      let ts = String(Math.floor(Date.now() / 1000));
+      const send = (suffix = "") => fetch(t.baseUrl + "/hooks/" + webhook.id, { method: "POST", body, headers: { "content-type": "application/json",
         "x-redaktionen-timestamp": ts, "x-redaktionen-signature": signWebhook(secret, ts, body),
-        "x-redaktionen-event-id": "leif:notisen.se:collect:" + id } });
+        "x-redaktionen-event-id": "leif:notisen.se:collect:" + id + suffix } });
       expect((await send()).status).toBe(202);
       await send();
       const events = () => db.select().from(webhookEvents).where(eq(webhookEvents.webhookId, webhook.id));
@@ -101,6 +103,22 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
         : scenario === "invisible" ? ["create_article", "publish_article"] : scenario === "lost" ? ["create_article"] : []);
       expect(rows[0]!.status, id + debug).toBe(scenario === "success" ? "completed" : "failed");
       expect(done).toBe(scenario === "success");
+      if (scenario === "stalled" || scenario === "success") {
+        const [h] = await db.select().from(webhooks).where(eq(webhooks.id, webhook.id));
+        const retryRunId = rows[0]!.runId!;
+        const grant = grantCollect(db, { ownerId: owner.user.id, botId: bot.id, hookId: webhook.id, automatic: false,
+          taskHash: sha256(h!.task), retryRunId });
+        if (scenario === "success") {
+          await expect(grant).rejects.toThrow("före skrivning");
+          continue;
+        }
+        await grant;
+        publish();
+        ts = String(Number(ts) + 1);
+        expect((await send(":retry:" + retryRunId)).status).toBe(202);
+        await vi.waitFor(async () => expect((await events()).some(e => e.status === "completed")).toBe(true), { timeout: 10000 });
+        expect(writes).toEqual(["create_article", "publish_article", "set_status"]);
+      }
     }
   } finally { source.mockRestore(); await t.close(); }
 }, 60000);

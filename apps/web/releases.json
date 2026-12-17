@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.40",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Rätt underlag för Ricke och Rille",
+    "changes": [
+      "Ricke får besked om att Stringer redan kontrollerat signaturen. Varje Collect-kort behandlas separat.",
+      "En dekal eller ett saknat namn i ett annat svar hindrar inte Rille från att kontrollera rätt kommentar."
+    ]
+  },
+  {
     "version": "0.1.39",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",
