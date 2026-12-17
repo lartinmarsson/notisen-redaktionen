@@ -106,6 +106,8 @@ export interface RunState {
   compactedAt?: number;
   /** The run waited for the owner (a card their new message closed): that message is not an interjection in ongoing work. */
   cardClosedByMessage?: boolean;
+  /** A request for options alone cannot trigger any other tool before a reply. */
+  buttonRequest?: boolean;
   /** The self-check (L-01) has run for this run; it runs at most once, and so does its correction. */
   checked?: boolean;
   /**

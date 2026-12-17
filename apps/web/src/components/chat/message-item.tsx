@@ -14,6 +14,7 @@ import { BotAvatar } from "../ui/avatar";
 import { Button, IconButton } from "../ui/button";
 import { TextArea } from "../ui/field";
 import { Markdown } from "./markdown";
+import { AnswerText } from "./work-details";
 import { ReportDecisionCard } from "./report-decision-card";
 import { BoardPostMessageCard, BotQuestionMessageCard, HandoffMessageCard } from "./special-messages";
 import { AutomationMessageCard } from "../proactive/automation-messages";
@@ -173,6 +174,7 @@ function StreamingReply({ text }: { text: string }) {
 type Props = {
   message: Message;
   bot: Speaker;
+  /** The owner's steering message or the answer to an assignment they steered. */
   steered: boolean;
   /** A person's message sent as Viktigt. */
   important?: boolean;
@@ -332,7 +334,7 @@ export const MessageItem = memo(function MessageItem({
     );
   }
 
-  if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} />;
+  if (message.kind === "handoff") return <HandoffMessageCard message={message} anchor={anchor} ring={ring} highlighted={highlighted} />;
   if (message.kind === "board_post") return <BoardPostMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind === "bot_question") return <BotQuestionMessageCard message={message} anchor={anchor} ring={ring} />;
   if (message.kind !== "chat") return <AutomationMessageCard message={message} botId={bot.id} anchor={anchor} ring={ring} />;
@@ -430,7 +432,7 @@ export const MessageItem = memo(function MessageItem({
             className={replyStyle}
             data-testid="bot-bubble"
           >
-            {message.text ? <Markdown text={message.text} /> : <span className="text-text-3">(tomt svar)</span>}
+            <AnswerText message={message} run={steered ? undefined : run} highlighted={highlighted} />
           </div>
         )}
         {!streaming && <FileChips files={message.files} className="mt-1.5" />}

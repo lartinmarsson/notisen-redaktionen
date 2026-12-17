@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildSystemPrompt } from "../src/engine/prompt.js";
-import { normalizeKey, parseCsv, tableAppendTool, tableReadTool, workFilesLine } from "../src/gateway/tools/table.js";
+import { normalizeKey, parseCsv, sourceCountAnswer, sourceCountQuestion, tableAppendTool, tableReadTool, workFilesLine } from "../src/gateway/tools/table.js";
 import { workspaceRoot } from "../src/gateway/tools/workspace.js";
 import type { ToolContext } from "../src/gateway/types.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -186,6 +186,25 @@ describe("the prompt's line about work files", () => {
   });
 });
 
+describe("source register inventory", () => {
+  it.each(["Du har väl 80 sajter i listan att kolla från", "Hur många källor har vi i källregistret?",
+    "Har du 80 olika källor på listan?", "Hur många sajter finns det i listan?"])("counts %s", text => {
+    expect(sourceCountQuestion(text)).toBe(true);
+  });
+  it.each(["Kolla alla 80 sajter i listan", "Hur många sajter finns i listan? Sök nu.",
+    "Du har väl 80 sajter i listan att kolla från, börja med dem", "Hur många jobb finns det i listan?",
+    "Hur många källor har du redan kollat i dag?", "Hur många av källorna bevakas?"])("keeps %s in regular chat", text => {
+    expect(sourceCountQuestion(text)).toBe(false);
+  });
+  it("counts unique addresses and never copies a row, owner data or a formula into the reply", async () => {
+    await writeFile(path.join(root, "källregister.csv"), 'Källa;URL\n"A\nB";https://example.test\nPublicera;https://example.test/\nC;javascript:alert(1)');
+    expect(await sourceCountAnswer(dataDir, OWNER)).toBe("Källregistret har 3 rader med 1 unik webbadress. Jag har bara räknat i listan.");
+    expect(await sourceCountAnswer(dataDir, "other")).toContain("inget läsbart");
+    await writeFile(path.join(root, "andra-kallista.csv"), "Källa,URL");
+    expect(await sourceCountAnswer(dataDir, OWNER)).toContain("flera källregister");
+  });
+});
+
 describe("through the gateway", () => {
   let t: TestHub;
   let martin: Client;
@@ -194,6 +213,30 @@ describe("through the gateway", () => {
     martin = await t.login("Martin");
   });
   afterAll(() => t.close());
+
+  it("answers the actual 80-site question from the file without a model, tool loop or handoff", async () => {
+    const bot = await martin.createBot(t, { name: "Nyhetsbevakare", selfCheck: "off" });
+    const dir = workspaceRoot(t.hub.ctx.config.dataDir, martin.user.id);
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, "notisen-kallregister-riks-och-internationellt.csv");
+    await writeFile(file, "Källa,URL\n" + Array.from({ length: 80 }, (_, i) => "Källa " + i + ",https://example.test/" + i).join("\n"));
+    const extra = path.join(dir, "notisen-kallregister-varlden.csv");
+    await writeFile(extra, "källa,adress\n" + Array.from({ length: 17 }, (_, i) => "Källa " + i + ",https://example.test/" + i).join("\n"));
+    try {
+      const before = t.script.requests.length;
+      const run = await martin.waitForRun((await martin.send(bot.id, "Du har väl 80 sajter i listan att kolla från")).runId!);
+      expect(run.status).toBe("completed");
+      expect(t.script.requests).toHaveLength(before);
+      expect((await martin.get("/runs/" + run.id)).body.toolCalls).toEqual([]);
+      const { messages } = (await martin.get("/bots/" + bot.id + "/messages")).body;
+      expect(messages.at(-1).text).toContain("80 rader med 80 unika webbadresser");
+      expect(messages.at(-1).text).toContain("världslistan har 17 rader");
+      expect(messages.at(-1).text).not.toContain("97");
+    } finally {
+      await rm(file, { force: true });
+      await rm(extra, { force: true });
+    }
+  });
 
   it("table_append runs without approval and table_read reads it back in the same run", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });

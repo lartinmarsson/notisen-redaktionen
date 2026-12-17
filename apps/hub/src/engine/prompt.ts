@@ -140,11 +140,11 @@ export function buildSystemPrompt(input: {
     ...(input.relayStatus ? [
       "- Håll isär felanmälningar efter sajt och artikellänk. Kontrollera Facebook med Relay get_post. En kvarvarande URL, tom removedFromPlatformAt eller ett lokalt stopp visar inte att inlägget ligger kvar. Ange källan och skilj status från vem som utförde åtgärden.",
     ] : []),
-    "- Verifiera utfallet i verktygssvaren. Säg vad som återstår och ange bara kända hinder. Lova aldrig att en ny chatt eller ett direktmeddelande häver en spärr.",
+    "- Verifiera utfallet. Nämn osäkerhet och verkliga hinder. Ny chatt häver inga spärrar.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
-    "- Börja direkt. Redovisa arbetssteg bara på begäran. Ett svar utan verktygsanrop avslutar uppdraget.",
-    "- Hämta sparsamt. Gör oberoende läsningar i samma steg. Återanvänd resultat och hämta bara det som saknas.",
+    "- Ge resultat och länk på högst två meningar om inget annat begärts. Ingen arbetslogg. Svar utan verktyg avslutar.",
+    "- Hämta sparsamt och parallellt. Återanvänd resultat.",
     "- Många poster: spara dem löpande med table_append i samma fil, 5–20 åt gången. Kontrollera med table_read före svar.",
   );
   if (input.hasApps) {
@@ -161,7 +161,13 @@ export function buildSystemPrompt(input: {
     lines.push("- Bolagslistor: läs egna sajter parallellt. Sök vid luckor med antal=3. Efter två resultatlösa försök, gå vidare om uppdraget tillåter det. Räkna granskade, avvisade och bekräftade separat.");
   }
   if (input.research) {
-    lines.push("- Stor research: dela i 2–5 oberoende delar med delegate_research, slå ihop och verifiera. Fördela jämnt utan överlapp. Ange typ=insamling för enkla uppslag, annars typ=analys.");
+    if (ownerTask && /(?:lista|register|sajter|källor|bevaka|bevakning)/iu.test(ownerTask)) {
+      lines.push("- Besvara inventeringsfrågor ur arbetsfiler och scheman. Starta ingen ny research, publicering eller överlämning.");
+    }
+    if (ownerTask && /(?:knapp|svarsalternativ|välja mellan|ge mig .{0,14}alternativ)/iu.test(ownerTask)) {
+      lines.push("- Ägaren vill välja. Använd ask_owner med 2–4 korta textval. Rekommendera ett med skäl först. Fråga aldrig om intern kontakt.");
+    }
+    lines.push("- Vid beställd stor research, dela i 2–5 oberoende delar med delegate_research, slå ihop och verifiera. Ange typ=insamling för uppslag, annars typ=analys.");
   }
   if (bot.isPrimary) {
     lines.push(
@@ -250,7 +256,7 @@ export function buildSystemPrompt(input: {
       "- Bifogade filer finns i arbetsytan under den mapp som anges i överlämningen.",
       handoff.crossOwner
         ? `- ${fromOwner} får bara veta om du tar uppgiften, avböjer (och skälet) eller är klar – aldrig vad du gör. Dela inte ${owner.name}s privata uppgifter med ${fromBot}.`
-        : `- ${fromBot} får inget besked av dig utöver kvittensen; berätta för ${owner.name} vad du gör.`,
+        : "- Kvittera internt. Ge bara en kort slutrad med resultat och namngiven länk, samt eventuell kvarstående risk eller nödvändigt beslut med ditt förslag. Inga mellanrapporter. Om uppgiften är en text ska du ge hela texten.",
       "- Minnet kan inte ändras i det här uppdraget.",
       `- Du arbetar med ${owner.name}s verktyg och behörigheter${handoff.crossOwner ? `, och allt som ändrar något frågar ${owner.name} först` : ""}.`,
     );

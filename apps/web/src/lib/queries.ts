@@ -626,6 +626,9 @@ function messageAhead(held: Message, fetched: Message): boolean {
 export function keepReportDecision(held: Message, next: Message): Message {
   const previous = held.reportDecision;
   const incoming = next.reportDecision;
+  if (previous?.options.some(o => o.id === "hide_comment") && incoming?.options.some(o => o.id === "check_comment")) {
+    return { ...next, text: held.text, reportDecision: previous };
+  }
   if (!previous?.selected && !previous?.draft) return next;
   if (!incoming) return { ...next, reportDecision: previous };
   const stale = previous.selected && (previous.selected !== incoming.selected || (previous.result && !incoming.result));

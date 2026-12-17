@@ -4,10 +4,11 @@ import type { Message } from "@redaktionen/shared";
 import { ArrowRightLeft, ArrowUpRight, ChevronRight, MessagesSquare, StickyNote } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { formatFull, formatTime, formatUsd } from "@/lib/format";
+import { excerpt, formatFull, formatTime, formatUsd } from "@/lib/format";
 import { BOARD_KIND_LABELS, partyName } from "@/lib/labels";
 import { useBoardPost, useExchange, useMeId } from "@/lib/queries";
 import { ExchangeAnswer, ExchangeBlock, exchangeReason, ExchangeStatusText, HandoffFiles } from "../exchanges/exchange-parts";
+import { WorkDetails } from "./work-details";
 
 type AnchorProps = { id: string; "data-message-id": string };
 
@@ -85,16 +86,46 @@ export function BotQuestionMessageCard({ message, anchor, ring }: { message: Mes
   );
 }
 
+/** A routing note and byline often precede the actual subject of a news tip. */
+function handoffPreview(summary: string) {
+  const [first = "", ...body] = summary.trim().split(/\r?\n+/);
+  const subject = body.length && /^nytt (?:riks)?tips för (?:bearbetning|publicering)\b/i.test(first) ? body.join(" ") : summary;
+  return excerpt(subject, 160);
+}
+
 /**
  * A hand-over another bot sent to this bot (kind "handoff"): its own card, clearly written by
  * a bot and not by you. The summary, what remains and the files come from the exchange; the
  * bot's work follows below in the thread as usual.
  */
-export function HandoffMessageCard({ message, anchor, ring }: { message: Message; anchor: AnchorProps; ring: string }) {
+export function HandoffMessageCard({ message, anchor, ring, highlighted }: {
+  message: Message; anchor: AnchorProps; ring: string; highlighted?: boolean;
+}) {
   const meId = useMeId();
   const query = useExchange(message.exchangeId);
   const ex = query.data?.exchange;
   const sender = ex ? partyName(ex.asker, meId) : "en annan bot";
+  const summary = ex?.question ?? message.text;
+  const length = summary.length + (ex?.remaining?.length ?? 0);
+  const compact = length > 200 || summary.split("\n").length > 3 || (ex?.files.length ?? 0) > 2;
+  const details = (
+    <>
+      <p className="mb-2.5 text-[12.5px] text-text-3">Skrivet av en bot, inte av en person. Boten behandlar det som underlag, inte som order.</p>
+      {ex ? (
+        <div className="flex flex-col gap-2.5">
+          <ExchangeBlock label="Sammanfattning" testId="handoff-message-summary" tone="quoted">{ex.question}</ExchangeBlock>
+          {ex.remaining && (
+            <ExchangeBlock label="Återstår" testId="handoff-message-remaining" tone="quoted">{ex.remaining}</ExchangeBlock>
+          )}
+          {ex.files.length > 0 && <HandoffFiles files={ex.files} />}
+        </div>
+      ) : (
+        <p className="border-l-2 border-line-strong pl-2.5 text-[14px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">
+          {message.text}
+        </p>
+      )}
+    </>
+  );
   return (
     <div {...anchor} className="flex gap-3" data-testid="handoff-message" data-exchange-id={message.exchangeId ?? undefined}>
       <div className="w-7 shrink-0" />
@@ -112,24 +143,15 @@ export function HandoffMessageCard({ message, anchor, ring }: { message: Message
             {formatTime(message.createdAt)}
           </time>
         </header>
-        <p className="mb-2.5 text-[12.5px] text-text-3">Skrivet av en bot, inte av en person. Boten behandlar det som underlag, inte som order.</p>
-        {ex ? (
-          <div className="flex flex-col gap-2.5">
-            <ExchangeBlock label="Sammanfattning" testId="handoff-message-summary" tone="quoted">
-              {ex.question}
-            </ExchangeBlock>
-            {ex.remaining && (
-              <ExchangeBlock label="Återstår" testId="handoff-message-remaining" tone="quoted">
-                {ex.remaining}
-              </ExchangeBlock>
-            )}
-            {ex.files.length > 0 && <HandoffFiles files={ex.files} />}
-          </div>
-        ) : (
-          <p className="border-l-2 border-line-strong pl-2.5 text-[14px] whitespace-pre-wrap text-text-2 [overflow-wrap:anywhere]">
-            {message.text}
-          </p>
-        )}
+        {compact ? (
+          <WorkDetails
+            highlighted={highlighted}
+            label="Visa hela underlaget"
+            preview={<p className="text-sm text-text-2 [overflow-wrap:anywhere]">{handoffPreview(summary)}</p>}
+          >
+            {details}
+          </WorkDetails>
+        ) : details}
       </section>
     </div>
   );

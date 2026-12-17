@@ -109,6 +109,8 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const prevFirstTop = useRef<number | null>(null);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  // An automatic run can become a direct conversation when its owner steers it.
+  const steeredRuns = useMemo(() => new Set(messages.filter(m => m.senderType === "user" && m.steered && m.runId).map(m => m.runId)), [messages]);
 
   // This browser is set to keep the steps in the chat, as they were before (STEPS_IN_CHAT_KEY).
   const [stepsInChat, setStepsInChat] = useState(false);
@@ -253,6 +255,13 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     <div
       ref={scroller}
       onScroll={onScroll}
+      onClickCapture={(event) => {
+        // Reading an expanded report should start where it opened. Otherwise the resize
+        // observer pins the view to the report's last line, particularly on a phone.
+        if (!(event.target as Element).closest("[data-work-toggle]")) return;
+        atBottom.current = false;
+        requestAnimationFrame(onScroll);
+      }}
       className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
       style={{ marginBottom: "var(--stringer-notice-height, 0px)" }}
       data-testid="transcript"
@@ -328,7 +337,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   bot={speakerFor(item.message)}
                   groupNames={groupNames}
                   threadKey={threadKey}
-                  steered={item.steered}
+                  steered={item.steered || (!!item.run && steeredRuns.has(item.run.id))}
                   important={item.important}
                   run={item.run}
                   steps={item.run ? stepsByRun.get(item.run.id) : undefined}

@@ -3,6 +3,15 @@ import { sha256 } from "../lib/crypto.js";
 
 type Read = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 type Candidate = { site: string; author: string; text: string; time: number };
+export type CommentLookup = { site: string; time: number; digest: string };
+const commentDigest = (author: string, text: string) => sha256(JSON.stringify([author, text]));
+
+export function commentLookup(candidate: Candidate): CommentLookup | null {
+  const { author, text, time, site } = candidate;
+  if (!slug.safeParse(site).success ||
+      !author.trim() || !text.trim() || !Number.isSafeInteger(time) || time <= 0) return null;
+  return { site, time, digest: commentDigest(author, text) };
+}
 export type SocialTarget = {
   accountId: string; site: string; postId: string; platformPostId: string;
   commentId: string; digest: string; link: string;
@@ -61,10 +70,11 @@ function fingerprint(origin: z.infer<typeof scope>, item: z.infer<typeof comment
 
 /** A Slack notification is a search hint only. The account feed and a fresh per-post
  * read must independently identify the same visible, moderatable Facebook comment. */
-export async function resolveSocialTarget(candidate: Candidate, read: Read): Promise<SocialTarget | null> {
+export async function resolveSocialTarget(candidate: Candidate | CommentLookup, read: Read): Promise<SocialTarget | null> {
   try {
-    const { site, author: name, text, time } = candidate;
-    if (!slug.safeParse(site).success || !name.trim() || !text.trim() || !Number.isSafeInteger(time) || time <= 0) return null;
+    const lookup = "digest" in candidate ? candidate : commentLookup(candidate);
+    if (!lookup || !slug.safeParse(lookup.site).success) return null;
+    const { site, time, digest } = lookup;
     const data = readPage(await read("relay__list_account_comments", {
       accountId: site, limit, includeHidden: true, since: new Date(time - 120_000).toISOString(),
     }));
@@ -73,7 +83,7 @@ export async function resolveSocialTarget(candidate: Candidate, read: Read): Pro
     if (owner.slug !== site) return null;
     const rows = data.comments.map(row => listed.parse(row));
     if (new Set(rows.map(row => row.id)).size !== rows.length) return null;
-    const [item, duplicate] = rows.filter(row => row.message === text && row.from.name === name &&
+    const [item, duplicate] = rows.filter(row => commentDigest(row.from.name, row.message) === digest &&
       row.createdTime >= time - 90_000 && row.createdTime <= time + 5_000);
     if (!item || duplicate || item.isFromPage || item.isHidden || item.parentCommentId === item.id) return null;
     const origin = { site, accountId: owner.accountId, postId: item.postId, platformPostId: item.platformPostId };

@@ -75,6 +75,38 @@ test("only a structured private report offers actions and its choice survives a 
   await expect(page.getByTestId("user-message")).toHaveCount(0);
 });
 
+test("rechecking a missing comment refreshes the same card and requires a separate decision", async ({ page }) => {
+  const pending = {
+    question: "Kontrollera kommentaren på testnytt igen?",
+    options: [{ id: "check_comment", label: "Kontrollera igen i Relay" }, { id: "keep_comment", label: "Låt den stå kvar" }],
+  };
+  const message = { ...botMessage("Jag kunde inte bekräfta exakt vilken kommentar det gäller."), reportDecision: pending };
+  const choices: unknown[] = [];
+  await page.routeWebSocket("**/ws", () => {});
+  await page.route("**/api/bots/*/messages?*", route => {
+    message.senderBotId = new URL(route.request().url()).pathname.split("/")[3]!;
+    return route.fulfill({ json: { messages: [message], runs: [], toolCalls: [], approvals: [], nextBefore: null, nextAfter: null } });
+  });
+  await page.route("**/api/bots/*/reports/*/decision", route => {
+    choices.push(route.request().postDataJSON());
+    message.reportDecision = {
+      question: "Hur gör vi med kommentaren på testnytt?",
+      options: [{ id: "hide_comment", label: "Dölj kommentaren" }, pending.options[1]!],
+    };
+    message.text = "Lalle föreslår att dölja kommentaren. [Visa kommentaren på Facebook](https://www.facebook.com/456_789)";
+    return route.fulfill({ json: { decision: message.reportDecision } });
+  });
+  await signIn(page, "Martin");
+  const card = page.getByTestId("report-decision");
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("button", { name: /Dölj kommentaren/ })).toHaveCount(0);
+  await card.getByRole("button", { name: /Kontrollera igen i Relay/ }).click();
+  await expect(card.getByRole("button", { name: /Dölj kommentaren/ })).toBeEnabled();
+  await expect(page.getByRole("link", { name: /Visa kommentaren på Facebook/ })).toBeVisible();
+  await expect(page.getByText(/Jag kunde inte bekräfta/)).toHaveCount(0);
+  expect(choices).toEqual([{ choice: "check_comment" }]);
+});
+
 test("a verified Facebook comment offers two choices and sends only the selected action", async ({ page }) => {
   const reportDecision = {
     question: "Hur gör vi med kommentaren på testnytt?",

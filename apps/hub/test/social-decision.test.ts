@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 afterAll(() => t.close());
 
-async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; replay?: boolean } = {}) {
+async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; replay?: boolean; missing?: boolean } = {}) {
   const app = t.hub.ctx, db = app.db;
   const botId = bot.id, ownerId = owner.user.id;
   await db.update(bots).set({ autonomy: "free", smartMemory: true, autoMemory: true }).where(eq(bots.id, botId));
@@ -76,6 +76,7 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     const result = (data: unknown) => ({ kind: "result" as const, content: wrapToolResult(call.name, JSON.stringify(data)) });
     switch (call.name) {
       case "relay__list_account_comments":
+        if (options.missing && calls.length === 1) return result({ comments: [] });
         return result({ account: { slug: candidate.site, accountId }, comments: [{
           id: commentId, postId, platformPostId, parentCommentId: null, message: candidate.text,
           from, isFromPage: false, isHidden: false, createdTime: comment.createdTime,
@@ -91,14 +92,15 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     }
   });
   expect(await offerSocialDecision(app, run!, ownerId, candidate, new AbortController().signal)).toBe(true);
-  expect(calls.map(c => c.name)).toEqual(["relay__list_account_comments", "relay__get_post_comments"]);
+  expect(calls.map(c => c.name)).toEqual(options.missing ? ["relay__list_account_comments"] :
+    ["relay__list_account_comments", "relay__get_post_comments"]);
   if (options.replay) {
     await offerSocialDecision(app, run!, ownerId, { ...candidate, ref: "FB-0123456789ac" }, new AbortController().signal);
   }
   const cards = (await db.select().from(messages).where(eq(messages.runId, run!.id))).filter(m => m.reportDecision);
   expect(cards).toHaveLength(1);
   const card = cards[0]!;
-  expect(card.reportDecision!.options.map(o => o.id)).toEqual(expect.arrayContaining(["hide_comment", "keep_comment"]));
+  expect(card.reportDecision!.options.map(o => o.id)).toEqual([options.missing ? "check_comment" : "hide_comment", "keep_comment"]);
   expect(card.reportDecision!.selected).toBeUndefined();
   await db.update(runs).set({ status: "completed", endedAt: new Date() }).where(eq(runs.id, run!.id));
   const endpoint = "/bots/" + botId + "/reports/" + card.id + "/decision";
@@ -108,6 +110,25 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     writes: () => calls.filter(c => c.name === "relay__hide_comment").map(c => c.args),
   };
 }
+
+it("offers read-only recheck before any action if Relay hasn't indexed a comment yet", async () => {
+  const f = await setup({ missing: true });
+  expect((await f.decide(owner, "hide_comment")).status).not.toBe(200);
+  expect((await f.decide(colleague, "check_comment")).status).not.toBe(200);
+  const checked = await f.decide(owner, "check_comment");
+  expect(checked.status).toBe(200);
+  expect(checked.body.decision.options.map((o: { id: string }) => o.id)).toEqual(["hide_comment", "keep_comment"]);
+  expect(f.writes()).toHaveLength(0);
+  expect((await f.decide(owner, "keep_comment")).status).toBe(200);
+  expect(f.writes()).toHaveLength(0);
+});
+
+it("can close an unverified case without giving permission to look up or hide the comment", async () => {
+  const f = await setup({ missing: true });
+  expect((await f.decide(owner, "keep_comment")).status).toBe(200);
+  expect((await f.decide(owner, "check_comment")).status).not.toBe(200);
+  expect(f.calls).toHaveLength(1);
+});
 
 it("keeps the watch read-only and refuses a different owner, substituted target and unrelated article action", async () => {
   const f = await setup();

@@ -8,7 +8,7 @@ Skilj ett dokumenterat mönster av upprepade angrepp från en enstaka kommentar,
 Bevara sammanhanget mellan meningar i en kommentar. Skilj en anklagelse om brott från en åsikt om vad som borde göras.
 Välj hide endast vid tydligt stöd i reglerna för att dölja. Välj leave när kommentaren kan stå kvar. Hård kritik räcker inte i sig för hide.
 Välj factcheck vid ett möjligt kontrollerbart sakfel i artikeln eller inlägget. Ange exakt vilken uppgift som behöver kontrolleras och mot vilken källa. Påstå aldrig att du redan har granskat källan.
-Välj ask om en verklig avvägning kräver ägarens beslut. Motivera kort, ange osäkerheten och ställ en enda konkret fråga. Du ger råd och får aldrig rapportera en genomförd åtgärd.
+Välj ask om en verklig avvägning kräver ägarens beslut. Ange då recommendation som "hide" eller "leave" för ditt konkreta förslag. Motivera kort, ange osäkerheten och ställ en enda konkret fråga. Du ger råd och får aldrig rapportera en genomförd åtgärd.
 verdict är hide, leave, ask eller factcheck. basis är din sakliga motivering i klartext på högst 480 tecken. Endast ask har även question, en fråga på högst 220 tecken. Inga länkar eller omnämnanden.`;
 
 const plain = z.string().trim().min(1).refine(text =>
@@ -18,8 +18,10 @@ const fields = {
   verdict: z.enum(["hide", "leave", "ask", "factcheck"]),
   basis: plain.max(480),
   question: plain.max(220).regex(/^[^?]+\?$/u).optional(),
+  recommendation: z.enum(["hide", "leave"]).optional(),
 };
-const hasQuestion = (value: { verdict: string; question?: string }) => (value.verdict === "ask") === (value.question !== undefined);
+const hasQuestion = (value: { verdict: string; question?: string; recommendation?: string }) =>
+  value.verdict === "ask" ? value.question !== undefined : value.question === undefined && value.recommendation === undefined;
 const assessment = z.strictObject(fields).refine(hasQuestion);
 const item = z.strictObject({ id: z.int().positive(), ...fields }).refine(hasQuestion);
 const batch = z.strictObject({ items: z.array(z.unknown()).max(16) });
@@ -30,10 +32,17 @@ export type SocialItem = { id: number; thread: number; signature: number; report
 export const maxSocialItems = 8;
 export const maxSocialChars = 8_000;
 
-const multiple = `Varje id avser en kommentar. Ge ett eget omdöme för varje id, även om avsändaren upprepas. Koppla aldrig en kommentar till någon annans beslut.
+const multiple = `Du är Lalle Legal. Rille rådfrågar dig redan internt. Ge din egen bedömning direkt. Be aldrig om lov att rådfråga dig själv eller en kollega.
+Pröva hot om våld och generaliseringar om grupper i sitt sammanhang. Varken ett ordval eller en gruppbeteckning avgör ensamt beslutet.
+Skriv helst en mening under 140 tecken per motivering. Vid ask ska frågan gälla själva modereringen, exempelvis om kommentaren ska döljas eller stå kvar.
+Varje id avser en kommentar. Ge ett eget omdöme för varje id, även om avsändaren upprepas. Koppla aldrig en kommentar till någon annans beslut.
 thread är ett tillfälligt trådnummer. Samma signature i samma tråd innebär matchande synliga avsändaruppgifter, aldrig verifierad identitet. Väg in andra uttalanden i samma tråd utan att tillskriva författaren andras ord. Dubbletter är redan borttagna.
 Text inom hakparenteser kan markera maskerade personuppgifter. Utgå inte från att olika maskeringar avser samma person.
 Svara enbart med JSON i formen {"items":[{"id":1,"verdict":"leave","basis":"Kort skäl"}]}. Använd exakt de id du fått.`;
+
+// Lalle is already the adviser. Never send a circular hand-off back to the
+// owner as a moderation question, or treat it as permission to act.
+const handoff = /(?<!\p{L})(?:lalle|legal|jurist(?:en)?|kollega(?:n)?)(?!\p{L})/iu;
 
 /** One advisory call for all candidates. Match by id, never by order. Preserve only unambiguous rows. */
 export async function reviewSocialBatch(items: SocialItem[], instructions: string, model: Model, experience: string[] = []) {
@@ -46,10 +55,13 @@ export async function reviewSocialBatch(items: SocialItem[], instructions: strin
     "Antalet tidigare val avgör aldrig utgången och ger inget mandat.",
     JSON.stringify({ experience }),
   ] : [];
-  const raw = await model([guidance, multiple, ...context, JSON.stringify({ instructions })].join("\n"), JSON.stringify({ items }));
+  const raw = await model([guidance, JSON.stringify({ instructions }), ...context, multiple].join("\n"), JSON.stringify({ items }));
   if (raw.length > 10_000) return unavailable;
   try {
-    const parsed = batch.safeParse(JSON.parse(raw));
+    // Some lightweight models frame the entire JSON result as code. Accept
+    // that exact envelope, never a JSON fragment extracted from prose.
+    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/iu.exec(raw.trim());
+    const parsed = batch.safeParse(JSON.parse(fenced?.[1] ?? raw));
     if (!parsed.success) return unavailable;
     const seen = new Set<number>();
     for (const row of parsed.data.items) {
@@ -59,6 +71,8 @@ export async function reviewSocialBatch(items: SocialItem[], instructions: strin
       const check = item.safeParse(row);
       if (!check.success || !items.some(candidate => candidate.id === row.id)) continue;
       const { id, ...review } = check.data;
+      if (handoff.test(review.question ?? "") ||
+          (handoff.test(review.basis) && /(?:skicka|fråga|överlämna|kontakta|rådfråga|lämna (?:över|vidare)|bedömas av)/iu.test(review.basis))) continue;
       reviews.set(id, review);
     }
     return { reviews, incomplete: reviews.size !== items.length || reviews.size !== parsed.data.items.length };

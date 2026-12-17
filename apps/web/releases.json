@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.27",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Kortare besked och tydligare beslut",
+    "changes": [
+      "Nyhetsbevakaren kan räkna i källregistret utan att starta en ny sökning. Nyhetsuppdrag återanvänder mindre historik.",
+      "Rille hämtar Lalles bedömning i bakgrunden. Vid ett vägval får du en kort motivering och knappar. Det går att kontrollera en osäker träff igen utan att ändra kommentaren.",
+      "Även i Kör fritt kan du be om svarsknappar i en privat chatt. Långa automatiska rapporter och överlämningar går att fälla ut."
+    ]
+  },
+  {
     "version": "0.1.26",
     "desktopVersion": "0.1.3",
     "date": "2026-12-16",

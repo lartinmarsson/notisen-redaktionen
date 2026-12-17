@@ -28,8 +28,10 @@ export function ReportDecisionCard({ botId, messageId, decision }: {
     try {
       const response = await api.decideReport(botId, messageId, choice);
       const updated = ReportDecisionSchema.parse(response.decision);
-      if (!updated.selected && !(choice === "draft" && updated.draft)) throw new Error("Missing decision");
+      if (!updated.selected && !(choice === "draft" && updated.draft) &&
+          !(choice === "check_comment" && updated.options.some(o => o.id === "hide_comment"))) throw new Error("Missing decision");
       storeReportDecision(qc, botId, messageId, updated);
+      if (choice === "check_comment") await refresh(qc, { queryKey: qk.messages(botId), exact: true });
     } catch (err) {
       // Another tab may already have decided, or only the response may have been lost.
       setError(errorMessage(err));

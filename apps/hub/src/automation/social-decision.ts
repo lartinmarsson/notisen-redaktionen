@@ -11,13 +11,14 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated } from "../services/messages.js";
 import type { RunRow } from "../services/serialize.js";
 import { slackWatchTarget } from "./slack-preflight.js";
-import { resolveSocialTarget, socialState, type SocialTarget } from "./social-target.js";
+import { commentLookup, resolveSocialTarget, socialState, type CommentLookup, type SocialTarget } from "./social-target.js";
 import type { SocialCandidate } from "./social-triage.js";
 
 const endpoint = "https://relay.notisen.se/mcp";
 const operations = ["list_account_comments", "get_post_comments", "hide_comment"];
 type Pins = { connectorId: string; listHash: string; postHash: string; hideHash: string; taskHash: string };
 export type SocialPayload = { target: SocialTarget; pins: Pins; pattern?: SocialCandidate["pattern"]; confirmed?: boolean };
+export type PendingSocial = { lookup: CommentLookup; pins: Pins; pattern?: SocialCandidate["pattern"] };
 type Case = typeof reportCases.$inferSelect;
 
 // Only verified tools, and only the active, private decision-only watch.
@@ -89,6 +90,19 @@ function relay(app: AppContext, run: RunRow, ownerId: string, pins: Pins, signal
 const plain = (s: string) => s.replace(/https?:\S+|www\.\S+|\S+@\S+|(?:\d[ ().-]*){7,}/giu, "…")
   .replace(/[\p{C}[\]()*_<>~§#@\\|]/gu, " ").replace(/\s+/gu, " ").trim();
 
+const targetKey = (target: SocialTarget) => "fb-comment:" + target.accountId + ":" + target.commentId + ":" + target.digest;
+
+function choices(site: string, verified: boolean): ReportDecision {
+  return {
+    question: verified ? "Hur gör vi med kommentaren på " + site + "?" : "Kontrollera kommentaren på " + site + " igen?",
+    options: [
+      verified ? { id: "hide_comment", label: "Dölj kommentaren", detail: "Bara denna kommentar på Facebook. Inget svar skickas." }
+        : { id: "check_comment", label: "Kontrollera igen i Relay", detail: "Visar fler val om jag hittar exakt rätt kommentar." },
+      { id: "keep_comment", label: "Låt den stå kvar", detail: "Avsluta ärendet utan att ändra något på Facebook." },
+    ],
+  };
+}
+
 export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId: string, item: SocialCandidate, signal: AbortSignal) {
   if (!run.routineId || !run.routineRunId || run.groupId || run.status !== "running" ||
       !["ask", "hide"].includes(item.review.verdict) || !Number.isFinite(item.time) ||
@@ -96,25 +110,27 @@ export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId:
   const pins = await socialAccess.pins(app.db, run, ownerId);
   if (!pins) return false;
   const { read } = relay(app, run, ownerId, pins, signal);
-  const target = await resolveSocialTarget(item, read);
-  if (!target) return false;
-  const key = "fb-comment:" + target.accountId + ":" + target.commentId + ":" + target.digest;
-  const question = "Hur gör vi med kommentaren på " + target.site + "?";
-  const decision: ReportDecision = { question, options: [
-    { id: "hide_comment", label: "Dölj kommentaren", detail: "Bara denna kommentar på Facebook. Inget svar skickas." },
-    { id: "keep_comment", label: "Låt den stå kvar", detail: "Avsluta ärendet utan att ändra något på Facebook." },
-  ] };
+  const lookup = commentLookup({ ...item, site: item.site.replace(/[A-Z]/gu, c => c.toLowerCase()) });
+  if (!lookup) return false;
+  const target = await resolveSocialTarget(lookup, read);
+  const key = target ? targetKey(target) : "fb-check:" + sha256(JSON.stringify([run.routineId, lookup]));
+  const decision = choices(lookup.site, !!target);
+  const question = decision.question;
   const excerpt = plain(item.text);
   if (!excerpt || excerpt.length > 700) return false;
-  const text = "**" + target.site + "** · [Visa kommentaren på Facebook](" + target.link + ")\n\n" +
-    "> " + excerpt + "\n\n" + (item.review.verdict === "hide" ? "Jag föreslår att vi döljer kommentaren. " :
-      "Jag behöver din bedömning. ") + plain(item.review.basis) +
-    "\n\nJag har kontrollerat kommentaren i Relay. Den är synlig där. Inget är ändrat.";
+  const recommendation = item.review.verdict === "hide" || item.review.recommendation === "hide"
+    ? "Lalle föreslår att dölja kommentaren. " : item.review.recommendation === "leave"
+      ? "Lalle föreslår att låta kommentaren stå kvar. " : "Lalle ser ett gränsfall. ";
+  const text = recommendation + plain(item.review.basis) + "\n\n> " + excerpt + "\n\n" +
+    (target ? "[Visa kommentaren på Facebook](" + target.link + ")" :
+      "Jag kunde inte bekräfta exakt vilken kommentar det gäller i Relay. Inget är ändrat.");
   const message = await app.db.transaction(async tx => {
     if (!isDeepStrictEqual(await socialAccess.pins(tx, run, ownerId), pins)) return null;
     const [claimed] = await tx.insert(reportCases).values({
       ownerId, botId: run.botId, routineId: run.routineId!, runId: run.id, sourceKey: key,
-      phase: "social_waiting", payload: { link: target.link, since: item.time, social: { target, pins, pattern: item.pattern } },
+      phase: "social_waiting", payload: target
+        ? { link: target.link, since: item.time, social: { target, pins, pattern: item.pattern } }
+        : { link: "", since: item.time, pendingSocial: { lookup, pins, pattern: item.pattern } },
     }).onConflictDoNothing().returning();
     if (!claimed) return "duplicate" as const;
     const m = await insertMessageRow(tx, { senderType: "bot", senderBotId: run.botId, threadId: run.threadId,
@@ -163,14 +179,51 @@ export async function recoverSocial(app: AppContext, run: RunRow, ownerId: strin
   }
 }
 
+// A retry only reads. Match by a digest of the original author and exact text.
+// Never turn the request to look again into permission to moderate anything.
+async function recheck(app: AppContext, ownerId: string, botId: string, messageId: string) {
+  const [entry] = await app.db.select({ row: reportCases, run: runs }).from(reportCases)
+    .innerJoin(runs, eq(runs.id, reportCases.runId)).where(and(eq(reportCases.ownerId, ownerId),
+      eq(reportCases.botId, botId), eq(reportCases.messageId, messageId), eq(runs.botId, botId),
+      eq(reportCases.phase, "social_waiting")));
+  const pending = entry?.row.payload.pendingSocial;
+  if (!entry || !pending || entry.row.routineId !== entry.run.routineId ||
+      Date.now() - entry.row.createdAt.valueOf() > 86_400_000 ||
+      !isDeepStrictEqual(pending.pins, await socialAccess.pins(app.db, entry.run, ownerId)))
+    throw badRequest("Kontrollen gäller inte längre. Öppna den aktuella kommentaren i Relay.");
+  const target = await resolveSocialTarget(pending.lookup,
+    relay(app, entry.run, ownerId, pending.pins, AbortSignal.timeout(18_000)).read);
+  if (!target) throw badRequest("Jag hittar fortfarande ingen säker träff i Relay. Inget är ändrat.");
+  const message = await app.db.transaction(async tx => {
+    const [row] = await tx.select().from(reportCases).where(eq(reportCases.id, entry.row.id)).for("update");
+    const [m] = await tx.select().from(messages).where(and(eq(messages.id, messageId), eq(messages.senderBotId, botId),
+      eq(messages.threadId, entry.run.threadId), eq(messages.runId, entry.run.id))).for("update");
+    if (!row || row.phase !== "social_waiting" || !isDeepStrictEqual(row.payload.pendingSocial, pending) ||
+        !m?.reportDecision?.options.some(o => o.id === "check_comment") || m.reportDecision.selected ||
+        !isDeepStrictEqual(pending.pins, await socialAccess.pins(tx, entry.run, ownerId)))
+      throw badRequest("Ärendet har ändrats. Läs den senaste bedömningen.");
+    await tx.update(reportCases).set({ sourceKey: targetKey(target), updatedAt: new Date(),
+      payload: { link: target.link, since: row.payload.since, social: { target, pins: pending.pins, pattern: pending.pattern } },
+    }).where(eq(reportCases.id, row.id));
+    const [updated] = await tx.update(messages).set({
+      reportDecision: choices(target.site, true), updatedAt: new Date(),
+      text: m.text.slice(0, m.text.lastIndexOf("\n\n")) + "\n\n[Visa kommentaren på Facebook](" + target.link + ")",
+    }).where(eq(messages.id, messageId)).returning();
+    return updated!;
+  });
+  publishMessageCompleted(app, { id: botId, ownerId }, message);
+  return { decision: message.reportDecision! };
+}
+
 export async function decideSocial(app: AppContext, ownerId: string, botId: string, messageId: string, choice: string) {
+  if (choice === "check_comment") return recheck(app, ownerId, botId, messageId);
   if (choice !== "hide_comment" && choice !== "keep_comment") throw badRequest("Ogiltigt val.");
   const claim = await app.db.transaction(async tx => {
     const [entry] = await tx.select({ row: reportCases, run: runs }).from(reportCases)
       .innerJoin(runs, eq(runs.id, reportCases.runId)).innerJoin(bots, eq(bots.id, reportCases.botId))
       .where(and(eq(reportCases.messageId, messageId), eq(reportCases.botId, botId), eq(reportCases.ownerId, ownerId),
         eq(bots.ownerId, ownerId), eq(bots.archived, false), eq(runs.botId, botId))).for("update", { of: reportCases });
-    if (!entry?.row.payload.social) throw notFound("Kommentaren");
+    if (!entry?.row.payload.social && !(choice === "keep_comment" && entry?.row.payload.pendingSocial)) throw notFound("Kommentaren");
     const { row, run } = entry;
     const [m] = await tx.select().from(messages).where(and(eq(messages.id, messageId), eq(messages.senderBotId, botId),
       eq(messages.threadId, run.threadId), eq(messages.runId, run.id))).for("update");
@@ -187,7 +240,7 @@ export async function decideSocial(app: AppContext, ownerId: string, botId: stri
     }
     const result = hide ? undefined : "Jag avslutade ärendet utan att ändra kommentaren.";
     const [claimed] = await tx.update(reportCases).set({ phase: hide ? "social_acting" : "social_closed",
-      payload: { ...row.payload, choice, result, social: { ...row.payload.social!, confirmed: !hide } },
+      payload: { ...row.payload, choice, result, social: row.payload.social && { ...row.payload.social, confirmed: !hide } },
       updatedAt: new Date() }).where(eq(reportCases.id, row.id)).returning();
     const [selected] = await tx.update(messages).set({ reportDecision: { ...decision, selected: choice, result },
       updatedAt: new Date() }).where(eq(messages.id, messageId)).returning();

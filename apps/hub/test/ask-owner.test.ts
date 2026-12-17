@@ -55,6 +55,48 @@ async function parkAsk(c: Client, bot: { id: string }, alternativ: unknown[]) {
 }
 
 describe("ask_owner: a question with answers as buttons", () => {
+  it("offers a real text-only choice when the owner asks a free bot for three buttons", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    const options = ["Låt stå", "Dölj kommentaren", "Granska sammanhanget"].map(text => ({ text }));
+    t.script.push(ask(options, { bakgrund: "Jag föreslår att vi låter kommentaren stå." }), { text: "Den får stå." });
+    const { runId } = await martin.send(bot.id, "Ge mig tre knapp alternativ då");
+    const run = await martin.waitForRun(runId!, ["waiting_approval", "completed", "failed"]);
+    expect(t.script.offered[0]).toEqual(["ask_owner"]);
+    const spec = t.script.offeredSpecs[0]!.find(s => s.name === "ask_owner");
+    expect(JSON.stringify(spec)).not.toContain("verktyg");
+    expect(run.status).toBe("waiting_approval");
+    const card = (await martin.get("/approvals?status=pending&botId=" + bot.id)).body.approvals[0];
+    expect(card.choice.alternatives).toMatchObject(options);
+    expect((await martin.post("/approvals/" + card.id + "/decision", { decision: "allow_once", choice: 0 })).status).toBe(200);
+    expect((await martin.waitForRun(runId!)).status).toBe("completed");
+    expect(toolResults(t.script.requests.at(-1)!).at(-1)).toContain("Ägaren valde: Låt stå.");
+  });
+
+  it("does not execute unsolicited calls on a request for buttons, even following an invalid card", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    t.script.push(ask([{ text: "Ja" }]), {
+      toolCalls: [{ name: "send_email", args: mail }, ...ask([{ text: "Ja" }, { text: "Nej" }]).toolCalls],
+    });
+    const { runId } = await martin.send(bot.id, "Visa mig tre knappar");
+    expect((await martin.waitForRun(runId!, ["failed", "completed", "waiting_approval"])).status).toBe("failed");
+    expect(t.script.offered[1]).toEqual(["ask_owner"]);
+    expect((await outbox(martin)).filter(m => m.runId === runId)).toHaveLength(0);
+  });
+
+  it("free mode refuses approval payloads and circular requests about asking Lalle", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    t.script.push(ask([{ text: "Skicka", verktyg: "send_email", argument: mail }, { text: "Avstå" }]),
+      ask([{ text: "Ja" }, { text: "Nej" }], { fraga: "Ska kommentaren skickas till Lalle Legal?" }),
+      ask([{ text: "Till Lalle" }, { text: "Nej" }], { fraga: "Ska jag skicka vidare?" }), { text: "Klart." });
+    const { runId } = await martin.send(bot.id, "Granska kommentarerna");
+    expect((await martin.waitForRun(runId!, ["completed", "failed", "waiting_approval"])).status).toBe("completed");
+    expect((await martin.get("/approvals?status=pending&botId=" + bot.id)).body.approvals).toHaveLength(0);
+    expect((await outbox(martin)).filter(m => m.runId === runId)).toHaveLength(0);
+  });
+
   it("parks on a choice card; a plain answer is what the bot gets; nothing but a valid answer decides it", async () => {
     const bot = await martin.createBot(t);
     const { runId, approval } = await parkAsk(martin, bot, [{ text: "Ja, dölj" }, { text: "Nej" }]);

@@ -1,0 +1,165 @@
+import { randomUUID } from "node:crypto";
+import type { MessagesResponse, RoutineResponse, RoutineRunsResponse } from "@redaktionen/shared";
+import { eq } from "drizzle-orm";
+import { expect, it, vi } from "vitest";
+import { socialAccess } from "../src/automation/social-decision.js";
+import { botConnectors, connectorConnections, connectors, connectorTools } from "../src/db/schema.js";
+import { wrapToolResult } from "../src/gateway/wrap.js";
+import { startHub } from "./support/harness.js";
+
+const channel = "C0123456789";
+const task = [
+  "Läs nya meddelanden i Slack Redaktionen, #facebook-comments (" + channel + "), sedan senaste lyckade kontrollen.",
+  "Vid första körningen, läs de senaste 15 minuterna. Bläddra vid behov och undvik dubbletter med Slack-meddelandenas tidsstämplar.",
+  "Meddela mig bara när jag behöver fatta beslut. Läs bara; svara inte i Slack eller på Facebook och ändra ingenting",
+].join(" ");
+
+// Real scheduler, Slack preflight, engine, message delivery and database. The
+// Slack transport, Lalle's answers and read-only Relay lookups are local fakes.
+it("consults Lalle once per relevant window and privately delivers only a verified choice", async () => {
+  const five = 5 * 60_000;
+  let now = Date.now();
+  const t = await startHub({ clock: { now: () => new Date(now) } });
+  const { db, engine, routines, connectors: service, gateway } = t.hub.ctx;
+  const connectorId = randomUUID(), slug = "social" + connectorId.slice(0, 8);
+  const tool = "slack_read_channel", modelName = slug + "__" + tool;
+  const light = "scripted-legal-light";
+  const legalRule = "Bedöm om kommentaren innebär ett riktat angrepp.";
+  let incoming = "";
+  vi.spyOn(service.pool, "warm").mockResolvedValue(undefined);
+  vi.spyOn(service.pool, "listTools").mockResolvedValue([]);
+  const slack = vi.spyOn(service.pool, "callTool").mockImplementation(async () => ({
+    content: [{ type: "text", text: JSON.stringify({
+      messages: "Channel: #facebook-comments (" + channel + ")\n\n" + incoming,
+      pagination_info: "There are no more messages available.\n",
+    }) }],
+  }));
+  try {
+    const owner = await t.login("Fredrik");
+    const rille = await owner.createBot(t, { name: "Rille - Relay & Social", selfCheck: "off", toolLoading: "all", startWithoutApps: true });
+    const lalle = await owner.createBot(t, { name: "Lalle - Legal", instructions: legalRule,
+      lightModelId: await t.scriptedModel(light), selfCheck: "off", startWithoutApps: true });
+    await db.insert(connectors).values({
+      id: connectorId, name: "Slack Redaktionen", slug, authMode: "oauth", kind: "remote",
+      iconInitial: "S", iconColor: "#123456", url: "https://mcp.slack.com/mcp",
+    });
+    await db.insert(connectorConnections).values({
+      connectorId, userId: owner.user.id, status: "connected", connectedAt: new Date(now - five),
+    });
+    await db.insert(botConnectors).values({ botId: rille.id, connectorId, access: "read" });
+    await db.insert(connectorTools).values({
+      connectorId, name: tool, modelName, description: "Läs kanal", contentHash: "v1", reviewedHash: "v1",
+      reviewed: true, toolClass: "read", categories: [], suggestedClass: "read", suggestedCategories: [],
+      inputSchema: {
+        type: "object", required: ["channel_id"], additionalProperties: false,
+        properties: {
+          channel_id: { type: "string" }, oldest: { type: "string" }, latest: { type: "string" }, cursor: { type: "string" },
+          limit: { type: "integer", minimum: 1, maximum: 100 }, response_format: { type: "string", enum: ["concise"] },
+        },
+      },
+    });
+    const created = await owner.post<RoutineResponse>("/bots/" + rille.id + "/routines", {
+      name: "Kommentarer", schedule: { kind: "interval", minutes: 5 }, delivery: "decision", task,
+    });
+    expect(created.status).toBe(201);
+    const routineId = created.body.routine.id;
+    const tick = async (text: string) => {
+      incoming = text;
+      now += five;
+      const before = slack.mock.calls.length;
+      await routines.tick();
+      await engine.idle();
+      const history = await owner.get<RoutineRunsResponse>("/routines/" + routineId + "/runs");
+      const record = history.body.runs[0]!;
+      expect(record).toMatchObject({ status: "completed", trigger: "schedule", scheduledFor: new Date(now).toISOString() });
+      expect(slack).toHaveBeenCalledTimes(before + 1);
+      expect(slack.mock.calls[before]!.slice(0, 3)).toEqual([connectorId, owner.user.id, tool]);
+      if (before) expect(slack.mock.calls[before]![3]).toMatchObject({ channel_id: channel, limit: 50, response_format: "concise" });
+      const chat = await owner.get<MessagesResponse>("/bots/" + rille.id + "/messages");
+      expect(chat.body.approvals).toEqual([]);
+      return chat.body.messages;
+    };
+    try {
+      // Establish the first successful channel read. Every subsequent tick must
+      // use the verified cursor and never ask Rille to plan or summarise it again.
+      t.script.push(
+        { toolCalls: [{ name: modelName, args: { channel_id: channel, limit: 1, response_format: "concise" } }] },
+        { text: "TYST" },
+      );
+      expect(await tick("")).toEqual([]);
+      t.script.reset();
+      const seen = new Date(Date.now() - 10_000);
+      const comment = (text: string) => [
+        "n8n <bot@example.test>: [" + seen.toISOString().slice(0, 19).replace("T", " ") + " UTC]",
+        "> :speech_balloon: " + text, "> Rubrik på inlägget",
+        "> :bust_in_silhouette:Test Läsare | TestNytt | *<https://www.facebook.com/123/posts/pfbid123|Länk>*",
+      ].join("\n");
+      expect(await tick(comment("Tack!"))).toEqual([]);
+      expect(t.script.requests).toHaveLength(0);
+      const opinion = comment("Ursprungssvenskar lever hellre på bidrag än arbetar.");
+      t.script.push({ text: JSON.stringify({ items: [{ id: 1, verdict: "leave", basis: "Inget individuellt utpekande." }] }) });
+      expect(await tick(opinion + "\n\n" + opinion)).toEqual([]);
+      expect(t.script.models).toEqual([light]);
+      expect(t.script.offered).toEqual([[]]);
+      const request = t.script.requests[0]!;
+      expect(request.map(m => m.role)).toEqual(["system", "user"]);
+      expect(request[0]!.content).toContain(legalRule);
+      expect(JSON.parse(request[1]!.content!).items).toHaveLength(1);
+      expect(JSON.stringify(request)).not.toMatch(/Test Läsare|facebook\.com|TestNytt|Rubrik på inlägget/u);
+
+      const pins = { connectorId: randomUUID(), listHash: "list", postHash: "post", hideHash: "hide", taskHash: "task" };
+      vi.spyOn(socialAccess, "pins").mockResolvedValue(pins);
+      const threat = "Någon borde slå ihjäl de korrupta jävlarna!";
+      const postId = "ff1234567890123456789012", platformPostId = "123_456", accountId = "test123";
+      const from = { id: "9876543210", name: "Test Läsare" };
+      const entry = { id: "456_789", message: threat, from, createdTime: seen.toISOString(), isHidden: false };
+      const relay: string[] = [];
+      const invoke = gateway.invoke.bind(gateway);
+      vi.spyOn(gateway, "invoke").mockImplementation(async input => {
+        const name = input.call.name;
+        if (!name.startsWith("relay__")) return invoke(input);
+        relay.push(name);
+        const response = (body: unknown) => ({ kind: "result" as const, content: wrapToolResult(name, JSON.stringify(body)) });
+        if (name === "relay__list_account_comments") return response({
+          account: { slug: "testnytt", accountId }, comments: [{ ...entry, postId, platformPostId, parentCommentId: null, isFromPage: false }],
+        });
+        if (name === "relay__get_post_comments") return response({
+          status: "success", meta: { platform: "facebook", postId: platformPostId, relayPostId: postId, accountId },
+          comments: [{ ...entry, from: { ...from, isOwner: false }, platform: "facebook", url: "https://www.facebook.com/" + entry.id,
+            replies: [], canHide: true, parentId: null }],
+        });
+        throw Error("Unexpected external action");
+      });
+      t.script.push({ text: JSON.stringify({ items: [{
+        id: 1, verdict: "ask", recommendation: "hide", basis: "Det är oklart vem hotet riktas mot.", question: "Vill du dölja kommentaren?",
+      }] }) });
+      const cards = await tick(comment(threat));
+      expect(t.script.models).toEqual([light, light]);
+      expect(t.script.offered).toEqual([[], []]);
+      expect(relay).toEqual(["relay__list_account_comments", "relay__get_post_comments"]);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.text).toContain("Lalle föreslår att dölja");
+      expect(cards[0]!.reportDecision?.options.map(o => o.id)).toEqual(["hide_comment", "keep_comment"]);
+      // Even if both scripted answers ask for the same internal hand-off,
+      // neither the tool-free assessment nor the fallback may publish it.
+      t.script.reset();
+      const question = "Ska kommentaren skickas till Lalle Legal?";
+      t.script.push(
+        { text: JSON.stringify({ items: [{ id: 1, verdict: "ask", basis: "Osäker.", question }] }) },
+        { text: "BESLUT: " + question },
+      );
+      const after = await tick(comment("Du är en lögnare!"));
+      expect(t.script.models[0]).toBe(light);
+      expect(after.map(m => m.id)).toEqual(cards.map(m => m.id));
+      expect(JSON.stringify(after)).not.toContain(question);
+      expect(relay).toEqual(["relay__list_account_comments", "relay__get_post_comments"]);
+      expect((await owner.get<MessagesResponse>("/bots/" + lalle.id + "/messages")).body.messages).toEqual([]);
+    } finally {
+      await owner.del("/routines/" + routineId);
+    }
+  } finally {
+    await engine.idle();
+    try { await db.delete(connectors).where(eq(connectors.id, connectorId)); }
+    finally { await t.close(); vi.restoreAllMocks(); }
+  }
+}, 60_000);

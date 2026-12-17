@@ -40,7 +40,7 @@ import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
 import type { ResearchRunner } from "../engine/research.js";
 import { RESEARCH_ONLY_RESULT } from "./tools/research.js";
-import { ASK_OWNER, type AskOwnerArgs } from "./tools/ask-owner.js";
+import { ASK_OWNER, directionSchema, internalRoutingQuestion, type AskOwnerArgs } from "./tools/ask-owner.js";
 import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
@@ -703,7 +703,8 @@ export class ToolGateway {
     };
     let taskRoles: Set<string> | null = null;
     for (const tool of [...this.app.tools.all(), ...connectorTools]) {
-      if (offer.autonomy === "free" && tool.asksOwner) continue;
+      const direction = offer.autonomy === "free" && tool.asksOwner;
+      if (direction && (!opts.research || opts.researchPart || opts.exchange || opts.scan || opts.reflection)) continue;
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
       if (tool.needsSearch && !this.app.config.searchApiKey) continue;
@@ -737,7 +738,9 @@ export class ToolGateway {
       // R5: delegate_research only where the engine runs parts; a part gets only what needs no card.
       if (tool.runsResearch && (!opts.research || opts.researchPart)) continue;
       if (opts.researchPart && !this.partAllows(tool, eff.rule)) continue;
-      out.push(tool);
+      out.push(direction ? { ...tool, schema: directionSchema,
+        description: "Vid ett verkligt vägval eller uttrycklig begäran om knappar, ge ett kort råd i bakgrund och 2–4 konkreta svar. Rekommenderat först. Aldrig godkännande eller intern överlämning.",
+      } : tool);
     }
     return out;
   }
@@ -1530,9 +1533,14 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", CHOICE_TOOL_REFUSED, "refused");
       return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
     }
-    // Single gate for every kind of card. Never manufacture consent for a
-    // protected operation, never leave a free run waiting for a click.
-    if ((await this.autonomy(inv.botId)) === "free") {
+    // A plain answer in the authenticated owner's private chat is not an
+    // approval. Never allow an embedded tool, background task or colleague
+    // to use this exception. The original authority checks remain in force.
+    const direction = reason === "choice" && tool.name === ASK_OWNER && !!inv.research && !!inv.humanSourceMessageId &&
+      !inv.exchange && !inv.slack && !inv.scan && !inv.reflection && !inv.untrustedMail &&
+      !!choice && choice.alternatives.every(a => !a.tool && !a.action) && !internalRoutingQuestion(choice.question) &&
+      !choice.alternatives.some(a => internalRoutingQuestion(choice.question + " " + a.text)) && directionSchema.safeParse(args).success;
+    if (!direction && (await this.autonomy(inv.botId)) === "free") {
       const why = reason === "external_content" ? "innehåll utifrån ger inte rätt att utföra den här åtgärden"
         : reason === "asked_by_other" ? "uppdraget kommer från en annan ägare"
         : reason === "choice" ? "välj ett säkert alternativ inom uppdraget"

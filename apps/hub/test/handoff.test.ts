@@ -94,6 +94,36 @@ async function runsOf(client: Client, botId: string): Promise<Run[]> {
 }
 
 describe("hand_off between one person's own bots (S-07)", () => {
+  it("keeps a direct owner's correction and the new tip without replaying the previous article report", async () => {
+    const sender = await newBot(martin, "Nyhetsbevakare");
+    const editor = await newBot(martin, "Ricke");
+    const correction = "Skriv alltid ut vilket år prognosen gäller.";
+    t.script.push({ text: "Det tar jag med." });
+    const owner = await martin.send(editor.id, correction);
+    await martin.waitForRun(owner.runId!);
+    const send = async (tip: string, answer: string) => {
+      t.script.reset();
+      t.script.push(...routed({
+        [sender.name]: [handOff(editor.id, tip), { text: "Skickat." }],
+        [editor.name]: [{ toolCalls: [{ name: "handoff_accept", args: {} }] }, { text: answer }],
+      }));
+      const { runId } = await martin.send(sender.id, "Lämna över det nya tipset.");
+      await martin.waitForRun(runId!);
+      const [call] = await callsOf(martin, runId!);
+      await waitExchange(martin, call!.exchangeId!, ["completed"]);
+    };
+    const report = "Tidigare granskningsrapport. ".repeat(36).trim();
+    await send("Gammalt underlag. ".repeat(55), report);
+    const fresh = "Ny prognos för 2027. https://news.example.test/prognos";
+    await send(fresh, "Klart.");
+    const input = requestsOf(editor)[0]!.map(m => m.content).join("\n");
+    expect(input).toContain(correction);
+    expect(input).toContain(fresh);
+    expect(input).not.toContain("Gammalt underlag");
+    expect(input).not.toContain("Tidigare granskningsrapport");
+    expect((await messagesOf(martin, editor.id)).some(m => m.text === report)).toBe(true);
+  });
+
   it("accepts the recipient exactly as displayed with its role in the team directory", async () => {
     const sender = await newBot(martin, "Nyhetsbevakaren");
     const name = `Ricke ${uniq()} - Rikstäckande`;

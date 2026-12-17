@@ -356,6 +356,53 @@ async function describeFile(root: string, f: CsvFile, now: Date): Promise<string
 const runCache = new Map<string, string | null>();
 const RUN_CACHE_MAX = 500;
 
+/** Inventory is a local question. In particular "att kolla från" describes the
+ * list, it doesn't instruct us to visit, summarize or hand off anything. */
+export function sourceCountQuestion(text: string) {
+  const q = text.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/[?!. ]+$/u, "");
+  if (q.length > 150) return false;
+  const start = /^(?:hur många|(?:(?:du|vi) har (?:väl |ju |väl ändå )?|har (?:du|vi|ni) (?:inte |kvar |fortfarande )?)(?:cirka |ca |runt )?\d{1,5}) /iu.exec(q);
+  if (!start) return false;
+  const item = /^(?:olika |sparade )?(?:nyhets)?(?:sajter|källor|webbplatser|flöden|adresser)(?: har (?:du|vi|ni)(?: sparat| kvar)?| finns det| finns| är det| ligger)? /iu.exec(q.slice(start[0].length));
+  if (!item) return false;
+  return /^(?:på|i) (?:(?:din|vår|den|dina|våra) )?(?:sparade )?(?:källistan|källlistan|bevakningslistan|listan|källregistret|registret)(?: att (?:kolla|hämta nyheter) från)?$/iu.test(q.slice(start[0].length + item[0].length));
+}
+
+/** Same private workspace and parser as table_read. Return only computed
+ * totals. File names, rows and column values cannot supply model instructions. */
+export async function sourceCountAnswer(dataDir: string, ownerId: string): Promise<string> {
+  const root = workspaceRoot(dataDir, ownerId);
+  // The prompt lists only the five newest work files. A permanent register
+  // may be much older. Ignore copies in attachments and handover folders.
+  const files = (await readdir(root, { withFileTypes: true }).catch(() => []))
+    .filter(f => f.isFile() && /\.csv$/iu.test(f.name) &&
+      /(?:^|[-_ ])(?:k[äa]ll(?:register|l?ista)|nyhetsk[äa]llor|sources?)(?:[-_ .]|$)/iu.test(f.name));
+  const label = (name: string) => /riks[-_]och[-_]internationellt\.csv$/iu.test(name)
+    ? "Källregistret för riks- och utrikesnyheter"
+    : /[-_]v[äa]rlden\.csv$/iu.test(name) ? "Den separata världslistan" : "Källregistret";
+  if (files.length > 2 || (files.length === 2 && (new Set(files.map(f => label(f.name))).size !== 2 ||
+    files.some(f => label(f.name) === "Källregistret")))) return "Jag hittar flera källregister. Vilken lista menar du?";
+  const answers: string[] = [];
+  for (const file of files) {
+    const table = await resolveTable(root, file.name).then(p => loadTable(root, p)).catch(() => null);
+    if (table) {
+      const col = table.header.findIndex(h => /^(?:url|webbadress|länk|adress)$/iu.test(h));
+      const links = new Set<string>();
+      for (const row of table.rows) {
+        const address = row[col]?.trim();
+        if (!address || !URL.canParse(address)) continue;
+        const url = new URL(address);
+        if (/^https?:$/u.test(url.protocol)) links.add(url.href);
+      }
+      const count = table.rows.length;
+      answers.push(label(file.name) + " har " + count + (count === 1 ? " rad" : " rader") +
+        (col < 0 ? "" : " med " + links.size + (links.size === 1 ? " unik webbadress" : " unika webbadresser")) + ".");
+    }
+  }
+  if (answers.length) return answers.join(" ") + (files.length === 1 ? " Jag har bara räknat i listan." : "");
+  return "Jag hittar inget läsbart källregister i arbetsfilerna. Vad heter filen?";
+}
+
 /**
  * The prompt's line about the owner's work files: CSV files in the workspace changed in the last 7 days
  * (at most 5, newest first) with row count and columns. Null when there are none. Cheap: it only lists

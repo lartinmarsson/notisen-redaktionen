@@ -4,6 +4,7 @@ import type { DbOrTx } from "../db/client.js";
 import { messages, routineRuns, routines } from "../db/schema.js";
 import { STOCKHOLM } from "../lib/time.js";
 import { insertMessageRow } from "../services/messages.js";
+import { internalRoutingQuestion } from "../gateway/tools/ask-owner.js";
 import type { RunRow } from "../services/serialize.js";
 import type { SlackPlan } from "./slack-preflight.js";
 
@@ -39,6 +40,10 @@ export function backgroundAnswer(mode: RoutineDelivery, answer: string | null): 
     // A reader's quoted question or a URL query isn't a question for the owner.
     const plain = text.replace(/https?:\/\/\S+/gi, "").replace(/^[ \t]*>.*$/gmu, "")
       .replace(/["“”«][^"“”«»\n]*["“”»]/gu, "");
+    // Internal routing is the desk's job, even if a fallback model sees an
+    // incomplete Slack page. Keep actual owner questions about the outcome.
+    const questions = plain.split("?").slice(0, -1);
+    if (questions.length && questions.every(q => internalRoutingQuestion(q.split(/[.!]\s+/u).at(-1)!))) return null;
     if (!/\p{L}[^?\n]*\?/u.test(plain) ||
         /(?:kräver inget beslut|behöver (?:du )?inte (?:agera|ta ställning|fatta (?:något |ett )?beslut)|inget .*kräver ditt beslut|ingen åtgärd (?:krävs|behövs)|inget beslut (?:krävs|behövs)|inget att ta ställning till)/iu.test(plain)) return null;
   }

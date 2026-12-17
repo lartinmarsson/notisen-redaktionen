@@ -22,18 +22,27 @@ function ImageAsLink({ src, alt }: { src?: string | Blob; alt?: string }) {
   );
 }
 
+/** Only shorten the display of a bare URL. Keep descriptive link text and the full destination. */
+function compactUrl(href?: string) {
+  if (!href || href.length < 45 || !/^https?:\/\//i.test(href)) return;
+  try { return new URL(href).host; } catch { return; }
+}
+
 /** Bot text as markdown. Raw HTML is not rendered (react-markdown's default), nor are images. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, compactUrls }: { text: string; compactUrls?: boolean }) {
   return (
     <div className="prose-msg">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer noopener">
-              <InLink.Provider value={true}>{children}</InLink.Provider>
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const host = compactUrls && children === href ? compactUrl(href) : undefined;
+            return (
+              <a href={href} target="_blank" rel="noreferrer noopener" title={host ? href : undefined}>
+                <InLink.Provider value={true}>{host ?? children}</InLink.Provider>
+              </a>
+            );
+          },
           img: ({ src, alt }) => <ImageAsLink src={src} alt={alt} />,
           // A wide table scrolls sideways inside the message bubble instead of spilling out of it.
           table: ({ children }) => (
