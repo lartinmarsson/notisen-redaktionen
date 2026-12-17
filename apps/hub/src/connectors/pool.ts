@@ -148,6 +148,7 @@ export class McpPool {
     args: Record<string, unknown>,
     signal: AbortSignal,
     leifSearch?: LeifSearch,
+    requiredVersion?: number,
   ): Promise<unknown> {
     return this.use(
       connectorId,
@@ -159,6 +160,7 @@ export class McpPool {
           maxTotalTimeout: this.cfg.toolTimeoutMs,
         }),
       name === "search" && leifSearch ? { ...leifSearch, signal } : undefined,
+      requiredVersion,
     );
   }
 
@@ -193,6 +195,7 @@ export class McpPool {
     userId: string,
     fn: (client: Client) => Promise<T>,
     search?: LeifSearch & { signal: AbortSignal },
+    requiredVersion?: number,
   ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       if (attempt && search) {
@@ -205,6 +208,8 @@ export class McpPool {
         throw err;
       });
       if (!session) continue;
+      if (requiredVersion !== undefined && session.configVersion !== requiredVersion)
+        throw new ConnectorUnavailableError("Kopplingen har ändrats.");
       if (search && session.configVersion !== search.configVersion)
         throw new ConnectorUnavailableError("Leifs koppling har ändrats.");
       search?.signal.throwIfAborted();

@@ -58,6 +58,7 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
   // Share the card's query even if the handoff arrived on an earlier page.
   const ex = useExchange(handoff?.exchangeId ?? (run?.trigger === "handoff" ? run.exchangeId : null)).data?.exchange;
   const partial = state === "failed" && ex?.publishedEdit;
+  const delivery = state === "completed" && ex?.status === "completed" && ex.kind === "handoff" ? ex.statusMessage : null;
   const reason = state === "failed" && !partial && failureReason(run?.error, failures.at(-1));
   const what = displayToolName(latest.tool, latest.connectorId ? (latest.connectorName ?? "App") : null, undefined);
   return (
@@ -70,13 +71,13 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         {busy ? <Spinner className="size-3.5 shrink-0 text-accent" />
-          : partial ? <CircleAlert className="size-3.5 shrink-0 text-attention" aria-hidden />
+          : partial || delivery?.startsWith("Ej publicerad") ? <CircleAlert className="size-3.5 shrink-0 text-attention" aria-hidden />
           : state === "failed" ? <CircleAlert className="size-3.5 shrink-0 text-danger" aria-hidden />
           : state === "stopped" ? <Square className="size-3 shrink-0 text-text-3" aria-hidden />
           : state === "completed" ? <Check className="size-3.5 shrink-0 text-ok" aria-hidden />
           : <Clock className="size-3.5 shrink-0 text-attention" aria-hidden />}
         <span className="min-w-0 truncate">
-          <span className="font-medium text-text">{partial === "blocked" ? "Ändring stoppad" : partial === "unconfirmed" ? "Ändring obekräftad" : RUN_STATUS_LABELS[state]}</span>
+          <span className="font-medium text-text">{partial === "blocked" ? "Ändring stoppad" : partial === "unconfirmed" ? "Ändring obekräftad" : delivery?.split(" · ")[0] || RUN_STATUS_LABELS[state]}</span>
           <span className="text-text-3">
             {" "}
             · {toolCalls.length} steg{failures.length > 0 ? ` · ${failures.length} fel` : ""}

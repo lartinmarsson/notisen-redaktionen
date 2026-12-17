@@ -114,7 +114,7 @@ export function ExchangePage() {
             ? `${partyName(ex.asker, meId)} ${ex.kind === "handoff" ? "lämnar över till" : "frågar"} ${partyName(ex.target, meId)}`
             : "Fråga mellan bots"}
         </h1>
-          {ex && <ExchangeStatusText status={ex.status} kind={ex.kind} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13.5px]" />}
+          {ex && <ExchangeStatusText status={ex.status} kind={ex.kind} outcome={ex.statusMessage} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13.5px]" />}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-6">

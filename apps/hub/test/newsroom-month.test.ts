@@ -154,6 +154,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       if (!empty) {
         const [ex] = await db.select().from(exchanges).where(eq(exchanges.askerRunId, latest!.runId!));
         const edits = await publishedEdits(db, [ex!]);
+        if (ex!.status === "completed") expect(ex!.statusMessage, info).toBe("Publicerad");
         expect(edits.get(ex!.targetRunId!), info).toBe(refusedEdit ? "blocked" : lostWrite === "update_article" ? "unconfirmed" : undefined);
         if (edits.size) {
           expect((await publishedEdits(db, [{ ...ex!, crossOwner: true }])).size).toBe(0);

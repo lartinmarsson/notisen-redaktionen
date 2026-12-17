@@ -472,6 +472,12 @@ export function newsSourceHash(raw: unknown) {
   return sha256(url.href);
 }
 
+export function newsIndex(url: string) {
+  // The two old landing pages are gone. Never rewrite an individual event.
+  return /^https:\/\/polisen\.se\/aktuellt\/(?:handelser|nyheter)\/?$/i.test(url)
+    ? "https://polisen.se/aktuellt/polisens-nyheter/" : url;
+}
+
 export const webFetchTool = defineTool({
   name: "web_fetch",
   description:
@@ -501,7 +507,7 @@ export const webFetchTool = defineTool({
   summarize: (a) => `Hämta sidan ${a.url}${a.fraga ? ` och leta efter: ${a.fraga}` : a.del && a.del > 1 ? ` (del ${a.del})` : ""}`,
   execute: async (args, ctx) => {
     const housing = housingSelection(args.url);
-    const source = housing ? HOUSING_SOURCE : args.url;
+    const source = housing ? HOUSING_SOURCE : ctx.newsDiscovery ? newsIndex(args.url) : args.url;
     const read = () => fetchPage(source, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
     const page = await readSource(ctx, source, !!args.uppdatera, read);
     if (housing) {

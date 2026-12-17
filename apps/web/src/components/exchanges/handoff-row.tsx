@@ -66,7 +66,7 @@ export function HandoffRow({ toolCall }: { toolCall: ToolCall }) {
             {senderName} {pending ? "vill lämna över till" : "lämnade över till"} {targetName}
           </span>
           {ex ? (
-            <ExchangeStatusText status={ex.status} kind="handoff" publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13px]" />
+            <ExchangeStatusText status={ex.status} kind="handoff" outcome={ex.statusMessage} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13px]" />
           ) : (
             reason && <span className="text-[13px] text-danger">Nekades</span>
           )}

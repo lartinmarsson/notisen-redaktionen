@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { signWebhook } from "../src/automation/webhooks.js";
+import { reconcileCollect } from "../src/automation/collect-sync.js";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, toolCalls, webhookEvents, webhooks } from "../src/db/schema.js";
 import { collectNames, grantCollect, parseCollect } from "../src/gateway/collect.js";
 import { webFetchTool, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
@@ -41,7 +42,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       risk: { needs_human: false }, sources: [{ url }], grok: { status: done ? "published" : null, nextgen_id: done ? article : null } });
     if (name === "search_images") return reply({ images: [{ public_id: image.src, credit: image.credit }] });
     if (name === "search_articles") return reply({ articles: id === "sty_existing" ? [{ event_id: id }] : [] });
-    if (name === "get_article") return reply({ article: { id: article, status: live ? "published" : "draft", event_id: id,
+    if (name === "get_article") return reply({ article: { id: article, title: "Test", sources: [{ url }], status: live ? "published" : "draft", event_id: id,
       category: "ekonomi", author_slug: "martin-larsson", image_ok: true, image: id === "sty_lost" ? null : image,
       visible_to_readers: live && id !== "sty_invisible", url: "https://notisen.se/ekonomi/bank" } });
     writes.push(name);
@@ -103,6 +104,12 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
         : scenario === "invisible" ? ["create_article", "publish_article"] : scenario === "lost" ? ["create_article"] : []);
       expect(rows[0]!.status, id + debug).toBe(scenario === "success" ? "completed" : "failed");
       expect(done).toBe(scenario === "success");
+      if (scenario === "success" || scenario === "nosync") {
+        writes.length = 0;
+        await reconcileCollect(t.hub.ctx);
+        await reconcileCollect(t.hub.ctx);
+        expect(writes, debug).toEqual(scenario === "success" ? [] : ["set_status"]);
+      }
       if (scenario === "stalled" || scenario === "success") {
         const [h] = await db.select().from(webhooks).where(eq(webhooks.id, webhook.id));
         const retryRunId = rows[0]!.runId!;

@@ -19,6 +19,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
+import { reconcileCollect } from "./collect-sync.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, type OnceSchedule, routineRuns, routines, runQueue, runs, type StoredRoutineSchedule, users } from "../db/schema.js";
 import { costOf, isDemoModel, loadUsableModel, tierModelId } from "../engine/tiers.js";
@@ -113,6 +114,8 @@ export function liveStatus(stored: AutomationRunStatus, runStatus: RunStatus | n
  * SKIP LOCKED) and runs in the hub's process; queued runs wait in run_queue like hand-overs.
  */
 export class RoutineService {
+  private syncing?: Promise<void>;
+  private nextSync = 0;
   private timer: NodeJS.Timeout | null = null;
   private closing = false;
   private ticking: Promise<void> | null = null;
@@ -682,6 +685,12 @@ export class RoutineService {
     const ms = this.app.config.schedulerIntervalMs;
     if (ms <= 0 || this.timer) return;
     this.timer = setInterval(() => {
+      if (!this.closing && !this.syncing && Date.now() >= this.nextSync) {
+        this.nextSync = Date.now() + 120_000;
+        this.syncing = reconcileCollect(this.app)
+          .catch(() => console.warn("Collect sync unavailable"))
+          .finally(() => { this.syncing = undefined; });
+      }
       this.tick()
         .catch((err) => console.error("routine scheduler failed", err))
         // Step B's timed work (scans, briefs, snoozed suggestions, held notifications).
@@ -696,6 +705,7 @@ export class RoutineService {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.ticking?.catch(() => undefined);
+    await this.syncing;
   }
 
   /** Starts every due routine (each due time once, whichever hub process takes it). */

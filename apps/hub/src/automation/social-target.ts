@@ -103,7 +103,8 @@ export async function resolveSocialTarget(candidate: Candidate | CommentLookup, 
 }
 
 /** Always re-read the bound post. A missing comment is never proof it was hidden. */
-export async function socialState(target: SocialTarget, read: Read): Promise<"hidden" | "visible" | "unknown"> {
+export async function socialState(target: SocialTarget, read: Read,
+  observe?: (text: string, author: string) => void): Promise<"hidden" | "visible" | "unknown"> {
   try {
     const t = targetShape.parse(target);
     if (t.link !== link(t.commentId)) return "unknown";
@@ -126,6 +127,7 @@ export async function socialState(target: SocialTarget, read: Read): Promise<"hi
       if (!item.from.name || !item.message || item.url !== t.link || item.from.isOwner ||
           fingerprint(t, item, item.parentId) !== t.digest) return "unknown";
       state = item.isHidden ? "hidden" : item.canHide ? "visible" : "unknown";
+      if (state === "visible") observe?.(item.message, item.from.name);
     }
     return state;
   } catch {

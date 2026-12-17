@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.43",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Bättre uppföljning på redaktionen",
+    "changes": [
+      "Ricke stämmer av Collect med publicerade artiklar. Överlämningen visar om nyheten publicerades, uppdaterades eller fick vänta.",
+      "Nyhetsbevakaren använder Polisens aktuella nyhetslista och söker alternativa originalkällor vid läsfel.",
+      "När en kommentar behöver bedömas igen får Lalle se inlägget den hör till. Rille kontrollerar i Relay att en beslutad döljning lyckades."
+    ]
+  },
+  {
     "version": "0.1.42",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

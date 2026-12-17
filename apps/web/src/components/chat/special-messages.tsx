@@ -138,7 +138,7 @@ export function HandoffMessageCard({ message, anchor, ring, highlighted }: {
           <span className="font-semibold" data-testid="handoff-message-sender">
             Överlämning från {sender}
           </span>
-          {ex && <ExchangeStatusText status={ex.status} kind="handoff" publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[12.5px]" />}
+          {ex && <ExchangeStatusText status={ex.status} kind="handoff" outcome={ex.statusMessage} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[12.5px]" />}
           <time className="ml-auto text-[12px] text-text-3" dateTime={message.createdAt} title={formatFull(message.createdAt)}>
             {formatTime(message.createdAt)}
           </time>

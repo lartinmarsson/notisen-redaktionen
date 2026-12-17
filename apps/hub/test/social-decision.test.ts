@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { socialExamples } from "../src/automation/social-experience.js";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { offerSocialDecision, socialAccess } from "../src/automation/social-decision.js";
-import { bots, messages, routineRuns, routines, runs } from "../src/db/schema.js";
+import { offerSocialDecision, socialAccess, reconsiderSocial, type SocialConsult } from "../src/automation/social-decision.js";
+import { bots, messages, routineRuns, routines, runs, connectors, connectorTools } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -78,6 +78,9 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     calls.push({ name: call.name, args: JSON.parse(call.arguments) });
     const result = (data: unknown) => ({ kind: "result" as const, content: wrapToolResult(call.name, JSON.stringify(data)) });
     switch (call.name) {
+      case "relay__get_post":
+        return result({ post: { id: postId, status: "published", dryRun: false, title: "Testinlägg", content: "Fakta om platsen",
+          platforms: [{ platform: "facebook", status: "published", accountId, platformPostId }] } });
       case "relay__list_account_comments":
         if (options.missing && calls.length === 1) return result({ comments: [] });
         return result({ account: { slug: options.malmo ? "malmodirekt" : candidate.site, accountId }, comments: [{
@@ -109,10 +112,43 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
   const endpoint = "/bots/" + botId + "/reports/" + card.id + "/decision";
   return {
     calls, comment, postId, commentId, endpoint, pins, card,
+    run: run!,
     decide: (client: Client, choice: string) => client.post(endpoint, { choice }),
     writes: () => calls.filter(c => c.name === "relay__hide_comment").map(c => c.args),
   };
 }
+
+it("reconsiders a verified recommendation with the matching post, then acts on a firm verdict once", async () => {
+  const f = await setup({ legal: true });
+  const app = t.hub.ctx, db = app.db;
+  const legal = await owner.createBot(t, { name: "Lalle - Legal", startWithoutApps: true });
+  await db.update(bots).set({ name: "Rille - Relay & Social" }).where(eq(bots.id, bot.id));
+  const cid = f.pins.connectorId;
+  try {
+    await db.insert(connectors).values({ id: cid, name: "RelayTest", slug: "relaytest", authMode: "oauth", kind: "remote",
+      iconInitial: "S", iconColor: "#123456", url: "https://relay.notisen.se/mcp" });
+    await db.insert(connectorTools).values({ connectorId: cid, name: "get_post", modelName: "relaytest__get_post", description: "Test",
+      reviewed: true, reviewedHash: "hash", contentHash: "hash", toolClass: "read", suggestedClass: "read",
+      categories: [], suggestedCategories: [], inputSchema: { type: "object" } });
+    const model = vi.fn(async (_system: string, data: string) => {
+      expect(data).toContain("Fakta om platsen");
+      expect(data).toContain("exakt kommentar");
+      expect(data).not.toContain("Anna Person");
+      return JSON.stringify({ verdict: "hide", basis: "Tydligt fall." });
+    });
+    const plan = { readOnly: true, label: "#facebook-comments", call: { arguments: JSON.stringify({ channel_id: channel }) } } as SocialConsult["plan"];
+    const review = () => reconsiderSocial(app, f.run, owner.user.id, new AbortController().signal, { model, plan });
+    expect(await review()).toBe(true);
+    expect(await review()).toBe(false);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(f.writes()).toHaveLength(1);
+    expect(f.comment.isHidden).toBe(true);
+  } finally {
+    await db.delete(connectors).where(eq(connectors.id, cid));
+    await db.update(bots).set({ name: bot.name }).where(eq(bots.id, bot.id));
+    await db.update(bots).set({ archived: true }).where(eq(bots.id, legal.id));
+  }
+});
 
 it("executes a firm legal decision once on the verified Malmö page, with a readback", async () => {
   const f = await setup({ legal: true, hide: true, replay: true, malmo: true });

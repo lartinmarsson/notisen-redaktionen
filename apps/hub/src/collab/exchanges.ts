@@ -1258,7 +1258,8 @@ export class ExchangeService {
         answer: extra.answer ?? null,
         ...(extra.declineReason !== undefined ? { declineReason: extra.declineReason } : {}),
         errorCode: refusal?.code ?? null,
-        statusMessage: refusal?.message ?? null,
+        statusMessage: status === "completed" && ex.kind === "handoff" && !ex.crossOwner
+          ? ex.statusMessage : refusal?.message ?? null,
         ...(costUsd !== undefined ? { costUsd } : {}),
         finishedAt: now,
         updatedAt: now,

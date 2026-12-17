@@ -64,7 +64,7 @@ function currentComment(body: string[]) {
   return { text, clear: distinctTitle || compactTitle };
 }
 
-function anonymize(text: string, author: string) {
+export function anonymize(text: string, author: string) {
   // The byline is never model input, even if repeated verbatim in the comment.
   const literal = author.replace(/[.*+?^$\{\}()|[\]\\]/gu, "\\$&").replace(/\s+/gu, "\\s+");
   text = text.replace(new RegExp("(?<![\\p{L}\\p{N}])" + literal + "(?![\\p{L}\\p{N}])", "giu"), "[namn]");
@@ -131,34 +131,9 @@ function comments(header: string, pages: string[]) {
   return { rows: [...rows.values()], malformed };
 }
 
-/** One private consultation after a verified preflight. No chat history, tools or write grant. */
-export async function reviewSocialWatch(
-  db: DbOrTx, ownerId: string, botId: string, routineId: string, plan: SlackPlan, turns: ChatMessage[],
-  model: (system: string, data: string, adviser: SocialAdviser) => Promise<string>,
-): Promise<SocialWatchResult | null> {
+export async function socialAdviser(db: DbOrTx, ownerId: string, botId: string, routineId: string, plan: SlackPlan) {
   if (!plan.readOnly || plan.label !== "#facebook-comments" || plan.privateUpdate || plan.reports) return null;
   const args = JSON.parse(plan.call.arguments);
-  if (!/^C[A-Z0-9]{8,15}$/u.test(args.channel_id) || args.response_format !== "concise") return null;
-  const header = "Channel: #facebook-comments (" + args.channel_id + ")\n\n";
-  const pages = conciseSlackPages(plan, turns).map(page => {
-    const data = JSON.parse(page.split("\n")[2]!);
-    return data.messages.slice(header.length).trim() as string;
-  });
-  const { rows, malformed } = comments(header, pages);
-  if (!rows.length && !malformed) return null;
-  // Signatures are scoped to one post and this read only. Copies have already been collapsed.
-  // Two addressed replies or three distinct remarks merit context, not a finding of misconduct.
-  const counts = new Map<number, { total: number; replies: number }>();
-  for (const row of rows) {
-    if (row.reaction) continue;
-    const count = counts.get(row.signature) ?? { total: 0, replies: 0 };
-    count.total++;
-    if (row.addressed) count.replies++;
-    counts.set(row.signature, count);
-  }
-  const repeated = new Set<number>();
-  for (const [signature, count] of counts) if (count.total >= 3 || count.replies >= 2) repeated.add(signature);
-
   // Match the owner's active, read-only five-minute watch, not names in a Slack message.
   // Advisory context comes only from the same owner's explicitly configured role.
   const [watch, ambiguous] = await db.select({
@@ -189,6 +164,40 @@ export async function reviewSocialWatch(
     modelId: watch.lockedModel ?? (tier === "light" ? watch.light : tier === "heavy" ? watch.heavy : null) ?? watch.standard,
     fallbackModelId: watch.lockedModel ? null : reserve ?? watch.standardFallback ?? null,
   };
+  return { watch, adviser };
+}
+
+/** One private consultation after a verified preflight. No chat history, tools or write grant. */
+export async function reviewSocialWatch(
+  db: DbOrTx, ownerId: string, botId: string, routineId: string, plan: SlackPlan, turns: ChatMessage[],
+  model: (system: string, data: string, adviser: SocialAdviser) => Promise<string>,
+): Promise<SocialWatchResult | null> {
+  if (!plan.readOnly || plan.label !== "#facebook-comments" || plan.privateUpdate || plan.reports) return null;
+  const args = JSON.parse(plan.call.arguments);
+  if (!/^C[A-Z0-9]{8,15}$/u.test(args.channel_id) || args.response_format !== "concise") return null;
+  const header = "Channel: #facebook-comments (" + args.channel_id + ")\n\n";
+  const pages = conciseSlackPages(plan, turns).map(page => {
+    const data = JSON.parse(page.split("\n")[2]!);
+    return data.messages.slice(header.length).trim() as string;
+  });
+  const { rows, malformed } = comments(header, pages);
+  if (!rows.length && !malformed) return null;
+  // Signatures are scoped to one post and this read only. Copies have already been collapsed.
+  // Two addressed replies or three distinct remarks merit context, not a finding of misconduct.
+  const counts = new Map<number, { total: number; replies: number }>();
+  for (const row of rows) {
+    if (row.reaction) continue;
+    const count = counts.get(row.signature) ?? { total: 0, replies: 0 };
+    count.total++;
+    if (row.addressed) count.replies++;
+    counts.set(row.signature, count);
+  }
+  const repeated = new Set<number>();
+  for (const [signature, count] of counts) if (count.total >= 3 || count.replies >= 2) repeated.add(signature);
+
+  const roleContext = await socialAdviser(db, ownerId, botId, routineId, plan);
+  if (!roleContext) return null;
+  const { watch, adviser } = roleContext;
   // Give risk cases priority, then retain surrounding remarks by the same signature in the same post.
   const risks = rows.filter(row => row.risk);
   const signatures = new Set(risks.map(row => row.signature));

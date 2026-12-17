@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { rootOf } from "../files/workspace.js";
 import { resolveInWorkspace } from "../gateway/tools/workspace.js";
 import { WebReads } from "../gateway/web-reads.js";
+import { alternateNewsSearch } from "./news-search.js";
 import { relayStatusQuestion } from "../gateway/relay-status-question.js";
 import { answerRelayQuestion } from "../gateway/relay-status.js";
 import { directRemovalId, removeByOwnerId } from "../gateway/relay-direct.js";
@@ -81,7 +82,7 @@ import { reportGrant, reportTools, reviewStart } from "../automation/report-mand
 import { prepareReportTakedown, processReports, reportRelayRecipient } from "../automation/reports.js";
 import { reportContext, reportContextPrompt, reportTakedown } from "../automation/report-context.js";
 import { reviewSocialWatch } from "../automation/social-triage.js";
-import { offerSocialDecision, recoverSocial } from "../automation/social-decision.js";
+import { offerSocialDecision, recoverSocial, reconsiderSocial, type SocialConsult } from "../automation/social-decision.js";
 import { routineFacts } from "../automation/routine-facts.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
 import type { AgentEngine, HandleMessageResult, UserMessageInput } from "./types.js";
@@ -205,7 +206,7 @@ const ACTIVE = [...ACTIVE_RUN_STATUSES];
 async function completionFailure(tx: DbOrTx, run: RunRow, answer?: string | null) {
   const error = await collectFailure(tx, run, answer);
   if (error) return { error, parentHistory: null, alert: null };
-  const news = await newsFailure(tx, run);
+  const news = await newsFailure(tx, run, answer);
   if (news || !run.exchangeId || (run.trigger !== "exchange" && run.trigger !== "handoff")) return news;
   const edits = await tx.select({ outcome: toolCalls.outcome, postId: sql<unknown>`${toolCalls.arguments}->'postId'` })
     .from(toolCalls)
@@ -268,6 +269,7 @@ interface RunCtx extends AckRun {
   verifiedSocialWatch?: boolean;
   verifiedSlackUpdate?: SlackPlan["privateUpdate"];
   news?: NewsContext;
+  sourceSearches?: Set<string>;
   collect?: CollectContext;
   memorySelection?: RunRow["memorySelection"];
   experience?: string | null;
@@ -1100,34 +1102,40 @@ export class RunEngine implements AgentEngine {
           }
           if (complete) await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(rr);
           else rc.unfinishedSlack = plan;
+          const consult: SocialConsult = { plan, model: async (system, data, adviser) => {
+            rc.verifiedSocialWatch = true;
+            await this.checkLimits(rc);
+            const reviewer = await this.resolveModel(adviser.modelId);
+            // Keep Lalle's reserve inside this isolated call. Rille's own model and fallback
+            // must stay available if he needs to evaluate the rest of the window afterwards.
+            const reviewerFallback = async (failed: ResolvedModel) => {
+              const id = adviser.fallbackModelId;
+              if (!id || id === failed.model.id || failed.model.id !== reviewer.model.id) return null;
+              await this.checkLimits(rc);
+              const [current] = await db.select().from(bots).where(and(eq(bots.id, adviser.id),
+                eq(bots.ownerId, rc.owner.id), eq(bots.name, adviser.name), eq(bots.paused, false),
+                eq(bots.archived, false), isNull(bots.lockedModelId)));
+              if (!current) return null;
+              const tier = current.lockedTier ?? "light";
+              if (tierModelId(current, tier) !== adviser.modelId || fallbackModelId(current, tier) !== id) return null;
+              const reserve = await loadUsableModel(this.app, id);
+              return reserve && !this.cooldowns.current(reserve) ? reserve : null;
+            };
+            const turn = await this.callModel(rc, { noTools: true, review: { system, data, reviewer, reviewerFallback } });
+            if (turn.toolCalls.length) throw new RunFailure("Ombedömning får inte använda verktyg.");
+            return turn.text;
+          } };
+          if (complete && plan.readOnly && plan.label === "#facebook-comments" && rc.run.routineId) {
+            rc.readOnlySlackReview = true;
+            await reconsiderSocial(this.app, rc.run, rc.owner.id,
+              AbortSignal.any([rc.signal, AbortSignal.timeout(25_000)]), consult).catch(() => false);
+            rc.signal.throwIfAborted();
+          }
           if (empty && await this.tryComplete(rc)) return;
           if (complete) {
             rc.readOnlySlackReview = plan.readOnly === true;
             if (!empty && plan.readOnly && plan.label === "#facebook-comments" && rc.run.routineId) {
-              const assessment = await reviewSocialWatch(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns,
-                async (system, data, adviser) => {
-                  rc.verifiedSocialWatch = true;
-                  await this.checkLimits(rc);
-                  const reviewer = await this.resolveModel(adviser.modelId);
-                  // Keep Lalle's reserve inside this isolated call. Rille's own model and fallback
-                  // must stay available if he needs to evaluate the rest of the window afterwards.
-                  const reviewerFallback = async (failed: ResolvedModel) => {
-                    const id = adviser.fallbackModelId;
-                    if (!id || id === failed.model.id || failed.model.id !== reviewer.model.id) return null;
-                    await this.checkLimits(rc);
-                    const [current] = await db.select().from(bots).where(and(eq(bots.id, adviser.id),
-                      eq(bots.ownerId, rc.owner.id), eq(bots.name, adviser.name), eq(bots.paused, false),
-                      eq(bots.archived, false), isNull(bots.lockedModelId)));
-                    if (!current) return null;
-                    const tier = current.lockedTier ?? "light";
-                    if (tierModelId(current, tier) !== adviser.modelId || fallbackModelId(current, tier) !== id) return null;
-                    const reserve = await loadUsableModel(this.app, id);
-                    return reserve && !this.cooldowns.current(reserve) ? reserve : null;
-                  };
-                  const turn = await this.callModel(rc, { noTools: true, review: { system, data, reviewer, reviewerFallback } });
-                  if (turn.toolCalls.length) throw new RunFailure("Ombedömning får inte använda verktyg.");
-                  return turn.text;
-                });
+              const assessment = await reviewSocialWatch(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns, consult.model);
               rc.signal.throwIfAborted();
               if (assessment) rc.verifiedSocialWatch = true;
               const candidates = assessment?.candidates ?? [];
@@ -1135,7 +1143,7 @@ export class RunEngine implements AgentEngine {
               for (const item of candidates) {
                 await this.checkLimits(rc);
                 if (await offerSocialDecision(this.app, rc.run, rc.owner.id, item,
-                  AbortSignal.any([rc.signal, AbortSignal.timeout(18_000)])).catch(() => false)) offered.push(item.ref);
+                  AbortSignal.any([rc.signal, AbortSignal.timeout(25_000)]), consult).catch(() => false)) offered.push(item.ref);
               }
               // A completed consultation is the result. A second free-text pass can
               // re-open an old incident or ask permission to consult the same colleague.
@@ -2769,6 +2777,19 @@ export class RunEngine implements AgentEngine {
       await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
       await this.checkParkedApproval(rc.run);
       return true;
+    }
+    if (rc.news && !rc.state.humanSourceMessageId && call.name === "web_fetch" && !out.externalContent) {
+      const lookup = alternateNewsSearch(call.arguments, out.content, rc.sourceSearches ??= new Set());
+      if (lookup) {
+        await this.checkLimits(rc);
+        const search = await this.app.gateway.invoke({ ...this.invocationBase(rc),
+          call: { id: randomUUID(), name: "web_search", arguments: JSON.stringify(lookup) } });
+        if (search.kind === "result" && search.externalContent) {
+          out.content += "\nAlternativa sökträffar. Läs den enskilda originalkällan före användning.\n" + search.content;
+          rc.state.tainted = true;
+          if (search.links?.length) this.rememberLinks(rc, search.links);
+        }
+      }
     }
     if (rc.collect && call.name === "riks__create_article") {
       const receipt = await finishCollect(this.app.db, rc.run.id, rc.collect.id, async (name, args) => {

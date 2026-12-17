@@ -60,7 +60,7 @@ export function ExchangeRow({ toolCall }: { toolCall: ToolCall }) {
             {askerName} {openNow ? "frågar" : "frågade"} {targetName}
           </span>
           {ex ? (
-            <ExchangeStatusText status={ex.status} kind={ex.kind} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13px]" />
+            <ExchangeStatusText status={ex.status} kind={ex.kind} outcome={ex.statusMessage} publishedEdit={ex.publishedEdit} delivery={ex.handoffDelivery} className="text-[13px]" />
           ) : (
             reason && <span className="text-[13px] text-danger">Nekades</span>
           )}

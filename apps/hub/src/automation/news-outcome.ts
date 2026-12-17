@@ -186,7 +186,31 @@ async function privateAlert(tx: DbOrTx, root: {
  * as data. A later TYST, handoff_accept or optimistic summary isn't delivery.
  * Child and parent serialize their final status on the parent run; the child
  * can finish before OR after the routine history has been settled. */
-export async function newsFailure(tx: DbOrTx, run: RunRow) {
+export function newsSkipReason(answer?: string | null) {
+  const text = answer?.trim().replace(/^\*+/, "").toLowerCase() ?? "";
+  const reasons = ["Dubblett", "Inaktuell", "Källstöd saknas", "Bild saknas", "Ingen ny uppgift", "Redaktionellt beslut"];
+  return reasons.find(r => text.startsWith(r.toLowerCase()) && !/\p{L}/u.test(text[r.length] ?? ""));
+}
+
+// Persist only controlled labels. Publication comes from receipts, never prose.
+function deliveryLabel(log: Awaited<ReturnType<typeof newsLog>>, grant: NewsMandate, answer?: string | null) {
+  const calls = log.filter(c => c.connector === grant.riksConnectorId && c.outcome === "ok" &&
+    c.ref?.ownerId === grant.ownerId && c.ref.site === "riks");
+  for (const [i,c] of calls.entries()) {
+    if (c.ref?.action !== "publish" && c.ref?.action !== "update") continue;
+    if (calls.slice(i+1).some(later => later.ref?.action === "inspect" && later.ref.linkHash &&
+      later.ref.article === c.ref?.article)) {
+      return calls.some(p => p.ref?.action === "publish" && p.ref.article === c.ref?.article) ? "Publicerad" : "Uppdaterad";
+    }
+  }
+  if (calls.some(c => c.ref?.action === "draft")) return "Ej publicerad · utkast finns";
+  const reason = newsSkipReason(answer);
+  if (reason) return "Ej publicerad · " + reason.toLowerCase();
+  if (log.some(c => c.tool === "web_fetch" && c.outcome === "error")) return "Ej publicerad · källfel i körningen";
+  return "Ej publicerad · skäl saknas";
+}
+
+export async function newsFailure(tx: DbOrTx, run: RunRow, answer?: string | null) {
   if (run.trigger !== "handoff" && !(run.trigger === "routine" && !run.triggerMessageId)) return null;
   let parent = run.id;
   let sender: { bot: string; owner: string } | undefined;
@@ -235,7 +259,13 @@ export async function newsFailure(tx: DbOrTx, run: RunRow) {
     }
   }
   if (pending.length) failures.set("readback", "Ändringen är skickad men publicerad artikel har inte kunnat bekräftas. Läs tillbaka den innan du försöker igen.");
-  if (!failures.size) return null;
+  if (!failures.size) {
+    if (sender && run.exchangeId && root.grant.targetBotId === run.botId && root.grant.ownerId === sender.owner) {
+      await tx.update(exchanges).set({ statusMessage: deliveryLabel(log, root.grant, answer) })
+        .where(and(eq(exchanges.id, run.exchangeId), eq(exchanges.status, "accepted"), eq(exchanges.targetRunId, run.id)));
+    }
+    return null;
+  }
   if (parent === run.id && transientSearchOnly && failures.size === 1 && failures.has("search") &&
       log.some(c => c.tool === "hand_off" && c.outcome === "ok") && await deliveredFromSource(tx, run, root.grant)) return null;
   const error = BLOCKED_NEWS + [...failures.values()].join(" ");

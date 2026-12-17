@@ -20,6 +20,7 @@ export function ExchangeStatusText({
   kind = "ask",
   delivery = null,
   publishedEdit,
+  outcome,
   className = "",
 }: {
   status: ExchangeStatus;
@@ -27,10 +28,13 @@ export function ExchangeStatusText({
   /** Hand-overs: delivered and waiting in the recipient's queue, or its run has started. */
   delivery?: HandoffDelivery | null;
   publishedEdit?: Exchange["publishedEdit"];
+  outcome?: string | null;
   className?: string;
 }) {
   const partial = status === "failed" && kind === "handoff" && publishedEdit;
-  const tone = partial ? "attention" : exchangeTone(status);
+  const label = kind === "handoff" && status === "completed" ? outcome : null;
+  const skipped = label?.startsWith("Ej publicerad");
+  const tone = partial || skipped ? "attention" : exchangeTone(status);
   const icon =
     status === "running" && kind === "handoff" && delivery === "started" ? (
       <Spinner className="size-3.5 text-accent" />
@@ -40,6 +44,8 @@ export function ExchangeStatusText({
       <Spinner className="size-3.5 text-accent" />
     ) : status === "awaiting_permission" ? (
       <Clock className="size-3.5" aria-hidden />
+    ) : skipped ? (
+      <CircleAlert className="size-3.5 shrink-0" aria-hidden />
     ) : status === "answered" || status === "accepted" || status === "completed" ? (
       <Check className="size-3.5" aria-hidden />
     ) : status === "stopped" || status === "cancelled" ? (
@@ -50,9 +56,9 @@ export function ExchangeStatusText({
       <Ban className="size-3.5" aria-hidden />
     );
   return (
-    <span className={`inline-flex items-center gap-1 ${partial ? "whitespace-normal" : "whitespace-nowrap"} ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status} data-delivery={delivery ?? undefined}>
+    <span className={`inline-flex items-center gap-1 ${partial || label ? "whitespace-normal" : "whitespace-nowrap"} ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status} data-delivery={delivery ?? undefined}>
       {icon}
-      {partial === "blocked" ? "Publicerad · ändring stoppad" : partial === "unconfirmed" ? "Publicerad · ändring obekräftad" : exchangeStatusLabel(kind, status, delivery)}
+      {label || (partial === "blocked" ? "Publicerad · ändring stoppad" : partial === "unconfirmed" ? "Publicerad · ändring obekräftad" : exchangeStatusLabel(kind, status, delivery))}
     </span>
   );
 }
