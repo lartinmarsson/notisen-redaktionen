@@ -8,7 +8,7 @@ import { formatToolResult } from "../src/connectors/result.js";
 import { ConnectorService } from "../src/connectors/service.js";
 import type { AppContext } from "../src/context.js";
 import {
-  botConnectors, bots, connectorConnections, connectors, connectorTools, routineRuns, routines, runs, threads,
+  botConnectors, bots, connectorConnections, connectors, connectorTools, events, routineRuns, routines, runs, threads,
   toolCalls, toolRules, users,
 } from "../src/db/schema.js";
 import { ToolGateway, type Invocation } from "../src/gateway/gateway.js";
@@ -27,6 +27,104 @@ const task = [
   "Avisera Alex i min tråd om nya händelser med en kort sammanfattning och länk till Slack-meddelandet.",
   "Om inget är nytt, skicka ingen avisering. Läs bara; svara inte i Slack eller på Facebook och ändra ingenting",
 ].join(" ");
+
+it("bridges only a verified failure pause and owner resume for the unchanged five-minute decision watch", async () => {
+  const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
+  await client.connect();
+  const db = drizzle(client);
+  const connectorId = randomUUID(), routineId = randomUUID(), botId = randomUUID(), ownerId = randomUUID(), threadId = randomUUID();
+  const old = randomUUID(), current = randomUUID(), later = randomUUID();
+  const slug = "test" + connectorId.slice(0, 8), modelName = slug + "__slack_read_channel";
+  const concurrency = vi.fn(async () => ({ lane: "connector:" + connectorId, taints: true }));
+  const app = { db, gateway: { concurrency } } as unknown as AppContext;
+  const now = new Date("2026-03-23T09:00:00Z");
+  const ago = (minutes: number) => new Date(+now - minutes * 60_000);
+  const since = ago(50), anchor = ago(10);
+  const watch = task.replace(/Avisera Alex .*?avisering\./u, "Meddela mig bara när jag behöver fatta beslut.");
+  try {
+    await client.query("BEGIN");
+    await db.insert(users).values({ id: ownerId, email: ownerId + "@example.test", name: "Test" });
+    await db.insert(bots).values({ id: botId, ownerId, name: "Rille - Relay & Social",
+      avatar: { kind: "initial", initial: "R", color: "#003344" } });
+    await db.insert(threads).values({ id: threadId, type: "private" });
+    await db.insert(routines).values({
+      id: routineId, ownerId, botId, name: "Test", task: watch, schedule: { kind: "interval", minutes: 5 },
+      delivery: "decision", anchorAt: anchor, updatedAt: new Date(+anchor + 1),
+    });
+    const shared = { botId, threadId, routineId, trigger: "routine" } as const;
+    const [prior, active] = await db.insert(runs).values([
+      { ...shared, routineRunId: old, status: "completed", startedAt: since, createdAt: since },
+      { ...shared, routineRunId: current, status: "running", startedAt: now, createdAt: now },
+    ]).returning();
+    const check = { routineId, botId, trigger: "schedule", backgroundThreadId: threadId } as const;
+    await db.insert(routineRuns).values([
+      { ...check, id: old, runId: prior!.id, status: "completed", slackWindowIncomplete: false, scheduledFor: since, createdAt: since },
+      { ...check, id: current, runId: active!.id, status: "running", scheduledFor: now, createdAt: now },
+    ]);
+    await db.insert(connectors).values({ id: connectorId, name: "Slack Redaktionen", slug, authMode: "oauth",
+      kind: "remote", iconInitial: "S", iconColor: "#123456", url: "https://mcp.slack.com/mcp" });
+    await db.insert(connectorConnections).values({ connectorId, userId: ownerId, status: "connected", connectedAt: ago(60) });
+    await db.insert(connectorTools).values({
+      connectorId, name: "slack_read_channel", modelName, description: "Test", contentHash: "v1", reviewedHash: "v1",
+      reviewed: true, toolClass: "read", categories: [], suggestedClass: "read", suggestedCategories: [], inputSchema: {},
+    });
+    const call = { botId, connectorId, tool: modelName, toolClass: "read", categories: [], outcome: "ok" } as const;
+    const args = (at: Date) => ({ channel_id: channel, response_format: "concise", limit: 50,
+      oldest: String((+at - 300_000) / 1000), latest: (+at / 1000).toFixed(3) + "001" });
+    await db.insert(toolCalls).values({ ...call, categories: [], runId: prior!.id, modelCallId: "prior", arguments: args(since) });
+    const base = { botId, threadId, ownerId, runId: active!.id, humanSourceMessageId: null, approvedOnceTools: [],
+      signal: new AbortController().signal, tainted: false };
+    const plan = (startedAt = now) => slackPreflight(app, { ...active!, startedAt }, base);
+    const event = { botId, ownerId, objectType: "routine", objectId: routineId };
+    const resumeEvent = { ...event, actorType: "user", actorId: ownerId, type: "routine.resumed",
+      createdAt: new Date(+anchor + 4) } as const;
+    // Audit rows are append-only. Isolate alternate histories in savepoints.
+    await client.query("SAVEPOINT manual_pause");
+    await db.insert(events).values({ ...event, actorType: "user", actorId: ownerId, type: "routine.paused",
+      payload: { reason: "owner" }, createdAt: ago(34) });
+    await db.insert(events).values(resumeEvent);
+    expect(await plan()).toBeNull();
+    await client.query("ROLLBACK TO SAVEPOINT manual_pause");
+    await db.insert(events).values({ ...event, actorType: "system", type: "routine.paused",
+      payload: { reason: "failures", failures: 3 }, createdAt: ago(34) });
+    expect(await plan()).toBeNull();
+    await db.insert(events).values(resumeEvent);
+    const resumed = await plan();
+    expect(resumed).toMatchObject({ label, readOnly: true });
+    expect(resumed?.privateUpdate).toBeUndefined();
+    expect(JSON.parse(resumed!.call.arguments)).toEqual({ ...args(now), oldest: String(+since / 1000) });
+    expect(await plan(new Date(+since + 86_400_001))).toBeNull();
+    await client.query("SAVEPOINT edited_watch");
+    await db.insert(events).values({ ...event, actorType: "bot", actorId: botId,
+      type: "routine.updated", createdAt: ago(28) });
+    expect(await plan()).toBeNull();
+    await client.query("ROLLBACK TO SAVEPOINT edited_watch");
+    for (const change of [watch.replace("Läs bara;", ""), watch.replace("senaste lyckade", "senaste"),
+      watch.replace(label, "#annat"), watch.replace(channel, "C9999999999")]) {
+      await db.update(routines).set({ task: change }).where(eq(routines.id, routineId));
+      expect(await plan()).toBeNull();
+    }
+    await db.update(routines).set({ task: watch }).where(eq(routines.id, routineId));
+    await db.update(connectorConnections).set({ connectedAt: ago(25) }).where(eq(connectorConnections.connectorId, connectorId));
+    expect(await plan()).toBeNull();
+    await db.update(connectorConnections).set({ connectedAt: ago(60) }).where(eq(connectorConnections.connectorId, connectorId));
+    await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(eq(routineRuns.id, old));
+    expect(await plan()).toBeNull();
+    await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, old));
+    // A resumed check on an older server may have read only the last five
+    // minutes. A verified completed window, not a model turn, closes the gap.
+    const [recent] = await db.insert(runs).values({ ...shared, routineRunId: later, status: "completed",
+      startedAt: ago(5), createdAt: ago(5) }).returning();
+    await db.insert(routineRuns).values({ ...check, id: later, runId: recent!.id, status: "completed",
+      scheduledFor: ago(5), createdAt: ago(5), slackWindowIncomplete: null });
+    await db.insert(toolCalls).values({ ...call, categories: [], runId: recent!.id, modelCallId: "later", arguments: args(ago(5)) });
+    expect((await plan())?.call.arguments).toBe(resumed!.call.arguments);
+    await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, later));
+    expect(JSON.parse((await plan())!.call.arguments).oldest).toBe(String(+ago(5) / 1000));
+  } finally {
+    try { await client.query("ROLLBACK"); } finally { await client.end(); }
+  }
+});
 
 it("recognizes only an explicit single-channel watch with no other work", () => {
   const expected = { channel, label, connector: "slack redaktionen" };

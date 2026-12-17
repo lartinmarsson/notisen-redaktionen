@@ -5,6 +5,7 @@ import type { DbOrTx } from "../db/client.js";
 import { bots, botSections, memoryNotes, messages } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { logActivity } from "./activity.js";
+import { CHECKLIST_PREFIX, ownerChecklists } from "./editorial-checklist.js";
 import { memoryEvidence } from "./memory-evidence.js";
 import { dedupeKey, importedNoteText, MAX_IMPORT_ENTRIES, parseMemoryExport } from "./memory-import.js";
 import { type MemoryRow, toMemoryNote } from "./serialize.js";
@@ -258,16 +259,30 @@ async function smartNotesForPrompt(db: DbOrTx, input: {
   const profile: MemoryRow[] = [], recalled: MemoryRow[] = [];
   if (maxTokens < 1) return { profile, recalled };
   // Bound DB transfer as well as prompt size. Keep stable instructions in a cacheable prefix.
+  const checklistCandidate = and(eq(memoryNotes.scope, "bot"), eq(memoryNotes.createdBy, "request"),
+    eq(memoryNotes.createdByBotId, botId), isNotNull(memoryNotes.sourceMessageId), isNull(memoryNotes.expiresAt),
+    sql`${memoryNotes.text} like ${CHECKLIST_PREFIX + "%"}`);
   const [core, query] = await Promise.all([
     db.select().from(memoryNotes).where(and(eq(memoryNotes.ownerId, ownerId), active, audience(ownerId, botId, botOnly),
       or(eq(memoryNotes.protected, true), isNotNull(memoryNotes.expiresAt), inArray(memoryNotes.createdBy, ["request", "manual"]))))
-      .orderBy(sql`(${memoryNotes.protected} is true) desc`, sql`(${memoryNotes.expiresAt} is not null) desc`,
+      .orderBy(sql`(${memoryNotes.protected} is true) desc`,
+        sql`(${memoryNotes.protected} is not true and (${checklistCandidate}) is true) desc`,
+        sql`(${memoryNotes.expiresAt} is not null) desc`,
         desc(memoryNotes.createdAt), desc(memoryNotes.id)).limit(40),
     input.query(),
   ]);
+  // The receiving editor may see only a name and a link in a handoff. Keep the
+  // latest verified local checklist independent of keywords in that brief.
+  const candidates = core.filter(n => !n.protected && n.scope === "bot" && n.createdBy === "request" &&
+    n.createdByBotId === botId && n.sourceMessageId && !n.expiresAt && n.text.startsWith(CHECKLIST_PREFIX));
+  const sources = await ownerChecklists(db, ownerId, botId, candidates.map(n => n.sourceMessageId!));
+  const checklist = candidates.find(n => sources.get(n.sourceMessageId!) === n.text);
   let used = 0;
   const seen = new Set<string>();
   const add = (n: MemoryRow, cap: number, out: MemoryRow[]) => {
+    // Keep stale or forged copies out of ordinary recall as well. The owner
+    // still controls explicitly pinned or manually authored notes.
+    if (!n.protected && n.createdBy !== "manual" && n.text.startsWith(CHECKLIST_PREFIX) && n.id !== checklist?.id) return;
     const key = dedupeKey(n.text);
     if (seen.has(key) || used + noteTokens(n) > cap) return;
     seen.add(key);
@@ -276,6 +291,7 @@ async function smartNotesForPrompt(db: DbOrTx, input: {
   };
   for (const n of core) if (n.protected) add(n, maxTokens, profile);
   const reserved = used;
+  if (checklist) add(checklist, maxTokens, profile);
   const profileCap = Math.min(maxTokens, reserved + Math.ceil(maxTokens * 0.18));
   let background = 0;
   for (const n of core) {

@@ -41,7 +41,7 @@ const leave = async (_system: string, data: string) => JSON.stringify({
 describe("Rille consults Lalle privately", () => {
   it("reviews both examples once, isolates the comments and preserves the exact owner decision", async () => {
     const model = vi.fn(async (system: string, data: string, adviser: SocialAdviser) => {
-      expect(adviser).toEqual({ id: "lalle", name: watch.name, modelId: "lätt" });
+      expect(adviser).toEqual({ id: "lalle", name: watch.name, modelId: "lätt", fallbackModelId: null });
       expect(system).toContain("Du är Lalle Legal");
       expect(system).toContain(watch.instructions);
       expect(system).not.toContain(threat);
@@ -67,15 +67,18 @@ describe("Rille consults Lalle privately", () => {
   });
 
   it.each([
-    [{ lockedTier: "standard" }, "standard"],
-    [{ lockedTier: "heavy" }, "tung"],
-    [{ lockedTier: "heavy", lockedModel: "special" }, "special"],
-    [{ light: null }, "standard"],
-  ] as const)("respects the legal bot's configuration %j", async (config, expected) => {
+    [{ lockedTier: "standard" }, "standard", "reserv"],
+    [{ lockedTier: "heavy" }, "tung", "tung-reserv"],
+    [{ lockedTier: "heavy", lockedModel: "special" }, "special", null],
+    [{ light: null }, "standard", "lätt-reserv"],
+    [{ lightFallback: null }, "lätt", "reserv"],
+    [{ standardFallback: null, lightFallback: null }, "lätt", null],
+  ] as const)("respects the legal bot's configuration %j", async (config, expected, fallback) => {
     await run([comment(threat)], (system, data, adviser) => {
       expect(adviser.modelId).toBe(expected);
+      expect(adviser.fallbackModelId).toBe(fallback);
       return leave(system, data);
-    }, [{ ...watch, ...config }]);
+    }, [{ ...watch, lightFallback: "lätt-reserv", standardFallback: "reserv", heavyFallback: "tung-reserv", ...config }]);
   });
 
   it("keeps facts, parsing failures and unresolved advice out of the silent path", async () => {

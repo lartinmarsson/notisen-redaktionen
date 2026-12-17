@@ -14,7 +14,7 @@ export type SocialCandidate = {
   pattern?: SocialPattern;
   ref: string; site: string; author: string; text: string; link: string; time: number; review: SocialReview;
 };
-export type SocialAdviser = { id: string; name: string; modelId: string | null };
+export type SocialAdviser = { id: string; name: string; modelId: string | null; fallbackModelId: string | null };
 export type SocialWatchResult = {
   adviserId: string;
   candidates: SocialCandidate[];
@@ -165,6 +165,8 @@ export async function reviewSocialWatch(
     task: routines.task, schedule: routines.schedule, instructions: legal.instructions, adviser: legal.id,
     name: legal.name, light: legal.lightModelId, standard: legal.modelId, heavy: legal.heavyModelId,
     lockedTier: legal.lockedTier, lockedModel: legal.lockedModelId,
+    lightFallback: legal.lightFallbackModelId, standardFallback: legal.standardFallbackModelId,
+    heavyFallback: legal.heavyFallbackModelId,
     smart: bots.smartMemory, auto: bots.autoMemory,
   }).from(routines)
     .innerJoin(bots, and(eq(bots.id, routines.botId), eq(bots.ownerId, ownerId),
@@ -180,9 +182,12 @@ export async function reviewSocialWatch(
       !/\bläs bara[.;]/iu.test(watch.task) || !/meddela mig bara när jag behöver fatta beslut/iu.test(watch.task)) return null;
 
   const tier = watch.lockedTier ?? "light";
+  // Only a reserve explicitly configured for the adviser may receive this private consultation.
+  const reserve = tier === "light" ? watch.lightFallback : tier === "heavy" ? watch.heavyFallback : null;
   const adviser: SocialAdviser = {
     id: watch.adviser, name: watch.name,
     modelId: watch.lockedModel ?? (tier === "light" ? watch.light : tier === "heavy" ? watch.heavy : null) ?? watch.standard,
+    fallbackModelId: watch.lockedModel ? null : reserve ?? watch.standardFallback ?? null,
   };
   // Give risk cases priority, then retain surrounding remarks by the same signature in the same post.
   const risks = rows.filter(row => row.risk);

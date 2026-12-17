@@ -5,6 +5,8 @@ import { bots, connectors, connectorTools, exchanges, messages, runs, toolCalls 
 import { editorialOrigin, ownerDelegation } from "./editorial-origin.js";
 import { hasRelayArticle } from "./relay-history.js";
 import { olderDuplicateRequest } from "./relay-duplicate-command.js";
+import { confirmedRemoval } from "./relay-followup.js";
+import { ownerPickedRemoval } from "./relay-choice.js";
 import { duplicatePair, recentDuplicate } from "./relay-duplicates.js";
 import type { Invocation } from "./gateway.js";
 import { type RegisteredTool, ToolError, ToolRefusal } from "./types.js";
@@ -113,6 +115,14 @@ async function authorizedTarget(db: DbOrTx, inv: Invocation, id: string, connect
     eq(messages.threadId, inv.threadId), eq(messages.senderType, "user"), ne(messages.id, inv.humanSourceMessageId),
     or(eq(messages.runId, inv.runId), gt(messages.createdAt, order.at)))).limit(1);
   if (later) return null;
+  if (inv.relayRemoval?.choiceId) {
+    return !order.files?.length && await ownerPickedRemoval(db, inv, inv.relayRemoval.choiceId, id)
+      ? { type: "post" as const, value: id } : null;
+  }
+  if (!order.reply && !order.files?.length) {
+    const confirmed = await confirmedRemoval(db, inv, connectorId, order.at, order.text);
+    if (confirmed) return { type: "post" as const, value: confirmed };
+  }
   const older = olderDuplicateRequest(order.text);
   if (older && !order.reply && !order.files?.length) return recentDuplicate(db, inv, connectorId, older.value, order.at);
   const target = removalRequest(order.text);
@@ -151,6 +161,11 @@ export function relayPost(text: string, id: string, target: Target | { type: "st
 }
 
 const busy = new Set<string>();
+export const removalReceipts = {
+  already: "Relay visar redan inlägget som borttaget på Facebook. Inget nytt försök gjordes.",
+  checked: "Relay bekräftar efter kontroll att inlägget är borttaget från Facebook.",
+  removed: "Relay bekräftar att inlägget är borttaget från Facebook.",
+} as const;
 // An explicit Allow still requires the same authenticated owner, verified target and readback.
 export function removalRule(rule: { enabled: boolean; isDefault: boolean; rule: string }) {
   return rule.enabled && (rule.isDefault || rule.rule === "allow");
@@ -206,7 +221,7 @@ export function checkedRemoval(app: AppContext, inv: Invocation, tool: Registere
         return pair.matches(JSON.parse(old), false) && pair.matches(JSON.parse(newer), true) ? status : null;
       };
       const before = await check();
-      if (before === "removed") return "Relay visar redan inlägget som borttaget på Facebook. Inget nytt försök gjordes.";
+      if (before === "removed") return removalReceipts.already;
       if (before !== "live") throw new ToolRefusal("Inget togs bort. Relays uppgifter om sida, publicering och inlägg kunde inte verifieras mot uppdraget.");
       const [attempted] = await app.db.select({ id: toolCalls.id }).from(toolCalls).where(and(
         eq(toolCalls.runId, inv.runId), eq(toolCalls.connectorId, connectorId), eq(toolCalls.tool, tool.name),
@@ -230,11 +245,11 @@ export function checkedRemoval(app: AppContext, inv: Invocation, tool: Registere
         // A timeout may happen after a successful deletion. Read back, do not replay.
         if (await check().catch(() => null) !== "removed") throw new ToolError(unknown);
         if (pair) return "Relay bekräftar att det äldre Facebookinlägget är borttaget och det nya är publicerat.";
-        return "Relay bekräftar efter kontroll att inlägget är borttaget från Facebook.";
+        return removalReceipts.checked;
       }
       if (await check().catch(() => null) !== "removed") throw new ToolError(unknown);
       if (pair) return "Relay bekräftar att det äldre Facebookinlägget är borttaget och det nya är publicerat.";
-      return "Relay bekräftar att inlägget är borttaget från Facebook.";
+      return removalReceipts.removed;
     } finally {
       busy.delete(key);
       busy.delete(inv.runId);

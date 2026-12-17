@@ -3,8 +3,9 @@ import type { MessagesResponse, RoutineResponse, RoutineRunsResponse } from "@re
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { socialAccess } from "../src/automation/social-decision.js";
-import { botConnectors, connectorConnections, connectors, connectorTools } from "../src/db/schema.js";
+import { botConnectors, connectorConnections, connectors, connectorTools, models, routines as schedules, runs } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
+import { ProviderError } from "../src/providers/types.js";
 import { startHub } from "./support/harness.js";
 
 const channel = "C0123456789";
@@ -36,9 +37,13 @@ it("consults Lalle once per relevant window and privately delivers only a verifi
   }));
   try {
     const owner = await t.login("Fredrik");
-    const rille = await owner.createBot(t, { name: "Rille - Relay & Social", selfCheck: "off", toolLoading: "all", startWithoutApps: true });
+    const reserve = "scripted-legal-reserve";
+    const reserveId = await t.scriptedModel(reserve);
+    await db.update(models).set({ inputPricePerMTok: 10, outputPricePerMTok: 20 }).where(eq(models.id, reserveId));
+    const rille = await owner.createBot(t, { name: "Rille - Relay & Social", selfCheck: "off", toolLoading: "all",
+      standardFallbackModelId: await t.scriptedModel("scripted-rille-reserve"), startWithoutApps: true });
     const lalle = await owner.createBot(t, { name: "Lalle - Legal", instructions: legalRule,
-      lightModelId: await t.scriptedModel(light), selfCheck: "off", startWithoutApps: true });
+      lightModelId: await t.scriptedModel(light), lightFallbackModelId: reserveId, selfCheck: "off", startWithoutApps: true });
     await db.insert(connectors).values({
       id: connectorId, name: "Slack Redaktionen", slug, authMode: "oauth", kind: "remote",
       iconInitial: "S", iconColor: "#123456", url: "https://mcp.slack.com/mcp",
@@ -63,15 +68,15 @@ it("consults Lalle once per relevant window and privately delivers only a verifi
     });
     expect(created.status).toBe(201);
     const routineId = created.body.routine.id;
-    const tick = async (text: string) => {
+    const tick = async (text: string, elapsed = five, status = "completed", late = 0) => {
       incoming = text;
-      now += five;
+      now += elapsed + late;
       const before = slack.mock.calls.length;
       await routines.tick();
       await engine.idle();
       const history = await owner.get<RoutineRunsResponse>("/routines/" + routineId + "/runs");
       const record = history.body.runs[0]!;
-      expect(record).toMatchObject({ status: "completed", trigger: "schedule", scheduledFor: new Date(now).toISOString() });
+      expect(record).toMatchObject({ status, trigger: late ? "catch_up" : "schedule", scheduledFor: new Date(now - late).toISOString() });
       expect(slack).toHaveBeenCalledTimes(before + 1);
       expect(slack.mock.calls[before]!.slice(0, 3)).toEqual([connectorId, owner.user.id, tool]);
       if (before) expect(slack.mock.calls[before]![3]).toMatchObject({ channel_id: channel, limit: 50, response_format: "concise" });
@@ -140,6 +145,23 @@ it("consults Lalle once per relevant window and privately delivers only a verifi
       expect(cards).toHaveLength(1);
       expect(cards[0]!.text).toContain("Lalle föreslår att dölja");
       expect(cards[0]!.reportDecision?.options.map(o => o.id)).toEqual(["hide_comment", "keep_comment"]);
+      // Lalle can use his own reserve without consuming or changing Rille's fallback.
+      t.script.reset();
+      const busy = { error: new ProviderError("http", "HTTP 429", "", 429, 1) };
+      t.script.push(busy, busy, busy, busy, {
+        text: JSON.stringify({ items: [{ id: 1, verdict: "leave", basis: "Inget individuellt utpekande." }] }),
+        usage: { inputTokens: 200, outputTokens: 50 },
+      });
+      const quiet = await tick(opinion);
+      expect(quiet.map(m => m.id)).toEqual(cards.map(m => m.id));
+      expect(t.script.models).toEqual([light, light, light, light, reserve]);
+      expect(t.script.offered.every(tools => !tools.length)).toBe(true);
+      expect(t.script.requests.at(-1)).toEqual(t.script.requests[0]);
+      const history = await owner.get<RoutineRunsResponse>("/routines/" + routineId + "/runs");
+      const [run] = await db.select().from(runs).where(eq(runs.id, history.body.runs[0]!.runId!));
+      expect(run).toMatchObject({ modelId: t.scriptedModelId, fallbackFromModelName: null, tokensIn: 200, tokensOut: 50 });
+      expect(run!.costUsd).toBeCloseTo(0.003, 6);
+      expect(run!.timings).toContainEqual(expect.objectContaining({ model: reserve, tokensIn: 200, tokensOut: 50 }));
       // Even if both scripted answers ask for the same internal hand-off,
       // neither the tool-free assessment nor the fallback may publish it.
       t.script.reset();
@@ -154,6 +176,44 @@ it("consults Lalle once per relevant window and privately delivers only a verifi
       expect(JSON.stringify(after)).not.toContain(question);
       expect(relay).toEqual(["relay__list_account_comments", "relay__get_post_comments"]);
       expect((await owner.get<MessagesResponse>("/bots/" + lalle.id + "/messages")).body.messages).toEqual([]);
+
+      // Both models exhausted. Keep the last completed Slack checkpoint and a
+      // single warning, then recover automatically without editing the schedule.
+      const notice = vi.spyOn(t.hub.ctx.notifications, "notify");
+      const schedule = async () => (await db.select().from(schedules).where(eq(schedules.id, routineId)))[0]!;
+      const original = await schedule();
+      const lastRead = () => (slack.mock.calls.at(-1)![3] as { oldest: string }).oldest;
+      let checkpoint = "";
+      let elapsed = five;
+      for (const delay of [5, 10, 20, 30, 30]) {
+        t.script.reset();
+        // A long wait on the final reserve must not lock out the channel for a week.
+        t.script.push(...Array(7).fill(busy), delay === 30
+          ? { error: new ProviderError("http", "HTTP 429", "", 429, 7 * 86400_000) } : busy);
+        const messages = await tick(opinion, elapsed, "failed");
+        expect(messages.map(m => m.id)).toEqual(cards.map(m => m.id));
+        expect(t.script.models).toEqual([...Array(4).fill(light), ...Array(4).fill(reserve)]);
+        checkpoint ||= lastRead();
+        expect(lastRead()).toBe(checkpoint);
+        elapsed = delay * 60_000;
+        expect(await schedule()).toMatchObject({ status: "active", consecutiveFailures: 0,
+          updatedAt: original.updatedAt, anchorAt: original.anchorAt, nextRunAt: new Date(now + elapsed) });
+      }
+      expect(notice.mock.calls.filter(([input]) => input.kind === "run_failed")).toHaveLength(1);
+      t.script.reset();
+      t.script.push({ text: JSON.stringify({ items: [{ id: 1, verdict: "leave", basis: "Inget individuellt utpekande." }] }) });
+      await tick(opinion, elapsed);
+      expect(lastRead()).toBe(checkpoint);
+      expect((await schedule()).nextRunAt).toEqual(new Date(now + five));
+      t.script.reset();
+      t.script.push(...Array(8).fill(busy));
+      await tick(opinion, five, "failed", 3 * 60_000);
+      expect(lastRead()).not.toBe(checkpoint);
+      expect((await schedule()).nextRunAt).toEqual(new Date(now + 2 * 60_000));
+      // A misleading error message is not an HTTP 429. Keep normal failure handling.
+      t.script.push({ error: new ProviderError("auth", "HTTP 429", "", 401) });
+      await tick(opinion, 2 * 60_000, "failed");
+      expect((await schedule()).consecutiveFailures).toBe(1);
     } finally {
       await owner.del("/routines/" + routineId);
     }

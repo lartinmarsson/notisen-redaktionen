@@ -7,6 +7,8 @@ import { resolveInWorkspace } from "../gateway/tools/workspace.js";
 import { WebReads } from "../gateway/web-reads.js";
 import { relayStatusQuestion } from "../gateway/relay-status-question.js";
 import { answerRelayQuestion } from "../gateway/relay-status.js";
+import { directRemovalId, removeByOwnerId } from "../gateway/relay-direct.js";
+import { isRoutineResume, resumeFailedWatch } from "../automation/routine-resume.js";
 import { inspectSources, watchBrief } from "../proactive/watch.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -225,8 +227,11 @@ interface ActiveLoop {
 /** Everything one loop iteration needs; `run` and `state` are mutated as the run progresses. */
 interface RunCtx extends AckRun {
   relayQuestion?: boolean;
+  relayRemovalId?: string;
+  resumeWatch?: boolean;
   unfinishedSlack?: SlackPlan;
   readOnlySlackReview?: boolean;
+  verifiedSocialWatch?: boolean;
   verifiedSlackUpdate?: SlackPlan["privateUpdate"];
   news?: NewsContext;
   memorySelection?: RunRow["memorySelection"];
@@ -908,7 +913,7 @@ export class RunEngine implements AgentEngine {
           this.rememberLinks(rc, given);
           await this.saveState(rc);
         }
-        if (!rc.sourceInventory && !rc.state.buttonRequest &&
+        if (!rc.sourceInventory && !rc.state.buttonRequest && !rc.relayRemovalId && !rc.resumeWatch &&
             (!rc.triggerText || !relayStatusQuestion(rc.triggerText) || rc.run.trigger !== "message" || rc.run.groupId)) {
           await this.chooseTier(rc);
           startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
@@ -999,13 +1004,30 @@ export class RunEngine implements AgentEngine {
             if (!empty && plan.readOnly && plan.label === "#facebook-comments" && rc.run.routineId) {
               const assessment = await reviewSocialWatch(db, rc.owner.id, rc.bot.id, rc.run.routineId, plan, rc.state.turns,
                 async (system, data, adviser) => {
+                  rc.verifiedSocialWatch = true;
                   await this.checkLimits(rc);
                   const reviewer = await this.resolveModel(adviser.modelId);
-                  const turn = await this.callModel(rc, { noTools: true, review: { system, data, reviewer } });
+                  // Keep Lalle's reserve inside this isolated call. Rille's own model and fallback
+                  // must stay available if he needs to evaluate the rest of the window afterwards.
+                  const reviewerFallback = async (failed: ResolvedModel) => {
+                    const id = adviser.fallbackModelId;
+                    if (!id || id === failed.model.id || failed.model.id !== reviewer.model.id) return null;
+                    await this.checkLimits(rc);
+                    const [current] = await db.select().from(bots).where(and(eq(bots.id, adviser.id),
+                      eq(bots.ownerId, rc.owner.id), eq(bots.name, adviser.name), eq(bots.paused, false),
+                      eq(bots.archived, false), isNull(bots.lockedModelId)));
+                    if (!current) return null;
+                    const tier = current.lockedTier ?? "light";
+                    if (tierModelId(current, tier) !== adviser.modelId || fallbackModelId(current, tier) !== id) return null;
+                    const reserve = await loadUsableModel(this.app, id);
+                    return reserve && !this.cooldowns.current(reserve) ? reserve : null;
+                  };
+                  const turn = await this.callModel(rc, { noTools: true, review: { system, data, reviewer, reviewerFallback } });
                   if (turn.toolCalls.length) throw new RunFailure("Ombedömning får inte använda verktyg.");
                   return turn.text;
                 });
               rc.signal.throwIfAborted();
+              if (assessment) rc.verifiedSocialWatch = true;
               const candidates = assessment?.candidates ?? [];
               const offered: string[] = [];
               for (const item of candidates) {
@@ -1034,6 +1056,18 @@ export class RunEngine implements AgentEngine {
           rc.state.turns.push({ role: "user", content: complete
             ? "[Hela Slack-intervallet är kontrollerat. Bedöm de nya inläggen ovan enligt rutinen. Läs inte om dem.]"
             : "[Kontrollera kanal och slutför läsningen vid behov. Rapportera enligt rutinen.]" });
+        }
+      }
+      if (fresh && (rc.relayRemovalId || rc.resumeWatch)) {
+        await this.injectUserMessages(rc);
+        if (rc.state.injectedMessageIds.length === 1 && rc.state.humanSourceMessageId === rc.run.triggerMessageId) {
+          await this.checkLimits(rc);
+          await this.updateRun(rc, { statusLine: rc.resumeWatch ? "Kontrollerar rutinen …" : "Kontrollerar Facebookinlägget i Relay …" });
+          const text = rc.resumeWatch ? await resumeFailedWatch(this.app, this.invocationBase(rc))
+            : await removeByOwnerId(this.app, this.invocationBase(rc), rc.relayRemovalId!);
+          if (rc.relayRemovalId) rc.state.tainted = true;
+          if (await this.tryComplete(rc, text)) return;
+          rc.state.turns.push({ role: "assistant", content: text });
         }
       }
       if (fresh && rc.run.trigger === "message" && !rc.run.groupId && rc.triggerText && relayStatusQuestion(rc.triggerText)) {
@@ -1223,7 +1257,16 @@ export class RunEngine implements AgentEngine {
       }
       rc.state.buttonRequest = !trigger.slack && !trigger.superseded && !trigger.files?.length &&
         rc.run.trigger === "message" && !rc.run.groupId && !rc.run.skillId && rc.bot.autonomy === "free" && buttonsOnly(trigger.text);
-      if (!rc.state.buttonRequest && !relayStatusQuestion(trigger.text)) scheduleReceipt(this.app, rc, trigger.text);
+      if (!trigger.slack && !trigger.superseded && !trigger.replyToId && !trigger.files?.length &&
+          rc.run.trigger === "message" && !rc.run.groupId && !rc.run.skillId && !rc.run.exchangeId &&
+          !rc.run.slackThreadId && rc.bot.autonomy === "free") {
+        rc.relayRemovalId = directRemovalId(trigger.text);
+        rc.resumeWatch = isRoutineResume(trigger.text);
+        // The pause notice and exact routine are checked from the database.
+        // Replaying older work here can incorrectly attach another task.
+        if (rc.resumeWatch) return;
+      }
+      if (!rc.state.buttonRequest && !rc.relayRemovalId && !relayStatusQuestion(trigger.text)) scheduleReceipt(this.app, rc, trigger.text);
     }
     const budget = rc.state.buttonRequest ? Math.min(2400, config.contextHistoryTokens) : config.contextHistoryTokens;
     const h = await buildHistory(db, rc.run.threadId, trigger?.createdAt ?? rc.run.createdAt, budget, {
@@ -2178,7 +2221,10 @@ export class RunEngine implements AgentEngine {
   }
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
-  private async callModel(rc: RunCtx, opts: { noTools?: boolean; review?: {system: string; data: string; reviewer?: ResolvedModel} } = {}): Promise<ModelTurn> {
+  private async callModel(rc: RunCtx, opts: { noTools?: boolean; review?: {
+    system: string; data: string; reviewer?: ResolvedModel;
+    reviewerFallback?: (failed: ResolvedModel) => Promise<ResolvedModel | null>;
+  } } = {}): Promise<ModelTurn> {
     const selectedModel = opts.review?.reviewer ?? rc.model!;
     let { model } = selectedModel;
     const { db } = this.app;
@@ -2340,6 +2386,7 @@ export class RunEngine implements AgentEngine {
       ({ value: turn } = await callWithRetry({
         model: selectedModel,
         cooldowns: this.cooldowns,
+        deferCooldown: Boolean(slackReview && rc.verifiedSocialWatch && !rc.run.manual),
         call: async (m) => {
           model = m.model;
           chat = buildChat();
@@ -2370,7 +2417,9 @@ export class RunEngine implements AgentEngine {
         visible: () => created !== null,
         signal: rc.signal,
         baseDelayMs: this.app.config.providerRetryDelayMs,
-        fallback: (err, failed) => opts.review?.reviewer ? Promise.resolve(null) : this.fallbackFor(rc, err, failed),
+        fallback: (err, failed) => opts.review?.reviewer
+          ? opts.review.reviewerFallback?.(failed) ?? Promise.resolve(null)
+          : this.fallbackFor(rc, err, failed),
         compact: () => opts.review ? false : compactTurns(rc.state, { force: true }),
       }));
     } catch (err) {
@@ -2896,7 +2945,12 @@ export class RunEngine implements AgentEngine {
         ? err.message
         : `Ett oväntat fel inträffade i hubben: ${unexpectedErrorText(err)}`;
     if (!(err instanceof ProviderError || err instanceof RunFailure)) console.error(err);
-    await this.finalizeFailed(rc.run, rc.bot, message);
+    // Only the verified, scheduled read-only review can be deferred. Never infer a
+    // provider failure from the text of a Slack post, a tool response or an error.
+    const socialRetryMs = rc.verifiedSocialWatch && rc.readOnlySlackReview && backgroundRun(rc.run) &&
+      !rc.run.manual && !rc.state.humanSourceMessageId && err instanceof ProviderError && err.kind === "http" && err.status === 429
+      ? err.retryAfterMs ?? 0 : undefined;
+    await this.finalizeFailed(rc.run, rc.bot, message, socialRetryMs);
   }
 
   private async finalizeStopped(run: RunRow, bot: BotRow, kind: StopKind): Promise<void> {
@@ -2951,16 +3005,18 @@ export class RunEngine implements AgentEngine {
     if (kind === "proactive_budget") await this.app.scans.budgetReached(bot);
   }
 
-  private async finalizeFailed(run: RunRow, bot: BotRow, message: string): Promise<void> {
+  private async finalizeFailed(run: RunRow, bot: BotRow, message: string, socialRetryMs?: number): Promise<void> {
+    const deferred = socialRetryMs !== undefined;
     const handled = await this.endRun(run, bot, {
       status: "failed",
-      statusLine: "Misslyckades",
+      statusLine: deferred ? "Kommentargranskningen är fördröjd" : "Misslyckades",
       error: message,
-      systemMessage: `Uppdraget misslyckades: ${message}`,
-      botStatus: "error",
+      systemMessage: deferred ? null : `Uppdraget misslyckades: ${message}`,
+      botStatus: deferred ? "idle" : "error",
       reason: "failed",
+      socialRetryMs,
     });
-    if (handled) return;
+    if (handled || deferred) return;
     await this.app.notifications
       .notify({
         userId: bot.ownerId,
@@ -2983,6 +3039,7 @@ export class RunEngine implements AgentEngine {
       systemMessage: string | null;
       botStatus: "idle" | "error" | null;
       reason: string;
+      socialRetryMs?: number;
     },
   ): Promise<boolean> {
     const { db, realtime } = this.app;
@@ -3047,7 +3104,7 @@ export class RunEngine implements AgentEngine {
     await this.logFinished(row, bot, end.status, end.reason);
     // Bot-to-bot: a recipient's end closes its exchange; an asker's end cancels what it waited for.
     await this.app.exchanges.runEnded(row, { status: end.status });
-    await this.automationEnded(row, { status: end.status, note: end.systemMessage });
+    await this.automationEnded(row, { status: end.status, note: end.systemMessage, socialRetryMs: end.socialRetryMs });
     // Whatever waited for the thread (a hand-over, a board post, a group turn) may start now.
     await this.drain(row.threadId);
     if (row.groupId) await this.app.groups.publishById(row.groupId);

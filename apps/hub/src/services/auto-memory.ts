@@ -9,6 +9,7 @@ import { isDemoModel, loadUsableModel, quickCall, tierModelId } from "../engine/
 import type { ChatMessage } from "../providers/types.js";
 import { botBlockReason } from "./bots.js";
 import { checkBudgetWarning } from "./budget-notify.js";
+import { CHECKLIST_PREFIX, ownerChecklists } from "./editorial-checklist.js";
 import { activeNotesForBot, archiveNote, botCanSee, runMemoryMaintenance, saveNote } from "./memory.js";
 import { declinesMemory, memoryIntent, ownerOnlyWrites, personalFact } from "./memory-intent.js";
 import { CorrectionWindow, groundedPreference } from "./memory-corrections.js";
@@ -248,6 +249,8 @@ export class AutoMemoryService {
         }
       }
       if (intent.kind !== "remember" || !canSave) continue;
+      if (intent.text.startsWith(CHECKLIST_PREFIX) &&
+          (await ownerChecklists(db, bot.ownerId, bot.id, [row.id])).get(row.id) !== intent.text) continue;
       if (notes.some(n => n.sourceMessageId === row.id || (n.scope === intent.scope && norm(n.text) === norm(intent.text)))) continue;
       if (intent.expiresAt && intent.expiresAt <= this.app.clock.now()) continue;
       try {

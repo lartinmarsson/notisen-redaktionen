@@ -88,6 +88,8 @@ const DELIVERY_TEXT = {
 /** The end of a run as the engine reports it. */
 export interface AutomationRunEnd {
   status: Extract<RunStatus, "completed" | "failed" | "stopped">;
+  /** Verified Rille review exhausted its allowed models with HTTP 429. Zero means no Retry-After. */
+  socialRetryMs?: number;
   answer?: string | null;
   tainted?: boolean;
   /** M6 step B: the system line the run ended with (failed / stopped), for the Slack bridge. */
@@ -473,9 +475,11 @@ export class RoutineService {
     return this.toRoutine(updated);
   }
 
-  async setPaused(row: RoutineRow, paused: boolean): Promise<Routine> {
+  async setPaused(row: RoutineRow, paused: boolean): Promise<Routine>;
+  async setPaused(row: RoutineRow, paused: false, guard: (tx: DbOrTx) => Promise<boolean>): Promise<Routine | null>;
+  async setPaused(row: RoutineRow, paused: boolean, guard?: (tx: DbOrTx) => Promise<boolean>): Promise<Routine | null> {
     const now = this.now();
-    const [updated] = await this.app.db
+    const update = (db: DbOrTx) => db
       .update(routines)
       .set(
         paused
@@ -491,9 +495,17 @@ export class RoutineService {
       )
       .where(eq(routines.id, row.id))
       .returning();
-    await this.log(updated!, "user", paused ? "routine.paused" : "routine.resumed", paused ? { reason: "owner" } : {});
-    this.publish(updated!);
-    return this.toRoutine(updated!);
+    // A contextual chat command revalidates and locks its exact source and watch before writing.
+    const [updated] = guard
+      ? await this.app.db.transaction(async tx => await guard(tx) ? await update(tx) : [])
+      : await update(this.app.db);
+    if (!updated) {
+      if (guard) return null;
+      throw notFound("Rutinen");
+    }
+    await this.log(updated, "user", paused ? "routine.paused" : "routine.resumed", paused ? { reason: "owner" } : {});
+    this.publish(updated);
+    return this.toRoutine(updated);
   }
 
   async remove(row: RoutineRow): Promise<void> {
@@ -899,6 +911,10 @@ export class RoutineService {
         return { routine: r!, paused: false, message: null };
       }
       if (end.status !== "failed") return null;
+      if (end.socialRetryMs !== undefined && (rr.trigger === "schedule" || rr.trigger === "catch_up") &&
+          rr.slackWindowIncomplete === false && rr.backgroundThreadId === run.threadId && !run.manual) {
+        return this.deferSocialReview(tx, routine, rr, end.socialRetryMs);
+      }
       return this.countFailure(tx, routine, run);
     });
     if (out) {
@@ -907,6 +923,14 @@ export class RoutineService {
         if (bot) publishMessageCreated(this.app, bot, out.message);
       }
       if (out.paused) await this.afterPause(out.routine, run);
+      if ("delayedAlert" in out && out.delayedAlert) {
+        await this.app.notifications.notify({
+          userId: out.routine.ownerId, botId: out.routine.botId, kind: "run_failed",
+          title: "Granskningen av #facebook-comments är fördröjd",
+          body: "Modellernas anropsgräns har nåtts. Nästa försök planeras till " + formatStockholm(out.routine.nextRunAt!) + ".",
+          link: { type: "routine", id: out.routine.id },
+        }).catch(err => console.error("notify social delay failed", err));
+      }
       this.publish(out.routine);
     }
     await this.publishRun(rr.id);
@@ -940,6 +964,39 @@ export class RoutineService {
     } catch (err) {
       return { deliveryError: `Leveransen misslyckades: ${(err as Error).message}` };
     }
+  }
+
+  // Keep the failed window out of Slack's cursor. Only nextRunAt moves. Changing
+  // updatedAt or anchorAt would lose the last verified read on the next tick.
+  private async deferSocialReview(tx: DbOrTx, routine: RoutineRow, rr: RoutineRunRow, retryMs: number) {
+    if (routine.schedule.kind !== "interval" || routine.schedule.minutes !== 5) return null;
+    const delay = "Kommentargranskningen fördröjdes av modellens anropsgräns (HTTP 429).";
+    const notified = delay + " Fördröjningen har redan aviserats.";
+    // History only controls backoff and notification frequency, never eligibility.
+    const history = await tx.select({ error: routineRuns.error }).from(routineRuns)
+      .where(and(eq(routineRuns.routineId, routine.id), lt(routineRuns.createdAt, rr.createdAt),
+        gte(routineRuns.createdAt, routine.updatedAt), ne(routineRuns.status, "skipped")))
+      .orderBy(desc(routineRuns.createdAt)).limit(3);
+    let streak = 0;
+    for (const previous of history) {
+      if (previous.error !== delay && previous.error !== notified) break;
+      streak++;
+    }
+    const minute = 60_000;
+    const now = this.now().getTime();
+    // The other model may recover sooner. Preserve the individual cooldowns but recheck the channel.
+    const wait = Number.isFinite(retryMs) ? Math.min(retryMs, 30 * minute) : 0;
+    const next = nextOccurrence(routine.schedule, new Date(now + (Math.min(30, 5 * 2 ** streak) - 5) * minute), routine.anchorAt);
+    const nextRunAt = new Date(Math.max(next.getTime(), now + wait));
+    const [updated] = await tx.update(routines).set({ nextRunAt }).where(and(
+      eq(routines.id, routine.id), eq(routines.botId, rr.botId), eq(routines.ownerId, routine.ownerId),
+      eq(routines.status, "active"), lte(routines.updatedAt, rr.createdAt),
+    )).returning();
+    if (!updated) return null; // An edit, pause or resume wins over the in-flight check.
+    const already = history[0]?.error === notified;
+    const delayedAlert = !already && (streak >= 2 || wait >= 15 * minute);
+    await tx.update(routineRuns).set({ error: already || delayedAlert ? notified : delay }).where(eq(routineRuns.id, rr.id));
+    return { routine: updated, paused: false, message: null, delayedAlert };
   }
 
   /**

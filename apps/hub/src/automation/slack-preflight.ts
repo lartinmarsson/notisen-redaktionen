@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { AppContext } from "../context.js";
-import { botConnectors, connectorConnections, connectors, connectorTools, routineRuns, routines, runs, toolCalls } from "../db/schema.js";
+import { botConnectors, connectorConnections, connectors, connectorTools, events, routineRuns, routines, runs, toolCalls } from "../db/schema.js";
 import type { Invocation } from "../gateway/gateway.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import type { ChatMessage, ModelToolCall } from "../providers/types.js";
@@ -56,6 +56,24 @@ export interface SlackPlan {
   label: string | null;
 }
 
+// setPaused(false) resets the interval anchor and updatedAt. Only a logged
+// automatic failure pause followed by this owner's resume may bridge them.
+// A manual pause, unrelated edit, repeated resume or missing audit breaks proof.
+async function failureResume(db: AppContext["db"], run: RunRow, ownerId: string, since: Date, anchor: Date, updated: Date) {
+  const [pause, resume, extra] = await db.select({
+    at: events.createdAt, actor: events.actorType, id: events.actorId, type: events.type,
+    bot: events.botId, owner: events.ownerId, data: events.payload,
+  }).from(events).where(and(eq(events.objectType, "routine"), eq(events.objectId, run.routineId!),
+    gte(events.createdAt, since), ne(events.type, "routine.run_skipped")))
+    .orderBy(asc(events.createdAt)).limit(3);
+  return !!pause && !!resume && !extra && pause.at > since && pause.at < anchor &&
+    pause.type === "routine.paused" && pause.actor === "system" && !pause.id &&
+    pause.bot === run.botId && pause.owner === ownerId && pause.data.reason === "failures" && pause.data.failures === 3 &&
+    resume.type === "routine.resumed" && resume.actor === "user" && resume.id === ownerId &&
+    resume.bot === run.botId && resume.owner === ownerId && resume.at <= run.startedAt! &&
+    anchor <= updated && updated <= resume.at && resume.at.getTime() - anchor.getTime() <= 5_000;
+}
+
 /** Build a read only. The engine executes it through runTools, including the normal audit and taint handling. */
 export async function slackPreflight(
   app: Pick<AppContext, "db" | "gateway">,
@@ -101,18 +119,35 @@ export async function slackPreflight(
   const earliest = resume
     ? new Date(Math.max(routine.anchor.getTime(), run.startedAt.getTime() - minutes * 60_000))
     : routine.updated;
-  const [previous] = await db.select({
+  const routineId = run.routineId, startedAt = run.startedAt;
+  const dayAgo = new Date(startedAt.getTime() - 24 * 60 * 60_000);
+  const checkpoint = (recover: boolean) => db.select({
     id: runs.id, since: runs.startedAt, incomplete: routineRuns.slackWindowIncomplete,
   }).from(routineRuns)
     .innerJoin(runs, eq(runs.id, routineRuns.runId))
-    .where(and(eq(routineRuns.routineId, run.routineId), eq(routineRuns.botId, run.botId),
+    .where(and(eq(routineRuns.routineId, routineId), eq(routineRuns.botId, run.botId),
       eq(routineRuns.status, "completed"), eq(runs.status, "completed"), eq(runs.trigger, "routine"),
-      incident ? eq(routineRuns.slackWindowIncomplete, false) :
+      incident || recover ? eq(routineRuns.slackWindowIncomplete, false) :
         or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
-      eq(runs.botId, run.botId), eq(runs.routineId, run.routineId), eq(runs.routineRunId, routineRuns.id),
-      eq(runs.threadId, run.threadId), gte(runs.startedAt, earliest < routine.updated ? earliest : routine.updated), lt(runs.startedAt, run.startedAt),
-      gte(runs.startedAt, new Date(run.startedAt.getTime() - 24 * 60 * 60_000))))
+      eq(runs.botId, run.botId), eq(runs.routineId, routineId), eq(runs.routineRunId, routineRuns.id),
+      eq(runs.threadId, run.threadId), lt(runs.startedAt, startedAt), gte(runs.startedAt, dayAgo),
+      recover ? and(eq(routineRuns.backgroundThreadId, run.threadId), inArray(routineRuns.trigger, ["schedule", "catch_up"]),
+        isNull(runs.triggerMessageId), isNull(runs.skillId), eq(runs.important, false), eq(runs.manual, false)) :
+        gte(runs.startedAt, earliest < routine.updated ? earliest : routine.updated)))
     .orderBy(desc(routineRuns.createdAt)).limit(1);
+  let [previous] = await checkpoint(false);
+  // A model-led first check after resume (NULL) is not evidence that the gap
+  // was covered. A subsequent verified window (false) closes recovery.
+  if (!incident && previous?.incomplete !== false && readOnly && target.label === "#facebook-comments" &&
+      target.channel?.startsWith("C") && target.connector === "slack redaktionen" && !routine.binding && !routine.hasToken &&
+      routine.thread === run.threadId && !run.manual && ["schedule", "catch_up"].includes(routine.trigger) &&
+      !routine.skillId && !routine.important && routine.schedule.kind === "interval" && routine.schedule.minutes === 5 &&
+      routine.delivery === "decision" && /sedan (?:den )?senaste lyckade kontrollen$/iu.test(parts[0]!) &&
+      notify.length === 1 && /^meddela mig bara när jag behöver fatta beslut$/iu.test(notify[0]!)) {
+    const [verified] = await checkpoint(true);
+    if (verified?.since && verified.since < routine.updated &&
+        await failureResume(db, run, base.ownerId, verified.since, routine.anchor, routine.updated)) previous = verified;
+  }
   const latest = (run.startedAt.getTime() / 1000).toFixed(3) + "001";
   const issue = async (read: { id: string; name: string }, channel: string, oldest: string): Promise<SlackPlan | null> => {
     // Both Slack bounds are exclusive. Include exactly this start by adding one Slack microsecond.

@@ -45,6 +45,8 @@ import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
 import { checkedRemoval, removalClass, removalRule } from "./relay-removal.js";
+import { bindRelayChoice } from "./relay-choice.js";
+import { removeByOwnerId } from "./relay-direct.js";
 import { newsDecision } from "./news-mandate.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
@@ -55,6 +57,8 @@ export interface Invocation {
   reportTool?: "web" | { id: string; hash: string; write: boolean; url: string };
   /** An engine-initiated status lookup must stay a reviewed read of the pinned connection. */
   relayRead?: { connectorId: string; operation: "get_post" | "list_posts" };
+  /** Engine-only constraint. The invocation must use checkedRemoval on this reviewed tool. */
+  relayRemoval?: { connectorId: string; hash: string; choiceId?: string };
   /** One final inspection of a successful write recorded on this same news handoff. */
   newsReadConnector?: string;
   /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
@@ -807,6 +811,14 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${msg}`);
     }
     const eff = await this.effectiveRule(inv.botId, tool);
+    if (inv.relayRemoval && (tool.connector?.id !== inv.relayRemoval.connectorId ||
+        tool.connector.reviewedHash !== inv.relayRemoval.hash || !removalClass(tool) || !removalRule(eff) ||
+        inv.skill || inv.slack || inv.exchange || inv.preApproved || !inv.humanSourceMessageId ||
+        inv.untrustedMail || inv.memoryBlocked || (await this.autonomy(inv.botId)) !== "free")) {
+      const message = "Kunde inte verifiera din behörighet eller verktyget för borttagning i Relay.";
+      await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", message, "refused");
+      return result(tool.name, "Fel: " + message);
+    }
     if (inv.reportTool) {
       const pin = inv.reportTool;
       const match = pin === "web"
@@ -1076,6 +1088,11 @@ export class ToolGateway {
     // inside execute so that even a refused or inconclusive verification is recorded.
     const removal = removalClass(tool) && removalRule(eff) && !inv.preApproved && !news &&
       (await this.autonomy(inv.botId)) === "free";
+    if (inv.relayRemoval && !removal) {
+      const message = "Behörigheten för borttagning i Relay har ändrats.";
+      await this.recordImmediate(inv, tool, args, "refused", message, "refused");
+      return result(tool.name, "Fel: " + message);
+    }
     const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
     const covered = reportWrite || removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&
@@ -1312,6 +1329,12 @@ export class ToolGateway {
     }
     await this.finish(row, "ok", null, null, inv);
     const picked = `Ägaren valde: ${alt.text}.`;
+    const bound = approval.arguments.relaySelection as { index: number; postId: string } | undefined;
+    if (bound && !alt.verktyg && bound.index === chosen) {
+      const receipt = await removeByOwnerId(this.app, inv, bound.postId, approval.id);
+      return { kind: "result", externalContent: true, content: wrapToolResult(ASK_OWNER,
+        picked + " " + receipt + " Upprepa aldrig borttagningen. Ingen ersättning har publicerats i detta steg.") };
+    }
     if (!alt.verktyg) return result(ASK_OWNER, picked);
     const out = await this.invoke({
       ...inv,
@@ -1546,9 +1569,8 @@ export class ToolGateway {
       await this.recordImmediate(inv, tool, args, "refused", CHOICE_TOOL_REFUSED, "refused");
       return result(tool.name, `Fel: ${CHOICE_TOOL_REFUSED}`);
     }
-    // A plain answer in the authenticated owner's private chat is not an
-    // approval. Never allow an embedded tool, background task or colleague
-    // to use this exception. The original authority checks remain in force.
+    // A plain answer is a direction. Only the server can attach a separately
+    // displayed action below, and only in the authenticated owner's chat.
     const direction = reason === "choice" && tool.name === ASK_OWNER && !!inv.research && !!inv.humanSourceMessageId &&
       !inv.exchange && !inv.slack && !inv.scan && !inv.reflection && !inv.untrustedMail &&
       !!choice && choice.alternatives.every(a => !a.tool && !a.action) && !internalRoutingQuestion(choice.question) &&
@@ -1565,6 +1587,21 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${msg}`);
     }
     const { db, config, realtime } = this.app;
+    // The text-only schema strips unknown model fields. Only the server
+    // can attach an action and display it to the owner before the click.
+    if (direction && choice && (await this.autonomy(inv.botId)) === "free") {
+      const pin = await bindRelayChoice(db, inv, choice);
+      if (pin) {
+        const resolved = await this.app.connectors.resolveForBot(inv.botId, inv.ownerId, pin.name);
+        if (resolved?.tool && !resolved.refusal && !resolved.needsAuth && removalClass(resolved.tool) &&
+            removalRule(await this.effectiveRule(inv.botId, resolved.tool))) {
+          args = { ...args, relaySelection: pin };
+        } else {
+          const option = choice.alternatives[pin.index]!;
+          option.tool = option.action = null;
+        }
+      }
+    }
     // Browser / vault cards: the page, the target and a screenshot, looked up now.
     let prepared: { summary: string; browser: BrowserApproval } | null = null;
     if (tool.prepareApproval) {

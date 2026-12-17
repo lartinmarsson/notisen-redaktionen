@@ -4,6 +4,7 @@ import { stockholmParts, stockholmTime } from "../automation/schedule.js";
 import type { AppContext } from "../context.js";
 import { bots, botSections, messages, runs, threads, users } from "../db/schema.js";
 import type { Invocation } from "../gateway/gateway.js";
+import { CHECKLIST_PREFIX, editorialChecklist, ownerChecklists } from "./editorial-checklist.js";
 import { activeNotesForBot } from "./memory.js";
 import { matchMemoryRule } from "./memory-rules.js";
 import { isSensitive } from "./sensitive.js";
@@ -111,9 +112,17 @@ export function declinesMemory(raw: string): boolean {
 export function memoryIntent(raw: string, at: Date, sectionId: string | null, notes: MemoryRow[], sectionName?: string): Directive {
   const text = raw.trim();
   const lower = text.normalize("NFC").toLocaleLowerCase("sv").replace(/\p{Zs}+/gu, " ");
-  if (!text || text.length > 1000 || isSensitive(text) || /[\p{Cc}\p{Cf}<>«»“”"`?]|https?:|www\.|(?:^|\s)(?:system:|från:|vidarebefordrat|enligt |ignorera |bortse från )/iu.test(text)) return { kind: "skip" };
+  if (!text || text.length > 1000 || isSensitive(text) || declinesMemory(lower)) return { kind: "skip" };
+  const checklist = editorialChecklist(text);
+  if (checklist) {
+    const match = matchMemoryRule(checklist, notes.filter(n => n.scope === "bot"));
+    if (match.kind === "repeat") return match;
+    if (match.kind !== "new") return { kind: "review" };
+    return { kind: "remember", text: checklist, scope: "bot", expiresAt: null };
+  }
+  if (/[\p{Cc}\p{Cf}<>«»“”"`?]|https?:|www\.|(?:^|\s)(?:system:|från:|vidarebefordrat|enligt |ignorera |bortse från )/iu.test(text)) return { kind: "skip" };
   // Quoted material and negative requests must never become their own saved note.
-  if (/\b(?:citat|quote|urklipp)\s*:/.test(lower) || declinesMemory(lower)) return { kind: "skip" };
+  if (/\b(?:citat|quote|urklipp)\s*:/.test(lower)) return { kind: "skip" };
   if (/^(ja|nej|ok|okej|kör|toppen|tack|bra|snyggt|perfekt|bra jobbat|tack så mycket|thanks|great)[!. ]*$/.test(lower) ||
       /\b(?:gpt|claude|modellval|ai-modell|reservmodell|byt modell|byta modell|lås modellen)\b/.test(lower)) return { kind: "skip" };
   const remove = /^(?:glöm (?:bort )?(?:det där med |att |regeln om |anteckningen om )?|ta bort (?:minnet|anteckningen|regeln) (?:om |att )?|forget )(.+)/.exec(lower)
@@ -179,7 +188,11 @@ export async function ownerMemoryCall(app: AppContext, inv: Invocation, tool: st
 
 async function fromDirective(app: AppContext, inv: Invocation, tool: string, m: NonNullable<Awaited<ReturnType<typeof ownerSource>>>) {
   const notes = await activeNotesForBot(app.db, inv.ownerId, inv.botId);
-  const d = memoryIntent(m.text, m.at, m.sectionId, notes, m.sectionName ?? undefined);
+  let d = memoryIntent(m.text, m.at, m.sectionId, notes, m.sectionName ?? undefined);
+  if (d.kind === "remember" && d.text.startsWith(CHECKLIST_PREFIX)) {
+    const id = inv.humanSourceMessageId!;
+    if ((await ownerChecklists(app.db, inv.ownerId, inv.botId, [id])).get(id) !== d.text) d = { kind: "skip" };
+  }
   if (d.kind === "repeat" && tool === "remember") return { alreadyRemembered: d.note.id };
   if (d.kind === "forget" && tool === "forget") return { noteId: d.note.id, expectedUpdatedAt: d.note.updatedAt.toISOString() };
   if (d.kind === "remember" && tool === "remember") return {

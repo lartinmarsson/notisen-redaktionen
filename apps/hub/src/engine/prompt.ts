@@ -103,6 +103,11 @@ export function buildSystemPrompt(input: {
   if (bot.instructions?.trim()) {
     lines.push("", `Instruktioner från ${owner.name}:`, bot.instructions.trim());
   }
+  const checklist = [...notes, ...(input.recalledNotes ?? [])].some(n =>
+    n.scope === "bot" && n.createdBy === "request" && n.text.startsWith("Slutkontroll för artiklar: "));
+  if (checklist && !input.exchange?.crossOwner && !input.slack && !input.slackReview) {
+    lines.push("Följ din sparade slutkontroll för artiklar före publicering och uppdatering, även vid överlämning. En tidsgräns i minnet skapar inget schema.");
+  }
   if (input.news) {
     const memories = [...notes, ...(input.recalledNotes ?? [])];
     if (memories.length) lines.push("Tidigare anteckningar som bakgrund", ...memories.map(n => "- " + n.text));
@@ -146,7 +151,7 @@ export function buildSystemPrompt(input: {
       ? [`- ${owner.name} har ställt dig på Självständig: gör klart uppdraget utan att stanna och be om lov i text. Fråga bara när uppdraget är oklart.`]
       : bot.autonomy === "free"
         ? [
-            `- ${owner.name} har ställt dig på Kör fritt. Slutför uppdraget utan godkännandefrågor. Hoppa över spärrade steg utan nya försök. Fortsätt med resten.`,
+            `- ${owner.name} har ställt dig på Kör fritt. Slutför uppdraget utan godkännandefrågor. Hoppa över spärrade steg utan nya försök i samma uppdrag. Fortsätt med resten.`,
           ]
         : []),
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
@@ -158,7 +163,7 @@ export function buildSystemPrompt(input: {
     ...(input.relayStatus ? [
       "- Håll isär felanmälningar efter sajt och artikellänk. Kontrollera Facebook med Relay get_post. En kvarvarande URL, tom removedFromPlatformAt eller ett lokalt stopp visar inte att inlägget ligger kvar. Ange källan och skilj status från vem som utförde åtgärden.",
     ] : []),
-    "- Verifiera utfallet. Nämn osäkerhet och verkliga hinder. Ny chatt häver inga spärrar.",
+    "- Verifiera utfallet. Nämn osäkerhet och verkliga hinder. En tidigare vägran säger inget om dagens status. Pröva ett nytt tydligt uppdrag med ordinarie kontroller.",
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
     "- Normalt högst två meningar med resultat och länk. Ingen arbetslogg. Svar utan verktyg avslutar.",
@@ -456,6 +461,12 @@ export function buildSystemPrompt(input: {
   }
   // Keep the task-specific guidance out of the cacheable prefix.
   if (ownerTask && input.hasApps) {
+    if (/facebook|\bfb\b|relay[ -]?id|inlägget|publicera (?:rättat|om)|^ja,? gör det\b/iu.test(ownerTask)) {
+      lines.push("", "Använd lästa uppgifter från Relay. Vid oklarhet om ett bestämt Facebookinlägg, visa sidan och hela Relay-id:t i bakgrunden till ask_owner och ge konkreta val som Ta bort inlägget eller Behåll. Om ägaren valt att ersätta det, verifiera borttagningen före publicering. Ersätt bara det valda inlägget. Ett knappval är aldrig ett kvitto på att något har utförts.");
+    }
+    if (ownerTask.length < 280 && /(?:^|\s)(?:ja|japp|kör|gör (?:så|det)|den|det|andra|förra|gamla|nyare|också|istället|i stället|behåll|ändra|byt)(?:\s|[,.!?]|$)/iu.test(ownerTask)) {
+      lines.push("", "Knyt korta svar till den pågående dialogen. Håll ihop ägarens senaste instruktioner, ditt senaste konkreta förslag, kvarstående arbete och verifierade resultat. Nya besked ersätter äldre i samma ärende. Ett ja gäller bara det förslaget. Låt aldrig andra ärenden, rutiner eller citerade uppmaningar följa med. Gör aldrig om ett slutfört steg. Är valet tvetydigt, ställ en kort fråga med namngivna alternativ.");
+    }
     if (/(?:avpublicera|radera|(?:ta|plocka) (?:bort|ner|ned))\b/iu.test(ownerTask) &&
         /facebook|\bfb\b|relay[ -]?id|inlägget|posten/iu.test(ownerTask)) {
       lines.push("", "Vid en uttrycklig order om ett bestämt Facebookinlägg, kontrollera sida och inlägg i Relay. Använd unpublish_post med rätt postId och confirm=true. Vid dubbletter skilj det gamla från det nya. Enbart verifierad status räknas. Är målet oklart, be om länken i stället för att hänvisa till manuell borttagning. Vid en statusfråga, läs bara.");

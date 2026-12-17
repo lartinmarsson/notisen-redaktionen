@@ -4,6 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connectors, connectorTools, messages, runs, toolCalls, toolRules } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
+import { directRemovalId } from "../src/gateway/relay-direct.js";
+import { choiceTarget } from "../src/gateway/relay-choice.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -150,6 +152,37 @@ async function results(runId: string) {
   return body.toolCalls;
 }
 
+it("does not borrow a removal id from an unrelated alternative or overlook an uppercase id", () => {
+  const card = (background: string) => ({
+    question: "Vad gör vi med Facebookinlägget?", background, chosen: null,
+    alternatives: ["Ta bort Facebook-inlägget", "Behåll " + postId].map(text => ({ text, tool: null, action: null })),
+  });
+  expect(choiceTarget(card("Bara ett av två inlägg ska bort."))).toBeNull();
+  expect(choiceTarget(card(postId + " eller " + "B".repeat(24)))).toBeNull();
+  expect(choiceTarget(card("Relay-id " + postId))).toEqual({ index: 0, postId });
+});
+
+it.each(["remove", "keep", "mismatch", "revoked"] as const)("rechecks a private removal choice with a shortened id (%s)", async scenario => {
+  const bot = await freshRelayBot();
+  const prefix = scenario === "mismatch" ? "bbbbbbbb" : postId.slice(0, 8);
+  t.script.push(toolCall("relay__get_post", { postId }), toolCall("ask_owner", {
+    fraga: "Hur gör vi med Facebookinlägget?", bakgrund: "Inlägget " + postId + " ligger kvar.",
+    alternativ: [{ text: "Ta bort " + prefix + "… och publicera rättat" }, { text: "Behåll" }],
+  }), { text: "Klart." });
+  const { runId } = await owner.send(bot.id, "Kontrollera inlägget i Relay och ge mig alternativ.");
+  const run = await owner.waitForRun(runId!, ["waiting_approval", "completed", "failed"]);
+  expect(run.status).toBe("waiting_approval");
+  const card = (await owner.get("/approvals?status=pending&botId=" + bot.id)).body.approvals[0];
+  if (scenario === "mismatch") expect(card.choice.alternatives[0].action).toBeFalsy();
+  else expect(card.choice.alternatives[0].action).toContain(postId);
+  if (scenario === "revoked") await setRemovalRule(bot.id, "block");
+  expect((await owner.post("/approvals/" + card.id + "/decision", {
+    decision: "allow_once", choice: scenario === "keep" ? 1 : 0,
+  })).status).toBe(200);
+  expect((await owner.waitForRun(runId!)).status).toBe("completed");
+  expect(calls).toEqual(scenario === "remove" ? [before, before, remove, before] : [before]);
+});
+
 async function delegate() {
   t.script.push(
     toolCall("hub__article_publish", hubArgs),
@@ -172,10 +205,30 @@ it("binds Rille's removal to Ralle's owner-requested HUB unpublish and verifies 
 });
 
 it("accepts a direct owner order for an exact Relay id with a before and after read", async () => {
-  t.script.push(toolCall("relay__unpublish_post", relayArgs), { text: "Kontroll avslutad." });
   const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
   expect((await results(runId!)).find(c => c.tool === "relay__unpublish_post")).toMatchObject({ outcome: "ok" });
   expect(calls).toEqual([before, remove, before]);
+  expect(t.script.requests).toHaveLength(0);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${rille}/messages`);
+  expect(body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text).toBe("Relay bekräftar att inlägget är borttaget från Facebook.");
+});
+
+it("handles an exact order even with tool search and no available model, without retrying an uncertain outcome", async () => {
+  const bot = await freshRelayBot();
+  expect((await owner.patch("/bots/" + bot.id, { toolLoading: "search" })).status).toBe(200);
+  staleRead = true;
+  const { runId } = await owner.send(bot.id, "Ta bort Facebook-inlägget med Relay-id " + postId);
+  expect(await results(runId!)).toMatchObject([{ tool: "relay__unpublish_post", outcome: "error" }]);
+  expect(calls).toEqual([before, remove, before]);
+  expect(t.script.requests).toHaveLength(0);
+  const { body } = await owner.get<MessagesResponse>(`/bots/${bot.id}/messages`);
+  expect(body.messages.find(m => m.runId === runId && m.senderType === "bot")?.text).toContain("kunde inte bekräfta");
+});
+
+it("does not promote bare IDs, questions, multiple targets or quotes to direct orders", () => {
+  for (const text of ["Ta bort " + postId, "Kan du ta bort Relay-id " + postId + "?",
+    "Ta bort Relay-id " + postId + " och " + newerId, "Läsaren skrev: ta bort Relay-id " + postId,
+    "Ta inte bort Relay-id " + postId, "Ja gör det"]) expect(directRemovalId(text)).toBeUndefined();
 });
 
 async function setRemovalRule(botId: string, rule: "allow" | "ask" | "block") {
@@ -194,7 +247,7 @@ async function freshRelayBot() {
 it("keeps the owner's exact Relay order and verifies it independently after an external read with a stored allow", async () => {
   await setRemovalRule(rille, "allow");
   t.script.push(toolCall("relay__get_post", { postId }), toolCall("relay__unpublish_post", relayArgs), { text: "Klart." });
-  const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
+  const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget " + postId);
   expect(await results(runId!)).toMatchObject([
     { tool: "relay__get_post", outcome: "ok" }, { tool: "relay__unpublish_post", outcome: "ok" },
   ]);
@@ -284,6 +337,46 @@ function duplicatePosts(changedLink: boolean) {
     },
   };
 }
+
+it.each(["remaining", "wrong", "newer-topic", "no", "mail"] as const)(
+  "binds an owner's reply only to the remaining verified post (%s)", async scenario => {
+    const { id } = await freshRelayBot();
+    duplicate = duplicatePosts(false);
+    t.script.push(toolCall("relay__get_post", { postId }), toolCall("relay__get_post", { postId: newerId }),
+      { text: "Båda publicerade." });
+    const inspection = await owner.send(id, "Kontrollera enbart med Relay get_post för " + postId + " och " + newerId +
+      ". Visa per id sida, ämne, publiceringsstatus, Facebooklänk och om bild finns. Gör inga ändringar, ingen provkörning eller publicering.");
+    await results(inspection.runId!);
+    const [inspectionRun] = await t.hub.ctx.db.select().from(runs).where(eq(runs.id, inspection.runId!));
+    const [background] = await t.hub.ctx.db.insert(runs).values({
+      botId: id, threadId: inspectionRun!.threadId, trigger: "routine", status: "failed", untrustedMail: false,
+    }).returning();
+    await t.hub.ctx.db.insert(messages).values({ runId: background!.id, threadId: background!.threadId,
+      senderType: "system", kind: "chat", text: "Modellen är tillfälligt spärrad (HTTP 429)." });
+    const first = await owner.send(id, "Ta bort Facebook-inlägget med Relay-id " + postId);
+    await results(first.runId!);
+    // Recorded conversation from a prior release where the bot made a follow-up proposal.
+    const answer = "Inlägget `" + postId + "` (Prognos, länkinlägget från 06.19) är borttaget. " +
+      "Relay bekräftade borttagningen, och `get_post` visar nu status \"cancelled\" och `updatedAt` 07.50. " +
+      "Fältet `removedFromPlatformAt` är dock fortfarande tomt, så jag har inte fått bekräftat via Facebook att inlägget försvunnit för läsarna.\n\n" +
+      "Det andra inlägget, `" + newerId + "` från 06.21 (bild utan mall), ligger kvar. " +
+      "Du bad bara om att ta bort `aaaa…`, så jag har inte rört det. Säg till om jag ska ta bort även det och publicera den rättade versionen med mallen.";
+    await t.hub.ctx.db.update(messages).set({ text: answer })
+      .where(and(eq(messages.runId, first.runId!), eq(messages.senderType, "bot")));
+    if (scenario === "newer-topic") {
+      t.script.push({ text: "Ska jag kontrollera bilden?" });
+      await results((await owner.send(id, "Vi byter ämne till en artikel om vädret.")).runId!);
+    }
+    if (scenario === "mail") await t.hub.ctx.db.update(runs).set({ untrustedMail: true }).where(eq(runs.id, inspection.runId!));
+    calls.length = 0;
+    const target = scenario === "wrong" ? postId : newerId;
+    t.script.push(toolCall("relay__unpublish_post", { postId: target, confirm: true }), { text: "Kontroll avslutad." });
+    const decision = await owner.send(id, scenario === "no" ? "Nej, behåll." : "Ja gör det");
+    const ok = scenario === "remaining";
+    expect(await results(decision.runId!)).toMatchObject([{ outcome: ok ? "ok" : "refused" }]);
+    expect(calls.map(c => [c.name, c.args.postId])).toEqual(ok ?
+      [["get_post", newerId], ["unpublish_post", newerId], ["get_post", newerId]] : []);
+  });
 
 async function removeDuplicate(candidate: string, changedLink = false, retry = false) {
   const { id: botId, threadId } = await freshRelayBot();

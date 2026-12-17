@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.32",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Tydligare Facebookbeslut och stabilare kommentarsbevakning",
+    "changes": [
+      "I en privat chatt kan en knapp för borttagning knytas till ett nyligen kontrollerat Facebookinlägg. Hela Relay-id:t visas före valet och inlägget kontrolleras igen.",
+      "En tydlig order med Relay-id kan genomföras i Kör fritt även när modellen är upptagen. Korta svar kan knytas till ett entydigt förslag i samma samtal.",
+      "När modellens anropsgräns nås under granskningen försöker femminutersbevakningen av #facebook-comments igen med längre mellanrum. Du får en avisering om fördröjningen blir lång.",
+      "Du kan återuppta en nyligen felpausad, skrivskyddad femminutersbevakning direkt efter pausmeddelandet. En oförändrad kommentarsbevakning kan läsa ikapp upp till ett dygn efter en sådan paus."
+    ]
+  },
+  {
     "version": "0.1.31",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

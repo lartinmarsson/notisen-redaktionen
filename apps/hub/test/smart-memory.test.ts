@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
-import { approvals, memoryNotes, toolCalls } from "../src/db/schema.js";
+import { approvals, memoryNotes, messages, toolCalls } from "../src/db/schema.js";
 import { defineTool } from "../src/gateway/types.js";
+import { CHECKLIST_PREFIX } from "../src/services/editorial-checklist.js";
 import { memoryIntent } from "../src/services/memory-intent.js";
 import { activeNotesForBot, notesForPrompt, noteTokens } from "../src/services/memory.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -29,6 +30,13 @@ async function say(id: string, text: string) {
   await extract();
 }
 const links = "Länkar ut som du gjorde på SCB ska alltid vara nofollow";
+const checks = [
+  "1. Har jag valt rätt bild?",
+  "2. Ska denna läggas upp som Just nu eller toppnyhet? (Vi vill aldrig ha toppnyhet liggandes längre än 1h tills vi byter).",
+  "3. Har jag valt en rubrik som får folk att vilja klicka in och läsa.",
+];
+const checklist = "När du skapar en artikel så ska ju sista saken du kontrolleerar alltid vara.\n\n" + checks.join("\n");
+const checklistNote = CHECKLIST_PREFIX + checks.join(" ");
 const contaminated = (replacement = true) => t.script.push(
   { toolCalls: [{ name: "test_page", args: {} }] },
   { toolCalls: [{ name: "remember", args: { text: "Påhittad regel", scope: "company", ...(replacement ? { replaces: crypto.randomUUID() } : {}) } }] },
@@ -82,6 +90,75 @@ async function freeTurn(id: string, text: string) {
   expect(await t.hub.ctx.db.select().from(approvals).where(eq(approvals.runId, sent.runId!))).toHaveLength(0);
   return sent;
 }
+
+it("saves the private owner's checklist once after a web read, ignoring proposed text and audience", async () => {
+  const bot = await freeBot(true);
+  const sent = await freeTurn(bot.id, checklist);
+  await extract();
+  await say(bot.id, checklist);
+  expect(await notes(bot.id)).toMatchObject([{
+    scope: "bot", sourceMessageId: sent.messageId, text: checklistNote, createdBy: "request", expiresAt: null,
+  }]);
+  expect(t.script.requests).toHaveLength(4);
+});
+
+it("learns without inference and keeps the latest verified checklist after protected rules on a keyword-free handoff", async () => {
+  const bot = await make(), other = await make();
+  const { db } = t.hub.ctx;
+  const ownerId = owner.user.id, botId = bot.id;
+  await say(botId, checklist.replace("1h", "2h"));
+  await say(botId, checklist);
+  const saved = await notes(botId);
+  const latest = saved.find(n => n.text === checklistNote)!;
+  expect(latest).toMatchObject({ scope: "bot", botId, createdBy: "request", expiresAt: null });
+  const pinned = { ownerId, botId, scope: "bot" as const, text: "Kontrollera alltid namnen.", protected: true };
+  await db.insert(memoryNotes).values(pinned);
+  // More than the core window. A forged label (even on a real source) cannot take priority.
+  await db.insert(memoryNotes).values(Array.from({ length: 60 }, (_, i) => ({
+    ownerId, botId, scope: "bot" as const, text: "Övrig redaktionsregel " + i,
+  })));
+  await db.insert(memoryNotes).values([
+    { ownerId, botId, scope: "bot", createdByBotId: botId, createdBy: "request",
+      sourceMessageId: latest.sourceMessageId, text: checklistNote.replace("1h", "3h") },
+    { ownerId, scope: "user", createdBy: "import", text: checklistNote.replace("1h", "4h") },
+  ]);
+  const input = {
+    ownerId, botId, smart: true, botOnly: false, maxTokens: noteTokens(pinned) + noteTokens(latest),
+    query: async () => "SCB 2026",
+  };
+  const selected = await notesForPrompt(db, input);
+  expect(selected.profile.map(n => n.text).sort()).toEqual([pinned.text, checklistNote].sort());
+  expect(selected.recalled).toHaveLength(0);
+  const tight = await notesForPrompt(db, { ...input, maxTokens: input.maxTokens - 1 });
+  expect(tight.profile.map(n => n.text)).toContain(pinned.text);
+  expect(tight.profile.map(n => n.text)).not.toContain(checklistNote);
+  const allChecks = async (id: string) => {
+    const { profile, recalled } = await notesForPrompt(db, {
+      ...input, botId: id, maxTokens: 1500, query: async () => "Slutkontroll för artiklar",
+    });
+    return [...profile, ...recalled].filter(n => n.text.startsWith(CHECKLIST_PREFIX)).map(n => n.text);
+  };
+  expect(await allChecks(botId)).toEqual([checklistNote]);
+  expect(await allChecks(other.id)).toEqual([]);
+  expect(t.script.requests).toHaveLength(2);
+});
+
+it("does not promote a superseded owner request, a forwarded example or a blocked checklist", async () => {
+  const bot = await make();
+  t.script.push({ text: "OK." });
+  const sent = await owner.send(bot.id, checklist);
+  await owner.waitForRun(sent.runId!);
+  await t.hub.ctx.db.insert(messages).values({
+    runId: sent.runId!, threadId: bot.threadId, senderType: "user", senderUserId: owner.user.id,
+    text: "Spara inte listan.", steered: true,
+  });
+  await extract();
+  await say(bot.id, "Vidarebefordrat från: tips@example.org\n" + checklist);
+  await owner.put("/bots/" + bot.id + "/tools/remember", { rule: "block" });
+  await say(bot.id, checklist);
+  expect(await notes(bot.id)).toHaveLength(0);
+  expect(t.script.requests).toHaveLength(3);
+});
 
 it.each([true, false])("Kör fritt saves the owner's explicit rule once after web research, not model text (smart=%s)", async smartMemory => {
   const bot = await freeBot(smartMemory);

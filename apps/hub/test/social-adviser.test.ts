@@ -46,7 +46,7 @@ it("binds automatic advice to one active colleague of the watch owner, never to 
     const model = vi.fn(async (system: string, _data: string, adviser: SocialAdviser) => {
       expect(system).toContain("Vår instruktion");
       expect(system).not.toMatch(/Annan ägares instruktion|Rådfråga den andra/u);
-      expect(adviser).toEqual({ id: lalle, name: "Lalle - Legal", modelId: light });
+      expect(adviser).toEqual({ id: lalle, name: "Lalle - Legal", modelId: light, fallbackModelId: null });
       return JSON.stringify({ items: [{ id: 1, verdict: "leave", basis: "Inget riktat hot." }] });
     });
     const consult = (owner = ownerId) => reviewSocialWatch(db, owner, rille, routineId, plan,

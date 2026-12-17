@@ -19,6 +19,8 @@ export const MAX_RETRY_WAIT_MS = 30_000;
 export interface RetryOptions<T> {
   model: ResolvedModel;
   cooldowns?: ModelCooldowns;
+  /** A verified background check can defer to its next tick instead of probing a known cooldown. */
+  deferCooldown?: boolean;
   call: (model: ResolvedModel) => Promise<T>;
   /** Something the user can see has been shown (streamed text): no new try. */
   visible: () => boolean;
@@ -56,10 +58,13 @@ export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; 
   for (;;) {
     o.signal.throwIfAborted();
     const pause = o.cooldowns?.current(model);
-    if (pause && !checkedFallback && !o.visible()) {
+    if (pause && !o.visible()) {
       // Reuse the run's real fallback decision (locks, opt-out, budget and
-      // provider restrictions). Without an eligible reserve try the primary.
-      if (await switchModel(new ProviderError("http", "Modellen har en aktiv spärrtid.", "", 429, undefined, true))) continue;
+      // provider restrictions). Interactive runs can still probe the primary.
+      const busy = new ProviderError("http", "Modellen har en aktiv spärrtid.", "", 429,
+        o.deferCooldown ? Math.max(1, pause.until - Date.now()) : undefined, true);
+      if (!checkedFallback && await switchModel(busy)) continue;
+      if (o.deferCooldown) throw busy;
     }
     try {
       const value = await o.call(model);
@@ -78,7 +83,7 @@ export async function callWithRetry<T>(o: RetryOptions<T>): Promise<{ value: T; 
       const canRetry = retries < (err.status === 429 ? RATE_LIMIT_RETRIES : 1);
       const cooldown = o.cooldowns?.record(model, err);
       if (!checkedFallback && (overloaded || cooldown || !canRetry) && await switchModel(err)) continue;
-      if (!canRetry) throw err;
+      if (!canRetry || (o.deferCooldown && cooldown)) throw err;
       await sleep(retryWaitMs(err, ++retries, o.baseDelayMs), o.signal).catch(() => undefined);
       o.signal.throwIfAborted();
     }
