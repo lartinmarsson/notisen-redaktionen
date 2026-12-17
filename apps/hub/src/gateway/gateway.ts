@@ -44,7 +44,7 @@ import { ASK_OWNER, directionSchema, internalRoutingQuestion, type AskOwnerArgs 
 import { ownerMemoryCall } from "../services/memory-intent.js";
 import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
-import { checkedRemoval, removalClass } from "./relay-removal.js";
+import { checkedRemoval, removalClass, removalRule } from "./relay-removal.js";
 import { newsDecision } from "./news-mandate.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
@@ -1074,8 +1074,8 @@ export class ToolGateway {
       !!(await editorialOrigin(this.app.db, inv));
     // Keep an explicit rule, skill or mandate authoritative. A Relay order is checked
     // inside execute so that even a refused or inconclusive verification is recorded.
-    const removal = removalClass(tool) && eff.isDefault && !inv.preApproved && !news &&
-      !inv.untrustedMail && (await this.autonomy(inv.botId)) === "free";
+    const removal = removalClass(tool) && removalRule(eff) && !inv.preApproved && !news &&
+      (await this.autonomy(inv.botId)) === "free";
     const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
     const covered = reportWrite || removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&

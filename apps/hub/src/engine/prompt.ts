@@ -456,6 +456,10 @@ export function buildSystemPrompt(input: {
   }
   // Keep the task-specific guidance out of the cacheable prefix.
   if (ownerTask && input.hasApps) {
+    if (/(?:avpublicera|radera|(?:ta|plocka) (?:bort|ner|ned))\b/iu.test(ownerTask) &&
+        /facebook|\bfb\b|relay[ -]?id|inlägget|posten/iu.test(ownerTask)) {
+      lines.push("", "Vid en uttrycklig order om ett bestämt Facebookinlägg, kontrollera sida och inlägg i Relay. Använd unpublish_post med rätt postId och confirm=true. Vid dubbletter skilj det gamla från det nya. Enbart verifierad status räknas. Är målet oklart, be om länken i stället för att hänvisa till manuell borttagning. Vid en statusfråga, läs bara.");
+    }
     const readers = articleReaders(ownerTask);
     if (readers.length) {
       lines.push(

@@ -4,14 +4,21 @@ import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, exchanges, messages, runs, toolCalls } from "../db/schema.js";
 import { editorialOrigin, ownerDelegation } from "./editorial-origin.js";
 import { hasRelayArticle } from "./relay-history.js";
+import { olderDuplicateRequest } from "./relay-duplicate-command.js";
+import { duplicatePair, recentDuplicate } from "./relay-duplicates.js";
 import type { Invocation } from "./gateway.js";
 import { type RegisteredTool, ToolError, ToolRefusal } from "./types.js";
 
 type Target = { type: "post" | "facebook" | "article"; value: string } | { type: "case" };
 type Args = Record<string, unknown>;
 const postId = /^[a-f0-9]{24}$/;
-const facebook = /^https:\/\/(?:www\.)?facebook\.com\/\d+\/posts\/\d+\/?$/;
-const remove = /^(?:avpublicera|ta (?:bort|ner|ned)|plocka (?:bort|ner|ned)) /;
+const facebook = /^https:\/\/(?:www\.)?facebook\.com\/(?:\d+|[a-zA-Z0-9._-]+)\/posts\/(?:\d+|pfbid[a-zA-Z0-9]+)\/?$/;
+const remove = /^(?:avpublicera|radera|ta (?:bort|ner|ned)|plocka (?:bort|ner|ned))(?: |$)/;
+
+function permalink(value: unknown): string | null {
+  if (typeof value !== "string" || !facebook.test(value)) return null;
+  return value.replace("https://www.facebook.com/", "https://facebook.com/").replace(/\/$/, "");
+}
 
 function articleUrl(value: unknown): string | null {
   if (typeof value !== "string" || !/^https:\/\/(?:[a-z0-9-]+\.)+se\/[a-z0-9_/-]+$/iu.test(value)) return null;
@@ -24,7 +31,7 @@ export function removalRequest(text: string): Target | null {
   if (text.length > 600 || /[\p{C}\r\n]/u.test(text)) return null;
   const normal = text.normalize("NFC").trim().replace(/ +/g, " ").replace(/[.!]+$/, "");
   const line = /^kan du /iu.test(normal) ? normal.replace(/\?$/, "") : normal;
-  const url = /https:\/\/[^ ]+$/.exec(line)?.[0];
+  const url = / https:\/\/[^ ]+$/.exec(line)?.[0].trim();
   const command = (url ? line.slice(0, -url.length).trim() : line).toLocaleLowerCase("sv")
     .replace(/^(?:kan du (?:snälla )?|snälla |jag vill att du )/, "")
     .replace(/(?:,? tack| (?:snabbt(?: som fan)?|direkt|nu|omgående|genast|så snabbt som möjligt))+$/, "");
@@ -32,8 +39,9 @@ export function removalRequest(text: string): Target | null {
   const what = command.replace(remove, "");
   const post = /^(?:det (?:här )?)?(?:(?:facebook|fb)[ -]?)?(?:inlägget|posten)(?: (?:på|från) (?:facebook|fb))?$/;
   if (url) {
-    if (!post.test(what.replace(/ för (?:den här )?artikeln:?$/, "").replace(/:$/, ""))) return null;
-    if (facebook.test(url)) return { type: "facebook", value: url.replace(/\/$/, "") };
+    if (what && !post.test(what.replace(/ för (?:den här )?artikeln:?$/, "").replace(/:$/, ""))) return null;
+    const link = permalink(url);
+    if (link) return { type: "facebook", value: link };
     const article = articleUrl(url);
     return article && /(?:facebook|fb|för artikeln)/.test(what) ? { type: "article", value: article } : null;
   }
@@ -96,7 +104,7 @@ async function authorizedTarget(db: DbOrTx, inv: Invocation, id: string, connect
     return target?.type === "case" ? unpublishedArticle(db, source.runId) : target;
   }
   if (!inv.humanSourceMessageId || await editorialOrigin(db, inv) !== "owner") return null;
-  const [order] = await db.select({ text: messages.text, at: messages.createdAt }).from(messages)
+  const [order] = await db.select({ text: messages.text, at: messages.createdAt, reply: messages.replyToId, files: messages.files }).from(messages)
     .innerJoin(runs, eq(runs.triggerMessageId, messages.id))
     .where(and(eq(messages.id, inv.humanSourceMessageId), eq(runs.id, inv.runId),
       sql`${runs.untrustedMail} is not true`));
@@ -105,6 +113,8 @@ async function authorizedTarget(db: DbOrTx, inv: Invocation, id: string, connect
     eq(messages.threadId, inv.threadId), eq(messages.senderType, "user"), ne(messages.id, inv.humanSourceMessageId),
     or(eq(messages.runId, inv.runId), gt(messages.createdAt, order.at)))).limit(1);
   if (later) return null;
+  const older = olderDuplicateRequest(order.text);
+  if (older && !order.reply && !order.files?.length) return recentDuplicate(db, inv, connectorId, older.value, order.at);
   const target = removalRequest(order.text);
   if (target?.type !== "case") return target;
   return await unpublishedArticle(db, inv.runId) ?? previousCase(db, inv, id, order.at, connectorId);
@@ -118,16 +128,16 @@ export function relayPost(text: string, id: string, target: Target | { type: "st
   let data: Args;
   try { data = object(JSON.parse(text)); } catch { return null; }
   const post = object(data.post);
-  if (data.error || data.ok === false || data.success === false || (post.id ?? post._id) !== id ||
+  if (data.error || data.isError || data.truncated || post.isError || post.truncated ||
+      data.ok === false || data.success === false || (post.id ?? post._id) !== id ||
       (post._id !== undefined && post._id !== id) || post.dryRun ||
       !Array.isArray(post.platforms) || post.platforms.length !== 1) return null;
   const item = object(post.platforms[0]);
-  if (item.platform !== "facebook" || target.type === "case") return null;
+  if (item.truncated || item.isError || item.platform !== "facebook" || target.type === "case") return null;
   // Older link posts store the article in post.link. This wider match is read-only.
   if (target.type === "statusArticle" && !hasRelayArticle(post, item, target.value)) return null;
   if (target.type === "post" && target.value !== id) return null;
-  if (target.type === "facebook" && (typeof item.platformPostUrl !== "string" ||
-      item.platformPostUrl.replace(/\/$/, "") !== target.value)) return null;
+  if (target.type === "facebook" && permalink(item.platformPostUrl) !== target.value) return null;
   if (target.type === "article") {
     const comment = object(item.platformSpecificData).firstComment ?? post.firstComment;
     const links = typeof comment === "string" ? comment.match(/https?:\/\/\S+/gu) : null;
@@ -141,6 +151,10 @@ export function relayPost(text: string, id: string, target: Target | { type: "st
 }
 
 const busy = new Set<string>();
+// An explicit Allow still requires the same authenticated owner, verified target and readback.
+export function removalRule(rule: { enabled: boolean; isDefault: boolean; rule: string }) {
+  return rule.enabled && (rule.isDefault || rule.rule === "allow");
+}
 const denied = "Inget togs bort. Jag kunde inte koppla din order till ett enda Facebookinlägg. En direkt order med inläggets Facebook-länk eller Relay-id identifierar det.";
 const unknown = "Relay har inte bekräftat borttagningen. Kontrollera status med get_post innan du gör något mer. Säg tydligt att utfallet är okänt.";
 
@@ -161,18 +175,35 @@ export function checkedRemoval(app: AppContext, inv: Invocation, tool: Registere
     try {
       const target = await authorizedTarget(app.db, inv, id, connectorId);
       if (!target || (target.type === "post" && target.value !== id)) throw new ToolRefusal(denied);
-      const [reader] = await app.db.select({ name: connectorTools.modelName }).from(connectorTools)
-        .where(and(eq(connectorTools.connectorId, connectorId), eq(connectorTools.name, "get_post")));
-      const read = reader && await app.connectors.resolveForBot(inv.botId, inv.ownerId, reader.name);
-      const readRule = read && await app.gateway.effectiveRule(inv.botId, read.tool);
-      if (!read || read.needsAuth || read.refusal || read.tool.connector?.id !== connectorId ||
-          read.tool.connector.relay !== "get_post" || read.tool.toolClass !== "read" || read.tool.categories.length ||
-          !readRule?.enabled || readRule.rule !== "allow" || inv.skill?.askTools.includes(reader!.name)) {
-        throw new ToolRefusal("Inget togs bort. Boten behöver behörighet att kontrollera inlägget med Relays granskade get_post.");
+      const read = async (op: "list_posts" | "get_post", params: Args) => {
+        const [reader] = await app.db.select({ name: connectorTools.modelName }).from(connectorTools)
+          .where(and(eq(connectorTools.connectorId, connectorId), eq(connectorTools.name, op)));
+        const resolved = reader && await app.connectors.resolveForBot(inv.botId, inv.ownerId, reader.name);
+        const rule = resolved && await app.gateway.effectiveRule(inv.botId, resolved.tool);
+        if (!resolved || resolved.needsAuth || resolved.refusal || resolved.tool.connector?.id !== connectorId ||
+            resolved.tool.connector.relay !== op || resolved.tool.toolClass !== "read" || resolved.tool.categories.length ||
+            !rule?.enabled || rule.rule !== "allow" || inv.skill?.askTools.includes(reader!.name)) {
+          throw new ToolRefusal("Behörighet saknas för att kontrollera inlägget med Relays " + op + ".");
+        }
+        inv.signal.throwIfAborted();
+        const out = await resolved.tool.execute(params, { ...ctx, relayStatusRead: true });
+        return typeof out === "string" ? out : out.text;
+      };
+      let pair: ReturnType<typeof duplicatePair> = null;
+      if (target.type === "older") {
+        const raw = await read("list_posts", { accountId: target.slug, full: true, sortBy: "created-desc",
+          dateFrom: new Date(target.first.at.getTime() - 5000).toISOString(),
+          dateTo: new Date(Date.now() + 5000).toISOString(), page: 1, limit: 10 });
+        try { pair = duplicatePair(target, id, JSON.parse(raw)); } catch { /* incomplete response */ }
+        if (!pair) throw new ToolRefusal("Inget togs bort. Jag kunde inte verifiera att valt id är den äldre dubbletten på rätt Facebook-sida.");
       }
       const check = async () => {
-        const out = await read.tool.execute({ postId: id }, ctx);
-        return relayPost(typeof out === "string" ? out : out.text, id, target);
+        if (target.type !== "older") return relayPost(await read("get_post", { postId: id }), id, target);
+        if (!pair) return null;
+        const [old, newer] = await Promise.all([read("get_post", { postId: id }), read("get_post", { postId: pair.newer })]);
+        const status = relayPost(old, id, { type: "post", value: id });
+        if (!status || relayPost(newer, pair.newer, { type: "post", value: pair.newer }) !== "live") return null;
+        return pair.matches(JSON.parse(old), false) && pair.matches(JSON.parse(newer), true) ? status : null;
       };
       const before = await check();
       if (before === "removed") return "Relay visar redan inlägget som borttaget på Facebook. Inget nytt försök gjordes.";
@@ -190,7 +221,7 @@ export function checkedRemoval(app: AppContext, inv: Invocation, tool: Registere
       if (!bot || !latest || latest.type !== target.type || latest.value !== target.value ||
           !current || current.needsAuth || current.refusal || current.tool.connector?.id !== connectorId ||
           current.tool.connector.relay !== "unpublish_post" || current.tool.connector.reviewedHash !== tool.connector!.reviewedHash ||
-          !rule?.enabled || !rule.isDefault || !removalClass(current.tool)) throw new ToolRefusal("Inget togs bort. Uppdraget eller behörigheten har ändrats.");
+          !rule || !removalRule(rule) || !removalClass(current.tool)) throw new ToolRefusal("Inget togs bort. Uppdraget eller behörigheten har ändrats.");
       inv.signal.throwIfAborted();
       try {
         await current.tool.execute({ postId: id, confirm: true }, ctx);
@@ -198,9 +229,11 @@ export function checkedRemoval(app: AppContext, inv: Invocation, tool: Registere
         if (inv.signal.aborted) throw error;
         // A timeout may happen after a successful deletion. Read back, do not replay.
         if (await check().catch(() => null) !== "removed") throw new ToolError(unknown);
+        if (pair) return "Relay bekräftar att det äldre Facebookinlägget är borttaget och det nya är publicerat.";
         return "Relay bekräftar efter kontroll att inlägget är borttaget från Facebook.";
       }
       if (await check().catch(() => null) !== "removed") throw new ToolError(unknown);
+      if (pair) return "Relay bekräftar att det äldre Facebookinlägget är borttaget och det nya är publicerat.";
       return "Relay bekräftar att inlägget är borttaget från Facebook.";
     } finally {
       busy.delete(key);

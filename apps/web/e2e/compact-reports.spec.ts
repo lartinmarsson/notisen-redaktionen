@@ -117,6 +117,32 @@ test("news links give the local site and a short topic, including in a folded re
   await expect(bubbles.last().getByRole("link").last()).toHaveAttribute("href", article);
 });
 
+test("generic Facebook links use only an unambiguous page name beside the post", async ({ page }) => {
+  const url = "https://www.facebook.com/123/posts/456?ref=page&key=a%2Fb";
+  const generic = "[Sidans FB-inlägg](" + url + ")";
+  const intro = "Rånartikeln är delad på Notisens sida med bild och sakligt referat, och länken ligger i första kommentaren.";
+  await show(page, [
+    { trigger: "message", text: intro + " " + generic },
+    { trigger: "message", text: "Publicerat på **BodenNytts Facebooksida**.\n\n" + generic },
+    { trigger: "message", text: "På Notisens sida och MalmöDirekts sida. " + generic },
+    { trigger: "message", text: generic },
+    { trigger: "message", text: intro + " [Läs referatet](" + url + ")" },
+    { trigger: "message", text: intro + " " + generic.replace("/123/", "/LommaNytt/") },
+    { trigger: "message", text: intro + " " + generic.replace("facebook.com", "facebook.com.example.org") },
+    { trigger: "message", text: intro + " " + generic.replace("?ref=", "?comment_id=1&ref=") },
+  ]);
+  const links = page.getByTestId("bot-bubble").getByRole("link");
+  await expect(links).toHaveText([
+    "Notisen.se – FB-inlägg", "BodenNytt.se – FB-inlägg", "Facebook-inlägg", "Facebook-inlägg",
+    "Läs referatet", "LommaNytt.se – FB-inlägg", "Sidans FB-inlägg", "Facebook-kommentar",
+  ]);
+  const post = links.first();
+  await expect(post).toHaveAttribute("href", url);
+  await expect(post).toHaveAttribute("title", url);
+  await expect(post.locator('[data-link-icon="facebook"]')).toHaveAttribute("aria-hidden", "true");
+  await expect(links.nth(6).locator('[data-link-icon="facebook"]')).toHaveCount(0);
+});
+
 test("chat uses local link icons and keeps names, destinations and narrow screens intact", async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const external: string[] = [];

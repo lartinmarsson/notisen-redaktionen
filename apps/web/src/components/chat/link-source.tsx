@@ -34,7 +34,32 @@ function isBareLink(text: string | undefined, url: URL) {
   catch { return false; }
 }
 
-export function linkSource(href: string | undefined, children: React.ReactNode, compact: boolean): Source | undefined {
+type LinkContext = { text: string; offset?: number };
+
+// Older answers sometimes used the literal template "Sidans FB-inlägg".
+// For numeric page IDs use only an explicit page reference next to this link.
+// Never borrow a page from a different message, a hidden URL or a mixed report.
+function nearbyPage(context?: LinkContext) {
+  if (!context?.offset) return;
+  const before = context.text.slice(Math.max(0, context.offset - 300), context.offset)
+    .trimEnd().split(/\r?\n\s*\r?\n/).at(-1)?.replace(/\*\*/g, "");
+  if (!before || /:\/\/|[\x60<>@]/u.test(before)) return;
+  const sites = new Set<string>();
+  let explicit = false;
+  for (const match of before.matchAll(/(?<![\p{L}\d._/-])(notisen|[a-zåäö]{2,36}(?:nytt|direkt|idag))(s|\.se)?(?![\p{L}\d_/-]|\.\w)/giu)) {
+    const slug = match[1]!.toLowerCase();
+    const name = slug === "notisen" ? "Notisen" : localName(slug);
+    if (!name) continue;
+    sites.add(name);
+    const suffix = match[2]?.toLowerCase();
+    const after = before.slice(match.index + match[0].length);
+    if (suffix === "s" && /^ (?:sida|(?:facebook|fb)[ -]?sida)\b/iu.test(after)) explicit = true;
+    if (suffix === ".se" && /\bpå $/iu.test(before.slice(0, match.index))) explicit = true;
+  }
+  return explicit && sites.size === 1 ? [...sites][0] : undefined;
+}
+
+export function linkSource(href: string | undefined, children: React.ReactNode, compact: boolean, context?: LinkContext): Source | undefined {
   if (!href || !/^https?:\/\//i.test(href)) return;
   let url: URL;
   try { url = new URL(href); } catch { return; }
@@ -47,6 +72,13 @@ export function linkSource(href: string | undefined, children: React.ReactNode, 
     const comment = url.searchParams.has("comment_id") || url.searchParams.has("reply_comment_id");
     const post = /^\/([^/]+)\/posts\/[^/]+/i.exec(url.pathname);
     const page = post && localName(post[1]!);
+    if (text && /^(?:sidans )?(?:fb|facebook)[ -]?inlägg(?:et)?$/iu.test(text.trim())) {
+      if (comment) return { icon: "facebook", label: "Facebook-kommentar" };
+      const handle = post?.[1]?.toLowerCase();
+      const site = handle && (/^\d+$/.test(handle) ? nearbyPage(context)
+        : /^(?:notisen)(?:\.se)?$/.test(handle) ? "Notisen" : localName(handle));
+      return { icon: "facebook", label: site ? site + ".se – FB-inlägg" : "Facebook-inlägg" };
+    }
     const label = comment ? "Facebook-kommentar" : page ? page + "s FB-inlägg"
       : post || url.searchParams.has("story_fbid") || /^\/(?:share\/p|groups\/[^/]+\/posts)\//i.test(url.pathname)
         ? "Facebook-inlägg" : "Facebook";

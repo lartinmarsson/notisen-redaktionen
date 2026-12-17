@@ -40,10 +40,19 @@ describe("editorial guidance for an owner's private task", () => {
 
   it("uses link templates without claiming a particular page or story", () => {
     const guide = prompt("Länka till inlägget");
-    expect(guide).toContain("[Sidans FB-inlägg](URL)");
-    expect(guide).toContain("[Sajt.se – kort ämne](URL)");
+    expect(guide).toContain("sajtens riktiga domän");
+    expect(guide).toContain(" – FB-inlägg");
+    expect(guide).not.toContain("Sidans FB-inlägg");
+    expect(guide).toContain("[FB-inlägg](URL)");
     expect(guide).toContain("exakt URL inklusive frågedel");
     expect(guide).not.toMatch(/Stegra|LommaNytt|BodenNytt/u);
+  });
+
+  it("only gives Facebook removal guidance on a relevant private task", () => {
+    const text = "Ta bort det gamla inlägget på Notisens Facebooksida";
+    expect(prompt(text, { hasApps: true })).toContain("unpublish_post");
+    expect(prompt(text, { hasApps: true, trigger: "connector_trigger" })).not.toContain("unpublish_post");
+    expect(prompt("Ligger Facebookinlägget kvar?", { hasApps: true })).not.toContain("unpublish_post");
   });
 
   it("adds the verification steps only for the relevant work and keeps the cacheable prefix", () => {

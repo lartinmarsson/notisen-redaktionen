@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { MessagesResponse, RunDetailResponse } from "@redaktionen/shared";
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { connectors, connectorTools } from "../src/db/schema.js";
+import { and, eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { connectors, connectorTools, messages, runs, toolCalls, toolRules } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
@@ -17,10 +18,11 @@ const hubCall = { name: "article_publish", args: hubArgs };
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const servers: FakeMcpServer[] = [];
 const connectorIds: string[] = [];
-let t: TestHub, owner: Client, ralle: string, rille: string;
+let t: TestHub, owner: Client, ralle: string, rille: string, relayId: string;
 let firstComment: string, removed: boolean;
 let staleRead = false;
 let externalStatus: "published" | "cancelled" | undefined;
+let duplicate: ReturnType<typeof duplicatePosts> | undefined;
 
 beforeAll(async () => {
   t = await startHub({ config: { autoMemory: false } });
@@ -39,7 +41,7 @@ beforeAll(async () => {
     const server = await startFakeMcp({
       auth: "keys", keys: { fixture: "desk" }, noDefaultTools: true,
       extraTools: Object.entries(tools).map(([name, params]) => ({
-        name, params, description: "Test " + name, readOnly: name !== "article_publish" && name !== "unpublish_post", openWorld: false,
+        name, params, description: "Test " + name, readOnly: name === "get_post" || name === "list_posts", openWorld: false,
       })),
     });
     servers.push(server);
@@ -50,7 +52,11 @@ beforeAll(async () => {
     for (const tool of list) {
       if (tool.name === "list_posts") tool.inputSchema.properties = {
         accountId: { type: "string" }, sortBy: { type: "string" }, full: { type: "boolean" },
+        status: { type: "string" }, dateFrom: { type: "string" }, dateTo: { type: "string" },
         page: { type: "integer" }, limit: { type: "integer" },
+      };
+      if (tool.name === "create_post") tool.inputSchema.properties = {
+        ...tool.inputSchema.properties, mediaItems: { type: "array", items: { type: "object" } }, publishNow: { type: "boolean" },
       };
       const field = tool.name === "article_publish" ? "published" : tool.name === "unpublish_post" ? "confirm" : null;
       if (field) tool.inputSchema.properties = { ...tool.inputSchema.properties, [field]: { type: "boolean" } };
@@ -62,7 +68,9 @@ beforeAll(async () => {
   }
   const hub = await register(ralle, { article_publish: ["article", "published"] });
   const relay = await register(rille, { get_post: ["postId"], unpublish_post: ["postId", "confirm"],
+    create_post: ["accountId", "content", "link", "mediaItems", "publishNow", "firstComment"],
     list_posts: ["accountId", "sortBy", "full", "page", "limit"] });
+  relayId = relay;
   await enable(owner, ralle, relay, "read", "fixture");
   await pool.close({ connectorId: relay });
 
@@ -75,6 +83,8 @@ beforeAll(async () => {
       throw new Error("Unexpected connector, user or tool");
     }
     const json = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+    if (duplicate) return json(duplicate.reply(name, args));
+    if (name === "create_post") throw new Error("Unexpected create_post");
     if (name === "article_publish") return json({ article: { url: article, published: false, status: "draft" } });
     if (name === "list_posts") return json({
       pagination: { page: 1, limit: 10, pages: 1, total: 1 },
@@ -88,7 +98,8 @@ beforeAll(async () => {
     const status = removed && !staleRead ? "cancelled" : "published";
     return json({ post: { id: postId, status, platforms: [{
       platform: "facebook", status: externalStatus ?? status, accountId: { slug: "testnytt" }, platformSpecificData: { firstComment },
-      ...(externalStatus ? { removedFromPlatformAt: null, platformPostUrl: "https://www.facebook.com/123/posts/456" }
+      platformPostUrl: "https://www.facebook.com/123/posts/456",
+      ...(externalStatus ? { removedFromPlatformAt: null }
         : removed ? { removedFromPlatformAt: new Date().toISOString() } : {}),
     }] } });
   };
@@ -121,10 +132,15 @@ afterAll(async () => {
 beforeEach(() => {
   t.script.reset();
   calls.length = 0;
+  duplicate = undefined;
   firstComment = article;
   removed = false;
   staleRead = false;
   externalStatus = undefined;
+});
+
+afterEach(async () => {
+  await t.hub.ctx.db.delete(toolRules).where(and(eq(toolRules.botId, rille), eq(toolRules.tool, "relay__unpublish_post")));
 });
 
 async function results(runId: string) {
@@ -160,6 +176,160 @@ it("accepts a direct owner order for an exact Relay id with a before and after r
   const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
   expect((await results(runId!)).find(c => c.tool === "relay__unpublish_post")).toMatchObject({ outcome: "ok" });
   expect(calls).toEqual([before, remove, before]);
+});
+
+async function setRemovalRule(botId: string, rule: "allow" | "ask" | "block") {
+  const res = await owner.put("/bots/" + botId + "/tools/relay__unpublish_post", { rule });
+  expect(res.body.tool).toMatchObject({ rule, isDefaultRule: false });
+}
+
+async function freshRelayBot() {
+  const bot = await owner.createBot(t, { selfCheck: "off", toolLoading: "all", startWithoutApps: true });
+  expect((await owner.patch("/bots/" + bot.id, { autonomy: "free" })).body.bot.autonomy).toBe("free");
+  expect((await owner.put("/bots/" + bot.id + "/connectors/" + relayId, { access: "read_write" })).status).toBe(200);
+  await setRemovalRule(bot.id, "allow");
+  return bot;
+}
+
+it("keeps the owner's exact Relay order and verifies it independently after an external read with a stored allow", async () => {
+  await setRemovalRule(rille, "allow");
+  t.script.push(toolCall("relay__get_post", { postId }), toolCall("relay__unpublish_post", relayArgs), { text: "Klart." });
+  const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
+  expect(await results(runId!)).toMatchObject([
+    { tool: "relay__get_post", outcome: "ok" }, { tool: "relay__unpublish_post", outcome: "ok" },
+  ]);
+  expect(calls).toEqual([before, before, remove, before]);
+});
+
+it("retains the checks on a same-owner delegation with a stored allow", async () => {
+  await setRemovalRule(rille, "allow");
+  expect(await delegate()).toMatchObject([{ tool: "relay__unpublish_post", outcome: "ok" }]);
+  expect(calls).toEqual([hubCall, before, remove, before]);
+});
+
+it.each([
+  ["Ta bort https://facebook.com/123/posts/456/", true],
+  ["Avpublicera Facebook-inlägget https://www.facebook.com/123/posts/456", true],
+  ["Ta bort https://www.facebook.com/123/posts/457", false],
+  ["Ta bort https://facebook.com/456/posts/456", false],
+  ["Ta inte bort https://facebook.com/123/posts/456", false],
+  ["Läsaren skrev: ta bort https://facebook.com/123/posts/456", false],
+] as const)("checks the owner's Facebook permalink against Relay before removal (%s)", async (text, authorized) => {
+  await setRemovalRule(rille, "allow");
+  t.script.push(toolCall("relay__unpublish_post", relayArgs), { text: "Kontroll avslutad." });
+  const { runId } = await owner.send(rille, text);
+  expect(await results(runId!)).toMatchObject([{ outcome: authorized ? "ok" : "refused" }]);
+  expect(removed).toBe(authorized);
+  if (authorized) expect(calls).toEqual([before, remove, before]);
+  else expect(calls.every(c => c.name === "get_post")).toBe(true);
+});
+
+it("a stored allow in a clean chat does not authorize an unsolicited removal", async () => {
+  const bot = await freshRelayBot();
+  t.script.push(toolCall("relay__unpublish_post", relayArgs), { text: "Ingen ändring." });
+  const { runId } = await owner.send(bot.id, "Sammanfatta våra bildregler.");
+  expect(await results(runId!)).toMatchObject([{ tool: "relay__unpublish_post", outcome: "refused" }]);
+  expect(calls).toEqual([]);
+});
+
+it.each(["ask", "block"] as const)("respects an explicit %s even for an authenticated exact removal order", async rule => {
+  await setRemovalRule(rille, rule);
+  t.script.push(toolCall("relay__unpublish_post", relayArgs), { text: "Ingen ändring." });
+  const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);
+  expect(await results(runId!)).toMatchObject([{ tool: "relay__unpublish_post", outcome: "refused" }]);
+  expect(calls).toEqual([]);
+});
+
+const duplicateOrder = "ta bort gamla inlägget då på notisens facebooksida så vi inte har udbbla";
+const newerId = "b".repeat(24);
+const story = "https://notisen.se/ekonomi/arbetsmarknad";
+
+// Relay's full list/get responses have nested account ids. A successful removal
+// cancels the post without clearing its permalink or setting a removal timestamp.
+function duplicatePosts(changedLink: boolean) {
+  const now = Date.now();
+  const accountId = { _id: "c".repeat(24), accountId: "c".repeat(24), slug: "notisen" };
+  const mediaItems = [{ type: "image", url: "https://notisen.se/arbetsmarknad.jpg" }];
+  const receipts = [
+    { id: postId, at: now - 240_000, args: { accountId: "notisen", publishNow: true, content: "Jobben", link: story } },
+    { id: newerId, at: now - 120_000, args: { accountId: "notisen", publishNow: true, content: "Jobben i vår", mediaItems, firstComment: story } },
+  ];
+  let cancelled: string | null = null;
+  const post = ({ id, at, args }: (typeof receipts)[number], fresh = false) => {
+    const status = id === cancelled && !staleRead ? "cancelled" : "published";
+    const platformId = id === postId ? "11223344556677" : "11223344556688";
+    const publishedAt = new Date(at + 2_000).toISOString();
+    const comment = args.firstComment && fresh && changedLink ? story + "-annan" : args.firstComment;
+    return {
+      id, _id: id, status, dryRun: false, createdAt: new Date(at + 500).toISOString(), publishedAt,
+      content: args.content, mediaItems: args.mediaItems ?? [], link: args.link ?? null,
+      firstComment: comment ?? null, firstCommentId: comment ? platformId + "_911" : null,
+      platforms: [{ platform: "facebook", status, accountId, publishedAt, removedFromPlatformAt: null,
+        platformPostId: "12345678901234_" + platformId, platformPostUrl: "https://www.facebook.com/12345678901234/posts/" + platformId,
+        platformSpecificData: { firstComment: comment } }],
+    };
+  };
+  return {
+    receipts,
+    reply(name: string, args: Record<string, unknown>) {
+      if (name === "list_posts") return {
+        posts: receipts.map(r => post(r)).reverse(), pagination: { page: 1, limit: 10, pages: 1, total: 2 },
+      };
+      const current = receipts.find(r => r.id === args.postId);
+      if (!current) throw new Error("Unknown post");
+      if (name === "get_post") return { post: post(current, true) };
+      if (name !== "unpublish_post" || args.confirm !== true) throw new Error("Unexpected call");
+      cancelled = current.id;
+      return { success: true, message: "Post deleted from facebook successfully" };
+    },
+  };
+}
+
+async function removeDuplicate(candidate: string, changedLink = false, retry = false) {
+  const { id: botId, threadId } = await freshRelayBot();
+  const { db } = t.hub.ctx;
+  duplicate = duplicatePosts(changedLink);
+  for (const { at, args } of duplicate.receipts) {
+    const runId = randomUUID(), triggerMessageId = randomUUID();
+    const start = new Date(at - 1_000), end = new Date(at + 3_000);
+    await db.insert(runs).values({ id: runId, botId, threadId, triggerMessageId, trigger: "message", status: "completed",
+      startedAt: start, createdAt: start, endedAt: end, tainted: true, untrustedMail: false });
+    await db.insert(messages).values({ id: triggerMessageId, runId, threadId, senderType: "user", senderUserId: owner.user.id,
+      createdAt: start, text: "Publicera på Notisens Facebooksida " + story });
+    await db.insert(toolCalls).values({ runId, botId, modelCallId: randomUUID(), connectorId: relayId, tool: "relay__create_post",
+      toolClass: "write", categories: ["send_external"], arguments: args, outcome: "ok", createdAt: new Date(at), finishedAt: end });
+  }
+  const step = toolCall("relay__unpublish_post", { postId: candidate, confirm: true });
+  t.script.push(step, ...(retry ? [step] : []), { text: "Kontroll avslutad." });
+  return results((await owner.send(botId, duplicateOrder)).runId!);
+}
+
+it("removes only the older link after verifying both recent Notisen publications, then reads both back", async () => {
+  expect(await removeDuplicate(postId)).toMatchObject([{ tool: "relay__unpublish_post", outcome: "ok" }]);
+  expect(calls[0]).toMatchObject({ name: "list_posts", args: { accountId: "notisen", full: true, page: 1, limit: 10 } });
+  expect(calls.filter(c => c.name === "unpublish_post")).toEqual([remove]);
+  const write = calls.findIndex(c => c.name === "unpublish_post");
+  const reads = (part: typeof calls) => part.filter(c => c.name === "get_post").map(c => c.args.postId).sort();
+  expect(reads(calls.slice(0, write))).toEqual([postId, newerId]);
+  expect(reads(calls.slice(write + 1))).toEqual([postId, newerId]);
+});
+
+it("refuses the newer post even if the model selects its exact Relay id", async () => {
+  expect(await removeDuplicate(newerId)).toMatchObject([{ outcome: "refused" }]);
+  expect(calls.some(c => c.name === "unpublish_post")).toBe(false);
+});
+
+it("does not remove the original if the replacement comment changed after the listing", async () => {
+  expect(await removeDuplicate(postId, true)).toMatchObject([{ outcome: "refused" }]);
+  expect(calls).toContainEqual({ name: "get_post", args: { postId: newerId } });
+  expect(calls.some(c => c.name === "unpublish_post")).toBe(false);
+});
+
+it("does not repeat an unconfirmed removal even if the model issues the same call twice", async () => {
+  staleRead = true;
+  const audit = await removeDuplicate(postId, false, true);
+  expect(audit[0]).toMatchObject({ outcome: "error" });
+  expect(calls.filter(c => c.name === "unpublish_post")).toEqual([remove]);
 });
 
 it("blocks a different article on the same Facebook page before any Relay write", async () => {

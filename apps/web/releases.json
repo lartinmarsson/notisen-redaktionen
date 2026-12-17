@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.31",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Ta bort rätt Facebookinlägg i Kör fritt",
+    "changes": [
+      "Botar med skrivrätt i Relay kan ta bort ett utpekat Facebookinlägg på din order även när regeln är Tillåt. Stringer kontrollerar inlägget före och efter.",
+      "Om boten nyss publicerat samma artikel två gånger på samma sida kan du be den ta bort det äldre inlägget. Stringer kontrollerar båda publiceringarna i den senaste halvtimmen.",
+      "När sidan går att identifiera ersätts ”Sidans FB-inlägg” med sajtens namn, även i äldre chattar."
+    ]
+  },
+  {
     "version": "0.1.30",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

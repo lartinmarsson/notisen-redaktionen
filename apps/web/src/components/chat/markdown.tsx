@@ -30,8 +30,8 @@ export const Markdown = memo(function Markdown({ text, compactUrls }: { text: st
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) => {
-            const source = linkSource(href, children, !!compactUrls);
+          a: ({ href, children, node }) => {
+            const source = linkSource(href, children, !!compactUrls, { text, offset: node?.position?.start.offset });
             return (
               <a href={href} target="_blank" rel="noreferrer noopener" title={source ? href : undefined}
                 className={source ? "source-link" : undefined}>
