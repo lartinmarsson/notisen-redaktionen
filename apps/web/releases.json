@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.38",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Skriv direkt vid botbyte och följ rättelser hela vägen",
+    "changes": [
+      "På datorn får skrivrutan fokus när du väljer en annan bot. Du ser om nästa meddelande hamnar i kö.",
+      "En Facebookrättelse via en kollega kan följa den ändrade artikeln i HUB. Stringer kontrollerar att inlägget länkar till rätt artikel och läser tillbaka den nya texten i Relay.",
+      "Bättre återhämtning vid avbrutna anslutningar och när ett nytt meddelande ersätter ett beslutskort.",
+      "Nyhetsbevakaren kan fortsätta föreslå källor när Leif bara ändrar hjälptexten för kategori. Om verktyget behöver granskas på nytt förklarar Stringer det.",
+      "Vid tillfälliga anslutningsfel gör Stringer ett extra sökförsök i Leif. Har bevakaren läst och lämnat över originalkällan kan redaktören fortsätta även om sökningen misslyckades.",
+      "När flera tips ligger i kö ser du vilket tips stegen hör till och får en kort förklaring om något går fel."
+    ]
+  },
+  {
     "version": "0.1.37",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

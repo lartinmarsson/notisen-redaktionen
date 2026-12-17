@@ -108,7 +108,8 @@ function citation(raw: unknown) {
   return url;
 }
 
-function handoffLinks(link: Link) {
+type HandoffText = Pick<Link, "question" | "remaining">;
+function handoffLinks(link: HandoffText) {
   const urls = new Set<string>();
   const text = link.question + "\n" + (link.remaining ?? "");
   for (const match of text.matchAll(/(?:^|[\s([{<"'“”«:])(https?:\/\/[^\s<>"“”»]+)/giu)) {
@@ -123,7 +124,7 @@ function handoffLinks(link: Link) {
   return urls;
 }
 
-function sourced(sources: unknown, link: Link) {
+export function matchesHandoffSources(sources: unknown, link: HandoffText) {
   if (!Array.isArray(sources) || !sources.length) return false;
   const urls = handoffLinks(link);
   let matched = false;
@@ -241,7 +242,7 @@ export async function newsDecision(
   const drafts = own.filter(r => r.action === "draft");
   if (op === "riks.draft") {
     if (!only(args, [...fields, "status", "category", "author_slug"]) || args.status !== "draft" ||
-        !categoryOk(m, args.category) || !sourced(args.sources, link) || drafts.length || own.some(r => r.action === "update"))
+        !categoryOk(m, args.category) || !matchesHandoffSources(args.sources, link) || drafts.length || own.some(r => r.action === "update"))
       return deny("Skapa högst ett utkast med status draft, godkänd kategori och en originalkälla från överlämningen.");
     return permit;
   }
@@ -250,7 +251,7 @@ export async function newsDecision(
   const fresh = drafts.length === 1 && drafts[0]!.article === id;
   if (op === "riks.publish") return fresh && only(args, ["id"]) ? permit :
     deny("Bara det verifierade utkastet från den här överlämningen får publiceras.");
-  if (op === "riks.update" && args.sources !== undefined && !sourced(args.sources, link))
+  if (op === "riks.update" && args.sources !== undefined && !matchesHandoffSources(args.sources, link))
     return deny("Källorna måste innehålla en giltig originalkälla från överlämningen.");
   if (op !== "riks.update" || !only(args, [...fields, "id", "mark_updated"])) return deny(followupReasons.fields);
   if (fresh) return permit;

@@ -199,7 +199,7 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
     /** Discovery hint only. Carries no authority. */
     sourceReader?: SourceReader;
     /** A reviewed, canonical Relay operation. Never inferred from the model name. */
-    relay?: "get_post" | "list_posts" | "unpublish_post";
+    relay?: "get_post" | "list_posts" | "unpublish_post" | "edit_published_post";
     /** Exact current tool definition for the owner's restricted background workflow. */
     reviewedHash?: string | null;
   };

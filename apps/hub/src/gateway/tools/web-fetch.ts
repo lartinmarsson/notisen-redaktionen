@@ -6,11 +6,12 @@ import { z } from "zod";
 import { bots, runs } from "../../db/schema.js";
 import { isDemoModel, loadUsableModel, type QuickCall, quickCall, type ResolvedModel, tierModelId } from "../../engine/tiers.js";
 import { recordTiming } from "../../engine/timings.js";
+import { sha256 } from "../../lib/crypto.js";
 import { type AddressPolicy, resolvePublicAddresses, SsrfError } from "../../lib/ssrf.js";
 import type { ChatMessage } from "../../providers/types.js";
 import { extractLinks } from "../links.js";
 import { reusableResponse } from "../web-reads.js";
-import { defineTool, type ToolContext, ToolError, ToolRefusal } from "../types.js";
+import { defineTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal } from "../types.js";
 import { extractPdf, PDF_MAX_BYTES, PdfError, pagesText } from "../../files/pdf.js";
 import { contactLine, decodeBody, extractPage, factExcerpt, findContacts, isFactLookup, splitParts } from "./page-reader.js";
 import { HOUSING_SOURCE, housingEvidence, housingSelection } from "./scb-housing.js";
@@ -463,6 +464,14 @@ export async function readSource(ctx: Pick<ToolContext, "webReads" | "newsDiscov
   }
 }
 
+/** Match the URL actually read, preserving its origin, path and query. */
+export function newsSourceHash(raw: unknown) {
+  const url = typeof raw === "string" && URL.parse(raw);
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return;
+  url.hash = "";
+  return sha256(url.href);
+}
+
 export const webFetchTool = defineTool({
   name: "web_fetch",
   description:
@@ -500,13 +509,19 @@ export const webFetchTool = defineTool({
       return housingEvidence(page.text, housing);
     }
     if (directContacts(args.fraga) || (!args.fraga && args.orgnr)) return contactResult(page, args.orgnr);
+    // Keep the normal answer even on an empty page or a redirect. Only a
+    // readable source can corroborate an independent delivery after a Leif outage.
+    const withSource = (text: string): string | ToolOutput => {
+      if (!ctx.newsDiscovery || ctx.exchange || args.orgnr || !page.text.trim()) return text;
+      const article = newsSourceHash(page.url);
+      return article ? { text, imageIds: [], articleReceipt: { site: "web", action: "inspect", ownerId: ctx.ownerId, article } } : text;
+    };
     if (args.fraga) {
       const answer = await answerFromPage(ctx, page, args.fraga);
-      if (answer) return answer;
-      return formatPart(page, 1, "[Frågan kunde inte läsas ut av en snabb läsning, så här är sidan som text.]");
+      return withSource(answer ?? formatPart(page, 1, "[Frågan kunde inte läsas ut av en snabb läsning, så här är sidan som text.]"));
     }
     const text = formatPart(page, args.del ?? 1, null, ctx.webReads?.selectPart);
     ctx.webReads?.noteWatchable(page);
-    return text;
+    return withSource(text);
   },
 });

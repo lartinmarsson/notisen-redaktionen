@@ -9,7 +9,9 @@ import { editorialReceipt } from "../src/gateway/editorial.js";
 import type { Invocation } from "../src/gateway/gateway.js";
 import { grantNewsMandate, newsDecision } from "../src/gateway/news-mandate.js";
 import { followupReasons } from "../src/gateway/news-reasons.js";
-import type { RegisteredTool } from "../src/gateway/types.js";
+import { webFetchTool } from "../src/gateway/tools/web-fetch.js";
+import type { RegisteredTool, ToolContext } from "../src/gateway/types.js";
+import { WebReads } from "../src/gateway/web-reads.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { TEST_DATABASE_URL } from "./support/env.js";
 
@@ -23,6 +25,23 @@ const ownerId = id(), sourceBotId = id(), targetBotId = id(), routineId = id(), 
 const riksConnectorId = id(), leifConnectorId = id(), exchangeId = id(), message = id();
 const grant = { ownerId, sourceBotId, targetBotId, routineId, leifConnectorId, riksConnectorId,
   taskHash: sha256(task), category: "sverige" as const, allowFollowups: true };
+
+it("receipts cover readable news pages, not contacts, empty pages or a redirect's original address", async () => {
+  const read = async (url: string, text: string, args = {}, newsDiscovery = true) => {
+    const webReads = new WebReads();
+    webReads.pages.get = async () => ({ url, text, title: null, description: null, contact: null, menuLinks: null, truncated: false });
+    const out = await webFetchTool.execute({ url: evidence, ...args }, { webReads, newsDiscovery, ownerId } as ToolContext);
+    return typeof out === "string" ? undefined : out.articleReceipt;
+  };
+  expect(await read(evidence + "#nyhet", "Besked")).toEqual({
+    ownerId, site: "web", action: "inspect", article: sha256(evidence),
+  });
+  expect((await read(url, "Besked"))?.article).toBe(sha256(url));
+  expect(await read(evidence, "   ")).toBeUndefined();
+  expect(await read(evidence, "Kontakt", { fraga: "Hämta kontaktuppgifter" })).toBeUndefined();
+  expect(await read(evidence, "Bolag", { orgnr: "5561234567" })).toBeUndefined();
+  expect(await read(evidence, "Besked", {}, false)).toBeUndefined();
+});
 
 it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single handoff and a proven target", async () => {
   const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
@@ -110,6 +129,40 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       expect(await pass(editor, create, { ...data, category: "varlden" })).toBe(false);
       expect(await pass({ ...editor, exchange: { ...editor.exchange!, crossOwner: true } }, create, data)).toBe(false);
       expect(await pass(editor, handoff, { recipient: sourceBotId })).toBe(false);
+      // The watch can finish while the editor is still queued. A failed
+      // discovery lookup alone must not poison an independently sourced tip.
+      const lookup = id(), fetchId = id(), transfer = id();
+      const before = new Date(Date.now() - 10_000);
+      const attempt = { botId: sourceBotId, runId: parent!.id, categories: [], arguments: {},
+        toolClass: "read" as const, createdAt: before, finishedAt: before };
+      const sourceRef = { site: "web", action: "inspect", ownerId, article: sha256(evidence) } as const;
+      await db.insert(toolCalls).values([
+        { ...attempt, id: lookup, modelCallId: id(), connectorId: leifConnectorId, tool: search.name,
+          outcome: "error", errorCode: "connector_unreachable", error: "Bad Gateway" },
+        { ...attempt, id: fetchId, modelCallId: id(), tool: "web_fetch", arguments: { url: evidence }, editorial: sourceRef, outcome: "ok" },
+        { ...attempt, id: transfer, modelCallId: id(), tool: "hand_off", outcome: "ok", exchangeId },
+      ]);
+      const checkSource = () => newsFailure(db, parent!);
+      const link = eq(exchanges.id, exchangeId);
+      const read = eq(toolCalls.id, fetchId);
+      expect(await checkSource()).toMatchObject({ error: expect.stringContaining("Sökning i Leif") });
+      await db.update(exchanges).set({ askerToolCallId: transfer, status: "running" }).where(link);
+      expect(await checkSource()).toBeNull();
+      await db.update(exchanges).set({ status: "accepted" }).where(link);
+      expect(await checkSource()).toBeNull();
+      expect(await pass(editor, create, data)).toBe(true);
+      for (const change of [{ arguments: { url: evidence + "2" } }, { outcome: "error" as const },
+        { arguments: { url: evidence, fraga: "kontakt" } }, { arguments: { url: evidence, orgnr: "5561234567" } },
+        { editorial: null }, { editorial: { ...sourceRef, article: sha256(url) } }, { editorial: { ...sourceRef, ownerId: id() } },
+        { finishedAt: new Date(Date.now() + 60_000) }, { runId: child!.id, botId: targetBotId }]) {
+        await db.update(toolCalls).set(change).where(read);
+        expect(await checkSource()).toMatchObject({ error: expect.stringContaining("Sökning i Leif") });
+        await db.update(toolCalls).set({ ...attempt, arguments: { url: evidence }, editorial: sourceRef, outcome: "ok" }).where(read);
+      }
+      await db.update(toolCalls).set({ outcome: "refused" }).where(eq(toolCalls.id, lookup));
+      expect(await checkSource()).toMatchObject({ error: expect.stringContaining("Sökning i Leif") });
+      await db.update(exchanges).set({ askerToolCallId: null }).where(link);
+      await db.delete(toolCalls).where(eq(toolCalls.runId, parent!.id));
       const article = id();
       expect(await pass(editor, publish, { id: article })).toBe(false);
       expect(await pass(editor, edit, { id: article, title: "Fel" })).toBe(false);

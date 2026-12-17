@@ -68,6 +68,21 @@ export function refetchIfFirstLoad(qc: QueryClient, queryKey: readonly unknown[]
   void refresh(qc, { queryKey, exact: true }).finally(() => refetchesAfterFirstLoad.delete(hash));
 }
 
+// A refetch of a warm thread can have read its snapshot before a socket insert.
+// Version comparisons only work for ids present in both copies. Recover missing
+// inserts with one authoritative read, never by restoring potentially deleted data.
+export function refetchIfInsertLost(qc: QueryClient, queryKey: readonly unknown[], present: () => boolean): void {
+  const filters = { queryKey, exact: true };
+  const cache = qc.getQueryCache();
+  const query = cache.find(filters);
+  if (!query || query.state.fetchStatus !== "fetching" || query.state.data === undefined) return;
+  void query.promise?.then(() => {
+    if (cache.find(filters) !== query || present()) return;
+    // Share an existing read when several insertions were missed together.
+    return qc.invalidateQueries(filters, { cancelRefetch: false });
+  }, () => { /* An aborted or failed read did not replace the cache. */ });
+}
+
 export async function refresh(qc: QueryClient, filters: InvalidateQueryFilters = {}): Promise<void> {
   const firstLoads = qc
     .getQueryCache()
@@ -410,7 +425,10 @@ export function useActiveRun(botId: string): Run | undefined {
   const { data } = useRuns(botId);
   // A scan runs in a hidden thread of its own (no run.updated for it): never the DM's. Nor is a
   // Slack conversation's run: it is answered in Slack, not steered or stopped from the DM's composer.
-  return data?.find((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.trigger !== "slack" && r.groupId === null);
+  const active = data?.filter((r) => isActiveRun(r) && r.trigger !== "exchange" && r.trigger !== "scan" && r.trigger !== "slack" && r.groupId === null);
+  // A quiet routine may start on a separate thread while the owner is chatting.
+  // Its newer run must not displace the DM's typing indicator and stop target.
+  return active?.find((r) => r.trigger !== "routine" || r.triggerMessageId !== null) ?? active?.[0];
 }
 
 /** A socket update can arrive while a detail GET is in flight. Timings only append. */
@@ -861,6 +879,8 @@ export function upsertRun(qc: QueryClient, run: Run): void {
   if (isActiveRun(run)) refetchIfFirstLoad(qc, qk.run(run.id));
   noteSlackRun(run);
   refetchIfFirstLoad(qc, qk.runs(run.botId));
+  if (!previous) refetchIfInsertLost(qc, qk.runs(run.botId), () =>
+    !!qc.getQueryData<RunsResponse>(qk.runs(run.botId))?.runs.some((r) => r.id === run.id));
   qc.setQueryData<RunsResponse>(qk.runs(run.botId), (old) => {
     if (!old) return old;
     const i = old.runs.findIndex((r) => r.id === run.id);

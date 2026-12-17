@@ -682,8 +682,10 @@ export const toolCalls = pgTable(
     searchResult: jsonb("search_result").$type<ToolCallSearch>(),
     /** Server-derived reference from a successful call, never a model argument or article body. */
     editorial: jsonb("editorial").$type<{
-      ownerId: string; site: "hub" | "riks" | "bild"; action: "draft" | "update" | "publish" | "upload" | "inspect";
+      ownerId: string; site: "hub" | "riks" | "bild" | "web"; action: "draft" | "update" | "publish" | "upload" | "inspect";
+      /** For a web source, article is the hash of the final URL without a fragment. */
       article: string; imageHash?: string; linkHash?: string; category?: string;
+      titleHash?: string; excerptHash?: string;
       /** Optional evidence from a live Riks read for legacy direct publications. */
       publicationKey?: string; publishedAtMs?: number;
     }>(),

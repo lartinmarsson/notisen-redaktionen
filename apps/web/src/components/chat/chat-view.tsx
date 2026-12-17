@@ -120,9 +120,19 @@ export function ChatView({ bot }: { bot: Bot }) {
   return <DmView bot={bot} />;
 }
 
+// Mirror separateOwnerChat in the hub. A pending approval can still be answered
+// directly, and the stop button always targets the job currently running.
+function queuesOwnerMessage(run: Run): boolean {
+  return run.status !== "waiting_approval" && (
+    (run.trigger === "routine" && run.triggerMessageId === null) ||
+    ["handoff", "webhook", "connector_trigger", "board_trigger", "brief"].includes(run.trigger)
+  );
+}
+
 function DmView({ bot }: { bot: Bot }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const { me, focusComposerFor } = useShell();
   const { items, messages, messagesQuery, activeRun } = useTimeline(bot.id);
   // While the bot works, the chat shows a typing bubble instead of its steps. Not while it waits for a
   // decision from you: then the card is what the chat shows.
@@ -144,6 +154,15 @@ function DmView({ bot }: { bot: Bot }) {
   const [stopping, setStopping] = useState(false);
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
+  useEffect(() => {
+    if (focusComposerFor.current !== bot.id) return;
+    focusComposerFor.current = null;
+    // A search or dialog may already own the focus if navigation took a while.
+    if (document.querySelector('[role="dialog"][data-state="open"], dialog[open]')) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches("a[data-bot-link]")) return;
+    composer.current?.focus();
+  }, [bot.id, focusComposerFor]);
   const [dragging, setDragging] = useState(false);
 
   useMarkRead(bot);
@@ -329,6 +348,7 @@ function DmView({ bot }: { bot: Bot }) {
           importantChoice
           attachments
           working={activeRun !== undefined}
+          queueNext={bot.ownerId === me.id && !!activeRun && queuesOwnerMessage(activeRun)}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           onSend={onSend}

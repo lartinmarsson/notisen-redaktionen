@@ -2,7 +2,7 @@
 
 import type { Bot } from "@redaktionen/shared";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { useInbox, useMe } from "@/lib/queries";
 import { useRealtime } from "@/lib/realtime";
@@ -56,6 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [releasesOpen, setReleasesOpen] = useState(false);
   const [detailsTab, setDetailsTabState] = useState<DetailsTabId>("overview");
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
+  const focusComposerFor = useRef<string | null>(null);
 
   useEffect(() => {
     // Remember the panel only on wide screens, where it sits next to the chat.
@@ -151,6 +152,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             setDetailsTab,
             openDetails,
             focusRunId,
+            focusComposerFor,
           }
         : null,
     [me.data, sidebarOpen, detailsOpen, setDetailsOpen, detailsTab, setDetailsTab, openDetails, focusRunId],

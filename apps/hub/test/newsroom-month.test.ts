@@ -6,6 +6,8 @@ import type { RoutineResponse } from "@redaktionen/shared";
 import { newsFailure } from "../src/automation/news-outcome.js";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, exchanges, messages, routineRuns, runs, toolCalls, approvals } from "../src/db/schema.js";
 import { grantNewsMandate } from "../src/gateway/news-mandate.js";
+import { webFetchTool } from "../src/gateway/tools/web-fetch.js";
+import { WebReads } from "../src/gateway/web-reads.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { startHub } from "./support/harness.js";
 import type { ScriptTurn } from "./support/scripted-provider.js";
@@ -16,6 +18,13 @@ const days = process.env.STRINGER_NEWS_YEAR === "1" ? 365 : process.env.STRINGER
 const call = (name: string, args: Record<string, unknown> = {}): ScriptTurn => ({ toolCalls: [{ name, args }] });
 it("checks scheduled newsroom work against connector receipts across simulated days", async () => {
   let now = Date.now();
+  const fetch = webFetchTool.execute;
+  const original = vi.spyOn(webFetchTool, "execute").mockImplementation(async (args, ctx) => {
+    const webReads = new WebReads();
+    webReads.pages.get = async () => ({ url: "https://news.example.test/1", text: "Verifierat besked från originalkällan.",
+      title: null, description: null, contact: null, menuLinks: null, truncated: false });
+    return fetch(args, { ...ctx, webReads });
+  });
   const t = await startHub({ clock: { now: () => new Date(now) } });
   const { db, routines, connectors: apps, engine } = t.hub.ctx;
   const riks = randomUUID(), leif = randomUUID();
@@ -24,12 +33,14 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   let article = randomUUID();
   let visible: boolean | undefined = true;
   let failRead = false;
+  let failDiscovery = false;
   let lostWrite: "create_article" | "publish_article" | undefined;
   vi.spyOn(apps.pool, "warm").mockResolvedValue(undefined);
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (app, _owner, name, args) => {
     if (app !== riks && app !== leif) throw new Error("Unconfigured connector");
     http.push(name);
+    if (failDiscovery && name === "search") throw new McpError(ErrorCode.RequestTimeout, "Discovery timed out");
     if (name === "get_article" && args.id !== article) throw new Error("Readback must match the current article");
     if (name === "get_article" && failRead) {
       failRead = false;
@@ -86,6 +97,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       now += 86_400_000;
       article = randomUUID();
       const empty = day % 10 === 5;
+      failDiscovery = day % 10 === 7;
       const badSource = day % 10 === 6;
       const draftError = day % 10 === 3;
       lostWrite = draftError ? "create_article" : day % 10 === 2 ? "publish_article" : undefined;
@@ -99,6 +111,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       const event = "Verifierat besked " + day;
       const watch = [
         call("leif__search", { q: "myndigheter", limit: 3 }),
+        ...(failDiscovery ? [call("web_fetch", { url: "https://news.example.test/1" })] : []),
         ...(empty ? [] : [call("hand_off", { recipient: target.id, summary: event + " https://news.example.test/1" })]),
         { text: "TYST" },
       ];
@@ -128,6 +141,14 @@ it("checks scheduled newsroom work against connector receipts across simulated d
         ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article", "get_article", ...(recovered ? ["get_article"] : [])]);
       expect(latest?.deliveredTo, info).toBe(needsDecision ? "decision" : null);
       expect(latest?.status, info).toBe(badSource || draftError || wrong || needsDecision ? "failed" : "completed");
+      if (failDiscovery) {
+        const reads = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome })
+          .from(toolCalls).where(eq(toolCalls.runId, latest!.runId!));
+        expect(reads, info).toEqual(expect.arrayContaining([
+          { tool: "leif__search", outcome: "error" }, { tool: "web_fetch", outcome: "ok" },
+          { tool: "hand_off", outcome: "ok" },
+        ]));
+      }
       if (noReadback && !empty) automatic++;
       if (needsDecision) {
         expect(latest?.error).toContain("Läs tillbaka");
@@ -167,6 +188,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
     expect(await db.select().from(approvals).where(inArray(approvals.botId, [source.id, target.id]))).toHaveLength(0);
     console.log(JSON.stringify({ days, published: published.size, quiet, prevented, automatic, missing }));
   } finally {
+    original.mockRestore();
     await db.delete(connectors).where(inArray(connectors.id, [leif, riks]));
     await t.close();
   }

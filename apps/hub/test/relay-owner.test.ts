@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { botConnectors, bots, connectorConnections, connectors, connectorTools, messages, reportCases, routines, runs, toolCalls, toolRules, users } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
+import { facebookEditOrder } from "../src/gateway/relay-edit.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import { directRemovalId } from "../src/gateway/relay-direct.js";
 import { choiceTarget } from "../src/gateway/relay-choice.js";
@@ -18,6 +19,7 @@ const hubArgs = { article, published: false };
 const relayArgs = { postId, confirm: true };
 const before = { name: "get_post", args: { postId } };
 const remove = { name: "unpublish_post", args: relayArgs };
+let staleHubCopy = false;
 const hubCall = { name: "article_publish", args: hubArgs };
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const servers: FakeMcpServer[] = [];
@@ -25,6 +27,8 @@ const connectorIds: string[] = [];
 let t: TestHub, owner: Client, ralle: string, ralleThread: string, rille: string, relayId: string;
 let firstComment: string, removed: boolean;
 let staleRead = false;
+let hubEdit: { id: string; title: string; excerpt: string } | undefined;
+let applyEdit = false, postContent = "";
 let externalStatus: "published" | "cancelled" | undefined;
 let duplicate: ReturnType<typeof duplicatePosts> | undefined;
 
@@ -46,7 +50,7 @@ beforeAll(async () => {
     const server = await startFakeMcp({
       auth: "keys", keys: { fixture: "desk" }, noDefaultTools: true,
       extraTools: Object.entries(tools).map(([name, params]) => ({
-        name, params, description: "Test " + name, readOnly: name === "get_post" || name === "list_posts", openWorld: false,
+        name, params, description: "Test " + name, readOnly: ["get_post", "list_posts", "article"].includes(name), openWorld: false,
       })),
     });
     servers.push(server);
@@ -71,8 +75,10 @@ beforeAll(async () => {
     await pool.close({ connectorId: id });
     return id;
   }
-  const hub = await register(ralle, { article_publish: ["article", "published"] });
+  const hub = await register(ralle, { article_publish: ["article", "published"],
+    article_update: ["article", "title", "excerpt"], article: ["article"] });
   const relay = await register(rille, { get_post: ["postId"], unpublish_post: ["postId", "confirm"],
+    edit_published_post: ["postId", "content"],
     create_post: ["accountId", "content", "link", "mediaItems", "publishNow", "firstComment"],
     list_posts: ["accountId", "sortBy", "full", "page", "limit"] });
   relayId = relay;
@@ -91,6 +97,19 @@ beforeAll(async () => {
     if (duplicate) return json(duplicate.reply(name, args));
     if (name === "create_post") throw new Error("Unexpected create_post");
     if (name === "article_publish") return json({ article: { url: article, published: false, status: "draft" } });
+    if (name === "article_update") {
+      hubEdit = { id: String(args.article), title: String(args.title), excerpt: String(args.excerpt) };
+      return json({ success: true });
+    }
+    if (name === "article") {
+      if (!hubEdit || args.article !== hubEdit.id) throw new Error("Unexpected article read");
+      return json({ article: { ...hubEdit, ...(staleHubCopy ? { title: "Gamla rubriken" } : {}),
+        url: article, externalId: "123456", isPublished: true } });
+    }
+    if (name === "edit_published_post") {
+      if (applyEdit) postContent = String(args.content);
+      return json({ success: true, postId });
+    }
     if (name === "list_posts") return json({
       pagination: { page: 1, limit: 10, pages: 1, total: 1 },
       posts: [{ id: "c".repeat(24), link: "https://annannytt.se/nyhet/annan-456",
@@ -101,7 +120,7 @@ beforeAll(async () => {
       return json({ success: true, postId });
     }
     const status = removed && !staleRead ? "cancelled" : "published";
-    return json({ post: { id: postId, status, platforms: [{
+    return json({ post: { id: postId, status, ...(hubEdit ? { content: postContent } : {}), platforms: [{
       platform: "facebook", status: externalStatus ?? status, accountId: { slug: "testnytt" }, platformSpecificData: { firstComment },
       platformPostUrl: "https://www.facebook.com/123/posts/456",
       ...(externalStatus ? { removedFromPlatformAt: null }
@@ -113,7 +132,7 @@ beforeAll(async () => {
   ] as const) {
     expect((await owner.post(`/admin/connectors/${id}/sync`)).status).toBe(200);
     for (const { name } of catalogs.get(id)!) {
-      const read = name === "get_post" || name === "list_posts";
+      const read = ["get_post", "list_posts", "article"].includes(name);
       const row = await review(owner, id, name, {
         toolClass: read ? "read" : "write",
         categories: read ? [] : name === "unpublish_post" ? ["send_external", "delete"] : ["send_external"],
@@ -141,6 +160,9 @@ beforeEach(() => {
   firstComment = article;
   removed = false;
   staleRead = false;
+  hubEdit = undefined;
+  applyEdit = false;
+  postContent = "Trafiken vid Högfjällshotellet påverkas av snöfallet.";
   externalStatus = undefined;
 });
 
@@ -207,6 +229,61 @@ it("binds Rille's removal to Ralle's owner-requested HUB unpublish and verifies 
   expect(child.find(c => c.tool === "relay__unpublish_post")).toMatchObject({ outcome: "ok" });
   expect(calls).toEqual([hubCall, before, remove, before]);
 });
+
+it.each(["Ändra rubriken och kontrollera Facebook", "Ändra bara artikeln, lämna Facebook som det är",
+  "Ändra inte på Facebook", "Ändra det på Facebook eller låt det vara", "Kan du visa hur man ändrar på Facebook?"])(
+  "does not infer an editing request from %s", text => {
+    expect(facebookEditOrder(text, "Rätta Facebook-inlägget.")).toBe(false);
+  });
+
+it.each(["verified", "wrong first comment", "unchanged text", "stale HUB title", "conflicting URL", "missing correction"] as const)(
+  "binds Rille's Facebook edit to the article Ralle corrected and read back for the owner (%s)", async scenario => {
+    const id = randomUUID();
+    const title = "Snöfall påverkar trafiken i Högfjällsområdet";
+    const excerpt = "Trafiken i Högfjällsområdet påverkas av snöfallet.";
+    const update = { article: id, title, excerpt };
+    const content = scenario === "missing correction" ? "En helt annan text." :
+      title + "\n\n" + excerpt + "\n\nLäs mer på TestNytt, se kommentar.";
+    const question = "Martin bad kl. 13.24 att även ändra det befintliga Facebook-inlägget för TestNytts artikel 123456 så det tydligt står Högfjällsområdet i stället för Högfjällshotellet. Kan du hantera detta i ordinarie Relay-flöde om tillgängligt och verifiera via get_post? Min Relay-listning gav internt fel 500, ingen behörighetsspärr angavs. Stanna vid eventuella spärrar; skapa inget nytt inlägg.";
+    staleHubCopy = scenario === "stale HUB title";
+    const skipRead = staleHubCopy || scenario === "missing correction";
+    const wrong = skipRead || scenario === "wrong first comment" || scenario === "conflicting URL";
+    const ok = scenario === "verified";
+    if (scenario === "wrong first comment") firstComment = "https://testnytt.se/artikel/annan-123457";
+    if (scenario === "conflicting URL") postContent += " https://testnytt.se/artikel/annan-123457";
+    applyEdit = scenario !== "unchanged text";
+    const original = postContent;
+    t.script.push(
+      toolCall("hub__article_update", update),
+      toolCall("hub__article", { article: id }),
+      toolCall("ask_bot", { recipient: rille, question }),
+      // Only the gateway performs the two Relay reads. An optimistic answer
+      // from the child must never turn a failed write into a successful exchange.
+      toolCall("relay__edit_published_post", { postId, content }),
+      { text: "Facebook-inlägget är ändrat." }, { text: "Jag har fått svar från Rille." },
+    );
+    const { runId } = await owner.send(ralle, "Ja, ändra det, ändra på facebook också så det tydligt står högfjällsområdet istället för högfjällshotellet");
+    const parent = await results(runId!);
+    expect(parent).toMatchObject([
+      { tool: "hub__article_update", outcome: "ok" },
+      { tool: "hub__article", outcome: "ok" },
+      { tool: "ask_bot", outcome: ok ? "ok" : "error" },
+    ]);
+    const exchange = await t.hub.ctx.exchanges.find(parent[2]!.exchangeId!);
+    expect(exchange).toMatchObject({ targetBotId: rille, status: ok ? "answered" : "failed" });
+    const child = await owner.get<RunDetailResponse>("/runs/" + exchange!.targetRunId!);
+    expect(child.body.run.status).toBe(ok ? "completed" : "failed");
+    expect(child.body.approvalTimes).toEqual([]);
+    expect(child.body.toolCalls).toMatchObject([
+      { tool: "relay__edit_published_post", outcome: ok ? "ok" : wrong ? "refused" : "error" },
+    ]);
+    expect(calls).toEqual([
+      { name: "article_update", args: update }, { name: "article", args: { article: id } }, ...(skipRead ? [] : [before]),
+      ...(wrong ? [] : [{ name: "edit_published_post", args: { postId, content } }, before]),
+    ]);
+    expect(postContent).toBe(ok ? content : original);
+  },
+);
 
 const request = "Ta ner artikeln direkt och be relay ta ner också";
 it.each(["ok", "still published", "changed before write"])("runs an owner decision through HUB and Relay only after verified readback (%s)", async scenario => {

@@ -87,10 +87,10 @@ export function BotQuestionMessageCard({ message, anchor, ring }: { message: Mes
 }
 
 /** A routing note and byline often precede the actual subject of a news tip. */
-function handoffPreview(summary: string) {
+export function handoffPreview(summary: string, limit = 160) {
   const [first = "", ...body] = summary.trim().split(/\r?\n+/);
   const subject = body.length && /^nytt (?:riks)?tips för (?:bearbetning|publicering)\b/i.test(first) ? body.join(" ") : summary;
-  return excerpt(subject, 160);
+  return excerpt(subject, limit);
 }
 
 /**

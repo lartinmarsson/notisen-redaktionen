@@ -8,11 +8,12 @@ import type { Invocation } from "./gateway.js";
 import type { RegisteredTool } from "./types.js";
 import { editorialDirective } from "./editorial-directive.js";
 import { editorialOrigin } from "./editorial-origin.js";
+import { canonicalArticle } from "./relay-history.js";
 
 type Receipt = NonNullable<typeof toolCalls.$inferSelect.editorial>;
 type Args = Record<string, unknown>;
 export type EditorialOperation = "leif.search" | "riks.inspect" | "gmail.read" | "bild.upload" | "hub.draft" | "hub.update" | "hub.publish"
-  | "riks.draft" | "riks.update" | "riks.publish";
+  | "riks.draft" | "riks.update" | "riks.publish" | "hub.inspect";
 
 // An app's display name, tool prefix and openWorldHint are never authority.
 // Pin both the endpoint and the administrator's review of the current definition.
@@ -34,6 +35,7 @@ export function editorialOperation(
       if (row.name === "upload_image") return "bild.upload";
       break;
     case "https://hub.notisen.se/api/mcp":
+      if (row.name === "article" && row.annotations.readOnlyHint === true) return "hub.inspect";
       if (row.name === "article_create") return "hub.draft";
       if (row.name === "article_update") return "hub.update";
       if (row.name === "article_publish") return "hub.publish";
@@ -84,6 +86,14 @@ export function publicationKey(event: unknown, author: unknown, category: unknow
 // means a later request will need confirmation.
 export function editorialReceipt(op: EditorialOperation | undefined, args: Args, text: string, ownerId: string): Receipt | undefined {
   if (!op || op === "gmail.read" || op === "leif.search") return;
+  if (op === "hub.inspect") {
+    const item = object(envelope(text).article);
+    const article = articleId(item.id);
+    const link = typeof item.url === "string" && canonicalArticle(item.url);
+    if (!article || !link || item.isPublished !== true || item.truncated || !/^\d+$/.test(String(item.externalId)) ||
+        !link.endsWith("-" + item.externalId) || (args.article !== article && args.article !== item.url)) return;
+    return { ownerId, site: "hub", action: "inspect", article, linkHash: sha256(link), ...hubCopy(item) };
+  }
   if (op === "riks.inspect") {
     const item = object(envelope(text).article);
     const article = articleId(item.id);
@@ -121,7 +131,16 @@ export function editorialReceipt(op: EditorialOperation | undefined, args: Args,
     const url = data.url ?? data.imageUrl ?? data.image_url ?? data.publicUrl ?? data.public_url ?? object(data.image).url;
     return { ownerId, site, article, action: "upload", ...(typeof url === "string" && url.startsWith("https://") ? { imageHash: sha256(url) } : {}) };
   }
-  return { ownerId, site, article, action: op.endsWith(".publish") ? "publish" : "update" };
+  return { ownerId, site, article, action: op.endsWith(".publish") ? "publish" : "update",
+    ...(op === "hub.update" ? hubCopy(args) : {}) };
+}
+
+function hubCopy(fields: Args) {
+  const hash = (value: string) => sha256(value.normalize("NFC").trim().replace(/\s+/g, " "));
+  return {
+    ...(typeof fields.title === "string" ? { titleHash: hash(fields.title) } : {}),
+    ...(typeof fields.excerpt === "string" ? { excerptHash: hash(fields.excerpt) } : {}),
+  };
 }
 
 const only = (args: Args, keys: string[]) => Object.keys(args).every(k => keys.includes(k));
@@ -169,7 +188,7 @@ export async function coveredEditorialAction(
   db: DbOrTx, inv: Invocation, tool: RegisteredTool, args: Args, eff: { rule: ToolRule; isDefault: boolean },
 ): Promise<boolean> {
   const op = tool.connector?.editorial;
-  if (!op || op === "leif.search" || op === "riks.inspect" || !tool.reviewed || !tool.connector || inv.preApproved || inv.researchPart || inv.scan || inv.reflection ||
+  if (!op || op === "leif.search" || op === "riks.inspect" || op === "hub.inspect" || !tool.reviewed || !tool.connector || inv.preApproved || inv.researchPart || inv.scan || inv.reflection ||
       inv.slack || inv.exchange?.crossOwner || tool.categories.some(c => c !== "send_external")) return false;
   const granted = eff.rule === "allow" || eff.rule === "allow_within";
   if (!granted && !(eff.isDefault && eff.rule === "ask")) return false;

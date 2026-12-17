@@ -4,6 +4,7 @@ import type { Bot, BotPublic } from "@redaktionen/shared";
 import { Pause, Star } from "lucide-react";
 import Link from "next/link";
 import { BOT_STATUS_LABELS } from "@/lib/labels";
+import { useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
 import { BotContextMenu, BotDropdown } from "./bot-menu";
 import { useThreadIntent } from "./use-thread-intent";
@@ -18,6 +19,7 @@ function StatusDot({ status }: { status: Bot["status"] }) {
 
 /** One of your own bots in the sidebar. */
 export function BotRow({ bot, active, movable, onNavigate }: { bot: Bot; active: boolean; movable?: boolean; onNavigate?: () => void }) {
+  const { focusComposerFor } = useShell();
   const intent = useThreadIntent(active ? undefined : bot.id, "bot");
   const unread = bot.unreadCount ?? 0;
   const needsYou = bot.status === "waiting";
@@ -43,6 +45,11 @@ export function BotRow({ bot, active, movable, onNavigate }: { bot: Bot; active:
           {...intent}
           href={`/bot/${bot.id}`}
           onClick={onNavigate}
+          onNavigate={() => {
+            // Next only calls this for an actual same-tab navigation. Don't
+            // open the on-screen keyboard when closing the mobile drawer.
+            focusComposerFor.current = !onNavigate && !active ? bot.id : null;
+          }}
           draggable={movable ? false : undefined}
           data-drag-bot={movable ? bot.id : undefined}
           aria-current={active ? "page" : undefined}

@@ -6,7 +6,7 @@ const link = "https://notisen.example/ekonomi/arbetsmarknaden-vantas-starkas-und
 const report = "Artikeln är publicerad på " + link + "\n\nSidan är inte verifierad än.\n\n" +
   "Detaljer om källan och prognosen.\n\n".repeat(26) + "Slut på rapporten.";
 const handoff = {
-  id: crypto.randomUUID(), status: "completed", kind: "handoff",
+  kind: "handoff",
   asker: { botName: "Nyhetsbevakaren", ownerName: "Martin" },
   question: "Nytt rikstips för bearbetning och publicering på Notisen.se.\n\nArbetsförmedlingens nya prognos.\n\n" + "Källunderlag. ".repeat(80),
   remaining: "Kontrollera den publicerade artikeln.", files: ["prognos.pdf"],
@@ -14,27 +14,32 @@ const handoff = {
 
 async function show(page: Page, entries: {
   trigger: string; text?: string; decision?: boolean; manual?: boolean; incoming?: boolean; steered?: boolean;
-  review?: RunReview; failedSteps?: number;
+  review?: RunReview; steps?: number; failure?: string; runError?: string; createdAt?: string; toolsAt?: string;
 }[]) {
   const threadId = crypto.randomUUID();
   const messages = entries.map((entry, index) => ({
     id: crypto.randomUUID(), threadId, runId: crypto.randomUUID(), senderType: "bot", senderBotId: "",
     kind: entry.incoming ? "handoff" : "chat", status: "complete", files: [], replyToId: null, feedback: null,
-    exchangeId: entry.incoming ? handoff.id : null, text: entry.text ?? report, slack: null,
-    createdAt: new Date(Date.now() - 15000 + index * 1000).toISOString(),
+    exchangeId: entry.incoming ? crypto.randomUUID() : null, text: entry.text ?? report, slack: null,
+    createdAt: entry.createdAt ?? new Date(Date.now() - 15000 + index * 1000).toISOString(),
     reportDecision: entry.decision ? {
       question: "Hur går vi vidare?",
       options: [{ id: "apply", label: "Rätta" }, { id: "draft", label: "Förbered mejl" }],
     } : null,
   }));
   const runs = messages.map((message, index) => ({
-    id: message.runId, threadId, status: entries[index]!.failedSteps ? "failed" : "completed",
+    id: message.runId, threadId, status: entries[index]!.failure ? "failed" : "completed",
+    exchangeId: message.exchangeId, createdAt: message.createdAt, startedAt: message.createdAt,
+    triggerMessageId: message.exchangeId ? message.id : undefined, error: entries[index]!.runError ?? null,
     trigger: entries[index]!.trigger, manual: !!entries[index]!.manual,
     review: entries[index]!.review ?? null,
   }));
   await page.routeWebSocket("**/ws", () => {});
-  const exchange = { ...handoff, status: runs.find((_, i) => entries[i]?.incoming)?.status ?? handoff.status };
-  await page.route("**/api/exchanges/" + handoff.id, route => route.fulfill({ json: { exchange } }));
+  for (const [index, run] of runs.entries()) {
+    if (!run.exchangeId) continue;
+    const exchange = { ...handoff, id: run.exchangeId, status: run.status, question: messages[index]!.text };
+    await page.route("**/api/exchanges/" + run.exchangeId, route => route.fulfill({ json: { exchange } }));
+  }
   await page.route("**/api/bots/*/messages?*", route => {
     const botId = new URL(route.request().url()).pathname.split("/")[3]!;
     return route.fulfill({ json: {
@@ -49,22 +54,22 @@ async function show(page: Page, entries: {
       }),
       runs: runs.map(run => ({ ...run, botId })), approvals: [], nextBefore: null, nextAfter: null,
       toolCalls: messages.flatMap((message, index) => {
-        const count = entries[index]!.failedSteps ?? 0;
+        const { steps: count = 0, failure, toolsAt } = entries[index]!;
         return Array.from({ length: count }, (_, i) => ({
           id: crypto.randomUUID(), botId, runId: message.runId, tool: "web_search", toolClass: "read",
-          categories: [], arguments: {}, outcome: i === count - 1 ? "error" : "ok",
-          error: i === count - 1 ? "Sökningen misslyckades" : null, errorCode: null, durationMs: 50,
+          categories: [], arguments: {}, outcome: failure && i === count - 1 ? "error" : "ok",
+          error: i === count - 1 ? failure ?? null : null, errorCode: null, durationMs: 50,
           approvalId: null, connectorId: null, connectorName: null, exchangeId: null, code: null,
-          createdAt: new Date(Date.parse(message.createdAt) + (i + 1) * 100).toISOString(),
+          createdAt: new Date(Date.parse(toolsAt ?? message.createdAt) + (i + 1) * 100).toISOString(),
         }));
-      }),
+      }).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     } });
   });
   await signIn(page, "Martin");
 }
 
 test("a failed handoff without a final answer shows failed steps instead of perpetual activity", async ({ page }) => {
-  await show(page, [{ trigger: "handoff", incoming: true, text: handoff.question, failedSteps: 6 }]);
+  await show(page, [{ trigger: "handoff", incoming: true, text: handoff.question, steps: 6, failure: "Sökningen misslyckades" }]);
   await expect(page.getByTestId("handoff-message").getByTestId("exchange-status")).toContainText("Misslyckades");
   const group = page.getByTestId("transcript").getByTestId("tool-group");
   await expect(group).toHaveAttribute("data-working", "false");
@@ -72,6 +77,40 @@ test("a failed handoff without a final answer shows failed steps instead of perp
   await group.getByRole("button").click();
   await expect(group.getByTestId("tool-row")).toHaveCount(6);
   await expect(group).not.toContainText("Arbetar");
+});
+
+test("parallel handoffs from the same bot identify the failed run when tool groups arrive in reverse order", async ({ page }) => {
+  // Both tasks came from Nyhetsbevakaren before either group started. The later
+  // handoff finishes first, so sender and timeline order cannot identify the task.
+  await show(page, [
+    { trigger: "handoff", incoming: true, text: "Kontrollera prognosen.",
+      createdAt: "2026-12-17T11:56:00.000Z", toolsAt: "2026-12-17T11:59:00.000Z", steps: 19,
+      failure: "Sökningen misslyckades", runError: "Nyhetsuppdraget blev inte klart. Skapa utkast – mandatet är inaktuellt." },
+    { trigger: "handoff", incoming: true, text: "Kontrollera artikelbilden.",
+      createdAt: "2026-12-17T11:57:00.000Z", toolsAt: "2026-12-17T11:58:00.000Z", steps: 5 },
+  ]);
+  const transcript = page.getByTestId("transcript");
+  const cards = transcript.getByTestId("handoff-message");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.getByTestId("handoff-message-sender")).toContainText(["Nyhetsbevakaren", "Nyhetsbevakaren"]);
+  await expect(cards.first().getByTestId("exchange-status")).toContainText("Misslyckades");
+  await expect(cards.last().getByTestId("exchange-status")).toContainText("Klar");
+  const groups = transcript.getByTestId("tool-group");
+  await expect(groups).toHaveCount(2);
+  const done = groups.first(), failed = groups.last();
+  await expect(done).toContainText("Klar · 5 steg");
+  await expect(done.getByTestId("tool-group-origin")).toContainText("Kontrollera artikelbilden");
+  await expect(done.getByTestId("tool-group-origin")).toContainText("12:57");
+  await expect(done.getByTestId("tool-group-error")).toHaveCount(0);
+  await expect(failed).toContainText("Misslyckades · 19 steg · 1 fel");
+  await expect(failed.getByTestId("tool-group-origin")).toContainText("Kontrollera prognosen");
+  await expect(failed.getByTestId("tool-group-origin")).toContainText("12:56");
+  await expect(failed.getByTestId("tool-group-error")).toBeVisible();
+  await expect(failed.getByTestId("tool-group-error")).toContainText("Kunde inte skapa utkast. Stringer kunde inte bekräfta uppdraget.");
+  await expect(groups.getByTestId("tool-row")).toHaveCount(0);
+  await failed.getByRole("button").click();
+  await expect(failed.getByTestId("tool-row")).toHaveCount(19);
+  await expect(done.getByTestId("tool-row")).toHaveCount(0);
 });
 
 test("the handoff and result open independently, with the original link and files intact", async ({ page }) => {

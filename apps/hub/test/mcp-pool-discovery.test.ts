@@ -120,3 +120,36 @@ it("limits the entire passive connection even when SSE never supplies its endpoi
     vi.useRealTimers();
   }
 });
+
+it.each(["warm", "write"] as const)("releases a stalled SSE %s connection without replaying an action", async (mode) => {
+  let stalled = true;
+  const fake = server(() => ({ tools: [tool("search")] }), false, {
+    loadConnector: async () => ({ ...row, transport: stalled ? "sse" : "streamable_http" }),
+  });
+  const normal = globalThis.fetch;
+  const aborted = vi.fn();
+  const hang = vi.fn((_input: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener("abort", () => { aborted(); reject(init.signal?.reason); }, { once: true });
+  }));
+  vi.stubGlobal("fetch", hang);
+  vi.useFakeTimers();
+  try {
+    const pending = mode === "warm"
+      ? pool.warm(row.id, "owner")
+      : pool.callTool(row.id, "owner", "add_source", {}, new AbortController().signal);
+    const result = expect(pending).rejects.toThrow("Tidsgränsen för SSE-anslutningen");
+    await vi.advanceTimersByTimeAsync(config.connectTimeoutMs + 1);
+    await result;
+    expect(hang).toHaveBeenCalledTimes(1);
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(pool.size).toBe(0);
+    expect(fake.onUnauthorized).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+  // The next explicit request for this same user must get a fresh connection.
+  stalled = false;
+  vi.stubGlobal("fetch", normal);
+  expect(await pool.listTools(row.id, "owner")).toEqual([tool("search")]);
+  expect(fake.methods).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+});

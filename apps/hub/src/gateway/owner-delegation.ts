@@ -47,7 +47,7 @@ export function sameRequestedWork(text: string, task: string): boolean {
  * must still be parked on this exact call. A handoff's parent may already have finished.
  * Only the original owner's words leave this function, never the question or its context.
  */
-export async function ownerDelegation(db: DbOrTx, inv: Invocation): Promise<{ text: string; runId: string } | null> {
+export async function ownerDelegation(db: DbOrTx, inv: Invocation, matches = sameRequestedWork): Promise<{ text: string; runId: string } | null> {
   const { exchange: ex, botId, ownerId, threadId, runId } = inv;
   if (!ex || (ex.kind !== "ask" && ex.kind !== "handoff") || ex.crossOwner || ex.askerOwnerId !== ownerId ||
       ex.askerBotId === botId || ex.chain.length !== 1 || ex.chain[0] !== ex.askerBotId ||
@@ -97,6 +97,6 @@ export async function ownerDelegation(db: DbOrTx, inv: Invocation): Promise<{ te
         or(eq(newer.runId, parent.id), eq(newer.runId, runId), and(eq(newer.threadId, dm.id), gt(newer.createdAt, order.createdAt)))))),
     ));
   if (!link || link.chain.length !== 1 || link.chain[0] !== ex.askerBotId || link.files.length ||
-      !sameRequestedWork(link.text, link.remaining || link.question)) return null;
+      !matches(link.text, link.remaining || link.question)) return null;
   return { text: link.text, runId: link.runId };
 }

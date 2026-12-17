@@ -593,7 +593,8 @@ export class ExchangeService {
           await this.finish(
             ex,
             "failed",
-            { code: "ask_failed", message: `${name} kunde inte svara: uppdraget misslyckades.` },
+            { code: "ask_failed", message: !ex.crossOwner && run.error === RELAY_EDIT_FAILURE
+              ? RELAY_EDIT_FAILURE : `${name} kunde inte svara: uppdraget misslyckades.` },
             { costUsd: run.costUsd },
           );
         } else if (run.stopKind === "owner_deactivated") {
@@ -637,7 +638,8 @@ export class ExchangeService {
       await this.close(ex, "stopped", { code: "ask_bot_transferred", message: transferredMessage(name) }, { costUsd: run.costUsd });
     } else if (status === "failed") {
       await this.close(ex, "failed", { code: "ask_failed", message:
-        run.error?.startsWith(BLOCKED_NEWS) ? run.error : `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
+        !ex.crossOwner && run.error === RELAY_EDIT_FAILURE ? RELAY_EDIT_FAILURE :
+          run.error?.startsWith(BLOCKED_NEWS) ? run.error : `${name}s uppdrag med överlämningen misslyckades.` }, { costUsd: run.costUsd });
     } else {
       await this.close(ex, "stopped", { code: "ask_failed", message: `${name}s uppdrag med överlämningen stoppades.` }, { costUsd: run.costUsd });
     }
@@ -1376,6 +1378,7 @@ const sql_subjectBotNotNull = isNotNull(botAskEntries.subjectBotId);
 
 /** Ended questions that get a row in the asked bot's own thread (and are found by search_conversations). */
 export const MIRRORED_STATUSES: ExchangeStatus[] = ["answered", "declined", "failed"];
+export const RELAY_EDIT_FAILURE = "Facebookändringen kunde inte bekräftas i Relay.";
 
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 

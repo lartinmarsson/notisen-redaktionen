@@ -1,7 +1,7 @@
 "use client";
 
 import type { Bot, User } from "@redaktionen/shared";
-import { createContext, useContext } from "react";
+import { createContext, useContext, type RefObject } from "react";
 import type { SectionDialogTarget } from "../sidebar/section-dialog";
 
 export type SettingsSection =
@@ -24,6 +24,8 @@ export type DetailsTabId = "overview" | "automation" | "knowledge" | "settings" 
 
 export type Shell = {
   me: User;
+  /** One-shot focus request from an explicit desktop sidebar navigation. */
+  focusComposerFor: RefObject<string | null>;
   openCreateBot: () => void;
   openCreateGroup: () => void;
   openReleases: () => void;

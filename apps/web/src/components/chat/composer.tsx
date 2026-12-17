@@ -86,6 +86,8 @@ type Props = {
   /** A bot's DM: a discreet choice of tier for the next message (Auto = the bot decides). */
   tierChoice?: boolean;
   working: boolean;
+  /** The current job can be stopped, but a normal message starts a separate job. */
+  queueNext?: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
   onSend: (text: string, tier: ModelTier | null, files: string[], important: boolean) => Promise<boolean>;
@@ -100,11 +102,12 @@ type Props = {
   onTyping?: () => void;
 };
 
-/** Enter sends, Shift+Enter is a new line. While the bot works, a message steers the task. */
+/** Enter sends, Shift+Enter is a new line. Only steering shares the current job's tier. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, queueNext = false, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
   ref,
 ) {
+  const steering = working && !queueNext;
   const storageKey = DRAFT_PREFIX + draftKey;
   const [text, setText] = useState(() => readDraft(storageKey));
   const [unsaved, setUnsaved] = useState(false);
@@ -238,7 +241,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
     if (!t || sending || uploading || dictating) return;
     setSending(true);
-    const ok = await holdUntilSettled("sending", onSend(t, working ? null : tier, ready, importantChoice && important));
+    const ok = await holdUntilSettled("sending", onSend(t, steering ? null : tier, ready, importantChoice && important));
     setSending(false);
     if (ok) {
       // The reply may arrive after navigation, or after the user started a new draft.
@@ -417,8 +420,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 }
                 if (e.key === "Escape" && replyTo) onCancelReply();
               }}
-              aria-label={working ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
-              placeholder={working ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
+              aria-label={queueNext ? `Köa ett meddelande till ${targetName}` : steering ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
+              placeholder={queueNext ? "Nästa meddelande köas …" : steering ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
               className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:truncate placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
               data-testid="composer-input"
             />
@@ -426,7 +429,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               setText((draft) => draft ? draft + (draft.match(/\s$/) ? "" : " ") + words : words);
               area.current?.focus();
             }} />
-            {tierChoice && !working && <TierChoice value={tier} onChange={setTier} />}
+            {tierChoice && !steering && <TierChoice value={tier} onChange={setTier} />}
             {importantChoice && <ImportantToggle on={important} onChange={setImportant} />}
             {working && (
               <button
@@ -448,7 +451,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               type="button"
               onClick={() => void submit()}
               disabled={(!text.trim() && ready.length === 0) || sending || uploading || dictating}
-              aria-label={working ? "Skicka som styrning" : "Skicka"}
+              aria-label={queueNext ? "Lägg meddelandet i kö" : steering ? "Skicka som styrning" : "Skicka"}
               className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-35 ${working ? "" : "ml-auto sm:ml-0"}`}
               data-testid="send-button"
             >
@@ -458,7 +461,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </div>
         {/* At most about 60 characters, and none on a phone; files are explained on the paperclip. */}
         <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:[@media(min-height:521px)]:block" data-testid="composer-hint">
-          {working ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
+          {queueNext ? "Enter köar meddelandet tills uppdraget är klart · Shift+Enter ny rad"
+            : steering ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
         </p>
       </div>
     </div>

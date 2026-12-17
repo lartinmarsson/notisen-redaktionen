@@ -46,6 +46,7 @@ import { coveredEditorialAction, editorialReceipt } from "./editorial.js";
 import { editorialOrigin } from "./editorial-origin.js";
 import { checkedRemoval, removalClass, removalRule } from "./relay-removal.js";
 import { bindRelayChoice } from "./relay-choice.js";
+import { checkedFacebookEdit } from "./relay-edit.js";
 import { removeByOwnerId } from "./relay-direct.js";
 import { newsDecision } from "./news-mandate.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
@@ -1107,7 +1108,9 @@ export class ToolGateway {
       return result(tool.name, "Fel: " + message);
     }
     const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
-    const covered = reportWrite || removal || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
+    const facebookEdit = inv.exchange && !inv.preApproved && !news && tool.connector?.relay === "edit_published_post" &&
+      eff.rule === "allow" && connectorWriteRuleCovers(tool) && await this.autonomy(inv.botId) === "free";
+    const covered = reportWrite || removal || facebookEdit || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&
       await coveredEditorialAction(this.app.db, inv, tool, args, eff));
     if (external && !inv.preApproved && !covered) {
@@ -1122,7 +1125,8 @@ export class ToolGateway {
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);
     if (tool.startsLogin) return this.startLogin(inv, tool, args, null);
 
-    const out = await this.execute(inv, removal ? checkedRemoval(this.app, inv, tool) : tool, args, null,
+    const executable = removal ? checkedRemoval(this.app, inv, tool) : facebookEdit ? checkedFacebookEdit(this.app, inv, tool) : tool;
+    const out = await this.execute(inv, executable, args, null,
       { siteRuleDomain, ...(withinLimits ? { withinLimits: eff.limits } : {}) });
     return {
       kind: "result",
@@ -1589,6 +1593,14 @@ export class ToolGateway {
       !!choice && choice.alternatives.every(a => !a.tool && !a.action) && !internalRoutingQuestion(choice.question) &&
       !choice.alternatives.some(a => internalRoutingQuestion(choice.question + " " + a.text)) && directionSchema.safeParse(args).success;
     if (!direction && (await this.autonomy(inv.botId)) === "free") {
+      // Reading external data often precedes the call, but rereading it or
+      // rephrasing the request cannot fix a pending connector review.
+      if ((reason === "external_content" || reason === "rule") && tool.connector && tool.reviewed === false) {
+        const why = tool.changedSinceReview ? "verktyget har ändrats sedan det godkändes" : "verktyget är inte granskat ännu";
+        const msg = `Stringer skickade inte ${tool.name} till appen eftersom ${why}. Verktyget behöver granskas under Inställningar → Appar. Fortsätt med övriga steg. Ett nytt uppdrag kan använda verktyget efter granskningen.`;
+        await this.recordImmediate(inv, tool, args, "refused", msg, "refused");
+        return result(tool.name, `Fel: ${msg}`);
+      }
       const why = reason === "external_content" ? "innehåll utifrån ger inte rätt att utföra den här åtgärden"
         : reason === "asked_by_other" ? "uppdraget kommer från en annan ägare"
         : reason === "choice" ? "välj ett säkert alternativ inom uppdraget"
@@ -1809,10 +1821,13 @@ export class ToolGateway {
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
       const operation = tool.connector?.editorial;
-      const articleReceipt = tool.reviewed && (operation === "riks.inspect" || operation === "riks.draft")
+      const sourceReceipt = !tool.connector && tool.name === "web_fetch" && ctx.newsDiscovery && !ctx.exchange &&
+        out.articleReceipt?.site === "web" && out.articleReceipt.action === "inspect" && out.articleReceipt.ownerId === inv.ownerId
+        ? out.articleReceipt : undefined;
+      const articleReceipt = tool.reviewed && (operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect")
         ? out.articleReceipt : undefined;
       await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null,
-        articleReceipt ?? editorialReceipt(operation, args, out.text, inv.ownerId));
+        sourceReceipt ?? articleReceipt ?? editorialReceipt(operation, args, out.text, inv.ownerId));
       const text = scrub(out.text);
       // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
       if (tool.connector && tool.toolClass === "write") {

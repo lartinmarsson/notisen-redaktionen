@@ -11,7 +11,7 @@ export type TimelineItem =
   /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
   /** `important`: a person's message sent as Viktigt (Message.important). */
   | { kind: "message"; id: string; at: string; message: Message; steered: boolean; important: boolean; run?: Run }
-  | { kind: "tool"; id: string; at: string; toolCall: ToolCall; runStatus?: Run["status"] }
+  | { kind: "tool"; id: string; at: string; toolCall: ToolCall; run?: Run; handoff?: Message }
   /** ask_bot: the question to another bot, shown as an exchange row. */
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
   /** hand_off: the task handed to another bot, shown as a hand-over row. */
@@ -110,6 +110,16 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
     const ownLogins = (logins.data ?? []).filter((l) => runs.has(l.runId));
     const loginRuns = new Set(ownLogins.map((l) => l.runId));
 
+    // Delivery and execution can be minutes apart. Match the original card
+    // by its persisted identity, never by position in the conversation.
+    const handoffs = new Map<string, Message>();
+    for (const m of messages) {
+      if (m.kind !== "handoff") continue;
+      handoffs.set(m.id, m);
+      if (m.exchangeId) handoffs.set(m.exchangeId, m);
+      if (m.runId) handoffs.set(m.runId, m);
+    }
+
     const byApproval = new Map<string, ToolCall>();
     const out: TimelineItem[] = [];
     for (const l of ownLogins) {
@@ -124,9 +134,11 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       } else if (t.tool === "hand_off" && (t.exchangeId || !t.approvalId)) {
         if (inRange(t.createdAt)) out.push({ kind: "handoff", id: `h-${t.id}`, at: t.createdAt, toolCall: t });
       } else if (t.approvalId) continue;
-      else if (inRange(t.createdAt)) out.push({
-        kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t, runStatus: runs.get(t.runId)?.status,
-      });
+      else if (inRange(t.createdAt)) {
+        const run = runs.get(t.runId);
+        const handoff = handoffs.get(run?.triggerMessageId ?? "") ?? handoffs.get(run?.exchangeId ?? "") ?? handoffs.get(t.runId);
+        out.push({ kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t, run, handoff });
+      }
     }
     // Each run's final answer: its last bot message that was not replaced by a corrected one.
     const finalOf = new Map<string, string>();

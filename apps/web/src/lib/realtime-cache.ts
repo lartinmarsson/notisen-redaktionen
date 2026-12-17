@@ -8,6 +8,7 @@ import {
   refreshColleagues,
   storeAdminUser,
   refetchIfFirstLoad,
+  refetchIfInsertLost,
   refresh,
   removeBoardPost,
   removeGroup,
@@ -78,6 +79,8 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
     if (!found) {
       const last = pages[pages.length - 1]!;
       if (last.nextAfter !== null) return old;
+      refetchIfInsertLost(qc, key, () =>
+        !!qc.getQueryData<MessagesData>(key)?.pages.some((p) => p.messages.some((m) => m.id === message.id)));
       pages[pages.length - 1] = { ...last, messages: [...last.messages, message] };
     }
     return { ...old, pages };

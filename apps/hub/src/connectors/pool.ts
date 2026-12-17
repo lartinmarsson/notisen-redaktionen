@@ -1,4 +1,4 @@
-import { within } from "../lib/time.js";
+import { sleep, within } from "../lib/time.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -47,6 +47,16 @@ interface Session {
 }
 
 const CLIENT_INFO = { name: "redaktionen-hub", version: "0.1.0" };
+
+type LeifSearch = { configVersion: number; canRetry: () => Promise<boolean> };
+class TransientOpenError extends ConnectorUnavailableError {}
+
+function transientReadError(err: unknown, closed: boolean): boolean {
+  if (err instanceof StreamableHTTPError) return err.code === 502 || err.code === 503 || err.code === 504;
+  // JSON-RPC servers can also return -32000. Only trust it as a disconnect
+  // if the SDK actually signalled onclose before rejecting the request.
+  return (err instanceof TypeError && isConnectionError(err)) || (closed && (err as { code?: unknown })?.code === -32000);
+}
 
 /**
  * One MCP session per (connector, person), kept alive while in use and closed after
@@ -137,6 +147,7 @@ export class McpPool {
     name: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
+    leifSearch?: LeifSearch,
   ): Promise<unknown> {
     return this.use(
       connectorId,
@@ -147,8 +158,7 @@ export class McpPool {
           timeout: this.cfg.toolTimeoutMs,
           maxTotalTimeout: this.cfg.toolTimeoutMs,
         }),
-      // A call may have had effects: only retry when the session itself was unknown to the server.
-      { retryOnStaleSession: true },
+      name === "search" && leifSearch ? { ...leifSearch, signal } : undefined,
     );
   }
 
@@ -182,10 +192,22 @@ export class McpPool {
     connectorId: string,
     userId: string,
     fn: (client: Client) => Promise<T>,
-    opts: { retryOnStaleSession?: boolean } = {},
+    search?: LeifSearch & { signal: AbortSignal },
   ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      const session = await this.session(connectorId, userId);
+      if (attempt && search) {
+        await sleep(250, search.signal);
+        if (!await search.canRetry()) throw new ConnectorUnavailableError("Leifs sökbehörighet har ändrats.");
+      }
+      search?.signal.throwIfAborted();
+      const session = await this.session(connectorId, userId).catch(err => {
+        if (search && !attempt && err instanceof TransientOpenError) return null;
+        throw err;
+      });
+      if (!session) continue;
+      if (search && session.configVersion !== search.configVersion)
+        throw new ConnectorUnavailableError("Leifs koppling har ändrats.");
+      search?.signal.throwIfAborted();
       session.inFlight++;
       session.lastUsed = Date.now();
       try {
@@ -196,8 +218,11 @@ export class McpPool {
           throw err;
         }
         const stale = err instanceof StreamableHTTPError && err.code === 404;
+        const transient = search && transientReadError(err, session.closed);
         if (stale || isConnectionError(err)) await this.drop(session);
-        if (stale && opts.retryOnStaleSession !== false && attempt === 0) continue;
+        // Share one retry budget with stale-session recovery. All other calls
+        // still retry only if the server did not recognize the session.
+        if (attempt === 0 && (stale || transient)) continue;
         throw err;
       } finally {
         session.inFlight--;
@@ -292,6 +317,7 @@ export class McpPool {
           : ["streamable_http", "sse"]
         : [connector.transport];
     let lastError: unknown;
+    let transient = false;
     for (const kind of order) {
       probe?.discovery?.signal.throwIfAborted();
       const client = makeClient();
@@ -309,6 +335,8 @@ export class McpPool {
         return this.register(session);
       } catch (err) {
         lastError = err;
+        // A fallback SSE 404 must not hide a preceding network failure.
+        transient ||= transientReadError(err, session.closed);
         await client.close().catch(() => undefined);
         if (err instanceof NeedsAuthError) throw err;
         // Fall back only when the server rejected the transport itself (4xx), as the SDK advises.
@@ -316,7 +344,8 @@ export class McpPool {
         if (!(kind === "streamable_http" && connector.transport === "auto" && (rejected || isConnectionError(err)))) break;
       }
     }
-    throw new ConnectorUnavailableError(
+    const Failure = transient ? TransientOpenError : ConnectorUnavailableError;
+    throw new Failure(
       `Kunde inte ansluta till ${connector.name}: ${describeError(lastError)}`,
     );
   }
@@ -327,7 +356,21 @@ export class McpPool {
       session.closed = true;
       if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
     };
-    await client.connect(transport, { timeout: this.cfg.connectTimeoutMs });
+    const connecting = client.connect(transport, { timeout: this.cfg.connectTimeoutMs });
+    // The SDK starts its initialization timeout only after SSE announces an
+    // endpoint. Discovery already has a deadline. For ordinary calls and warm-ups
+    // let open() close the transport on timeout and release the shared connection.
+    if (!(transport instanceof SSEClientTransport) || session.discovery) return connecting;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([connecting, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ConnectorUnavailableError("Tidsgränsen för SSE-anslutningen överskreds.")),
+          this.cfg.connectTimeoutMs);
+        timer.unref();
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private register(session: Session): Session {

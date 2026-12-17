@@ -66,7 +66,7 @@ import { buildHistory, IMAGE_FILE, MAX_ATTACHED_IMAGE_BYTES, traceOutcome, withA
 import { extractLinks, mergeSeen } from "../gateway/links.js";
 import { articleReaders, buildSystemPrompt } from "./prompt.js";
 import { RunFailure, type StopKind, StopSignal } from "./signals.js";
-import { OPEN_EXCHANGE_STATUSES } from "../collab/exchanges.js";
+import { OPEN_EXCHANGE_STATUSES, RELAY_EDIT_FAILURE } from "../collab/exchanges.js";
 import type { AreaHint } from "../collab/area-match.js";
 import { boardPostTurn, exchangeQuestionTurn, handoffTurn, taskTurn } from "./prompt.js";
 import { handoffFolder } from "../collab/handoff-files.js";
@@ -197,6 +197,26 @@ function confirmedChange(steering: string | undefined, reply: string): boolean {
 }
 
 const ACTIVE = [...ACTIVE_RUN_STATUSES];
+
+// A colleague's optimistic summary is not a successful edit. Only a later
+// success for the same post clears that failure. Never retry a write here.
+async function completionFailure(tx: DbOrTx, run: RunRow) {
+  const news = await newsFailure(tx, run);
+  if (news || !run.exchangeId || (run.trigger !== "exchange" && run.trigger !== "handoff")) return news;
+  const edits = await tx.select({ outcome: toolCalls.outcome, postId: sql<unknown>`${toolCalls.arguments}->'postId'` })
+    .from(toolCalls)
+    .where(and(eq(toolCalls.runId, run.id), eq(toolCalls.botId, run.botId), eq(toolCalls.tool, "relay__edit_published_post"),
+      inArray(toolCalls.outcome, ["ok", "refused", "error"])))
+    .orderBy(asc(toolCalls.createdAt), sql`case when ${toolCalls.outcome} = 'ok' then 0 else 1 end`);
+  const pending = new Set<string>();
+  for (const edit of edits) {
+    const id = typeof edit.postId === "string" && edit.postId.trim() ? edit.postId : "";
+    if (edit.outcome !== "ok") pending.add(id);
+    else if (id) pending.delete(id);
+  }
+  return pending.size ? { error: RELAY_EDIT_FAILURE, parentHistory: null, alert: null } : null;
+}
+
 /** reconcileAutomation leaves a run that ended less than this ago to its own end hook. */
 const AUTOMATION_SETTLE_GRACE_MS = 5 * 60_000;
 
@@ -387,7 +407,8 @@ export class RunEngine implements AgentEngine {
     publishMessageCreated(this.app, bot, outcome.message);
     if (outcome.drain) await this.drain(threadId);
     if (outcome.blocked) await this.explainBlocked(bot, threadId, outcome.blocked);
-    if (outcome.runId && (outcome.start || reopened.has(outcome.runId))) this.launch(outcome.runId, bot.id);
+    if (outcome.runId && outcome.start) this.launch(outcome.runId, bot.id);
+    else if (outcome.runId && reopened.has(outcome.runId)) this.resume(outcome.runId, bot.id);
     return { message: outcome.message, runId: outcome.runId, steered: outcome.steered };
   }
 
@@ -472,12 +493,7 @@ export class RunEngine implements AgentEngine {
         if (!ex || !OPEN_EXCHANGE_STATUSES.includes(ex.status)) this.launch(run.id, run.botId);
         continue;
       }
-      const approvalId = run.state?.pending?.approvalId;
-      if (!approvalId) continue;
-      const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
-      if (approval && (["allowed_once", "allowed_always", "denied"].includes(approval.status) || approval.closedByMessage)) {
-        this.launch(run.id, run.botId);
-      }
+      await this.checkParkedApproval(run, true);
     }
     await this.expireApprovals();
     await this.app.exchanges.expire();
@@ -525,19 +541,41 @@ export class RunEngine implements AgentEngine {
         payload: { tool: a.tool, runId: a.runId },
       });
       const [run] = await db.select().from(runs).where(eq(runs.id, a.runId));
-      const [bot] = await db.select().from(bots).where(eq(bots.id, a.botId));
-      if (!run || !bot || run.status !== "waiting_approval") continue;
-      const hours = Math.round(this.app.config.approvalTtlMs / 3_600_000);
-      const what = a.summary.split("\n")[0];
-      await this.endRun(run, bot, {
-        status: "stopped",
-        statusLine: "Uppgiften väntar – godkännandet gick ut",
-        error: null,
-        systemMessage: `Godkännandet gick ut efter ${hours} timmar utan beslut, så jag har inte gjort det här: ${what}. Uppgiften väntar – skriv till mig när du vill att jag tar den igen.`,
-        botStatus: "idle",
-        reason: "approval_expired",
-      });
+      if (run?.status === "waiting_approval" && run.state?.pending?.approvalId === a.id) {
+        await this.endUnavailableApproval(run, a.summary);
+      }
     }
+  }
+
+  /** Expiry can commit before parking or just before a crash. Never replay a lost or expired card. */
+  private async checkParkedApproval(run: RunRow, recovering = false): Promise<void> {
+    const id = run.state?.pending?.approvalId;
+    const [card] = id ? await this.app.db.select({
+      status: approvals.status, summary: approvals.summary, closedByMessage: approvals.closedByMessage,
+    }).from(approvals).where(and(eq(approvals.id, id), eq(approvals.runId, run.id))) : [];
+    if (!card || card.status === "expired" || (card.status === "cancelled" && !card.closedByMessage)) {
+      await this.endUnavailableApproval(run, card?.status === "expired" ? card.summary : undefined);
+    } else if (recovering && (["allowed_once", "allowed_always", "denied"].includes(card.status) || card.closedByMessage)) {
+      // In a live process the sender calls resume only after the new message has committed.
+      this.resume(run.id, run.botId);
+    }
+  }
+
+  private async endUnavailableApproval(run: RunRow, expiredSummary?: string): Promise<void> {
+    const [bot] = await this.app.db.select().from(bots).where(eq(bots.id, run.botId));
+    if (!bot) return;
+    const hours = Math.round(this.app.config.approvalTtlMs / 3_600_000);
+    const expired = expiredSummary !== undefined;
+    await this.endRun(run, bot, {
+      status: "stopped",
+      statusLine: expired ? "Uppgiften väntar – godkännandet gick ut" : "Godkännandet saknas eller har stängts",
+      error: null,
+      systemMessage: expired
+        ? `Godkännandet gick ut efter ${hours} timmar utan beslut, så jag har inte gjort det här: ${expiredSummary.split("\n")[0]}. Uppgiften väntar – skriv till mig när du vill att jag tar den igen.`
+        : "Godkännandet saknas eller har stängts. Jag har avbrutit uppdraget utan att fortsätta med åtgärden.",
+      botStatus: "idle",
+      reason: expired ? "approval_expired" : "approval_unavailable",
+    });
   }
 
   /**
@@ -2711,6 +2749,7 @@ export class RunEngine implements AgentEngine {
     if (out.kind === "approval_required") {
       rc.state.pending = { calls, index: i, approvalId: out.approvalId, toolCallRowId: out.toolCallId };
       await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande", state: rc.state }, "waiting");
+      await this.checkParkedApproval(rc.run);
       return true;
     }
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
@@ -2933,8 +2972,13 @@ export class RunEngine implements AgentEngine {
     if (pending.exchangeId) return this.resumeExchange(rc);
     if (pending.loginId) return this.resumeLogin(rc);
     const [approval] = await this.app.db.select().from(approvals).where(eq(approvals.id, pending.approvalId!));
-    if (!approval || approval.status === "pending") {
+    if (!approval || approval.status === "expired" || (approval.status === "cancelled" && !approval.closedByMessage)) {
+      await this.endUnavailableApproval(rc.run, approval?.status === "expired" ? approval.summary : undefined);
+      return true;
+    }
+    if (approval.status === "pending") {
       await this.updateRun(rc, { status: "waiting_approval", statusLine: "Väntar på ditt godkännande" }, "waiting");
+      await this.checkParkedApproval(rc.run);
       return true;
     }
     const call = pending.calls[pending.index]!;
@@ -2997,7 +3041,7 @@ export class RunEngine implements AgentEngine {
         await tx.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, rc.run.routineRunId));
         rc.verifiedSlackUpdate = rc.unfinishedSlack.privateUpdate;
       }
-      const blocked = await newsFailure(tx, rc.run);
+      const blocked = await completionFailure(tx, rc.run);
       const [row] = await tx
         .update(runs)
         .set({ status: blocked ? "failed" : "completed", error: blocked?.error ?? null,
@@ -3167,7 +3211,8 @@ export class RunEngine implements AgentEngine {
           eq(runQueue.threadId, run.threadId), eq(runQueue.botId, run.botId),
           eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));
       }
-      const blocked = end.status === "failed" && run.trigger === "handoff" ? await newsFailure(tx, run) : null;
+      const blocked = end.status === "failed" && (run.trigger === "handoff" || run.trigger === "exchange")
+        ? await completionFailure(tx, run) : null;
       const [row] = await tx
         .update(runs)
         .set({

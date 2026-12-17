@@ -310,11 +310,16 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
               const calls = items.slice(a, b + 1).flatMap((x) => (x.kind === "tool" ? [x.toolCall] : []));
               // A failed handoff can end with tools and no answer. Being the last
               // visible group is not evidence that the bot is still working.
-              const ended = item.runStatus === "completed" || item.runStatus === "failed" || item.runStatus === "stopped";
-              const status = item.runStatus ?? (activeRunIds?.has(item.toolCall.runId) ? "running" : undefined);
+              const status = item.run?.status ?? (activeRunIds?.has(item.toolCall.runId) ? "running" : undefined);
+              const ended = status === "completed" || status === "failed" || status === "stopped";
               return (
                 <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
-                  <ToolGroup toolCalls={calls} status={ended || (b === items.length - 1 && !hasNewer) ? status : undefined} />
+                  <ToolGroup
+                    toolCalls={calls}
+                    status={ended || (b === items.length - 1 && !hasNewer) ? status : undefined}
+                    run={item.run}
+                    handoff={item.handoff}
+                  />
                 </div>
               );
             }

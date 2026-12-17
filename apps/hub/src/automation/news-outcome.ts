@@ -1,9 +1,11 @@
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectorTools, exchanges, routineRuns, routines, runs, threadParticipants, threads, toolCalls } from "../db/schema.js";
 import { insertMessageRow } from "../services/messages.js";
 import { followupReason } from "../gateway/news-reasons.js";
+import { matchesHandoffSources, type NewsMandate } from "../gateway/news-mandate.js";
+import { directContacts, newsSourceHash } from "../gateway/tools/web-fetch.js";
 import type { RunRow } from "../services/serialize.js";
 
 export const BLOCKED_NEWS = "Nyhetsuppdraget blev inte klart. ";
@@ -64,6 +66,29 @@ const labels: Record<string, string> = {
   search: "Sökning i Leif", hand_off: "Överlämning", create_article: "Skapa utkast",
   publish_article: "Publicering", update_article: "Ändring av artikel", get_article: "Kontroll av artikel",
 };
+
+// Discovery can fail while the watch still reads the original and delivers
+// the story. Do not retroactively invalidate that delivery when the editor
+// is queued behind another story. Neither a search snippet nor a model's
+// claim of success counts as a read.
+async function deliveredFromSource(tx: DbOrTx, run: RunRow, grant: NewsMandate) {
+  const handoff = alias(toolCalls, "news_handoff");
+  const reads = await tx.select({
+    args: toolCalls.arguments, ref: toolCalls.editorial, question: exchanges.question, remaining: exchanges.remaining,
+  }).from(exchanges)
+    .innerJoin(handoff, and(eq(handoff.id, exchanges.askerToolCallId), eq(handoff.exchangeId, exchanges.id),
+      eq(handoff.botId, run.botId), eq(handoff.runId, run.id), eq(handoff.tool, "hand_off"), eq(handoff.outcome, "ok")))
+    .innerJoin(toolCalls, and(eq(toolCalls.runId, run.id), eq(toolCalls.botId, run.botId),
+      eq(toolCalls.tool, "web_fetch"), isNull(toolCalls.connectorId), eq(toolCalls.outcome, "ok"),
+      lte(toolCalls.finishedAt, exchanges.createdAt)))
+    .where(and(eq(exchanges.askerRunId, run.id), eq(exchanges.kind, "handoff"), eq(exchanges.depth, 1),
+      eq(exchanges.askerBotId, grant.sourceBotId), eq(exchanges.targetBotId, grant.targetBotId),
+      eq(exchanges.askerOwnerId, grant.ownerId), eq(exchanges.targetOwnerId, grant.ownerId),
+      eq(exchanges.crossOwner, false), inArray(exchanges.status, ["running", "accepted", "completed"])));
+  return reads.some(({ args, ref, ...link }) => ref?.site === "web" && ref.action === "inspect" &&
+    ref.ownerId === grant.ownerId && !args.orgnr && !directContacts(typeof args.fraga === "string" ? args.fraga : undefined) &&
+    ref.article === newsSourceHash(args.url) && matchesHandoffSources([{ url: args.url }], link));
+}
 
 // Never copy a connector error, model text or article body into the other bot's history.
 function safeReason(error: string | null, outcome: string) {
@@ -147,10 +172,15 @@ export async function newsFailure(tx: DbOrTx, run: RunRow) {
   const failures = new Map<string, string>();
   const pending = publicationChecks(log, root.grant.ownerId, root.grant.riksConnectorId);
   let noReceipt = false;
+  let transientSearchOnly = true;
   for (const call of log) {
     const name = call.tool === "hand_off" ? "hand_off" : call.name;
     if (!name || !Object.hasOwn(labels, name)) continue;
     if (name !== "hand_off" && call.connector !== (name === "search" ? root.grant.leifConnectorId : root.grant.riksConnectorId)) continue;
+    if (name === "search" && call.outcome !== "ok" && (call.outcome !== "error" ||
+        !["connector_unreachable", "connector_connection_lost", "connector_timeout"].includes(call.code ?? ""))) {
+      transientSearchOnly = false;
+    }
     if (call.outcome !== "ok") failures.set(name, labels[name] + " – " + safeReason(call.error, call.outcome) + ".");
     else if (name === "create_article" && !call.ref) failures.set(name, "Utkastet saknar bekräftat artikel-id.");
     else {
@@ -163,6 +193,8 @@ export async function newsFailure(tx: DbOrTx, run: RunRow) {
   }
   if (pending.length) failures.set("readback", "Ändringen är skickad men publicerad artikel har inte kunnat bekräftas. Läs tillbaka den innan du försöker igen.");
   if (!failures.size) return null;
+  if (parent === run.id && transientSearchOnly && failures.size === 1 && failures.has("search") &&
+      log.some(c => c.tool === "hand_off" && c.outcome === "ok") && await deliveredFromSource(tx, run, root.grant)) return null;
   const error = BLOCKED_NEWS + [...failures.values()].join(" ");
   if (parent === run.id) return { error, parentHistory: null, alert: null };
   const alert = (pending.length || noReceipt) && sender?.owner === root.owner && sender.bot === root.bot &&

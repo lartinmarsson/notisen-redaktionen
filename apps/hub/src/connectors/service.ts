@@ -1299,12 +1299,17 @@ export class ConnectorService {
         if (!name || seen.has(name)) continue;
         seen.add(name);
         const description = cleanText(tool.description ?? "", cfg.maxDescription) || "(Ingen beskrivning.)";
-        const inputSchema = sanitizeSchema(tool.inputSchema, cfg.maxSchemaChars);
+        const old = byName.get(name);
+        const incoming = sanitizeSchema(tool.inputSchema, cfg.maxSchemaChars);
         const annotations = pickAnnotations(tool.annotations);
         const title = cleanText(tool.title ?? annotations.title ?? "", 200) || null;
+        const inputSchema = name === "add_source" && old && old.available && old.reviewed &&
+          old.reviewedHash === old.contentHash && row.slug === "leif" && row.kind === "remote" &&
+          row.authMode === "user_secret" && row.url === "https://leif.srv1589190.hstgr.cloud/mcp" &&
+          onlyLeifBeatHelpChanged(old, incoming, description, annotations)
+          ? old.inputSchema : incoming;
         const hash = toolContentHash({ description, inputSchema, annotations });
         const suggestion = suggestFromAnnotations(annotations, name);
-        const old = byName.get(name);
         if (!old) {
           const modelName = modelToolName(row.slug, name, taken);
           taken.add(modelName);
@@ -1780,7 +1785,8 @@ export class ConnectorService {
           : editorial === "gmail.read" && (row.name === "get_thread" || row.name === "search_threads") ? "gmail" : undefined,
         relay: connector.kind === "remote" && connector.authMode === "user_secret" &&
           connector.url === "https://relay.notisen.se/mcp" && row.reviewed && row.reviewedHash &&
-          row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "list_posts" || row.name === "unpublish_post")
+          row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "list_posts" || row.name === "unpublish_post" ||
+            (row.name === "edit_published_post" && row.annotations.destructiveHint !== true))
           ? row.name : undefined,
         reviewedHash: row.reviewedHash,
       },
@@ -1824,9 +1830,23 @@ export class ConnectorService {
       }
       sent = await expandFileRefs(args, this.app.config.dataDir, ctx.ownerId);
     }
+    const operation = editorialOperation(connector, row);
     let result: unknown;
     try {
-      result = await this.pool.callTool(connector.id, ctx.ownerId, row.name, sent, ctx.signal);
+      const params = [connector.id, ctx.ownerId, row.name, sent, ctx.signal] as const;
+      // Only this reviewed, pinned search may be repeated after a gateway
+      // outage. Recheck access and definition after the delay, before retrying.
+      result = operation === "leif.search" ? await this.pool.callTool(...params, {
+        configVersion: connector.configVersion,
+        canRetry: async () => {
+          const current = await this.resolveForBot(ctx.botId, ctx.ownerId, row.modelName);
+          if (!current || current.refusal || current.needsAuth || current.connector.id !== connector.id ||
+              current.connector.configVersion !== connector.configVersion || current.tool.connector?.editorial !== operation ||
+              current.tool.connector.reviewedHash !== row.reviewedHash) return false;
+          const rule = await this.app.gateway.effectiveRule(ctx.botId, current.tool);
+          return rule.enabled && rule.rule === "allow";
+        },
+      }) : await this.pool.callTool(...params);
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       const needsAuth =
@@ -1859,10 +1879,9 @@ export class ConnectorService {
     const casePage = ctx.caseRead && (
       (connector.slug === "relay" && ["list_account_comments", "get_post_comments"].includes(row.name)) ||
       (connector.slug === "hub" && ["article", "error_report", "error_reports"].includes(row.name)));
-    const operation = editorialOperation(connector, row);
-    // Only the pinned, reviewed Riks tools need the complete JSON to prove identity.
+    // Pinned, reviewed article tools need the complete JSON to prove identity.
     // Apply the usual cap before returning any text, including connector errors.
-    const article = operation === "riks.inspect" || operation === "riks.draft";
+    const article = operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect";
     const limit = statusPage || casePage ? 240_000 : cfg.resultMaxChars;
     const formatted = formatToolResult(result, article ? Number.MAX_SAFE_INTEGER : limit);
     const text = article ? cap(formatted.text, limit) : formatted.text;
@@ -1967,6 +1986,26 @@ function pickAnnotations(a: unknown): Record<string, unknown> & { title?: string
   }
   if (typeof src.title === "string") out.title = cleanText(src.title, 200);
   return out as Record<string, unknown> & { title?: string };
+}
+
+// Leif adds examples to the category hint as new beats are introduced.
+// Keep serving the approved schema verbatim, never forward unchecked prose
+// to the model. Changes to required fields, enums, annotations, the tool
+// description or any other input still follow the normal review process.
+function onlyLeifBeatHelpChanged(old: ConnectorToolRow, incoming: Record<string, unknown>, description: string, annotations: unknown) {
+  function beat(schema: Record<string, unknown>) {
+    const fields = schema.properties;
+    if (!fields || typeof fields !== "object" || !("beat" in fields)) return;
+    const field = fields.beat;
+    if (field && typeof field === "object" && "description" in field && typeof field.description === "string" &&
+        "type" in field && field.type === "string") return field;
+  }
+  const prior = beat(old.inputSchema);
+  const next = beat(incoming);
+  if (!prior || !next || prior.description === next.description) return false;
+  const candidate = structuredClone(incoming);
+  beat(candidate)!.description = prior.description;
+  return toolContentHash({ description, inputSchema: candidate, annotations }) === old.contentHash;
 }
 
 function sanitizeSchema(schema: unknown, maxChars: number): Record<string, unknown> {
