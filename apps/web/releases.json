@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.44",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Ricke bevakar förstasidan och Rille väljer Facebooknyheter",
+    "changes": [
+      "Ricke kontrollerar huvudnyhet och Just nu vid publicering och var 15:e minut. När en timme gått byts huvudnyheten vid nästa publicering.",
+      "Notisen.se får en källruta från artikelns källfält. Ricke kontrollerar källänkarna i läsarvyn.",
+      "Rille väljer ut breda nyheter för Notisens Facebook. Han kontrollerar bildmallen, dubbletter och artikellänken i första kommentaren."
+    ]
+  },
+  {
     "version": "0.1.43",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

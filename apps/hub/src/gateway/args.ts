@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sourcesOnly, sourceRule } from "./article-sources.js";
 import type { RegisteredTool } from "./types.js";
 
 /**
@@ -20,11 +21,27 @@ export function toPointer(path: readonly PropertyKey[]): string {
 }
 
 export function validateToolArgs(
-  tool: Pick<RegisteredTool, "schema">,
+  tool: Pick<RegisteredTool, "schema" | "connector"> & { name?: string },
   args: unknown,
 ): { ok: true; data: Record<string, unknown> } | { ok: false; fields: FieldError[] } {
   const parsed = tool.schema.safeParse(args, { error: swedish.localeError });
-  if (parsed.success) return { ok: true, data: parsed.data as Record<string, unknown> };
+  if (parsed.success) {
+    const data = parsed.data as Record<string, unknown>;
+    if (tool.name === "riks__set_front_page" && tool.connector) {
+      if (data.top === true && data.breaking === true)
+        return {ok:false,fields:[{path:"/breaking",message:"Välj antingen Just nu eller huvudnyhet. De får aldrig visas för samma artikel."}]};
+      if (data.top === true) return {ok:true,data:{...data,breaking:false}};
+      if (data.breaking === true) return {ok:true,data:{...data,top:false}};
+    }
+    const op = tool.connector?.editorial;
+    if (op === "riks.draft" || op === "riks.update") {
+      const clean = sourcesOnly(data);
+      if (!clean || (Array.isArray(data.sources) && !data.sources.length))
+        return { ok: false, fields: [{ path: "/sources", message: sourceRule + " Flytta unika länkar till källfältet och bevara all övrig text." }] };
+      if (clean !== data) return validateToolArgs({ schema: tool.schema }, clean);
+    }
+    return { ok: true, data };
+  }
   return { ok: false, fields: parsed.error.issues.map((i) => ({ path: toPointer(i.path), message: i.message })) };
 }
 

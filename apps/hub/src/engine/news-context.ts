@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sourceRule } from "../gateway/article-sources.js";
 import { and, eq } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
 import { exchanges, routines, runs } from "../db/schema.js";
@@ -152,6 +153,7 @@ export function newsInstructions(ctx: NewsContext): string {
   if (ctx.role === "editor" && ctx.followups) common.push(
     "Behöver den nyss publicerade artikeln rättas i samma uppdrag, använd update_article med exakt id från utkastet och bara ändrade innehållsfält. Läs tillbaka med get_article efter sista ändringen. Publicera aldrig igen."
   );
+  if (ctx.role === "editor") common.push(sourceRule);
   common.push(ctx.followups
     ? "Vid uppföljning av en artikel som redan fanns före överlämningen krävs att båda botarna läser samma befintliga artikel med riks__get_article och exakt id. Ange hela artikelns adress och id i överlämningen. Kontrollera källan igen och ändra enbart bekräftade uppgifter. Skapa aldrig en dubblett."
     : "Ändra inte redan publicerade artiklar.");

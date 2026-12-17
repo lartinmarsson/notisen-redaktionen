@@ -4,7 +4,7 @@ import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, botSections, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
+import { bots, botSections, events, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
 import { recordCreatedInstructions, setInstructions } from "../improvement/instructions.js";
 import { logActivity } from "./activity.js";
@@ -53,7 +53,7 @@ export async function freeAvatarColor(db: DbOrTx, ownerId: string): Promise<stri
   return best;
 }
 
-/** Cost of the bot's runs started today (calendar day in Europe/Stockholm). */
+/** Runs plus tool-free front-page reviews on today's Stockholm calendar day. */
 export async function spentTodayUsd(db: DbOrTx, botId: string): Promise<number> {
   const [row] = await db
     .select({ total: sql<string>`coalesce(sum(${runs.costUsd}), 0)` })
@@ -64,7 +64,11 @@ export async function spentTodayUsd(db: DbOrTx, botId: string): Promise<number> 
         sql`${runs.createdAt} >= (date_trunc('day', now() at time zone 'Europe/Stockholm') at time zone 'Europe/Stockholm')`,
       ),
     );
-  return Number(row?.total ?? 0);
+  const [reviews] = await db.select({
+    total:sql<string>`coalesce(sum((${events.payload}->>'costUsd')::numeric), 0)`,
+  }).from(events).where(and(eq(events.botId,botId),eq(events.type,"notisen.desk.review"),
+    sql`${events.createdAt} >= (date_trunc('day', now() at time zone 'Europe/Stockholm') at time zone 'Europe/Stockholm')`));
+  return Number(row?.total ?? 0) + Number(reviews?.total ?? 0);
 }
 
 export async function privateThreadId(db: DbOrTx, botId: string): Promise<string> {

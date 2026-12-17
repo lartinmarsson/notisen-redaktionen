@@ -20,6 +20,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { reconcileCollect } from "./collect-sync.js";
+import { deskTick } from "./desk.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, type OnceSchedule, routineRuns, routines, runQueue, runs, type StoredRoutineSchedule, users } from "../db/schema.js";
 import { costOf, isDemoModel, loadUsableModel, tierModelId } from "../engine/tiers.js";
@@ -115,6 +116,8 @@ export function liveStatus(stored: AutomationRunStatus, runStatus: RunStatus | n
  */
 export class RoutineService {
   private syncing?: Promise<void>;
+  private desk?: Promise<void>;
+  private nextDesk = 0;
   private nextSync = 0;
   private timer: NodeJS.Timeout | null = null;
   private closing = false;
@@ -685,6 +688,12 @@ export class RoutineService {
     const ms = this.app.config.schedulerIntervalMs;
     if (ms <= 0 || this.timer) return;
     this.timer = setInterval(() => {
+      if (!this.closing && !this.desk && Date.now() >= this.nextDesk) {
+        this.nextDesk = Date.now() + 15_000;
+        this.desk = deskTick(this.app)
+          .catch(() => console.warn("Desk check unavailable"))
+          .finally(() => { this.desk = undefined; });
+      }
       if (!this.closing && !this.syncing && Date.now() >= this.nextSync) {
         this.nextSync = Date.now() + 120_000;
         this.syncing = reconcileCollect(this.app)
@@ -706,6 +715,7 @@ export class RoutineService {
     this.timer = null;
     await this.ticking?.catch(() => undefined);
     await this.syncing;
+    await this.desk;
   }
 
   /** Starts every due routine (each due time once, whichever hub process takes it). */

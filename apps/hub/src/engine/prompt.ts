@@ -1,4 +1,5 @@
 import { browsesFreely } from "@redaktionen/shared";
+import { sourceRule } from "../gateway/article-sources.js";
 import type { SourceReader } from "../gateway/types.js";
 import { chatLinks, newsInstructions, type NewsContext } from "./news-context.js";
 import { competencyBrief } from "../proactive/watch.js";
@@ -466,6 +467,7 @@ export function buildSystemPrompt(input: {
       `- Föreslå rätt bot. Fråga den eller delegera när ${owner.name} ber om det, annars lämna inte över.`,
     );
   }
+  if (/^Ricke Riks\b/.test(bot.name)) lines.push(sourceRule);
   // Keep the task-specific guidance out of the cacheable prefix.
   if (ownerTask && input.hasApps) {
     if (/facebook|\bfb\b|relay[ -]?id|inlägget|publicera (?:rättat|om)|^ja,? gör det\b/iu.test(ownerTask)) {

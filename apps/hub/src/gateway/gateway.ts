@@ -1225,7 +1225,13 @@ export class ToolGateway {
         await this.finish(row, "refused", msg, null, inv, "connector_needs_auth");
         return result(tool.name, `Fel: ${msg}`);
       }
-      const args = tool.schema.parse(approval.editedArguments ?? approval.arguments);
+      const checked = validateToolArgs(tool, approval.editedArguments ?? approval.arguments);
+      if (!checked.ok) {
+        const msg = describeFieldErrors(checked.fields);
+        await this.finish(row, "refused", msg, null, inv, "invalid_arguments");
+        return result(tool.name, `Fel: ${msg}`);
+      }
+      const args = checked.data;
       // An approval (including a cross-owner or edited card) must not turn a
       // creation proposal into an edit or silently change its target.
       if (!tool.connector && tool.name === "propose_routine" && args.action === "update") {
