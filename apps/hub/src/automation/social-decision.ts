@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ReportDecision } from "@redaktionen/shared";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, messages, reportCases, routines, routineRuns, runs } from "../db/schema.js";
@@ -16,9 +16,9 @@ import type { SocialCandidate } from "./social-triage.js";
 
 const endpoint = "https://relay.notisen.se/mcp";
 const operations = ["list_account_comments", "get_post_comments", "hide_comment"];
-type Pins = { connectorId: string; listHash: string; postHash: string; hideHash: string; taskHash: string };
-export type SocialPayload = { target: SocialTarget; pins: Pins; pattern?: SocialCandidate["pattern"]; confirmed?: boolean };
-export type PendingSocial = { lookup: CommentLookup; pins: Pins; pattern?: SocialCandidate["pattern"] };
+type Pins = { connectorId: string; listHash: string; postHash: string; hideHash: string; taskHash: string; legalHide?: true };
+export type SocialPayload = { target: SocialTarget; pins: Pins; pattern?: SocialCandidate["pattern"]; confirmed?: boolean; automatic?: boolean };
+export type PendingSocial = { lookup: CommentLookup; pins: Pins; pattern?: SocialCandidate["pattern"]; automatic?: boolean };
 type Case = typeof reportCases.$inferSelect;
 
 // Only verified tools, and only the active, private decision-only watch.
@@ -52,7 +52,9 @@ export const socialAccess = {
       hashes.set(t.name, t.contentHash);
     }
     if (hashes.size !== 3) return null;
-    return { connectorId, taskHash: sha256(watch.task), listHash: hashes.get(operations[0]!)!,
+    const legalHide = /[.;]\s*dölj verifierade kommentarer i relay när lalle beslutat att dölja\.?$/iu.test(watch.task) &&
+      !/ändra ingenting/iu.test(watch.task);
+    return { connectorId, taskHash: sha256(watch.task), ...(legalHide ? { legalHide: true } : {}), listHash: hashes.get(operations[0]!)!,
       postHash: hashes.get(operations[1]!)!, hideHash: hashes.get(operations[2]!)! };
   },
 };
@@ -112,13 +114,15 @@ export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId:
   const { read } = relay(app, run, ownerId, pins, signal);
   const lookup = commentLookup({ ...item, site: item.site.replace(/[A-Z]/gu, c => c.toLowerCase()) });
   if (!lookup) return false;
-  const target = await resolveSocialTarget(lookup, read);
+  const automatic = pins.legalHide === true && item.review.verdict === "hide";
+  const target = await resolveSocialTarget(lookup, read, true);
   const key = target ? targetKey(target) : "fb-check:" + sha256(JSON.stringify([run.routineId, lookup]));
   const decision = choices(lookup.site, !!target);
   const question = decision.question;
   const excerpt = plain(item.text);
   if (!excerpt || excerpt.length > 700) return false;
-  const recommendation = item.review.verdict === "hide" || item.review.recommendation === "hide"
+  const recommendation = automatic ? "Lalle har beslutat att dölja kommentaren. " :
+    item.review.verdict === "hide" || item.review.recommendation === "hide"
     ? "Lalle föreslår att dölja kommentaren. " : item.review.recommendation === "leave"
       ? "Lalle föreslår att låta kommentaren stå kvar. " : "Lalle ser ett gränsfall. ";
   const text = recommendation + plain(item.review.basis) + "\n\n> " + excerpt + "\n\n" +
@@ -129,8 +133,8 @@ export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId:
     const [claimed] = await tx.insert(reportCases).values({
       ownerId, botId: run.botId, routineId: run.routineId!, runId: run.id, sourceKey: key,
       phase: "social_waiting", payload: target
-        ? { link: target.link, since: item.time, social: { target, pins, pattern: item.pattern } }
-        : { link: "", since: item.time, pendingSocial: { lookup, pins, pattern: item.pattern } },
+        ? { link: target.link, since: item.time, social: { target, pins, pattern: item.pattern, automatic } }
+        : { link: "", since: item.time, pendingSocial: { lookup, pins, pattern: item.pattern, automatic } },
     }).onConflictDoNothing().returning();
     if (!claimed) return "duplicate" as const;
     const m = await insertMessageRow(tx, { senderType: "bot", senderBotId: run.botId, threadId: run.threadId,
@@ -142,6 +146,10 @@ export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId:
   if (!message) return false;
   if (message !== "duplicate") {
     publishMessageCreated(app, { id: run.botId, ownerId }, message);
+    if (target && (automatic || target.alreadyHidden)) {
+      const { decision } = await decideSocial(app, ownerId, run.botId, message.id, "hide_comment");
+      if (decision.result?.includes("dold")) return true;
+    }
     await app.notifications.notify({ userId: ownerId, botId: run.botId, kind: "suggestion", title: "Kommentar behöver beslut",
       body: question, urgent: false, link: { type: "bot", id: run.botId } }).catch(() => console.warn("Avisering saknas för kommentar."));
   }
@@ -177,11 +185,20 @@ export async function recoverSocial(app: AppContext, run: RunRow, ownerId: strin
     const state = await socialState(social.target, relay(app, run, ownerId, social.pins, signal).read);
     await finish(app, row, state === "hidden" ? "Relay bekräftar att kommentaren är dold." : uncertain);
   }
+  // Slack can arrive before Relay has indexed the comment. Retry the lookup, never a write.
+  const pending = await app.db.select({ message: reportCases.messageId }).from(reportCases).where(and(
+    eq(reportCases.botId, run.botId), eq(reportCases.ownerId, ownerId), eq(reportCases.routineId, run.routineId),
+    eq(reportCases.phase, "social_waiting"), gt(reportCases.createdAt, new Date(Date.now() - 15 * 60_000)),
+    sql`${reportCases.payload} #>> '{pendingSocial,automatic}' = 'true'`)).limit(3);
+  for (const row of pending) {
+    signal.throwIfAborted();
+    if (row.message) await recheck(app, ownerId, run.botId, row.message).catch(() => undefined);
+  }
 }
 
 // A retry only reads. Match by a digest of the original author and exact text.
 // Never turn the request to look again into permission to moderate anything.
-async function recheck(app: AppContext, ownerId: string, botId: string, messageId: string) {
+async function recheck(app: AppContext, ownerId: string, botId: string, messageId: string): Promise<{ decision: ReportDecision }> {
   const [entry] = await app.db.select({ row: reportCases, run: runs }).from(reportCases)
     .innerJoin(runs, eq(runs.id, reportCases.runId)).where(and(eq(reportCases.ownerId, ownerId),
       eq(reportCases.botId, botId), eq(reportCases.messageId, messageId), eq(runs.botId, botId),
@@ -192,7 +209,7 @@ async function recheck(app: AppContext, ownerId: string, botId: string, messageI
       !isDeepStrictEqual(pending.pins, await socialAccess.pins(app.db, entry.run, ownerId)))
     throw badRequest("Kontrollen gäller inte längre. Öppna den aktuella kommentaren i Relay.");
   const target = await resolveSocialTarget(pending.lookup,
-    relay(app, entry.run, ownerId, pending.pins, AbortSignal.timeout(18_000)).read);
+    relay(app, entry.run, ownerId, pending.pins, AbortSignal.timeout(18_000)).read, true);
   if (!target) throw badRequest("Jag hittar fortfarande ingen säker träff i Relay. Inget är ändrat.");
   const message = await app.db.transaction(async tx => {
     const [row] = await tx.select().from(reportCases).where(eq(reportCases.id, entry.row.id)).for("update");
@@ -203,7 +220,7 @@ async function recheck(app: AppContext, ownerId: string, botId: string, messageI
         !isDeepStrictEqual(pending.pins, await socialAccess.pins(tx, entry.run, ownerId)))
       throw badRequest("Ärendet har ändrats. Läs den senaste bedömningen.");
     await tx.update(reportCases).set({ sourceKey: targetKey(target), updatedAt: new Date(),
-      payload: { link: target.link, since: row.payload.since, social: { target, pins: pending.pins, pattern: pending.pattern } },
+      payload: { link: target.link, since: row.payload.since, social: { target, pins: pending.pins, pattern: pending.pattern, automatic: pending.automatic } },
     }).where(eq(reportCases.id, row.id));
     const [updated] = await tx.update(messages).set({
       reportDecision: choices(target.site, true), updatedAt: new Date(),
@@ -212,6 +229,8 @@ async function recheck(app: AppContext, ownerId: string, botId: string, messageI
     return updated!;
   });
   publishMessageCompleted(app, { id: botId, ownerId }, message);
+  if (target.alreadyHidden || (pending.automatic && pending.pins.legalHide))
+    return decideSocial(app, ownerId, botId, messageId, "hide_comment");
   return { decision: message.reportDecision! };
 }
 
@@ -256,7 +275,7 @@ export async function decideSocial(app: AppContext, ownerId: string, botId: stri
   let confirmed = false;
   let result = "Kommentaren har ändrats eller kunde inte identifieras säkert. Jag har inte försökt dölja den.";
   if (before === "hidden") result = "Kommentaren var redan dold enligt Relay.";
-  if (before === "visible") {
+  if (before === "visible" && !target.alreadyHidden) {
     await client.hide(target).catch(() => undefined);
     // A successful HTTP request is not proof of a moderation action.
     const after = await socialState(target, client.read);

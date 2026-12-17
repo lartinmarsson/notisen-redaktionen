@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.39",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Från Leif till illustrerad nyhet",
+    "changes": [
+      "Ricke kan börja direkt när ett kontrollerat kort kommer till Collect. Han läser källan, söker efter dubbletter och väljer en bild ur bildbanken.",
+      "Stringer kontrollerar att artikeln är synlig med bild innan rätt kort markeras som publicerat i Leif.",
+      "Rille kan verkställa Lalles beslut om att dölja en kommentar och kontrollera resultatet i Relay. Gränsfall får ett beslutskort."
+    ]
+  },
+  {
     "version": "0.1.38",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

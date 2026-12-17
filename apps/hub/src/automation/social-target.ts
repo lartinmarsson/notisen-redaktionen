@@ -15,6 +15,7 @@ export function commentLookup(candidate: Candidate): CommentLookup | null {
 export type SocialTarget = {
   accountId: string; site: string; postId: string; platformPostId: string;
   commentId: string; digest: string; link: string;
+  alreadyHidden?: true;
 };
 
 const limit = 30;
@@ -70,11 +71,13 @@ function fingerprint(origin: z.infer<typeof scope>, item: z.infer<typeof comment
 
 /** A Slack notification is a search hint only. The account feed and a fresh per-post
  * read must independently identify the same visible, moderatable Facebook comment. */
-export async function resolveSocialTarget(candidate: Candidate | CommentLookup, read: Read): Promise<SocialTarget | null> {
+export async function resolveSocialTarget(candidate: Candidate | CommentLookup, read: Read, includeHidden = false): Promise<SocialTarget | null> {
   try {
     const lookup = "digest" in candidate ? candidate : commentLookup(candidate);
     if (!lookup || !slug.safeParse(lookup.site).success) return null;
-    const { site, time, digest } = lookup;
+    const { time, digest } = lookup;
+    // The Slack feed uses the old Malmö page slug. Still require both independent reads.
+    const site = lookup.site === "malmonyheter" ? "malmodirekt" : lookup.site;
     const data = readPage(await read("relay__list_account_comments", {
       accountId: site, limit, includeHidden: true, since: new Date(time - 120_000).toISOString(),
     }));
@@ -85,11 +88,13 @@ export async function resolveSocialTarget(candidate: Candidate | CommentLookup, 
     if (new Set(rows.map(row => row.id)).size !== rows.length) return null;
     const [item, duplicate] = rows.filter(row => commentDigest(row.from.name, row.message) === digest &&
       row.createdTime >= time - 90_000 && row.createdTime <= time + 5_000);
-    if (!item || duplicate || item.isFromPage || item.isHidden || item.parentCommentId === item.id) return null;
+    if (!item || duplicate || item.isFromPage || (item.isHidden && !includeHidden) || item.parentCommentId === item.id) return null;
     const origin = { site, accountId: owner.accountId, postId: item.postId, platformPostId: item.platformPostId };
     const target = { ...origin, commentId: item.id, link: link(item.id),
       digest: fingerprint(origin, item, item.parentCommentId) };
-    return await socialState(target, read) === "visible" ? target : null;
+    const state = await socialState(target, read);
+    if (item.isHidden) return state === "hidden" ? { ...target, alreadyHidden: true } : null;
+    return state === "visible" ? target : null;
   } catch {
     return null;
   }

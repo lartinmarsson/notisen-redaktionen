@@ -22,6 +22,7 @@ const instructions = [
   /^(?:avisera|meddela) (?:mig|[\p{L}-]+)(?: i min tråd)? om nya (?:händelser|meddelanden)(?: med en kort sammanfattning och länk till slack-meddelandet)?$/iu,
   /^om inget är nytt,? skicka ingen avisering$/iu,
   /^läs bara$/iu,
+  /^dölj verifierade kommentarer i relay när lalle beslutat att dölja$/iu,
   /^svara inte i slack(?: eller på facebook)?(?: och ändra ingenting)?$/iu,
 ];
 

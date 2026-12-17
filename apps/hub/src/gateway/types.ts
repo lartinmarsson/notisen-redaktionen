@@ -32,6 +32,7 @@ export interface ToolContext {
   caseRead?: boolean;
   /** Smaller web results only while running a server-selected news assignment. */
   newsDiscovery?: boolean;
+  collect?: boolean;
   webReads?: WebReads;
   app: AppContext;
   botId: string;

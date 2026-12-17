@@ -115,6 +115,8 @@ import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckAppli
 import { wantsReceipt } from "./ack-message.js";
 import { compactTurns } from "./compact.js";
 import { newsContext, newsTools, newsToolNames, newsMessages, handoffMessages, type NewsContext } from "./news-context.js";
+import { collectContext, collectFailure, collectModelTools, collectNames, collectPrompt, finishCollect, type CollectContext } from "../gateway/collect.js";
+import { randomUUID } from "node:crypto";
 import { callWithRetry } from "./model-retry.js";
 import { ModelCooldowns } from "./model-cooldowns.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
@@ -201,6 +203,8 @@ const ACTIVE = [...ACTIVE_RUN_STATUSES];
 // A colleague's optimistic summary is not a successful edit. Only a later
 // success for the same post clears that failure. Never retry a write here.
 async function completionFailure(tx: DbOrTx, run: RunRow) {
+  const error = await collectFailure(tx, run);
+  if (error) return { error, parentHistory: null, alert: null };
   const news = await newsFailure(tx, run);
   if (news || !run.exchangeId || (run.trigger !== "exchange" && run.trigger !== "handoff")) return news;
   const edits = await tx.select({ outcome: toolCalls.outcome, postId: sql<unknown>`${toolCalls.arguments}->'postId'` })
@@ -264,6 +268,7 @@ interface RunCtx extends AckRun {
   verifiedSocialWatch?: boolean;
   verifiedSlackUpdate?: SlackPlan["privateUpdate"];
   news?: NewsContext;
+  collect?: CollectContext;
   memorySelection?: RunRow["memorySelection"];
   experience?: string | null;
   scanHasPosts?: boolean;
@@ -985,11 +990,13 @@ export class RunEngine implements AgentEngine {
 
     try {
       rc.news = await newsContext(db, claimed, owner.id);
+      if (claimed.trigger === "webhook") rc.collect = await collectContext(db, claimed, owner.id);
       if (fresh) {
         await this.initState(rc);
         // The small news catalog also works for bots configured for on-demand loading.
         // No tool from an unrelated earlier conversation needs to be looked up.
-        rc.state.foundTools = rc.news ? [...newsToolNames(rc.news)].filter(n => n.includes("__"))
+        rc.state.foundTools = rc.collect ? [...collectNames].filter(n => n.includes("__"))
+          : rc.news ? [...newsToolNames(rc.news)].filter(n => n.includes("__"))
           : await this.app.gateway.rememberedTools(rc.run, rc.owner.id, rc.state);
         // R-10: a run that starts with a skill (a skill's run, a routine's or trigger's skill).
         if (rc.run.skillId) {
@@ -1137,7 +1144,7 @@ export class RunEngine implements AgentEngine {
               if (assessment?.advice) rc.state.turns.push({ role: "user", content: assessment.advice });
               if (offered.length) rc.state.turns.push({ role: "user", content:
                 "Stringer har redan lagt ett eget beslutskort för " + offered.join(", ") +
-                ". Ta inte upp dem igen. Ingen kommentar ändrades. Bedöm övriga kommentarer enligt uppdraget." });
+                ". Ta inte upp dem igen. Bedöm övriga kommentarer enligt uppdraget." });
               if (offered.length < candidates.length) rc.state.turns.push({ role: "user", content:
                 "Alla kommentarer gick inte att knyta till ett verifierat beslutskort. Vid behov av beslut, ange sidans namn, en länk och en konkret fråga. Inga ändringar har gjorts." });
             }
@@ -1548,7 +1555,7 @@ export class RunEngine implements AgentEngine {
   private async initWebhookState(rc: RunCtx): Promise<void> {
     const turn = await this.app.webhooks.runTurn(rc.run, rc.owner.name);
     if (!turn) throw new RunFailure("Webhooken finns inte längre.");
-    await this.initFromTrigger(rc, turn);
+    await this.initFromTrigger(rc, rc.collect ? collectPrompt(rc.collect.id) + "\n" + turn : turn);
   }
 
   /**
@@ -2412,7 +2419,7 @@ export class RunEngine implements AgentEngine {
     }
     const news = !rc.state.humanSourceMessageId ? rc.news : undefined;
     const presentChoices = rc.state.buttonRequest && rc.state.humanSourceMessageId === rc.run.triggerMessageId;
-    const tools = news ? newsTools(runTools.specs, news) :
+    const tools = rc.collect ? runTools.specs.filter(t => collectModelTools.has(t.name)) : news ? newsTools(runTools.specs, news) :
       presentChoices ? runTools.specs.filter(t => t.name === ASK_OWNER) : runTools.specs;
     rc.state.toolSearch = runTools.search;
     // Recorded on the run (it outlives the run's state) so the app and debugging see which mode was used.
@@ -2752,6 +2759,14 @@ export class RunEngine implements AgentEngine {
       await this.checkParkedApproval(rc.run);
       return true;
     }
+    if (rc.collect && call.name === "riks__create_article") {
+      const receipt = await finishCollect(this.app.db, rc.run.id, rc.collect.id, async (name, args) => {
+        rc.signal.throwIfAborted();
+        await this.app.gateway.invoke({ ...this.invocationBase(rc), collectFollowup: true,
+          call: { id: randomUUID(), name, arguments: JSON.stringify(args) } });
+      });
+      if (receipt) out.content += "\n" + receipt;
+    }
     rc.state.turns.push({ role: "tool", toolCallId: call.id, content: out.content, ...(out.imageIds?.length ? { imageIds: out.imageIds } : {}) });
     if (out.externalContent) rc.state.tainted = true;
     if (out.untrustedMail) this.markMailSource(rc);
@@ -2856,7 +2871,8 @@ export class RunEngine implements AgentEngine {
   private invocationBase(rc: RunCtx) {
     return {
       newsScoped: !!rc.news,
-      newsSelection: rc.news && !rc.state.humanSourceMessageId ? newsToolNames(rc.news) : undefined,
+      collect: !!rc.collect,
+      newsSelection: rc.collect ? collectNames : rc.news && !rc.state.humanSourceMessageId ? newsToolNames(rc.news) : undefined,
       webReads: rc.webReads,
       runId: rc.run.id,
       botId: rc.bot.id,

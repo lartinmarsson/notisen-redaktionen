@@ -34,7 +34,8 @@ afterEach(async () => {
 });
 afterAll(() => t.close());
 
-async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; replay?: boolean; missing?: boolean } = {}) {
+async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; replay?: boolean; missing?: boolean;
+  legal?: boolean; hide?: boolean; hidden?: boolean; malmo?: boolean } = {}) {
   const app = t.hub.ctx, db = app.db;
   const botId = bot.id, ownerId = owner.user.id;
   await db.update(bots).set({ autonomy: "free", smartMemory: true, autoMemory: true }).where(eq(bots.id, botId));
@@ -56,9 +57,10 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
   });
   const candidate = {
     pattern: { topic: "identity" as const, rules: "current", repeated: false },
-    ref: "FB-0123456789ab", site: "testnytt", author: "Anna Person", text: "exakt kommentar",
+    ref: "FB-0123456789ab", site: options.malmo ? "malmonyheter" : "testnytt", author: "Anna Person", text: "exakt kommentar",
     link: "https://www.facebook.com/123/posts/pfbidABC", time: now.valueOf() - 30_000,
-    review: { verdict: "ask" as const, basis: "Sammanhanget är oklart.", question: "Ska vi dölja kommentaren?" },
+    review: options.hide ? { verdict: "hide" as const, basis: "Tydligt fall." } :
+      { verdict: "ask" as const, basis: "Sammanhanget är oklart.", question: "Ska vi dölja kommentaren?", recommendation: "hide" as const },
   };
   const accountId = "aa1234567890123456789012", postId = "ff1234567890123456789012";
   const platformPostId = "789012345678901_123456789012345", commentId = "123456789012345_456789012345678";
@@ -66,9 +68,10 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
   const comment = {
     id: commentId, message: candidate.text, createdTime: new Date(candidate.time - 8_000).toISOString(),
     from: { ...from, isOwner: false }, platform: "facebook", url: "https://www.facebook.com/" + commentId,
-    replies: [], canHide: true, isHidden: false, parentId: null,
+    replies: [], canHide: true, isHidden: !!options.hidden, parentId: null,
   };
-  const pins = { connectorId: randomUUID(), listHash: "l", postHash: "p", hideHash: "h", taskHash: "t" };
+  const pins = { connectorId: randomUUID(), listHash: "l", postHash: "p", hideHash: "h", taskHash: "t",
+    ...(options.legal ? { legalHide: true as const } : {}) };
   vi.spyOn(socialAccess, "pins").mockImplementation(async () => ({ ...pins }));
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call }) => {
@@ -77,9 +80,9 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     switch (call.name) {
       case "relay__list_account_comments":
         if (options.missing && calls.length === 1) return result({ comments: [] });
-        return result({ account: { slug: candidate.site, accountId }, comments: [{
+        return result({ account: { slug: options.malmo ? "malmodirekt" : candidate.site, accountId }, comments: [{
           id: commentId, postId, platformPostId, parentCommentId: null, message: candidate.text,
-          from, isFromPage: false, isHidden: false, createdTime: comment.createdTime,
+          from, isFromPage: false, isHidden: comment.isHidden, createdTime: comment.createdTime,
         }] });
       case "relay__get_post_comments":
         return result({ status: "success", meta: { platform: "facebook", postId: platformPostId, relayPostId: postId, accountId },
@@ -92,7 +95,7 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     }
   });
   expect(await offerSocialDecision(app, run!, ownerId, candidate, new AbortController().signal)).toBe(true);
-  expect(calls.map(c => c.name)).toEqual(options.missing ? ["relay__list_account_comments"] :
+  expect(calls.slice(0, 2).map(c => c.name)).toEqual(options.missing ? ["relay__list_account_comments"] :
     ["relay__list_account_comments", "relay__get_post_comments"]);
   if (options.replay) {
     await offerSocialDecision(app, run!, ownerId, { ...candidate, ref: "FB-0123456789ac" }, new AbortController().signal);
@@ -101,15 +104,39 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
   expect(cards).toHaveLength(1);
   const card = cards[0]!;
   expect(card.reportDecision!.options.map(o => o.id)).toEqual([options.missing ? "check_comment" : "hide_comment", "keep_comment"]);
-  expect(card.reportDecision!.selected).toBeUndefined();
+  expect(card.reportDecision!.selected).toBe(!options.missing && (options.hidden || (options.legal && options.hide)) ? "hide_comment" : undefined);
   await db.update(runs).set({ status: "completed", endedAt: new Date() }).where(eq(runs.id, run!.id));
   const endpoint = "/bots/" + botId + "/reports/" + card.id + "/decision";
   return {
-    calls, comment, postId, commentId, endpoint, pins,
+    calls, comment, postId, commentId, endpoint, pins, card,
     decide: (client: Client, choice: string) => client.post(endpoint, { choice }),
     writes: () => calls.filter(c => c.name === "relay__hide_comment").map(c => c.args),
   };
 }
+
+it("executes a firm legal decision once on the verified Malmö page, with a readback", async () => {
+  const f = await setup({ legal: true, hide: true, replay: true, malmo: true });
+  expect(f.calls[0]?.args.accountId).toBe("malmodirekt");
+  expect(f.writes()).toEqual([{ postId: f.postId, commentId: f.commentId, hidden: true }]);
+  expect(f.card.reportDecision?.result).toContain("dold");
+});
+
+it("never treats a proposed hide in an open question as a firm decision", async () => {
+  expect((await setup({ legal: true })).writes()).toEqual([]);
+});
+
+it("recognizes an already hidden reply without writing", async () => {
+  const f = await setup({ legal: true, hide: true, hidden: true });
+  expect(f.writes()).toEqual([]);
+  expect(f.card.reportDecision?.result).toContain("redan dold");
+});
+
+it("does not hide without a unique target and carries the verdict through a fresh check", async () => {
+  const f = await setup({ legal: true, hide: true, missing: true });
+  expect(f.writes()).toEqual([]);
+  expect((await f.decide(owner, "check_comment")).body.decision.result).toContain("dold");
+  expect(f.writes()).toHaveLength(1);
+});
 
 it("offers read-only recheck before any action if Relay hasn't indexed a comment yet", async () => {
   const f = await setup({ missing: true });

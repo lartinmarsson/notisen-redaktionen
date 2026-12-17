@@ -25,7 +25,7 @@ export async function socialExamples(db: DbOrTx, ownerId: string, botId: string,
   const examples = new Map<string, { keep: number; hide: number }>();
   for (const { payload } of previous) {
     const p = payload.social?.pattern;
-    if (!p || !payload.social?.confirmed || !Object.hasOwn(topics, p.topic) ||
+    if (!p || !payload.social?.confirmed || payload.social.automatic || !Object.hasOwn(topics, p.topic) ||
         !patterns.some(v => v.topic === p.topic && v.rules === p.rules && v.repeated === p.repeated) ||
         (payload.choice !== "keep_comment" && payload.choice !== "hide_comment")) continue;
     const label = topics[p.topic] + (p.repeated ? ", flera svar i tråden" : ", ingen konstaterad upprepning");

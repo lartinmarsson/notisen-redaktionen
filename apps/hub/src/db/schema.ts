@@ -682,7 +682,8 @@ export const toolCalls = pgTable(
     searchResult: jsonb("search_result").$type<ToolCallSearch>(),
     /** Server-derived reference from a successful call, never a model argument or article body. */
     editorial: jsonb("editorial").$type<{
-      ownerId: string; site: "hub" | "riks" | "bild" | "web"; action: "draft" | "update" | "publish" | "upload" | "inspect";
+      ownerId: string; site: "hub" | "riks" | "bild" | "web" | "leif"; action: "draft" | "update" | "publish" | "upload" | "inspect";
+      collect?: { story?: string; phase: "card" | "search" | "images" | "draft" | "ready" | "live" | "ack" | "confirmed"; hashes?: string[] };
       /** For a web source, article is the hash of the final URL without a fragment. */
       article: string; imageHash?: string; linkHash?: string; category?: string;
       titleHash?: string; excerptHash?: string;
@@ -1327,6 +1328,7 @@ export const webhooks = pgTable(
     id: id(),
     /** Dedicated, notification-only Messenger inbox. Never inferred from unauthenticated headers. */
     relayInbox: boolean("relay_inbox"),
+    collectGrant: jsonb("collect_grant").$type<import("../gateway/collect.js").CollectGrant>(),
     botId: uuid("bot_id")
       .notNull()
       .references(() => bots.id, { onDelete: "cascade" }),

@@ -49,6 +49,7 @@ import { bindRelayChoice } from "./relay-choice.js";
 import { checkedFacebookEdit } from "./relay-edit.js";
 import { removeByOwnerId } from "./relay-direct.js";
 import { newsDecision } from "./news-mandate.js";
+import { collectBlock } from "./collect.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
 import { prepareMemoryCall } from "./tools/memory.js";
@@ -66,6 +67,8 @@ export interface Invocation {
   newsReadConnector?: string;
   /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
   newsScoped?: boolean;
+  collect?: boolean;
+  collectFollowup?: boolean;
   newsSelection?: ReadonlySet<string>;
   untrustedMail?: boolean;
   webReads?: ToolContext["webReads"];
@@ -1087,7 +1090,14 @@ export class ToolGateway {
     const external = inv.tainted && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c));
     // Narrow, owner-pinned authorization for a scheduled news desk. Apply
     // the same target constraints even if no earlier call tainted the run.
-    const news = (inv.newsScoped || inv.memoryBlocked || inv.exchange) ? await newsDecision(this.app.db, inv, tool, args) : null;
+    if (inv.collect) {
+      const why = await collectBlock(this.app.db, inv, tool, args);
+      if (why) {
+        await this.recordImmediate(inv, tool, {}, "refused", why, "refused");
+        return result(tool.name, "Fel: " + why);
+      }
+    }
+    const news = !inv.collect && (inv.newsScoped || inv.memoryBlocked || inv.exchange) ? await newsDecision(this.app.db, inv, tool, args) : null;
     if (news && !news.allow) {
       await this.recordImmediate(inv, tool, {}, "refused", news.reason, "refused");
       return result(tool.name, "Fel: " + news.reason);
@@ -1110,7 +1120,8 @@ export class ToolGateway {
     const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
     const facebookEdit = inv.exchange && !inv.preApproved && !news && tool.connector?.relay === "edit_published_post" &&
       eff.rule === "allow" && connectorWriteRuleCovers(tool) && await this.autonomy(inv.botId) === "free";
-    const covered = reportWrite || removal || facebookEdit || (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
+    const covered = reportWrite || removal || facebookEdit || (inv.collect && eff.rule === "allow") ||
+      (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||
       ((external || needsApproval) && !!tool.connector?.editorial &&
       await coveredEditorialAction(this.app.db, inv, tool, args, eff));
     if (external && !inv.preApproved && !covered) {
@@ -1157,7 +1168,7 @@ export class ToolGateway {
     if (resolved && (resolved.refusal || resolved.needsAuth)) return null;
     const tool = builtin ?? resolved?.tool;
     if (!tool || tool.toolClass !== "read" || isForbidden(tool.categories)) return null;
-    if (inv.newsSelection && !inv.newsSelection.has(tool.name)) return null;
+    if (inv.collect || (inv.newsSelection && !inv.newsSelection.has(tool.name))) return null;
     if (tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c))) return null;
     if (
       tool.browser || tool.writesMemory || tool.alwaysAsk || tool.approvalPolicy || tool.precheck || tool.startsExchange ||
@@ -1738,6 +1749,7 @@ export class ToolGateway {
       relayStatusRead: !!inv.relayRead,
       caseRead: !!inv.reportTool && inv.reportTool !== "web" && !inv.reportTool.write,
       newsDiscovery: !!inv.newsSelection,
+      collect: inv.collect,
       siteRuleDomain: extra.siteRuleDomain ?? null,
       webReads: inv.webReads,
       app: this.app,
@@ -1824,10 +1836,10 @@ export class ToolGateway {
       const sourceReceipt = !tool.connector && tool.name === "web_fetch" && ctx.newsDiscovery && !ctx.exchange &&
         out.articleReceipt?.site === "web" && out.articleReceipt.action === "inspect" && out.articleReceipt.ownerId === inv.ownerId
         ? out.articleReceipt : undefined;
-      const articleReceipt = tool.reviewed && (operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect")
+      const articleReceipt = tool.reviewed && (inv.collect || operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect")
         ? out.articleReceipt : undefined;
       await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null,
-        sourceReceipt ?? articleReceipt ?? editorialReceipt(operation, args, out.text, inv.ownerId));
+        sourceReceipt ?? articleReceipt ?? (inv.collect ? undefined : editorialReceipt(operation, args, out.text, inv.ownerId)));
       const text = scrub(out.text);
       // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
       if (tool.connector && tool.toolClass === "write") {

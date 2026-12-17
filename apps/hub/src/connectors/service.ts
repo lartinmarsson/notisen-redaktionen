@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { collectReceipt } from "../gateway/collect.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -1881,7 +1882,7 @@ export class ConnectorService {
       (connector.slug === "hub" && ["article", "error_report", "error_reports"].includes(row.name)));
     // Pinned, reviewed article tools need the complete JSON to prove identity.
     // Apply the usual cap before returning any text, including connector errors.
-    const article = operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect";
+    const article = ctx.collect || operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect";
     const limit = statusPage || casePage ? 240_000 : cfg.resultMaxChars;
     const formatted = formatToolResult(result, article ? Number.MAX_SAFE_INTEGER : limit);
     const text = article ? cap(formatted.text, limit) : formatted.text;
@@ -1892,6 +1893,7 @@ export class ConnectorService {
     if (empty && operation === "gmail.read") {
       throw new ToolError(`${connector.name} saknade ett läsbart svar. Antalet träffar är okänt.`, { code: "connector_error" });
     }
+    if (ctx.collect) return { text, imageIds: [], articleReceipt: collectReceipt(row.modelName, args, formatted.text, ctx.ownerId) };
     if (article && formatted.text.length > limit) {
       const articleReceipt = editorialReceipt(operation, args, formatted.text, ctx.ownerId);
       if (articleReceipt) return { text, imageIds: [], articleReceipt };
