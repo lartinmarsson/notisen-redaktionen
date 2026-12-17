@@ -121,7 +121,7 @@ function projectResults(turns: ChatMessage[]): ChatMessage[] {
 }
 
 // Templates, never real news examples. Tool calls and handoffs keep raw URLs.
-export const chatLinks = "I chatten, använd sajtens riktiga domän som länktext följd av ” – FB-inlägg” för en Facebookpost eller ett kort ämne för en artikel. Är sidan okänd, skriv bara [FB-inlägg](URL). Behåll exakt URL inklusive frågedel.";
+export const chatLinks = "I chatten, använd sajtens riktiga domän i [Sajt.se – kort ämne](URL) för artiklar och [Sajt.se – FB-inlägg](URL) för Facebook. Är sidan okänd, skriv bara [FB-inlägg](URL). Behåll exakt URL inklusive frågedel.";
 
 export function newsInstructions(ctx: NewsContext): string {
   const common = [

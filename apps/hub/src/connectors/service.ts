@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -23,6 +24,7 @@ import type {
 import { and, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
+import type { DbOrTx } from "../db/client.js";
 import {
   botConnectors,
   bots,
@@ -40,7 +42,7 @@ import { type RegisteredTool, type ToolContext, ToolError } from "../gateway/typ
 import { editorialOperation } from "../gateway/editorial.js";
 import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
-import { iso, isoOrNull } from "../lib/time.js";
+import { iso, isoOrNull, within } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { type ConnectorNet, ConnectorNetError, checkConnectorUrl, defaultConnectorNet } from "./net.js";
 import { publishBot } from "../services/bots.js";
@@ -117,6 +119,10 @@ export class ConnectorService {
   readonly pool: McpPool;
   private readonly refreshing = new Map<string, Promise<void>>();
   private readonly syncing = new Map<string, Promise<unknown>>();
+  private readonly discoveryRevision = new AsyncLocalStorage<string>();
+  private discoveryTimer?: NodeJS.Timeout;
+  private discovery?: Promise<void>;
+  private discoveryStopped = false;
   /** Speed: when each bot's connectors were last warmed (in memory; a restart only allows one more). */
   private readonly warmedAt = new Map<string, number>();
   private warmRunning = 0;
@@ -126,13 +132,33 @@ export class ConnectorService {
 
   constructor(private readonly app: AppContext) {
     this.net = { ...defaultConnectorNet, ...app.config.connectors.net };
+    const discoverAsCreator = (row: ConnectorRow) => {
+      if (row.slug !== "leif" || row.authMode !== "user_secret") return false;
+      // One account's catalog may be narrower than the creator's. Its
+      // notification is only a wake-up, never an authoritative tool list.
+      void this.discoverLeifTools();
+      return true;
+    };
     this.pool = new McpPool(app.config.connectors, {
-      loadConnector: (id) => this.load(id),
+      loadConnector: async (id) => {
+        const revision = this.discoveryRevision.getStore();
+        if (!revision) return this.load(id);
+        // The pool reloads the destination before it opens a session. A
+        // concurrent configuration change must not redirect this probe.
+        const [current] = await this.leifTarget(this.app.db);
+        if (this.discoveryStopped || current?.revision !== revision || current.row.id !== id) {
+          throw new ConnectorUnavailableError("Kopplingen ändrades under kontrollen.");
+        }
+        return current.row;
+      },
       credentials: (c, userId, opts) => this.credentials(c, userId, opts),
       onUnauthorized: (c, userId, retried, opts) => this.onUnauthorized(c, userId, retried, opts),
+      onToolsInvalidated: discoverAsCreator,
       onToolsChanged: (connectorId, _userId, tools) => {
         this.load(connectorId)
-          .then((c) => this.applyToolList(c, tools, { type: "system" }))
+          .then((c) => {
+            if (!discoverAsCreator(c)) return this.applyToolList(c, tools, { type: "system" });
+          })
           .catch((err) => console.error("tool list update failed", err));
       },
       onTransportDetected: (connectorId, transport) => {
@@ -1159,6 +1185,55 @@ export class ConnectorService {
 
   // ---------------------------------------------------------------- tool sync and review
 
+  startDiscovery(): void {
+    if (this.discoveryTimer || this.app.config.schedulerIntervalMs <= 0) return;
+    this.discoveryStopped = false;
+    this.discoveryTimer = setInterval(() => { void this.discoverLeifTools(); }, 15 * 60_000);
+    this.discoveryTimer.unref();
+    void this.discoverLeifTools();
+  }
+
+  async stopDiscovery(): Promise<void> {
+    this.discoveryStopped = true;
+    clearInterval(this.discoveryTimer);
+    this.discoveryTimer = undefined;
+    if (this.discovery) await within(this.discovery, 2000);
+  }
+
+  private leifTarget(db: DbOrTx) {
+    return db.select({
+      row: connectors, owner: users.id,
+      // PostgreSQL row versions detect a new sync, reconfiguration, key
+      // rotation or admin change, even within the same JS millisecond.
+      revision: sql<string>`concat_ws('/', ${connectors.id}, ${connectors}.xmin, ${connectorConnections}.xmin, ${users}.xmin)`,
+    }).from(connectors)
+      .innerJoin(users, eq(users.id, connectors.createdBy))
+      .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id),
+        eq(connectorConnections.userId, users.id)))
+      .where(and(eq(connectors.slug, "leif"), eq(connectors.url, "https://leif.srv1589190.hstgr.cloud/mcp"),
+        eq(connectors.kind, "remote"), eq(connectors.authMode, "user_secret"), eq(connectors.enabled, true),
+        isNotNull(connectors.lastSyncAt), eq(users.role, "admin"), isNull(users.deactivatedAt),
+        eq(connectorConnections.status, "connected"), ne(connectorConnections.secretEnc, "")));
+  }
+
+  discoverLeifTools(): Promise<void> {
+    if (this.discoveryStopped) return Promise.resolve();
+    return this.discovery ??= this.pollLeif().catch(() => {
+      // Transport failures may include private server data. Keep the last
+      // successful catalog and the owner's sign-in intact until the next tick.
+      console.warn("Leifs verktygslista kunde inte kontrolleras. Nytt försök vid nästa kontroll.");
+    }).finally(() => { this.discovery = undefined; });
+  }
+
+  private async pollLeif(): Promise<void> {
+    const [target] = await this.leifTarget(this.app.db);
+    if (!target || this.discoveryStopped) return;
+    const tools = await this.discoveryRevision.run(target.revision, () =>
+      this.pool.listTools(target.row.id, target.owner, { passive: true }));
+    if (this.discoveryStopped) return;
+    await this.applyToolList(target.row, tools, { type: "system" }, target.revision);
+  }
+
   /** Lists the server's tools with `viaUserId`'s credentials and stores them. */
   async sync(connectorId: string, viaUserId: string, actor: Actor) {
     const row = await this.load(connectorId);
@@ -1179,9 +1254,9 @@ export class ConnectorService {
   }
 
   /** Stores a tool list (from a sync or a list_changed notification). One at a time per connector. */
-  async applyToolList(row: ConnectorRow, tools: Tool[], actor: Actor) {
+  async applyToolList(row: ConnectorRow, tools: Tool[], actor: Actor, discoveryRevision?: string) {
     const prev = this.syncing.get(row.id) ?? Promise.resolve();
-    const next = prev.catch(() => undefined).then(() => this.applyToolListNow(row, tools, actor));
+    const next = prev.catch(() => undefined).then(() => this.applyToolListNow(row, tools, actor, discoveryRevision));
     this.syncing.set(row.id, next);
     try {
       return await next;
@@ -1190,17 +1265,33 @@ export class ConnectorService {
     }
   }
 
-  private async applyToolListNow(row: ConnectorRow, tools: Tool[], actor: Actor) {
+  private async applyToolListNow(row: ConnectorRow, tools: Tool[], actor: Actor, discoveryRevision?: string) {
     const cfg = this.app.config.connectors;
     const added: string[] = [];
     const changed: string[] = [];
     const removed: string[] = [];
     const seen = new Set<string>();
 
-    await this.app.db.transaction(async (tx) => {
+    const publish = await this.app.db.transaction(async (tx) => {
+      if (discoveryRevision) {
+        const [current] = await this.leifTarget(tx).for("update");
+        if (this.discoveryStopped || current?.revision !== discoveryRevision) return false;
+      }
       const existing = await tx.select().from(connectorTools).where(eq(connectorTools.connectorId, row.id));
+      if (discoveryRevision) {
+        // A shorter or malformed response must never retire reviewed tools.
+        // Explicit admin sync remains available for intentional removals.
+        const names = new Set(tools.map((tool) => tool.name));
+        if (!tools.length || tools.length > cfg.maxTools || names.size !== tools.length ||
+            tools.some((tool) => !tool.name || cleanText(tool.name, 128) !== tool.name || tool.inputSchema?.type !== "object") ||
+            existing.some((tool) => tool.available && !names.has(tool.name))) {
+          console.warn("Leifs verktygslista var ofullständig. Den sparade listan behålls.");
+          return false;
+        }
+      }
       const byName = new Map(existing.map((t) => [t.name, t]));
       const taken = new Set((await tx.select({ m: connectorTools.modelName }).from(connectorTools)).map((r) => r.m));
+      let titleChanged = false;
 
       for (const tool of tools) {
         if (seen.size >= cfg.maxTools) break;
@@ -1232,8 +1323,9 @@ export class ConnectorService {
             categories: suggestion.categories,
           });
           added.push(name);
-        } else if (old.contentHash !== hash) {
-          // The server changed what the tool says it does: the review no longer holds.
+        } else if (old.contentHash !== hash || (discoveryRevision && !old.available)) {
+          // Changed definitions and previously withdrawn tools rediscovered
+          // in the background both need a fresh review.
           const keptForbidden = old.categories.filter((c) => isForbidden([c]));
           await tx
             .update(connectorTools)
@@ -1257,6 +1349,7 @@ export class ConnectorService {
           changed.push(name);
           await this.log(actor, "connector.tool_changed", row, { tool: name, wasReviewed: old.reviewed }, tx);
         } else if (!old.available || old.title !== title) {
+          titleChanged ||= old.title !== title;
           await tx.update(connectorTools).set({ available: true, title, updatedAt: new Date() }).where(eq(connectorTools.id, old.id));
           if (!old.available) added.push(name);
         }
@@ -1268,6 +1361,7 @@ export class ConnectorService {
         }
       }
       await tx.update(connectors).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(connectors.id, row.id));
+      if (discoveryRevision && !titleChanged && !added.length && !changed.length && !removed.length) return false;
       await this.log(actor, "connector.synced", row, {
         tools: seen.size,
         offered: tools.length,
@@ -1275,7 +1369,9 @@ export class ConnectorService {
         changed: changed.length,
         removed: removed.length,
       }, tx);
+      return true;
     });
+    if (!publish) return { connector: row, tools: [], added, changed, removed };
     this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
     const fresh = await this.load(row.id);
     return { connector: fresh, tools: await this.listTools(row.id), added, changed, removed };
@@ -1297,6 +1393,8 @@ export class ConnectorService {
       .from(connectorTools)
       .where(and(eq(connectorTools.id, toolId), eq(connectorTools.connectorId, connectorId)));
     if (!tool) throw notFound("Verktyget");
+    const stale = "Verktyget har ändrats eller tagits bort. Ladda om verktygslistan och granska på nytt.";
+    if (!tool.available) throw conflict(stale);
     const reviewed = input.reviewed ?? true;
     const [updated] = await this.app.db
       .update(connectorTools)
@@ -1310,16 +1408,18 @@ export class ConnectorService {
         ...(reviewed ? { reviewedHash: tool.contentHash, reviewedDescription: tool.description } : {}),
         updatedAt: new Date(),
       })
-      .where(eq(connectorTools.id, tool.id))
+      .where(and(eq(connectorTools.id, tool.id), eq(connectorTools.connectorId, connectorId),
+        eq(connectorTools.available, true), eq(connectorTools.contentHash, tool.contentHash)))
       .returning();
+    if (!updated) throw conflict(stale);
     await this.log({ type: "user", user }, "connector.tool_reviewed", row, {
       tool: tool.name,
-      toolClass: updated!.toolClass,
-      categories: updated!.categories,
+      toolClass: updated.toolClass,
+      categories: updated.categories,
       reviewed,
     });
     this.app.realtime.toAll({ type: "connector.changed", connectorId: row.id, deleted: false });
-    return toConnectorTool(updated!);
+    return toConnectorTool(updated);
   }
 
   /**

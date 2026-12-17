@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.34",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Leif synkas automatiskt",
+    "changes": [
+      "Stringer kontrollerar Leifs verktyg vid start och var 15:e minut. Nya och ändrade verktyg visas för granskning. Oförändrade verktyg behåller sina godkännanden.",
+      "När Nyhetsbevakaren kör sin schemalagda nyhetssökning får dina chattmeddelanden ett eget uppdrag direkt efter sökningen. Du behåller dina vanliga verktygsbehörigheter."
+    ]
+  },
+  {
     "version": "0.1.33",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

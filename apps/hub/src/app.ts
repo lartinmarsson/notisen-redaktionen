@@ -242,12 +242,14 @@ export async function buildApp(opts: BuildOptions): Promise<Hub> {
     if (config.schedulerIntervalMs > 0) await ctx.proactive.tick();
     ctx.routines.startTimer();
     await ctx.slack.init();
+    if (config.schedulerIntervalMs > 0) ctx.connectors.startDiscovery();
     // N-01: the VAPID pair is read (or generated once) at start, so a broken key shows in the log at once.
     await ctx.push.keys().catch((err: unknown) => console.error("web push disabled:", err instanceof Error ? err.message : String(err)));
   });
   // Shutdown in order: stop taking new work (Fastify answers 503 from now on), end what runs in
   // this process (bounded), close MCP sessions (bounded), then the database.
   app.addHook("preClose", async () => {
+    await ctx.connectors.stopDiscovery();
     await ctx.routines.shutdown();
     await ctx.connectorTriggers.shutdown();
     await ctx.slack.shutdown();

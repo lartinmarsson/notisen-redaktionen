@@ -72,6 +72,8 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
         (await newsDecision(db, inv, tool, args))?.allow === true;
       const handoff = { startsHandoff: true } as RegisteredTool;
       expect(await pass(watch, search, { q: "nytt" })).toBe(true);
+      expect(await newsDecision(db, { ...watch, humanSourceMessageId: id() }, search, { q: "nytt" }))
+        .toMatchObject({ allow: false, reason: expect.stringContaining("chattfråga") });
       expect(await pass(watch, search, { q: "nytt", to: "other" })).toBe(false);
       expect(await pass({ ...watch, untrustedMail: true }, search, { q: "nytt" })).toBe(false);
       expect(await pass(watch, { ...search, connector: { ...search.connector!, reviewedHash: "changed" } }, { q: "nytt" })).toBe(false);

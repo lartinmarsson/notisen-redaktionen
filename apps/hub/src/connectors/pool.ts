@@ -8,7 +8,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ConnectorConfig } from "../config.js";
 import { ConnectorUnavailableError, type ConnectorRow, NeedsAuthError } from "./types.js";
 
-/** passive: a warm-up (no one is waiting for a tool) — a failed sign-in must not change the connection's status. */
+/** A failed background connection must not change the person's sign-in status. */
 export interface CredentialOpts {
   passive?: boolean;
 }
@@ -27,6 +27,8 @@ export interface PoolDeps {
    * NeedsAuthError (or ConnectorUnavailableError for a shared secret). Always throws when alreadyRetried.
    */
   onUnauthorized(connector: ConnectorRow, userId: string, alreadyRetried: boolean, opts?: CredentialOpts): Promise<void>;
+  /** True when another session is responsible for retrieving the canonical list. */
+  onToolsInvalidated?(connector: ConnectorRow): boolean;
   /** The server announced a changed tool list. */
   onToolsChanged(connectorId: string, userId: string, tools: Tool[]): void;
   onTransportDetected(connectorId: string, transport: "streamable_http" | "sse"): void;
@@ -41,6 +43,7 @@ interface Session {
   lastUsed: number;
   inFlight: number;
   closed: boolean;
+  discovery?: AbortController;
 }
 
 const CLIENT_INFO = { name: "redaktionen-hub", version: "0.1.0" };
@@ -52,6 +55,7 @@ const CLIENT_INFO = { name: "redaktionen-hub", version: "0.1.0" };
  */
 export class McpPool {
   private readonly sessions = new Map<string, Session>();
+  private readonly discoveries = new Set<Session>();
   private readonly connecting = new Map<string, { promise: Promise<Session>; passive: boolean }>();
   private readonly sweeper: NodeJS.Timeout;
 
@@ -71,18 +75,60 @@ export class McpPool {
     return this.sessions.has(`${connectorId}:${userId}`);
   }
 
-  async listTools(connectorId: string, userId: string): Promise<Tool[]> {
-    return this.use(connectorId, userId, async (client) => {
-      const tools: Tool[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < 20; page++) {
-        const res = await client.listTools(cursor ? { cursor } : undefined, { timeout: this.cfg.connectTimeoutMs });
-        tools.push(...res.tools);
-        cursor = res.nextCursor;
-        if (!cursor || tools.length >= this.cfg.maxTools * 2) break;
-      }
-      return tools;
-    });
+  async listTools(connectorId: string, userId: string, opts: CredentialOpts = {}): Promise<Tool[]> {
+    if (!opts.passive) return this.use(connectorId, userId, (client) => this.readTools(client));
+    const connector = await this.deps.loadConnector(connectorId);
+    if (!connector.enabled || connector.kind !== "remote" || connector.authMode !== "user_secret") {
+      throw new ConnectorUnavailableError("Bakgrundskontrollen kräver en aktiv fjärrkoppling med personlig nyckel.");
+    }
+    // The transport owns its authentication mode. Sharing a live session
+    // would either mark the owner signed out on a probe or mask a real 401.
+    const probe = this.newSession(connector, userId);
+    const controller = probe.discovery = new AbortController();
+    const { signal } = controller;
+    // The SDK's request timeout does not cover waiting for the SSE endpoint.
+    // Give both transport attempts and all pages a single overall deadline.
+    const timer = setTimeout(() => controller.abort(
+      new ConnectorUnavailableError("Tidsgränsen för verktygskontrollen överskreds.")), this.cfg.connectTimeoutMs);
+    timer.unref();
+    this.discoveries.add(probe);
+    try {
+      const request = this.open(connector, userId, true, probe).then(() => {
+        signal.throwIfAborted();
+        return this.readTools(probe.client, true, signal);
+      });
+      return await Promise.race([request, new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      })]);
+    } finally {
+      clearTimeout(timer);
+      this.discoveries.delete(probe);
+      // Session ids are server-assigned and may be shared. Only close our
+      // local transport, never DELETE a potentially active remote session.
+      await within(this.drop(probe), 1000);
+    }
+  }
+
+  private async readTools(client: Client, requireComplete = false, signal?: AbortSignal): Promise<Tool[]> {
+    const tools: Tool[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      signal?.throwIfAborted();
+      const res = await client.listTools(cursor ? { cursor } : undefined, { timeout: this.cfg.connectTimeoutMs, signal });
+      tools.push(...res.tools);
+      cursor = res.nextCursor;
+      if (requireComplete) {
+        if (tools.length > this.cfg.maxTools || (cursor && cursors.has(cursor))) break;
+        if (!cursor) {
+          if (!tools.length || new Set(tools.map((tool) => tool.name)).size !== tools.length) break;
+          return tools;
+        }
+        cursors.add(cursor);
+      } else if (!cursor || tools.length >= this.cfg.maxTools * 2) break;
+    }
+    if (requireComplete) throw new ConnectorUnavailableError("Kunde inte verifiera en fullständig verktygslista.");
+    return tools;
   }
 
   async callTool(
@@ -118,7 +164,7 @@ export class McpPool {
 
   /** Closes sessions matching the filter (all when empty). */
   async close(filter: { connectorId?: string; userId?: string } = {}): Promise<void> {
-    const victims = [...this.sessions.values()].filter(
+    const victims = [...this.sessions.values(), ...this.discoveries].filter(
       (s) => (!filter.connectorId || s.connectorId === filter.connectorId) && (!filter.userId || s.userId === filter.userId),
     );
     await Promise.all(victims.map((s) => this.drop(s)));
@@ -181,10 +227,9 @@ export class McpPool {
     return pending.promise;
   }
 
-  private async open(connector: ConnectorRow, userId: string, passive = false): Promise<Session> {
-    const key = `${connector.id}:${userId}`;
-    const session: Session = {
-      key,
+  private newSession(connector: ConnectorRow, userId: string): Session {
+    return {
+      key: `${connector.id}:${userId}`,
       connectorId: connector.id,
       userId,
       configVersion: connector.configVersion,
@@ -193,21 +238,36 @@ export class McpPool {
       inFlight: 0,
       closed: false,
     };
+  }
+
+  private async open(connector: ConnectorRow, userId: string, passive = false, probe?: Session): Promise<Session> {
+    const session = probe ?? this.newSession(connector, userId);
+    let revision = 0;
     const makeClient = () =>
       new Client(CLIENT_INFO, {
         // We declare no client capabilities: sampling, elicitation and roots requests from a
         // server are answered "method not found" instead of hanging.
         capabilities: {},
-        listChanged: {
+        listChanged: probe ? undefined : {
           tools: {
-            onChanged: (error, tools) => {
-              if (!error && tools) this.deps.onToolsChanged(connector.id, userId, tools);
+            // SDK auto-refresh supplies the first page without nextCursor.
+            autoRefresh: false,
+            onChanged: (error) => {
+              if (error || this.sessions.get(session.key) !== session) return;
+              if (this.deps.onToolsInvalidated?.(connector)) return;
+              const current = ++revision;
+              session.inFlight++;
+              void this.readTools(session.client, true).then((tools) => {
+                if (current === revision && this.sessions.get(session.key) === session) {
+                  this.deps.onToolsChanged(connector.id, userId, tools);
+                }
+              }).catch(() => undefined).finally(() => { session.inFlight--; });
             },
           },
         },
       });
 
-    // Passive only while a warm-up connects; the session's later calls are ordinary ones.
+    // Warm-ups turn active on connect. Discovery stays passive on every page.
     const mode: CredentialOpts = { passive };
     if (connector.kind === "command") {
       const creds = await this.deps.credentials(connector, userId, mode);
@@ -224,7 +284,7 @@ export class McpPool {
 
     if (!connector.url) throw new ConnectorUnavailableError(`Kopplingen ${connector.name} saknar adress.`);
     const url = new URL(connector.url);
-    const fetchFn = this.authFetch(connector, userId, mode);
+    const fetchFn = this.authFetch(connector, userId, mode, probe?.discovery?.signal);
     const order: ("streamable_http" | "sse")[] =
       connector.transport === "auto"
         ? connector.detectedTransport === "sse"
@@ -233,6 +293,7 @@ export class McpPool {
         : [connector.transport];
     let lastError: unknown;
     for (const kind of order) {
+      probe?.discovery?.signal.throwIfAborted();
       const client = makeClient();
       const transport =
         kind === "streamable_http"
@@ -240,6 +301,7 @@ export class McpPool {
           : new SSEClientTransport(url, { fetch: fetchFn });
       try {
         await this.connect(client, transport, session);
+        if (probe) return session;
         if (connector.transport === "auto" && connector.detectedTransport !== kind) {
           this.deps.onTransportDetected(connector.id, kind);
         }
@@ -274,6 +336,7 @@ export class McpPool {
   }
 
   private async drop(session: Session): Promise<void> {
+    session.discovery?.abort();
     session.closed = true;
     if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
     await session.client?.close().catch(() => undefined);
@@ -287,19 +350,22 @@ export class McpPool {
   }
 
   /** fetch for the transports: adds this person's credentials and handles 401 (refresh once). */
-  private authFetch(connector: ConnectorRow, userId: string, mode: CredentialOpts = {}): typeof fetch {
+  private authFetch(connector: ConnectorRow, userId: string, mode: CredentialOpts = {}, discovery?: AbortSignal): typeof fetch {
     return async (input, init) => {
       // Read per request: a warm-up's session turns ordinary once connected.
       const opts = { passive: mode.passive === true };
       const send = async () => {
+        discovery?.throwIfAborted();
         const { headers } = await this.deps.credentials(connector, userId, opts);
         const h = new Headers(init?.headers);
         for (const [k, v] of Object.entries(headers)) h.set(k, v);
-        return fetch(input, { ...init, headers: h });
+        const signal = discovery && init?.signal ? AbortSignal.any([discovery, init.signal]) : discovery ?? init?.signal;
+        return fetch(input, { ...init, headers: h, signal });
       };
       let res = await send();
       if (res.status === 401 && connector.authMode !== "none") {
         await res.body?.cancel().catch(() => undefined);
+        if (discovery) throw new NeedsAuthError(connector.id, userId, `${connector.name} godtog inte inloggningen.`);
         await this.deps.onUnauthorized(connector, userId, false, opts);
         res = await send();
         if (res.status === 401) {

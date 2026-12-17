@@ -277,7 +277,8 @@ export class RunEngine implements AgentEngine {
 
   /**
    * Stores a message from the bot's owner and starts a run — or, if a run is already active
-   * in the thread, hands the message to that run (steering). Never two active runs per thread.
+   * in the thread, hands the message to that run (steering). A quiet news check has a
+   * separate mandate, so private chat waits for its own turn. Never two active runs per thread.
    */
   async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
     claimDecision?: (tx: DbOrTx) => Promise<void>): Promise<HandleMessageResult> {
@@ -313,6 +314,22 @@ export class RunEngine implements AgentEngine {
           if (active) {
             // A skill's run starts fresh with the skill attached; it never steers another run.
             if (input.skillId || claimDecision) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
+            // Steering would invalidate the watch's grant and give the owner its
+            // restricted tools. Keep these messages out of the watch altogether.
+            if (backgroundRun(active) && active.botId === bot.id && bot.ownerId === user.id &&
+                active.status !== "waiting_approval" && !reopened.has(active.id) &&
+                (await newsContext(tx, active, user.id))?.role === "watch") {
+              if (!STOP_WORDS.test(input.text)) {
+                const message = await insertMessageRow(tx, base);
+                await tx.insert(runQueue).values({ botId: bot.id, threadId, messageId: message.id,
+                  trigger: "message", requestedTier: input.tier ?? null });
+                return { message, runId: null, steered: false, blocked: null, start: false };
+              }
+              // An explicit interruption must still reach the current job immediately.
+              await tx.update(runQueue).set({ status: "cancelled" }).where(and(
+                eq(runQueue.threadId, threadId), eq(runQueue.botId, bot.id),
+                eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));
+            }
             const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
             if (input.important && !active.important) await tx.update(runs).set({ important: true }).where(eq(runs.id, active.id));
             return { message, runId: active.id, steered: true, blocked: null, start: false };
@@ -608,7 +625,7 @@ export class RunEngine implements AgentEngine {
     const { db } = this.app;
     // A scheduled routine that waited past the catch-up window (behind a card or a long task) is skipped, not run late.
     await this.app.routines.skipStale(threadId);
-    let started: { run: RunRow; bot: BotRow; message: MessageRow | undefined } | null = null;
+    let started: { run: RunRow; bot: BotRow; attached: MessageRow[] } | null = null;
     let cancelled: {
       exchangeId: string | null;
       routineRunId: string | null;
@@ -622,13 +639,15 @@ export class RunEngine implements AgentEngine {
     let skipped: { bot: BotRow | undefined; reason: BlockReason | "removed" } | null = null;
     try {
       const out = await db.transaction(async (tx) => {
+        // A concurrent drain must not jump over the first half of a DM burst.
+        // The lock is held for assignment only, never while a model is running.
         const [queued] = await tx
           .select()
           .from(runQueue)
           .where(and(eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting")))
           .orderBy(asc(runQueue.createdAt), asc(runQueue.id))
           .limit(1)
-          .for("update", { skipLocked: true });
+          .for("update");
         // Foreground work takes priority. A quiet routine's history row is itself the queue item.
         const [quiet] = queued ? [] : await tx.select().from(routineRuns)
           .where(and(eq(routineRuns.backgroundThreadId, threadId), eq(routineRuns.status, "queued")))
@@ -697,6 +716,20 @@ export class RunEngine implements AgentEngine {
           return { removed: true };
         }
         const modelName = await this.modelDisplayName(tx, bot.modelId!);
+        // A burst of private follow-ups ("Nu!", "lagt till dom nu") starts one
+        // owner task. No routine IDs, approval state or model context are inherited.
+        const ownerChat = queued && !group && item.trigger === "message";
+        const pending = ownerChat ? await tx.select({ id: runQueue.id, messageId: messages.id, important: messages.important })
+          .from(runQueue).innerJoin(messages, eq(messages.id, runQueue.messageId))
+          .where(and(eq(runQueue.botId, bot.id), eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting"),
+            eq(runQueue.trigger, "message"), eq(messages.threadId, threadId), eq(messages.senderType, "user"),
+            eq(messages.senderUserId, bot.ownerId), eq(messages.kind, "chat"), eq(messages.status, "complete"),
+            eq(messages.steered, false), eq(messages.superseded, false), isNull(messages.slack), isNull(messages.runId)))
+          .orderBy(asc(runQueue.createdAt), asc(runQueue.id)).for("update") : [];
+        if (ownerChat && pending[0]?.id !== queued.id) {
+          await cancel();
+          return { removed: true };
+        }
         // Step E: a person's group message marked important makes the turns it starts important (as in a DM).
         const [source] =
           group && item.trigger === "message" && item.messageId
@@ -708,7 +741,8 @@ export class RunEngine implements AgentEngine {
             botId: bot.id,
             threadId,
             trigger: item.trigger,
-            ...(source?.important ? { important: true } : {}),
+            ...(source?.important || pending.some(m => m.important) ? { important: true } : {}),
+            ...(ownerChat ? { requestedTier: item.requestedTier } : {}),
             triggerMessageId: item.messageId,
             exchangeId: item.exchangeId,
             boardPostId: item.boardPostId,
@@ -719,13 +753,14 @@ export class RunEngine implements AgentEngine {
             ...extra,
           })
           .returning();
-        const [message] = item.messageId ? await tx
+        const attached = item.messageId ? await tx
           .update(messages)
           .set({ runId: run!.id, updatedAt: new Date() })
           // A group message may start several turns: it keeps the first.
-          .where(and(eq(messages.id, item.messageId), isNull(messages.runId)))
+          .where(and(ownerChat ? inArray(messages.id, pending.map(m => m.messageId)) : eq(messages.id, item.messageId), isNull(messages.runId)))
           .returning() : [];
-        if (queued) await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() }).where(eq(runQueue.id, queued.id));
+        if (queued) await tx.update(runQueue).set({ status: "started", runId: run!.id, startedAt: new Date() })
+          .where(ownerChat ? inArray(runQueue.id, pending.map(m => m.id)) : eq(runQueue.id, queued.id));
         if (item.exchangeId) {
           await tx.update(exchanges).set({ targetRunId: run!.id, updatedAt: new Date() }).where(eq(exchanges.id, item.exchangeId));
         }
@@ -735,7 +770,7 @@ export class RunEngine implements AgentEngine {
         if (item.connectorTriggerEventId) await this.app.connectorTriggers.markStarted(tx, item.connectorTriggerEventId, run!.id);
         if (item.suggestionId) await this.app.suggestions.markStarted(tx, item.suggestionId, run!.id);
         if (item.briefId) await this.app.briefs.markStarted(tx, item.briefId, run!.id);
-        return { started: { run: run!, bot, message } };
+        return { started: { run: run!, bot, attached } };
       });
       if (out && "removed" in out) return this.drain(threadId);
       started = out?.started ?? null;
@@ -755,9 +790,9 @@ export class RunEngine implements AgentEngine {
       return this.drain(threadId);
     }
     if (!started) return;
-    const { run, bot, message } = started;
+    const { run, bot, attached } = started;
     if (run.groupId) this.app.realtime.registerGroupRun(run.id, run.groupId);
-    if (message) publishMessageCompleted(this.app, bot, message);
+    for (const message of attached) publishMessageCompleted(this.app, bot, message);
     this.app.realtime.toUser(bot.ownerId, { type: "run.updated", botId: bot.id, run: toRun(run) });
     if (run.exchangeId) {
       const ex = await this.app.exchanges.find(run.exchangeId);
@@ -3054,6 +3089,11 @@ export class RunEngine implements AgentEngine {
       const [prev] = await tx.select({ state: runs.state }).from(runs)
         .where(and(eq(runs.id, run.id), inArray(runs.status, ACTIVE))).for("update");
       if (!prev) return null;
+      if (backgroundRun(run) && (end.reason === "user" || end.reason === "emergency")) {
+        await tx.update(runQueue).set({ status: "cancelled" }).where(and(
+          eq(runQueue.threadId, run.threadId), eq(runQueue.botId, run.botId),
+          eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));
+      }
       const blocked = end.status === "failed" && run.trigger === "handoff" ? await newsFailure(tx, run) : null;
       const [row] = await tx
         .update(runs)

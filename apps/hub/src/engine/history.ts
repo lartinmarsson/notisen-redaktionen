@@ -363,6 +363,8 @@ function refusalReason(error: string | null | undefined) {
   if (error?.startsWith("Stringer stoppade läsningen före anropet."))
     return "Mejlregeln stoppade läsningen före anropet. Antalet träffar är okänt";
   switch (error) {
+    case "En chattfråga hamnade i en nyhetskörning. De har olika behörigheter och behöver köras separat.":
+      return "Frågan blandades med en nyhetskörning. Kontrollera verktygens tillgång i det nya uppdraget.";
     case "Nyhetsmandatet är inaktuellt eller har återkallats.":
     case "Nyhetsmandatet är inaktuellt eller gäller inte den här körningen.":
       return "Körningen saknade giltigt nyhetsmandat";

@@ -170,12 +170,14 @@ export async function newsDecision(
   if (inv.exchange && !link) return missing;
   const root = await newsRoot(db, inv, link?.parent ?? inv.runId);
   if (!root) return missing;
+  if (inv.humanSourceMessageId)
+    return deny("En chattfråga hamnade i en nyhetskörning. De har olika behörigheter och behöver köras separat.");
   const parsed = binding.safeParse(root.mandate);
   const invalid = deny("Nyhetsmandatet är inaktuellt eller gäller inte den här körningen.");
   if (!parsed.success) return invalid;
   const m = parsed.data;
   if (root.status !== "active" || root.delivery !== "decision" || root.watch || root.schedule.kind !== "interval" ||
-      !["schedule", "catch_up", "manual"].includes(root.trigger) || root.mail || inv.humanSourceMessageId ||
+      !["schedule", "catch_up", "manual"].includes(root.trigger) || root.mail ||
       root.created.getTime() < m.since || root.edited > root.created || m.taskHash !== sha256(root.task) ||
       m.routineId !== root.id || m.sourceBotId !== root.bot || m.ownerId !== inv.ownerId || root.owner !== inv.ownerId ||
       (link ? m.targetBotId !== inv.botId || inv.exchange?.askerBotId !== root.bot || link.files.length > 0 ||
