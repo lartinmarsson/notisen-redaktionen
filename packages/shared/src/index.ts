@@ -31,3 +31,4 @@ export * from "./slack.js";
 export * from "./team.js";
 export * from "./push.js";
 export * from "./realtime.js";
+export * from "./relay-notice.js";

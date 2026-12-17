@@ -377,6 +377,8 @@ export const api = {
     put<BotToolResponse>(`/bots/${id}/tools/${encodeURIComponent(tool)}`, body),
 
   // thread
+  relayPreview: (botId: string, ids: string[]) =>
+    post<import("@redaktionen/shared").RelayPreview>(`/bots/${botId}/relay-preview`, { ids }),
   /** One page of the thread; at most one of before / after / around (see MessagesPageParam). */
   messages: (botId: string, page: MessagesPageParam = {}) =>
     get<MessagesResponse>(`/bots/${botId}/messages${qs({ ...page, limit: MESSAGES_PAGE_SIZE })}`),

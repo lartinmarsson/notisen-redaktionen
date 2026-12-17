@@ -325,7 +325,7 @@ function Body({ a, bot, editing, setEditing }: { a: Automation; bot: Bot | undef
         <div>
           <h3 className="mb-1 text-[12.5px] font-semibold tracking-wide text-text-3 uppercase">Uppgift</h3>
           <p className="text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-task">
-            {relayInbox ? `${bot?.name ?? "Ralle"} aviserar dig bara i chatten. Inga automatiska svar skickas.` : a.task}
+            {relayInbox ? "Du ser meddelandena i din privata chatt. Inga automatiska svar skickas." : a.task}
           </p>
         </div>
       )}

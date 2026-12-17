@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { relayNoticeText } from "@redaktionen/shared";
 import { z } from "zod";
 import { sha256 } from "../lib/crypto.js";
 
@@ -92,7 +93,7 @@ export function readRelayInbox(secret: string, signature: string, raw: Buffer, n
   }
   const label = (account.displayName?.trim() || account.site || "Facebook").replace(/[^\p{L}\p{M}\p{N} &-]/gu, "").slice(0, 100).trim() || "Facebook";
   const url = "https://relay.notisen.se/status/inkorg/tradar/" + encodeURIComponent(conversation.id);
-  const notice = "**" + label + "** har fått ett nytt privat meddelande på Facebook. [Öppna i Relay](" + url + ")";
+  const notice = relayNoticeText(label, url);
   const body = Buffer.from(JSON.stringify({
     event: "message.received",
     account: { displayName: label },

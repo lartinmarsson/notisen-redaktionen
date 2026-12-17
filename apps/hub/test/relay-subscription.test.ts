@@ -8,6 +8,7 @@ import { startHub } from "./support/harness.js";
 
 it("registers exactly one subscription for every page with the bot owner's Relay account and verifies a round trip", async () => {
   const t = await startHub();
+  let connectorId: string | undefined;
   try {
     const owner = await t.login("Martin");
     const bot = await owner.createBot(t);
@@ -15,6 +16,7 @@ it("registers exactly one subscription for every page with the bot owner's Relay
     const cfg = { ...config, webOrigin: "https://stringer.notisenmedia.se" };
     const [relay] = await db.insert(connectors).values({ slug: "relay", name: "Notisen Relay", iconInitial: "R",
       iconColor: "#123456", kind: "remote", url: "https://relay.notisen.se/mcp", authMode: "user_secret" }).returning();
+    connectorId = relay!.id;
     const settings = { botId: bot.id, ownerName: owner.user.name, botName: bot.name, register: true };
     const data = { connectorId: relay!.id, userId: owner.user.id };
     await db.insert(connectorConnections).values({ ...data, status: "connected", secretEnc: encryptSecret("synthetic-key", cfg.secretsKey) });
@@ -62,5 +64,9 @@ it("registers exactly one subscription for every page with the bot owner's Relay
     expect(await db.select().from(messages).where(eq(messages.webhookId, hooks[0]!.id))).toHaveLength(0);
     expect(JSON.stringify({ hooks, results })).not.toContain(signing);
     expect(JSON.stringify({ hooks, results })).not.toContain("synthetic-key");
-  } finally { await t.close(); }
+  } finally {
+    try {
+      if (connectorId) await t.hub.ctx.db.delete(connectors).where(eq(connectors.id, connectorId));
+    } finally { await t.close(); }
+  }
 });

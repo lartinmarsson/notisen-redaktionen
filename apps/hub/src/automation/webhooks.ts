@@ -7,11 +7,12 @@ import type {
   WebhookDeliveryResponse,
   WebhookEvent,
 } from "@redaktionen/shared";
+import { parseRelayNotice, relayNoticeText, RELAY_BURST_MS } from "@redaktionen/shared";
 import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { groupOf } from "../lib/group.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { runQueue, runs, webhookEvents, webhooks } from "../db/schema.js";
+import { messages, runQueue, runs, threadReads, webhookEvents, webhooks } from "../db/schema.js";
 import { decryptSecret, encryptSecret, sha256 } from "../lib/crypto.js";
 import { AppError, conflict, notFound } from "../lib/errors.js";
 import { readRelayInbox, relayInboxUrl } from "./relay-inbox.js";
@@ -19,13 +20,44 @@ import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
 import { logActivity } from "../services/activity.js";
 import { botBlockReason, findBot, privateThreadId } from "../services/bots.js";
 import { notifyBudgetReached } from "../services/budget-notify.js";
-import { insertMessageRow, publishMessageCreated } from "../services/messages.js";
+import { insertMessageRow, publishMessageCompleted, publishMessageCreated } from "../services/messages.js";
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { tellPausedAfterFailures } from "./failures.js";
 import { type AutomationRunEnd, excerpt, liveStatus, MAX_CONSECUTIVE_FAILURES, SKIP_FOR_BLOCK } from "./routines.js";
 
 export type WebhookRow = typeof webhooks.$inferSelect;
 export type WebhookEventRow = typeof webhookEvents.$inferSelect;
+
+type InboxNotice = { notice: string; accountId: string };
+
+// Called under the webhook row lock, after deduplication. Never cross a read
+// marker or another chat item. Bind the first receipt to the page and the chat
+// row without retaining the Facebook account id or any reader information.
+async function appendToUnreadNotice(tx: DbOrTx, threadId: string, hook: WebhookRow, inbox: InboxNotice, now: Date) {
+  const [last] = await tx.select().from(messages)
+    .where(eq(messages.threadId, threadId))
+    .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
+  if (!last || last.webhookId !== hook.id || last.senderBotId !== hook.botId || last.kind !== "chat" ||
+      last.senderType !== "bot" || last.status !== "complete" || last.runId) return;
+  const current = parseRelayNotice(last.text);
+  if (!current || relayNoticeText(current.label, current.url) !== inbox.notice) return;
+
+  const noticeKey = sha256(JSON.stringify([inbox.accountId, last.id]));
+  const [first] = await tx.select({ id: webhookEvents.id }).from(webhookEvents).where(and(
+    eq(webhookEvents.webhookId, hook.id),
+    gt(webhookEvents.receivedAt, new Date(now.getTime() - RELAY_BURST_MS)),
+    eq(webhookEvents.result, inbox.notice),
+    sql`${webhookEvents.body}::jsonb ->> 'noticeKey' = ${noticeKey}`,
+  )).limit(1);
+  if (!first) return;
+  const [updated] = await tx.update(messages)
+    .set({ text: relayNoticeText(current.label, current.url, current.count + 1), updatedAt: sql`clock_timestamp()` })
+    .where(and(eq(messages.id, last.id), sql`not exists (
+      select 1 from ${threadReads} where ${threadReads.threadId} = ${threadId}
+        and ${threadReads.userId} = ${hook.ownerId} and ${threadReads.lastReadAt} >= ${messages.createdAt}
+    )`)).returning();
+  return updated;
+}
 
 /** Largest body accepted on POST /hooks/:id (413 above). */
 export const WEBHOOK_MAX_BODY_BYTES = 256 * 1024;
@@ -327,7 +359,7 @@ export class WebhookService {
       if (secret === this.dummySecret || relay.kind === "invalid") return unauthorized("Ogiltig Relay-leverans.");
       // Test and non-inbox events do not create a chat message or consume an event slot.
       if (relay.kind !== "message") return { statusCode: 200, body: { status: "skipped", eventId: relay.kind } };
-      return this.deliverVerified(row.id, relay.eventId, relay.body, sha256(signed), row.secretEnc, relay.notice);
+      return this.deliverVerified(row.id, relay.eventId, relay.body, sha256(signed), row.secretEnc, relay);
     }
     const valid = sameSignature(signWebhook(secret, timestamp, raw), signature) && !!row && secret !== this.dummySecret;
     if (!valid) return unauthorized("Ogiltig eller saknad signatur.");
@@ -340,8 +372,8 @@ export class WebhookService {
     return this.deliverVerified(row!.id, eventId, raw, sha256(signature), row!.secretEnc);
   }
 
-  private async deliverVerified(id: string, eventId: string, raw: Buffer, signatureHash: string, verifiedKey: string, notice?: string): Promise<DeliveryOutcome> {
-    const out = await this.accept(id, eventId, raw, { test: false, signatureHash, verifiedKey, notice });
+  private async deliverVerified(id: string, eventId: string, raw: Buffer, signatureHash: string, verifiedKey: string, inbox?: InboxNotice): Promise<DeliveryOutcome> {
+    const out = await this.accept(id, eventId, raw, { test: false, signatureHash, verifiedKey, inbox });
     switch (out.kind) {
       case "not_found":
         return unauthorized("Ogiltig eller saknad signatur.");
@@ -361,16 +393,17 @@ export class WebhookService {
     webhookId: string,
     eventId: string,
     raw: Buffer,
-    opts: { test: boolean; signatureHash?: string; verifiedKey?: string; notice?: string },
+    opts: { test: boolean; signatureHash?: string; verifiedKey?: string; inbox?: InboxNotice },
   ): Promise<{ kind: "not_found" | "paused" | "duplicate" } | { kind: "rate_limited"; limit: number } | { kind: "event"; event: WebhookEventRow }> {
     const now = this.now();
     let started: { threadId: string; bot: BotRow; message: MessageRow } | null = null;
+    let updatedNotice = false;
     let hookRow: WebhookRow | null = null;
     const out = await this.app.db
       .transaction(async (tx) => {
         // One delivery at a time per trigger: the duplicate check and the hourly count hold.
         const [hook] = await tx.select().from(webhooks).where(eq(webhooks.id, webhookId)).for("update");
-        if (!hook || !!hook.relayInbox !== !!opts.notice || (opts.verifiedKey && hook.secretEnc !== opts.verifiedKey))
+        if (!hook || !!hook.relayInbox !== !!opts.inbox || (opts.verifiedKey && hook.secretEnc !== opts.verifiedKey))
           return { kind: "not_found" as const };
         hookRow = hook;
         if (hook.paused) return { kind: "paused" as const };
@@ -420,14 +453,19 @@ export class WebhookService {
             .returning();
           return { kind: "event" as const, event: event! };
         }
-        if (opts.notice) {
-          // A Messenger ping does not run a model or tools. Only server-built
-          // navigation and a plain page label enter the bot's conversation.
-          const text = opts.notice;
+        if (opts.inbox) {
+          // Store only the page and link in chat. The owner's private preview
+          // is fetched separately from Relay using these signed receipts.
+          const text = opts.inbox.notice;
+          const threadId = await privateThreadId(tx, bot.id);
+          const existing = await appendToUnreadNotice(tx, threadId, hook, opts.inbox, now);
+          const message = existing ?? await insertMessageRow(tx, { threadId, senderType: "bot", senderBotId: bot.id, text, webhookId: hook.id });
+          updatedNotice = !!existing;
+          const noticeKey = existing ? undefined : sha256(JSON.stringify([opts.inbox.accountId, message.id]));
+          base.body = JSON.stringify({ ...JSON.parse(base.body), noticeId: message.id, noticeKey });
+          base.bodyBytes = Buffer.byteLength(base.body);
           const [event] = await tx.insert(webhookEvents)
             .values({ ...base, status: "completed", startedAt: now, endedAt: now, result: text }).returning();
-          const threadId = await privateThreadId(tx, bot.id);
-          const message = await insertMessageRow(tx, { threadId, senderType: "bot", senderBotId: bot.id, text, webhookId: hook.id });
           started = { threadId, bot, message };
           return { kind: "event" as const, event: event! };
         }
@@ -471,7 +509,8 @@ export class WebhookService {
       });
     }
     if (s) {
-      publishMessageCreated(this.app, s.bot, s.message);
+      if (updatedNotice) publishMessageCompleted(this.app, s.bot, s.message);
+      else publishMessageCreated(this.app, s.bot, s.message);
       if (!hook?.relayInbox) await this.app.engine.drain(s.threadId);
     }
     await this.publishEvent(out.event.id);

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.41",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Läs Messenger direkt i chatten",
+    "changes": [
+      "Rille visar avsändare, meddelandetext och förhandsvisningar av bilder och dekaler. Hela tråden finns kvar i Relay.",
+      "Flera snabba meddelanden från samma tråd samlas i ett kort. Om samma dekal kommer flera gånger visas den en gång med antal."
+    ]
+  },
+  {
     "version": "0.1.40",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

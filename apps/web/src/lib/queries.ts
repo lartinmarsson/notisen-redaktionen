@@ -13,6 +13,7 @@ import {
 } from "@tanstack/react-query";
 import {
   ACTIVE_RUN_STATUSES,
+  parseRelayNotice,
   type AdminUser,
   type MeResponse,
   type Approval,
@@ -642,6 +643,11 @@ function messageAhead(held: Message, fetched: Message): boolean {
 
 /** A late page or message.completed must not re-open a decision made in this or another tab. */
 export function keepReportDecision(held: Message, next: Message): Message {
+  // Concurrent deliveries can complete out of order, including a late first page.
+  if (held.webhookId && held.webhookId === next.webhookId && held.senderType === "bot" && held.text !== next.text) {
+    const a = parseRelayNotice(held.text), b = parseRelayNotice(next.text);
+    if (a && b && a.url === b.url && a.count > b.count) return held;
+  }
   const previous = held.reportDecision;
   const incoming = next.reportDecision;
   if (previous?.options.some(o => o.id === "hide_comment") && incoming?.options.some(o => o.id === "check_comment")) {

@@ -18,24 +18,29 @@ const testSchema = z.object({ success: z.literal(true), statusCode: z.literal(20
 
 export class RelaySetupError extends Error {}
 
-/** Server-side only. The hub and Relay retain the same signing key. Neither
- * it nor the personal Relay key is sent to chat, audit events or stdout. */
-export async function connectRelayInbox(db: Db, config: Pick<Config, "webOrigin" | "secretsKey">,
-  options: { botId: string; ownerName: string; botName: string; register: boolean }, request = fetch) {
-  if (config.webOrigin !== "https://stringer.notisenmedia.se") throw new RelaySetupError("Kontrollera Stringers publika adress.");
+export async function relayAccess(db: Db, botId: string, identity: { ownerId: string } | { botName: string; ownerName: string }) {
   const access = await db.select({ ownerId: bots.ownerId, key: connectorConnections.secretEnc })
     .from(bots).innerJoin(users, eq(users.id, bots.ownerId))
     .innerJoin(botConnectors, eq(botConnectors.botId, bots.id))
     .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
     .innerJoin(connectorConnections, and(eq(connectorConnections.connectorId, connectors.id),
       eq(connectorConnections.userId, bots.ownerId)))
-    .where(and(eq(bots.id, options.botId), eq(bots.name, options.botName), eq(users.name, options.ownerName),
+    .where(and(eq(bots.id, botId), "ownerId" in identity ? eq(bots.ownerId, identity.ownerId) :
+      and(eq(bots.name, identity.botName), eq(users.name, identity.ownerName)),
       eq(bots.archived, false), isNull(users.deactivatedAt), eq(connectors.slug, "relay"),
       eq(connectors.enabled, true), eq(connectors.kind, "remote"), eq(connectors.url, origin + "/mcp"),
       eq(connectors.authMode, "user_secret"), eq(connectorConnections.status, "connected"),
       eq(botConnectors.access, "read_write")));
-  const source = access[0];
-  if (access.length !== 1 || !source?.key) throw new RelaySetupError("Kontrollera botens ägare och anslutning till Notisen Relay.");
+  return access.length === 1 ? access[0] : undefined;
+}
+
+/** Server-side only. The hub and Relay retain the same signing key. Neither
+ * it nor the personal Relay key is sent to chat, audit events or stdout. */
+export async function connectRelayInbox(db: Db, config: Pick<Config, "webOrigin" | "secretsKey">,
+  options: { botId: string; ownerName: string; botName: string; register: boolean }, request = fetch) {
+  if (config.webOrigin !== "https://stringer.notisenmedia.se") throw new RelaySetupError("Kontrollera Stringers publika adress.");
+  const source = await relayAccess(db, options.botId, options);
+  if (!source?.key) throw new RelaySetupError("Kontrollera botens ägare och anslutning till Notisen Relay.");
   const auth = "Bearer " + decryptSecret(source.key, config.secretsKey);
   const api = async (path: "/settings" | "/test", body?: Record<string, unknown>) => {
     const response = await request(origin + "/v1/webhooks" + path, {

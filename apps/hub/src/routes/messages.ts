@@ -11,6 +11,8 @@ import {
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth/sessions.js";
+import { z } from "zod";
+import { relayPreview } from "../automation/relay-preview.js";
 import type { AppContext } from "../context.js";
 import { messageFeedback } from "../db/schema.js";
 import { badRequest, forbidden } from "../lib/errors.js";
@@ -30,6 +32,14 @@ import { attachments } from "../files/workspace.js";
 
 export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): void {
   const { db } = ctx;
+
+  app.post("/bots/:id/relay-preview", async (req, reply) => {
+    const user = requireUser(req);
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
+    const { ids } = parse(z.object({ ids: z.array(z.uuid()).min(1).max(100) }).strict(), req.body);
+    reply.header("Cache-Control", "private, no-store");
+    return relayPreview(ctx, bot.id, user.id, ids);
+  });
 
   app.get("/bots/:id/messages", async (req): Promise<MessagesResponse> => {
     const user = requireUser(req);

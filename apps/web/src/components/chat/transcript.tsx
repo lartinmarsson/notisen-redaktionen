@@ -15,6 +15,8 @@ import { ExchangeRow } from "../exchanges/exchange-row";
 import { HandoffRow } from "../exchanges/handoff-row";
 import { isStep, type StepItem, stepRunId, STEPS_IN_CHAT_KEY, TypingRow } from "./run-steps";
 import type { TimelineItem } from "./use-timeline";
+import { groupRelayNotices } from "./relay-groups";
+import { RelayCard } from "./relay-card";
 
 /** The wrapper of one transcript item (message, tool row, card) by its item id. */
 function itemNode(scroller: HTMLElement, id: string): HTMLElement | null {
@@ -75,7 +77,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     empty,
     groupNames,
     threadKey,
-    items: allItems,
+    items: originalItems,
     messages,
     loading,
     error,
@@ -109,6 +111,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   const prevFirstTop = useRef<number | null>(null);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const { items: allItems, groups, anchors } = useMemo(() => groupRelayNotices(originalItems), [originalItems]);
   // An automatic run can become a direct conversation when its owner steers it.
   const steeredRuns = useMemo(() => new Set(messages.filter(m => m.senderType === "user" && m.steered && m.runId).map(m => m.runId)), [messages]);
 
@@ -170,7 +173,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     ref,
     () => ({
       scrollToMessage: (id: string) => {
-        const node = document.getElementById(`msg-${id}`);
+        const node = document.getElementById(`msg-${anchors.get(id) ?? id}`);
         if (!node) return false;
         atBottom.current = false;
         node.scrollIntoView({ block: "center" });
@@ -178,7 +181,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
       },
       scrollToBottom,
     }),
-    [scrollToBottom],
+    [scrollToBottom, anchors],
   );
 
   // Before paint: keep position when older items were prepended, else follow the bottom.
@@ -325,6 +328,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
             }
           }
           const newDay = !prev || !sameDay(prev.at, item.at);
+          const relay = item.kind === "message" ? groups.get(item.message.id) : undefined;
           const continued =
             !newDay &&
             item.kind === "message" &&
@@ -342,7 +346,10 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
                   <span className="h-px flex-1 bg-line" />
                 </div>
               )}
-              {item.kind === "message" ? (
+              {relay && item.kind === "message" ? (
+                <RelayCard group={relay} bot={speakerFor(item.message)} at={item.at}
+                  highlighted={!!highlightId && relay.ids.includes(highlightId)} />
+              ) : item.kind === "message" ? (
                 <MessageItem
                   message={item.message}
                   bot={speakerFor(item.message)}
