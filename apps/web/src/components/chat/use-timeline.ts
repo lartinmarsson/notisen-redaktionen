@@ -11,7 +11,7 @@ export type TimelineItem =
   /** `run`: set on the final answer of a run (its tier, model and self-check are shown under it). */
   /** `important`: a person's message sent as Viktigt (Message.important). */
   | { kind: "message"; id: string; at: string; message: Message; steered: boolean; important: boolean; run?: Run }
-  | { kind: "tool"; id: string; at: string; toolCall: ToolCall }
+  | { kind: "tool"; id: string; at: string; toolCall: ToolCall; runStatus?: Run["status"] }
   /** ask_bot: the question to another bot, shown as an exchange row. */
   | { kind: "exchange"; id: string; at: string; toolCall: ToolCall }
   /** hand_off: the task handed to another bot, shown as a hand-over row. */
@@ -102,9 +102,12 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
 
     // Login requests of the runs loaded here (the list holds all of yours): the card stands in
     // for the browser_request_login row; a call that failed before asking keeps its row.
-    const runIds = new Set<string>();
-    for (const p of pages) for (const r of p.runs) runIds.add(r.id);
-    const ownLogins = (logins.data ?? []).filter((l) => runIds.has(l.runId));
+    const runs = new Map<string, Run>();
+    for (const p of pages) for (const r of p.runs) {
+      const previous = runs.get(r.id);
+      if (!previous || previous.updatedAt < r.updatedAt) runs.set(r.id, r);
+    }
+    const ownLogins = (logins.data ?? []).filter((l) => runs.has(l.runId));
     const loginRuns = new Set(ownLogins.map((l) => l.runId));
 
     const byApproval = new Map<string, ToolCall>();
@@ -121,11 +124,11 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       } else if (t.tool === "hand_off" && (t.exchangeId || !t.approvalId)) {
         if (inRange(t.createdAt)) out.push({ kind: "handoff", id: `h-${t.id}`, at: t.createdAt, toolCall: t });
       } else if (t.approvalId) continue;
-      else if (inRange(t.createdAt)) out.push({ kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t });
+      else if (inRange(t.createdAt)) out.push({
+        kind: "tool", id: `t-${t.id}`, at: t.createdAt, toolCall: t, runStatus: runs.get(t.runId)?.status,
+      });
     }
     // Each run's final answer: its last bot message that was not replaced by a corrected one.
-    const runs = new Map<string, Run>();
-    for (const p of pages) for (const r of p.runs) runs.set(r.id, r);
     const finalOf = new Map<string, string>();
     for (const m of messages) {
       if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m.id);

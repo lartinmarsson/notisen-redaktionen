@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { and, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { ownRecipient } from "../collab/recipient.js";
@@ -8,7 +8,8 @@ import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, exchanges, routineRuns, routines, runs, threadParticipants, threads, toolCalls } from "../db/schema.js";
 import { sha256 } from "../lib/crypto.js";
 import { isPublicAddress } from "../lib/ssrf.js";
-import { editorialOperation } from "./editorial.js";
+import { editorialOperation, publicationKey, riksLinkHash } from "./editorial.js";
+import { followupReasons } from "./news-reasons.js";
 import { handoffParent } from "./editorial-origin.js";
 import type { Invocation } from "./gateway.js";
 import type { RegisteredTool } from "./types.js";
@@ -136,21 +137,46 @@ function sourced(sources: unknown, link: Link) {
 }
 
 async function priorArticle(db: DbOrTx, m: NewsMandate, inv: Invocation, link: Link, article: string) {
-  if (!m.allowFollowups) return false;
-  const reads = await db.select({ run: toolCalls.runId, ref: toolCalls.editorial, at: toolCalls.createdAt }).from(toolCalls)
+  if (!m.allowFollowups) return deny(followupReasons.disabled);
+  const reads = await db.select({ run: toolCalls.runId, bot: toolCalls.botId, ref: toolCalls.editorial, at: toolCalls.createdAt }).from(toolCalls)
     .where(and(inArray(toolCalls.runId, [link.parent, inv.runId]), eq(toolCalls.connectorId, m.riksConnectorId),
-      eq(toolCalls.outcome, "ok"), isNotNull(toolCalls.editorial)));
-  const matches = reads.filter(r => (r.run !== link.parent || r.at <= link.created) &&
-    r.ref?.ownerId === m.ownerId && r.ref.action === "inspect" &&
-    r.ref.site === "riks" && r.ref.article === article && categoryOk(m, r.ref.category) && r.ref.linkHash);
-  const links = [...handoffLinks(link)];
-  if (!links.some(url => [inv.runId, link.parent].every(run => matches.some(r => r.run === run && r.ref?.linkHash === sha256(url))))) return false;
+      eq(toolCalls.outcome, "ok"), isNotNull(toolCalls.editorial)))
+    .orderBy(sql`${toolCalls.createdAt} desc`);
+  const matches = reads.filter(r => r.ref?.ownerId === m.ownerId && r.ref.action === "inspect" &&
+    r.ref.site === "riks" && r.ref.article === article && r.ref.linkHash);
+  const before = matches.find(r => r.run === link.parent && r.bot === m.sourceBotId && r.at <= link.created)?.ref;
+  const after = matches.find(r => r.run === inv.runId && r.bot === m.targetBotId)?.ref;
+  if (!before) return deny(followupReasons.source);
+  if (!after) return deny(followupReasons.editor);
+  if (!categoryOk(m, before.category) || before.category !== after.category || before.linkHash !== after.linkHash ||
+      ![...handoffLinks(link)].some(url => riksLinkHash(url) === before.linkHash)) return deny(followupReasons.mismatch);
   const [prior] = await db.select({ id: toolCalls.id }).from(toolCalls)
     .where(and(eq(toolCalls.botId, m.targetBotId), ne(toolCalls.runId, inv.runId), eq(toolCalls.connectorId, m.riksConnectorId),
       lte(toolCalls.createdAt, link.created), eq(toolCalls.outcome, "ok"),
       sql`${toolCalls.editorial} @> ${JSON.stringify({ ownerId: m.ownerId, site: "riks", action: "publish", article })}::jsonb`))
     .limit(1);
-  return !!prior;
+  if (prior) return permit;
+
+  // Older direct publications did not store an article id. Require two fresh
+  // CMS reads with the same publication fingerprint, and a unique successful
+  // create by this editor covering that exact server publication timestamp.
+  // A prior edit, a matching headline or a model-supplied id never suffices.
+  if (!before.publicationKey || before.publicationKey !== after.publicationKey ||
+      before.publishedAtMs === undefined || before.publishedAtMs !== after.publishedAtMs ||
+      before.publishedAtMs > link.created.getTime()) return deny(followupReasons.prior);
+  const published = new Date(before.publishedAtMs);
+  const legacy = await db.select({ event: sql<unknown>`${toolCalls.arguments}->>'event_id'`,
+    author: sql<unknown>`${toolCalls.arguments}->>'author_slug'`, category: sql<unknown>`${toolCalls.arguments}->>'category'` })
+    .from(toolCalls).innerJoin(connectorTools, and(eq(connectorTools.connectorId, toolCalls.connectorId),
+      eq(connectorTools.modelName, toolCalls.tool), eq(connectorTools.name, "create_article")))
+    .where(and(eq(toolCalls.botId, m.targetBotId), eq(toolCalls.connectorId, m.riksConnectorId),
+      eq(toolCalls.outcome, "ok"), isNull(toolCalls.editorial), ne(toolCalls.runId, inv.runId),
+      lte(toolCalls.createdAt, published), gte(toolCalls.finishedAt, published), lte(toolCalls.finishedAt, link.created),
+      sql`${toolCalls.arguments}->>'status' = 'published' and not (${toolCalls.arguments} ? 'published_at')`))
+    .limit(2);
+  const [created] = legacy;
+  return legacy.length === 1 && created && publicationKey(created.event, created.author, created.category) === before.publicationKey
+    ? permit : deny(followupReasons.prior);
 }
 
 export type NewsDecision = { allow: true; recipient?: string } | { allow: false; reason: string };
@@ -226,7 +252,8 @@ export async function newsDecision(
     deny("Bara det verifierade utkastet från den här överlämningen får publiceras.");
   if (op === "riks.update" && args.sources !== undefined && !sourced(args.sources, link))
     return deny("Källorna måste innehålla en giltig originalkälla från överlämningen.");
-  if (op === "riks.update" && only(args, [...fields, "id", "mark_updated"]) &&
-      (fresh || (!drafts.length && await priorArticle(db, m, inv, link, id)))) return permit;
-  return deny("Artikelns identitet kunde inte styrkas i båda leden. Ändra inget och skapa ingen dubblett.");
+  if (op !== "riks.update" || !only(args, [...fields, "id", "mark_updated"])) return deny(followupReasons.fields);
+  if (fresh) return permit;
+  if (drafts.length) return deny(followupReasons.draft);
+  return priorArticle(db, m, inv, link, id);
 }

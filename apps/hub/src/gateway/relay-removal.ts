@@ -1,7 +1,8 @@
 import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { reportContext, reportTakedown } from "../automation/report-context.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, connectors, connectorTools, exchanges, messages, runs, toolCalls } from "../db/schema.js";
+import { bots, connectors, connectorTools, exchanges, messages, reportCases, runs, toolCalls } from "../db/schema.js";
 import { editorialOrigin, ownerDelegation } from "./editorial-origin.js";
 import { hasRelayArticle } from "./relay-history.js";
 import { olderDuplicateRequest } from "./relay-duplicate-command.js";
@@ -49,6 +50,9 @@ export function removalRequest(text: string): Target | null {
   }
   const exact = /^(?:(?:(?:facebook|fb)[ -]?)?(?:inlägget|posten) )?(?:(?:med )?relay[ -]?id:? )?([a-f0-9]{24})$/.exec(what);
   if (exact) return { type: "post", value: exact[1]! };
+  // The owner must explicitly order the second takedown as well. A request
+  // to notify Relay or to check a post is not an instruction to remove it.
+  if (reportTakedown(command) === "both") return { type: "case" };
   if (post.test(what) ||
     /^(?:den här )?artikeln(?: och| även)? (?:på |från )?(?:facebook|fb)(?:[ -]?(?:inlägget|posten))?$/u.test(what) ||
     /^(?:omgående |snabbt |direkt |nu )?och be (?:rille|relay) (?:att )?ta (?:bort|ned|ner)(?: (?:det|inlägget))?$/.test(what)) {
@@ -59,15 +63,34 @@ export function removalRequest(text: string): Target | null {
 
 export async function unpublishedArticle(db: DbOrTx, runId: string) {
   // The target comes from a successful CMS action in this owner's run, not the bot's summary.
-  const calls = await db.select({ args: toolCalls.arguments }).from(toolCalls)
+  const calls = await db.select({
+    args: toolCalls.arguments, botId: toolCalls.botId, ownerId: messages.senderUserId,
+    report: reportCases.id, orderedAt: messages.createdAt, at: toolCalls.createdAt,
+    finished: toolCalls.finishedAt,
+  }).from(toolCalls)
+    .innerJoin(runs, and(eq(runs.id, toolCalls.runId), eq(runs.botId, toolCalls.botId)))
+    .leftJoin(messages, eq(messages.id, runs.triggerMessageId))
+    .leftJoin(reportCases, eq(reportCases.messageId, messages.replyToId))
     .innerJoin(connectors, eq(connectors.id, toolCalls.connectorId))
     .innerJoin(connectorTools, and(eq(connectorTools.connectorId, connectors.id), eq(connectorTools.modelName, toolCalls.tool)))
     .where(and(eq(toolCalls.runId, runId), eq(toolCalls.outcome, "ok"), eq(connectors.kind, "remote"),
       eq(connectors.url, "https://hub.notisen.se/api/mcp"), eq(connectorTools.name, "article_publish"),
       eq(connectorTools.reviewed, true), eq(connectorTools.contentHash, connectorTools.reviewedHash))).limit(2);
-  if (calls.length !== 1 || calls[0]!.args.published !== false) return null;
-  const value = articleUrl(calls[0]!.args.article);
-  return value ? { type: "article" as const, value } : null;
+  const call = calls[0];
+  if (!call || calls.length !== 1 || call.args.published !== false) return null;
+  const url = articleUrl(call.args.article);
+  if (!call.report) return url ? { type: "article" as const, value: url } : null;
+
+  // A report reply can identify a UUID only through the server's signed-off
+  // snapshot. An explicit URL must match that same snapshot. Neither the bot's
+  // handoff text nor another article in the conversation can supply the target.
+  if (!call.orderedAt || !call.finished || call.at < call.orderedAt) return null;
+  const card = await reportContext(db, runId);
+  if (card?.order !== "both" || card.ownerId !== call.ownerId || card.botId !== call.botId) return null;
+  const value = articleUrl(card.article.url);
+  if (!value || !/^\d+$/u.test(card.article.externalId) || !value.endsWith("-" + card.article.externalId) ||
+      (call.args.article !== card.article.id && url !== value)) return null;
+  return { type: "article" as const, value };
 }
 
 // A fresh private "ta bort inlägget" can refer to the immediately preceding
@@ -127,7 +150,7 @@ async function authorizedTarget(db: DbOrTx, inv: Invocation, id: string, connect
   if (older && !order.reply && !order.files?.length) return recentDuplicate(db, inv, connectorId, older.value, order.at);
   const target = removalRequest(order.text);
   if (target?.type !== "case") return target;
-  return await unpublishedArticle(db, inv.runId) ?? previousCase(db, inv, id, order.at, connectorId);
+  return await unpublishedArticle(db, inv.runId) ?? (order.reply ? null : previousCase(db, inv, id, order.at, connectorId));
 }
 
 function object(raw: unknown): Args {

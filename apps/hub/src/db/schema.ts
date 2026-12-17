@@ -684,6 +684,8 @@ export const toolCalls = pgTable(
     editorial: jsonb("editorial").$type<{
       ownerId: string; site: "hub" | "riks" | "bild"; action: "draft" | "update" | "publish" | "upload" | "inspect";
       article: string; imageHash?: string; linkHash?: string; category?: string;
+      /** Optional evidence from a live Riks read for legacy direct publications. */
+      publicationKey?: string; publishedAtMs?: number;
     }>(),
     createdAt: createdAt(),
     finishedAt: ts("finished_at"),

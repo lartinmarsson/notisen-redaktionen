@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectorTools, exchanges, routineRuns, routines, runs, threadParticipants, threads, toolCalls } from "../db/schema.js";
 import { insertMessageRow } from "../services/messages.js";
+import { followupReason } from "../gateway/news-reasons.js";
 import type { RunRow } from "../services/serialize.js";
 
 export const BLOCKED_NEWS = "Nyhetsuppdraget blev inte klart. ";
@@ -68,6 +69,8 @@ const labels: Record<string, string> = {
 function safeReason(error: string | null, outcome: string) {
   if (outcome === "error") return "verktygsanropet misslyckades";
   if (outcome === "denied") return "ägaren nekade åtgärden";
+  const detail = followupReason(error);
+  if (detail) return detail;
   if (error?.includes("efter kvitterad")) return "överlämningen har inte kvitterats av rätt mottagare";
   if (error?.includes("Artikelns identitet")) return "befintlig artikel kunde inte styrkas i båda leden";
   if (error?.includes("originalkälla från överlämningen")) return "utkastet eller källorna stämde inte med överlämningen";

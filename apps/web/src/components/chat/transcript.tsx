@@ -299,16 +299,22 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
           const prev = items[i - 1];
           // Many tool rows in a row are gathered under one line (tool-group.tsx): drawn at the first, skipped at the rest.
           if (item.kind === "tool") {
+            const sameRun = (other: TimelineItem | undefined) =>
+              other?.kind === "tool" && other.toolCall.runId === item.toolCall.runId;
             let a = i;
-            while (a > 0 && items[a - 1]!.kind === "tool") a--;
+            while (sameRun(items[a - 1])) a--;
             let b = i;
-            while (b + 1 < items.length && items[b + 1]!.kind === "tool") b++;
+            while (sameRun(items[b + 1])) b++;
             if (b - a + 1 >= TOOL_GROUP_MIN) {
               if (i !== a) return null;
               const calls = items.slice(a, b + 1).flatMap((x) => (x.kind === "tool" ? [x.toolCall] : []));
+              // A failed handoff can end with tools and no answer. Being the last
+              // visible group is not evidence that the bot is still working.
+              const ended = item.runStatus === "completed" || item.runStatus === "failed" || item.runStatus === "stopped";
+              const status = item.runStatus ?? (activeRunIds?.has(item.toolCall.runId) ? "running" : undefined);
               return (
                 <div key={item.id} className="flex flex-col gap-3" data-item-id={item.id}>
-                  <ToolGroup toolCalls={calls} working={b === items.length - 1 && !hasNewer} />
+                  <ToolGroup toolCalls={calls} status={ended || (b === items.length - 1 && !hasNewer) ? status : undefined} />
                 </div>
               );
             }

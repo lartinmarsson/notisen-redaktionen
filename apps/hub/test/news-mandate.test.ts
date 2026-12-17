@@ -8,6 +8,7 @@ import * as schema from "../src/db/schema.js";
 import { editorialReceipt } from "../src/gateway/editorial.js";
 import type { Invocation } from "../src/gateway/gateway.js";
 import { grantNewsMandate, newsDecision } from "../src/gateway/news-mandate.js";
+import { followupReasons } from "../src/gateway/news-reasons.js";
 import type { RegisteredTool } from "../src/gateway/types.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { TEST_DATABASE_URL } from "./support/env.js";
@@ -136,6 +137,73 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       expect(await pass(editor, edit, { id: old, sources: [{ url }] })).toBe(false);
       expect(await pass(editor, edit, { id: old, sources: data.sources })).toBe(true);
       expect(await pass(editor, publish, { id: old })).toBe(false);
+      expect(await newsDecision(db, editor, edit, { id: old, title: "Nytt", status: "draft" }))
+        .toEqual({ allow: false, reason: followupReasons.fields });
+
+      // Another article, originally published in one create_article call. The
+      // handoff and CMS use equivalent public links. Each bot reads it afresh.
+      const liveId = id(), beforeId = id(), afterId = id(), createId = id();
+      const page = "https://notisen.se/sverige/direkt";
+      const alias = "https://www.notisen.se/sverige/direkt/";
+      const published = new Date(+priorAt - 1000);
+      const args = { status: "published", category: "sverige", event_id: id(), author_slug: "test" };
+      const live = { ...args, id: liveId, url: page, visible_to_readers: true, published_at: published.toISOString() };
+      const readLive = (query: Record<string, unknown>, changes = {}) =>
+        editorialReceipt("riks.inspect", query, JSON.stringify({ article: { ...live, ...changes } }), ownerId);
+      const follow = () => newsDecision(db, editor, edit, { id: liveId, title: "Fortsättning" });
+      const noPrior = { allow: false, reason: followupReasons.prior };
+      await db.update(exchanges).set({ question: "Följ upp " + alias }).where(eq(exchanges.id, exchangeId));
+      await db.insert(toolCalls).values([
+        { ...inspect, id: beforeId, modelCallId: id(), runId: parent!.id, botId: sourceBotId,
+          createdAt: priorAt, arguments: { url: alias }, editorial: readLive({ url: alias }) },
+        { ...inspect, id: afterId, modelCallId: id(), arguments: { id: liveId }, editorial: readLive({ id: liveId }) },
+      ]);
+      expect(await follow()).toEqual(noPrior);
+      const direct = editorialReceipt("riks.draft", args, JSON.stringify({ article: live }), ownerId);
+      expect(direct).toMatchObject({ action: "publish", site: "riks", article: liveId, ownerId });
+      const legacy = { ...action, runId: previous!.id, tool: create.name, arguments: args,
+        createdAt: new Date(+published - 1000), finishedAt: priorAt, editorial: null };
+      await db.insert(toolCalls).values({ ...legacy, id: createId, modelCallId: id(), editorial: direct });
+      expect(await follow()).toEqual({ allow: true });
+
+      // Legacy rows lack the receipt. Only a single matching successful
+      // publication spanning the exact CMS timestamp may stand in for it.
+      const previousCall = (patch: Partial<typeof toolCalls.$inferInsert> = {}) =>
+        db.update(toolCalls).set({ ...legacy, ...patch }).where(eq(toolCalls.id, createId));
+      await previousCall();
+      expect(await follow()).toEqual({ allow: true });
+      for (const patch of [
+        { outcome: "error" }, { outcome: "refused" }, { tool: edit.name },
+        { botId: sourceBotId, runId: parent!.id },
+        { createdAt: new Date(+published + 1) }, { finishedAt: new Date(+published - 1) },
+        { arguments: { ...args, event_id: id() } }, { arguments: { ...args, author_slug: "annan" } },
+        { arguments: { ...args, category: "blaljus" } }, { arguments: { ...args, status: "draft" } },
+        { arguments: { ...args, published_at: live.published_at } },
+      ] satisfies Partial<typeof toolCalls.$inferInsert>[]) {
+        await previousCall(patch);
+        expect(await follow(), JSON.stringify(patch)).toEqual(noPrior);
+      }
+      await previousCall();
+      for (const changes of [{ event_id: id() }, { author_slug: "annan" },
+        { published_at: new Date(+published + 1).toISOString() }, { published_at: null }]) {
+        await db.update(toolCalls).set({ editorial: readLive({ id: liveId }, changes) }).where(eq(toolCalls.id, afterId));
+        expect(await follow(), JSON.stringify(changes)).toEqual(noPrior);
+      }
+      await db.update(toolCalls).set({ editorial: readLive({ id: liveId }, { category: "blaljus" }) })
+        .where(eq(toolCalls.id, afterId));
+      expect(await follow()).toEqual({ allow: false, reason: followupReasons.mismatch });
+      await db.update(toolCalls).set({ editorial: readLive({ id: liveId }), outcome: "error" }).where(eq(toolCalls.id, afterId));
+      expect(await follow()).toEqual({ allow: false, reason: followupReasons.editor });
+      await db.update(toolCalls).set({ outcome: "ok" }).where(eq(toolCalls.id, afterId));
+      await db.update(toolCalls).set({ botId: targetBotId }).where(eq(toolCalls.id, beforeId));
+      expect(await follow()).toEqual({ allow: false, reason: followupReasons.source });
+      await db.update(toolCalls).set({ botId: sourceBotId }).where(eq(toolCalls.id, beforeId));
+      const duplicate = id();
+      await db.insert(toolCalls).values({ ...legacy, id: duplicate, modelCallId: id(), outcome: "error" });
+      expect(await follow()).toEqual({ allow: true });
+      await db.update(toolCalls).set({ outcome: "ok" }).where(eq(toolCalls.id, duplicate));
+      expect(await follow()).toEqual(noPrior);
+
       await db.update(exchanges).set({ question: "Följ upp ett annat uppslag" }).where(eq(exchanges.id, exchangeId));
       expect(await pass(editor, edit, { id: old, title: "Nytt" })).toBe(false);
       await db.insert(toolCalls).values({ ...action, modelCallId: id(), tool: create.name,
@@ -170,9 +238,26 @@ it("retains a server article reference only for the exact published article id a
     editorialReceipt("riks.inspect", { id: identity }, JSON.stringify({ article: value }), ownerId);
   const live = { ...article, visible_to_readers: true };
   expect(read(article.id, live)?.linkHash).toBe(sha256(url));
+  const byUrl = (query: Record<string, unknown>) =>
+    editorialReceipt("riks.inspect", query, JSON.stringify({ article: live }), ownerId);
+  expect(byUrl({ url: url.replace("://", "://www.") + "/" })).toEqual(read(article.id, live));
+  expect(byUrl({ id: article.id, url })).toEqual(read(article.id, live));
+  for (const query of [{}, { id: id(), url }, { id: article.id, url: url + "-annan" },
+    { url: url + "?preview=1" }, { url: url.replace("notisen.se", "other.test") }])
+    expect(byUrl(query)).toBeUndefined();
   for (const visible_to_readers of [undefined, null, false, "true", 1, {}])
     expect(read(article.id, { ...article, visible_to_readers })).toBeUndefined();
   expect(read(id(), live)).toBeUndefined();
   expect(read(article.id, { ...live, url: url.replace("notisen.se", "other.test") })).toBeUndefined();
   expect(read(article.id, { ...live, status: "draft" })).toBeUndefined();
+});
+
+it("requires confirmation from both the direct publication request and the Riks response", () => {
+  const live = { id: id(), status: "published", visible_to_readers: true };
+  const receipt = (status: string, changes = {}) =>
+    editorialReceipt("riks.draft", { status }, JSON.stringify({ article: { ...live, ...changes } }), ownerId);
+  expect(receipt("published")).toEqual({ ownerId, site: "riks", action: "publish", article: live.id });
+  expect(receipt("draft")).toBeUndefined();
+  for (const changes of [{ visible_to_readers: false }, { visible_to_readers: "true" }, { status: "draft" },
+    { published: false }, { id: null }]) expect(receipt("published", changes)).toBeUndefined();
 });

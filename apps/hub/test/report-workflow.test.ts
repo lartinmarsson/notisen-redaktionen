@@ -7,6 +7,8 @@ import { processReports } from "../src/automation/reports.js";
 import { routineFacts } from "../src/automation/routine-facts.js";
 import { bots, messages, reportCases, routineRuns, routines, runs } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
+import * as reports from "../src/automation/reports.js";
+import { reportTakedown } from "../src/automation/report-context.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -127,7 +129,16 @@ async function setup(options: { stale?: boolean; uncertain?: boolean; review?: b
   });
   return {
     report, article, calls, model, input, botId, run: run!,
-    fakeGateway: () => vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call, reportTool }) => {
+    fakeGateway: () => vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call, reportTool, reportUnpublish, humanSourceMessageId, runId }) => {
+      if (reportUnpublish && call.name === "hub__article_publish" && humanSourceMessageId && !reportTool &&
+          runId !== run!.id && reportUnpublish.connectorId === grant.tools.hub__article!.id) {
+        const data = await read(call.name, JSON.parse(call.arguments));
+        return { kind: "result" as const, content: wrapToolResult(call.name, JSON.stringify(data)) };
+      }
+      if (call.name === "ask_bot" && humanSourceMessageId && runId !== run!.id) {
+        calls.push({ name: call.name, args: JSON.parse(call.arguments) });
+        return { kind: "result" as const, content: "Kontroll avslutad." };
+      }
       if (!grant.tools[call.name] || typeof reportTool !== "object" || reportTool.id !== grant.tools[call.name]!.id)
         throw Error("Missing test grant");
       const data = await read(call.name, JSON.parse(call.arguments));
@@ -175,9 +186,14 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   const sent = await db.select().from(messages).where(and(eq(messages.replyToId, id), eq(messages.senderUserId, owner.user.id)));
   expect(sent).toHaveLength(choice === "leave" ? 0 : 1);
   if (choice !== "leave") {
-    expect(sent[0]?.text).toContain(instruction ?? "Ändra enligt felanmälan");
-    expect(sent[0]?.text).toContain(f.article.id);
-    expect(sent[0]?.text).toContain(f.report.id);
+    if (instruction) {
+      expect(sent[0]?.text).toBe(instruction);
+    } else {
+      expect(sent[0]?.text).toContain("Ändra enligt felanmälan");
+      expect(sent[0]?.text).toContain(f.article.id);
+      expect(sent[0]?.text).toContain(f.report.id);
+      expect(sent[0]?.text).toContain("källan inte räcker");
+    }
     expect(sent[0]?.text).not.toContain(f.report.description);
     expect(sent[0]?.runId).not.toBe(f.run.id);
   }
@@ -185,14 +201,72 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   expect(f.report.status).toBe("pending");
 });
 
-it("keeps the card open and starts no task when another editor changed the article", async () => {
+it("keeps a takedown decision separate from an uncertain factual claim and carries the correct case into the model", async () => {
+  const recipient = randomUUID();
+  vi.spyOn(reports, "reportRelayRecipient").mockResolvedValue(recipient);
+  const f = await setup({ review: true, uncertain: true });
+  await f.process();
+  const [receipt] = await f.cases();
+  const id = receipt!.messageId!;
+  const db = t.hub.ctx.db;
+  f.fakeGateway();
+  await db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
+  const instruction = "Ta ner artikeln direkt och be relay ta ner också";
+  const before = t.script.requests.length;
+  t.script.push({ text: "Jag kontrollerar artikelns status." });
+  expect((await f.decision(owner, id, "other", instruction)).status).toBe(200);
+  await t.hub.ctx.engine.idle();
+  const [sent] = await db.select().from(messages).where(eq(messages.replyToId, id));
+  expect(sent?.text).toBe(instruction);
+  const input = JSON.stringify(t.script.requests.slice(before));
+  expect(input).toContain(instruction);
+  expect(input).toContain("Ärendekoppling från Stringer");
+  expect(input).toContain(f.article.id);
+  expect(input).toContain(f.report.id);
+  expect(input).toContain("avpublicering");
+  expect(input).not.toContain("källan inte räcker");
+  expect(f.writes()).toEqual(["hub__article_publish"]);
+  expect(f.calls.slice(-3)).toMatchObject([
+    { name: "hub__article_publish", args: { article: f.article.id, published: false } },
+    { name: "hub__article", args: { article: f.article.id } },
+    { name: "ask_bot", args: { recipient, context: f.article.url, question: expect.stringContaining("Ta bort Facebookinlägget") } },
+  ]);
+  expect((await f.decision(owner, id, "other", instruction)).status).toBe(200);
+  expect(f.writes()).toHaveLength(1);
+});
+
+it.each(["Ta ner artikeln direkt", "Avpublicera artikeln!"])("executes %s without a model or social handoff", async instruction => {
+  const f = await setup({ review: true, uncertain: true });
+  await f.process();
+  const [receipt] = await f.cases();
+  f.fakeGateway();
+  await t.hub.ctx.db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
+  const before = t.script.requests.length;
+  expect((await f.decision(owner, receipt!.messageId!, "other", instruction)).status).toBe(200);
+  await t.hub.ctx.engine.idle();
+  expect(f.article.isPublished).toBe(false);
+  expect(f.writes()).toEqual(["hub__article_publish"]);
+  expect(f.calls.at(-1)?.name).toBe("hub__article");
+  expect(f.calls.some(c => c.name === "ask_bot")).toBe(false);
+  expect(t.script.requests).toHaveLength(before);
+});
+
+it("never guesses an unconditional article takedown from a suggestion, condition or channel", () => {
+  for (const text of ["Ta ner artikeln om källan säger det", "Ta ner artikeln?", "Ta ner artikeln på Facebook",
+    "Ta ner artikeln direkt men vänta", "Ta ner artikeln och be relay kolla också", "Ta ner artikeln. Nej avvakta.",
+    "Läsaren skrev: Ta ner artikeln direkt", "Avpublicera artikeln och alla andra", "Ta ner artikeln\neller vänta"]) {
+    expect(reportTakedown(text)).toBeNull();
+  }
+});
+
+it.each(["apply", "other"])("keeps the card open and starts no task when another editor changed the article (%s)", async choice => {
   const f = await setup({ review: true });
   await f.process();
   const [receipt] = await f.cases();
   f.fakeGateway();
   f.article.title = "Redan ändrad";
   await t.hub.ctx.db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
-  const result = await f.decision(owner, receipt!.messageId!, "apply");
+  const result = await f.decision(owner, receipt!.messageId!, choice, choice === "other" ? "Ta ner artikeln direkt" : undefined);
   expect(result.status).toBe(400);
   expect(JSON.stringify(result.body)).toContain("ändrats");
   expect((await f.cases())[0]?.phase).toBe("waiting");

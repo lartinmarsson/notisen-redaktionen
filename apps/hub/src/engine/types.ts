@@ -32,7 +32,7 @@ export interface AgentEngine {
   modelCooldowns(): { modelId: string; until: string }[];
   /** Claim an owner decision atomically with a fresh private task, never steering another task. */
   handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
-    claimDecision?: (tx: DbOrTx) => Promise<void>): Promise<HandleMessageResult>;
+    claimDecision?: (tx: DbOrTx, runId: string) => Promise<void>): Promise<HandleMessageResult>;
   /** Continue a parked run after its approval was decided. */
   resume(runId: string, botId: string): void;
   stop(runId: string, kind?: StopKind): Promise<void>;

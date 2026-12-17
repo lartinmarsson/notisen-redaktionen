@@ -78,7 +78,8 @@ import { backgroundRun, publishableResult } from "../automation/background.js";
 import { missingArticleRead, newsFailure } from "../automation/news-outcome.js";
 import { type SlackPlan, readReports, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
 import { reportGrant, reportTools, reviewStart } from "../automation/report-mandate.js";
-import { processReports } from "../automation/reports.js";
+import { prepareReportTakedown, processReports, reportRelayRecipient } from "../automation/reports.js";
+import { reportContext, reportContextPrompt, reportTakedown } from "../automation/report-context.js";
 import { reviewSocialWatch } from "../automation/social-triage.js";
 import { offerSocialDecision, recoverSocial } from "../automation/social-decision.js";
 import { routineFacts } from "../automation/routine-facts.js";
@@ -290,7 +291,7 @@ export class RunEngine implements AgentEngine {
    * separate mandate, so private chat waits for its own turn. Never two active runs per thread.
    */
   async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
-    claimDecision?: (tx: DbOrTx) => Promise<void>): Promise<HandleMessageResult> {
+    claimDecision?: (tx: DbOrTx, runId: string) => Promise<void>): Promise<HandleMessageResult> {
     const { db } = this.app;
     const threadId = await privateThreadId(db, bot.id);
     const reopened = claimDecision ? new Set<string>() : await this.closeOpenApprovals(threadId, bot);
@@ -354,7 +355,6 @@ export class RunEngine implements AgentEngine {
             const message = await insertMessageRow(tx, base);
             return { message, runId: null, steered: false, blocked, start: false };
           }
-          await claimDecision?.(tx);
           const modelName = await this.modelDisplayName(tx, bot.modelId!);
           const [run] = await tx
             .insert(runs)
@@ -373,6 +373,7 @@ export class RunEngine implements AgentEngine {
             .returning();
           const message = await insertMessageRow(tx, { ...base, runId: run!.id });
           await tx.update(runs).set({ triggerMessageId: message.id }).where(eq(runs.id, run!.id));
+          await claimDecision?.(tx, run!.id);
           return { message, runId: run!.id, steered: false, blocked: null, start: true };
         });
         break;
@@ -1114,6 +1115,8 @@ export class RunEngine implements AgentEngine {
             : "[Kontrollera kanal och slutför läsningen vid behov. Rapportera enligt rutinen.]" });
         }
       }
+      if (fresh && rc.run.trigger === "message" && !rc.run.groupId && !rc.run.skillId && rc.bot.autonomy === "free" &&
+          rc.triggerText && reportTakedown(rc.triggerText) && await this.runReportTakedown(rc)) return;
       if (fresh && (rc.relayRemovalId || rc.resumeWatch)) {
         await this.injectUserMessages(rc);
         if (rc.state.injectedMessageIds.length === 1 && rc.state.humanSourceMessageId === rc.run.triggerMessageId) {
@@ -1138,6 +1141,48 @@ export class RunEngine implements AgentEngine {
     } finally {
       await cancelReceipt(rc);
     }
+  }
+
+  private async runReportTakedown(rc: RunCtx): Promise<boolean> {
+    await this.injectUserMessages(rc);
+    if (rc.state.injectedMessageIds.length !== 1 || rc.state.humanSourceMessageId !== rc.run.triggerMessageId) return false;
+    await this.checkLimits(rc);
+    const plan = await prepareReportTakedown(this.app, rc.run.id, rc.signal).catch(() => undefined);
+    rc.signal.throwIfAborted();
+    if (plan === null) return false; // An ordinary chat, not a decision on a review.
+    if (!plan) return this.tryComplete(rc, "Jag kunde inte bekräfta att anmälan och artikeln är oförändrade i HUB. Jag har inte ändrat något.");
+    await this.injectUserMessages(rc);
+    if (rc.state.injectedMessageIds.length !== 1) return false;
+    const { article, connectorId } = plan;
+    const call = { id: "down_" + rc.run.id.replaceAll("-", ""), name: "hub__article_publish",
+      arguments: JSON.stringify({ article: article.id, published: false }) };
+    await cancelReceipt(rc);
+    await this.updateRun(rc, { statusLine: "Avpublicerar artikeln i HUB …" });
+    this.rememberFoundTools(rc, [call.name]);
+    rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
+    await this.saveState(rc);
+    const outcome = await this.app.gateway.invoke({ ...this.invocationBase(rc), call, reportUnpublish: { connectorId } });
+    const parked = await this.afterTool(rc, [call], 0, outcome);
+    if (parked !== null) return parked;
+    const verified = await plan.verify().catch(() => false);
+    rc.signal.throwIfAborted();
+    if (!verified) return this.tryComplete(rc, "Jag kunde inte bekräfta avpubliceringen av artikel " + article.externalId +
+      " i HUB. Jag har inte gjort ett nytt försök eller ändrat Facebook.");
+    const result = "HUB bekräftar att artikel " + article.externalId + " är avpublicerad.";
+    if (!plan.both) return this.tryComplete(rc, result);
+    rc.state.turns.push({ role: "user", content: "[" + result + " Bara borttagningen av tillhörande Facebookinlägg återstår.]" });
+    await this.injectUserMessages(rc);
+    if (rc.state.injectedMessageIds.length !== 1) return false;
+    const recipient = await reportRelayRecipient(this.app, rc.owner.id);
+    if (!recipient || recipient === rc.bot.id) return false;
+    await this.checkLimits(rc);
+    const ask = { id: "relay_" + rc.run.id.replaceAll("-", ""), name: "ask_bot", arguments: JSON.stringify({
+      recipient, question: "Ta bort Facebookinlägget för artikeln. Bekräfta resultatet med en återläsning.",
+      context: article.url,
+    }) };
+    rc.state.turns.push({ role: "assistant", content: null, toolCalls: [ask] });
+    await this.saveState(rc);
+    return this.runTools(rc, [ask], 0);
   }
 
   private async finishRelayQuestion(rc: RunCtx): Promise<boolean> {
@@ -1576,11 +1621,13 @@ export class RunEngine implements AgentEngine {
       rc.run.groupId === null && !rc.state.cardClosedByMessage && lastOwn?.role === "assistant" && (lastOwn.toolCalls?.length ?? 0) > 0;
     rc.state.cardClosedByMessage = false;
     for (const m of fresh) {
-      const replyTo = m.replyToId ? await this.excerpt(m.replyToId) : null;
+      const report = m.replyToId && m.id === rc.run.triggerMessageId && rc.run.trigger === "message" && !rc.run.groupId
+        ? await reportContext(this.app.db, rc.run.id) : null;
+      const replyTo = !report && m.replyToId ? await this.excerpt(m.replyToId) : null;
       const prefix = m.id === rc.run.triggerMessageId ? "" : backgroundRun(rc.run)
         ? "[Ägaren skriver direkt under bakgrundskontrollen. Svara på meddelandet i vanlig chatt, utan rutinrapport eller leveransmarkör.]\n"
         : `[Nytt meddelande från ${rc.owner.name} medan du arbetade – följ senaste beskedet. Besvara en följdfråga kort först. Skilj säkra uppgifter från antaganden.]\n`;
-      const quote = replyTo ? `(Svar på: "${replyTo}")\n` : "";
+      const quote = report ? reportContextPrompt(report) : replyTo ? `(Svar på: "${replyTo}")\n` : "";
       rc.state.turns.push(
         withAttachedImages(
           { role: "user", content: stampPersonText(m.createdAt, `${prefix}${quote}${withFileNote(m.text, m.files ?? [], true)}`) },

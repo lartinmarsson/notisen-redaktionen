@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { MessagesResponse, RunDetailResponse } from "@redaktionen/shared";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { botConnectors, connectorConnections, connectors, connectorTools, messages, runs, toolCalls, toolRules } from "../src/db/schema.js";
+import { botConnectors, bots, connectorConnections, connectors, connectorTools, messages, reportCases, routines, runs, toolCalls, toolRules, users } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
+import { wrapToolResult } from "../src/gateway/wrap.js";
 import { directRemovalId } from "../src/gateway/relay-direct.js";
 import { choiceTarget } from "../src/gateway/relay-choice.js";
-import { encryptSecret } from "../src/lib/crypto.js";
+import { encryptSecret, sha256 } from "../src/lib/crypto.js";
 import { addConnector, enable, review, toolCall } from "./support/connectors.js";
 import { type FakeMcpServer, startFakeMcp } from "./support/fake-mcp.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -21,7 +22,7 @@ const hubCall = { name: "article_publish", args: hubArgs };
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const servers: FakeMcpServer[] = [];
 const connectorIds: string[] = [];
-let t: TestHub, owner: Client, ralle: string, rille: string, relayId: string;
+let t: TestHub, owner: Client, ralle: string, ralleThread: string, rille: string, relayId: string;
 let firstComment: string, removed: boolean;
 let staleRead = false;
 let externalStatus: "published" | "cancelled" | undefined;
@@ -33,6 +34,7 @@ beforeAll(async () => {
   const { db, connectors: { pool } } = t.hub.ctx;
   async function colleague(name: string) {
     const bot = await owner.createBot(t, { name, selfCheck: "off", toolLoading: "all", startWithoutApps: true });
+    if (name === "Ralle Redaktör") ralleThread = bot.threadId;
     expect((await owner.patch(`/bots/${bot.id}`, { autonomy: "free" })).body.bot.autonomy).toBe("free");
     return bot.id;
   }
@@ -184,14 +186,15 @@ it.each(["remove", "keep", "mismatch", "revoked"] as const)("rechecks a private 
   expect(calls).toEqual(scenario === "remove" ? [before, before, remove, before] : [before]);
 });
 
-async function delegate() {
+async function delegate(target = article, start = async (): Promise<{ runId: string | null }> =>
+  owner.send(ralle, "ta bort omgående och be rille ta bort snabbt")) {
   t.script.push(
-    toolCall("hub__article_publish", hubArgs),
+    toolCall("hub__article_publish", { ...hubArgs, article: target }),
     toolCall("ask_bot", { recipient: rille, question: 'Brådskande: ta bort Facebook-inlägget för artikeln "Villa såld" (TestNytt, artikel 123456) så snabbt som möjligt. Artikeln är avpublicerad eftersom en mäklare anmält att objektet inte är sålt. Bekräfta när inlägget är borttaget, eller berätta vad som hindrar.', context: article }),
     toolCall("relay__unpublish_post", relayArgs),
     { text: "Kontroll avslutad." }, { text: "Jag har fått svar från Rille." },
   );
-  const { runId } = await owner.send(ralle, "ta bort omgående och be rille ta bort snabbt");
+  const { runId } = await start();
   const parent = await results(runId!);
   expect(parent).toMatchObject([{ tool: "hub__article_publish", outcome: "ok" }, { tool: "ask_bot", outcome: "ok" }]);
   const exchange = await t.hub.ctx.exchanges.find(parent[1]!.exchangeId!);
@@ -204,6 +207,125 @@ it("binds Rille's removal to Ralle's owner-requested HUB unpublish and verifies 
   expect(child.find(c => c.tool === "relay__unpublish_post")).toMatchObject({ outcome: "ok" });
   expect(calls).toEqual([hubCall, before, remove, before]);
 });
+
+const request = "Ta ner artikeln direkt och be relay ta ner också";
+it.each(["ok", "still published", "changed before write"])("runs an owner decision through HUB and Relay only after verified readback (%s)", async scenario => {
+  const { db, gateway } = t.hub.ctx;
+  const ownerId = owner.user.id;
+  const routineId = randomUUID(), messageId = randomUUID(), since = Date.now() - 5000;
+  const task = "Läs #error-reports (C0123456789)";
+  const binding = "slack:T0123456789:C0123456789";
+  const hub = connectorIds[0]!;
+  const site = { id: randomUUID(), name: "TestNytt", domain: "testnytt.se" };
+  const report = { id: randomUUID(), status: "pending", articleUrl: new URL(article).pathname,
+    createdAt: new Date().toISOString(), site, description: "En uppgift är ifrågasatt." };
+  const a = { id: randomUUID(), url: article, externalId: "123456", siteId: site.id, siteName: site.name,
+    title: "Test", updatedAt: new Date().toISOString(), excerpt: "", content: "Test", isPublished: true };
+  const pin = { id: hub, hash: sha256("read"), write: false };
+  await db.insert(routines).values({
+    id: routineId, botId: ralle, ownerId, name: "Granska", task, schedule: { kind: "interval", minutes: 15 },
+    anchorAt: new Date(since), delivery: "updates", slackWatchId: binding, slackWatchTokenEnc: "fixture",
+    reportMandate: { ownerId, botId: ralle, routineId, taskHash: sha256(task), binding, since, mode: "review",
+      tools: { hub__error_report: pin, hub__article: pin } },
+  });
+  let checks = 0;
+  const invoke = gateway.invoke.bind(gateway);
+  // Only the read-only review is stubbed here. Both writes and the exchange
+  // must pass the real gateway and use the registered local MCP fixtures.
+  const spy = vi.spyOn(gateway, "invoke").mockImplementation(async inv => {
+    if (!inv.reportTool) return invoke(inv);
+    if (inv.call.name === "hub__error_report") checks++;
+    const changed = checks > 1 && scenario === "changed before write";
+    const down = calls.some(c => c.name === "article_publish") && scenario === "ok";
+    const data = { report, article: { ...a, isPublished: !down, title: changed ? "Nytt" : a.title } };
+    return { kind: "result" as const, content: wrapToolResult(inv.call.name, JSON.stringify(data)) };
+  });
+  try {
+    const [review] = await db.insert(runs).values({ botId: ralle, threadId: ralleThread, routineId,
+      routineRunId: randomUUID(), trigger: "routine", status: "completed" }).returning();
+    await db.insert(messages).values({ id: messageId, threadId: ralleThread, senderType: "bot", senderBotId: ralle,
+      runId: review!.id, routineId, text: "Uppgiften är osäker.", reportDecision: { question: "Hur gör vi?",
+        options: [{ id: "leave", label: "Låt stå" }, { id: "other", label: "Övrigt" }] } });
+    await db.insert(reportCases).values({ botId: ralle, ownerId, routineId, runId: review!.id, messageId,
+      phase: "waiting", reportId: report.id, articleId: a.id, sourceKey: randomUUID(),
+      payload: { reviewOnly: true, link: "https://app.slack.com/", since,
+        snapshot: { reportHash: sha256(JSON.stringify(report)), article: a } } });
+    if (scenario === "ok") t.script.push(toolCall("relay__unpublish_post", relayArgs),
+      { text: "Kontroll avslutad." }, { text: "Jag har fått svar från Rille." });
+    const choice = await owner.post("/bots/" + ralle + "/reports/" + messageId + "/decision",
+      { choice: "other", instruction: request });
+    expect(choice.status).toBe(200);
+    const [sent] = await db.select().from(messages).where(eq(messages.replyToId, messageId));
+    expect(sent?.text).toBe(request);
+    const parent = await results(sent!.runId!);
+    const publish = { name: "article_publish", args: { article: a.id, published: false } };
+    expect(calls).toEqual(scenario === "ok" ? [publish, before, remove, before]
+      : scenario === "still published" ? [publish] : []);
+    expect(parent.some(c => c.tool === "ask_bot")).toBe(scenario === "ok");
+  } finally {
+    spy.mockRestore();
+    await db.delete(routines).where(eq(routines.id, routineId));
+  }
+});
+
+it("requires a second explicit removal order when the owner delegates an article takedown", () => {
+  for (const text of [request, "Avpublicera artikeln och be Rille att ta bort Facebook-inlägget också."]) {
+    expect(removalRequest(text)).toEqual({ type: "case" });
+  }
+  for (const text of ["Ta ner artikeln direkt", "Ta ner artikeln och be Relay kolla också",
+    "Ta ner artikeln och be Relay ta ner om det behövs", "Ta ner artikeln och be inte Relay ta ner också",
+    "Läsaren skrev: " + request, request + " men vänta", request + " och alla andra"]) {
+    expect(removalRequest(text)).toBeNull();
+  }
+});
+
+it.each(["uuid", "url", "different uuid", "different url", "wrong hash", "article only", "no card"] as const)(
+  "binds an owner report decision to the exact unpublished article (%s)", async scenario => {
+    const { db, engine } = t.hub.ctx;
+    const ownerId = owner.user.id;
+    const [person] = await db.select().from(users).where(eq(users.id, ownerId));
+    const [bot] = await db.select().from(bots).where(eq(bots.id, ralle));
+    const routineId = randomUUID(), articleId = randomUUID(), messageId = randomUUID();
+    const text = scenario === "article only" ? "Ta ner artikeln direkt" : request;
+    const target = scenario === "url" ? article : scenario === "different url" ? article + "0" :
+      scenario === "different uuid" ? randomUUID() : articleId;
+    await db.insert(routines).values({
+      id: routineId, botId: ralle, ownerId, name: "Felanmälan", task: "Kontrollera felanmälningar.",
+      schedule: { kind: "interval", minutes: 15 }, anchorAt: new Date(), delivery: "updates",
+    });
+    try {
+      const [run] = await db.insert(runs).values({
+        botId: ralle, threadId: ralleThread, routineId, trigger: "routine", status: "completed",
+      }).returning();
+      const card = { question: "Hur gör vi?", options: [{ id: "leave", label: "Låt stå" }, { id: "other", label: "Övrigt" }] };
+      await db.insert(messages).values({ id: messageId, threadId: ralleThread, senderType: "bot", senderBotId: ralle,
+        runId: run!.id, routineId, text: "Granskning klar.", reportDecision: card });
+      const child = await delegate(target, () => engine.handleUserMessage(person!, bot!, {
+        text, ...(scenario === "no card" ? {} : { replyToId: messageId }),
+      }, async (tx, decisionRunId) => {
+        const now = new Date();
+        await tx.insert(reportCases).values({ botId: ralle, ownerId, routineId, runId: run!.id, messageId,
+          phase: "done", reportId: randomUUID(), articleId, sourceKey: randomUUID(), updatedAt: now,
+          payload: { choice: "other", reviewOnly: true, link: "https://app.slack.com/", since: now.getTime() - 1000,
+            decisionRunId, instructionHash: sha256(scenario === "wrong hash" ? "Ändra rubriken" : text),
+            snapshot: { reportHash: sha256("report"), article: {
+              id: articleId, url: article, externalId: "123456", siteId: randomUUID(), siteName: "TestNytt", title: "Test",
+              updatedAt: now.toISOString(), excerpt: "", content: "Test", isPublished: true,
+            } },
+          },
+        });
+        await tx.update(messages).set({ reportDecision: { ...card, selected: "other" }, updatedAt: now })
+          .where(eq(messages.id, messageId));
+      }));
+      const allowed = scenario === "uuid" || scenario === "url";
+      expect(child.find(c => c.tool === "relay__unpublish_post")).toMatchObject({ outcome: allowed ? "ok" : "refused" });
+      const cms = { name: "article_publish", args: { ...hubArgs, article: target } };
+      expect(calls).toEqual(allowed ? [cms, before, remove, before] : [cms]);
+    } finally {
+      await db.delete(routines).where(eq(routines.id, routineId));
+    }
+  },
+);
 
 it("accepts a direct owner order for an exact Relay id with a before and after read", async () => {
   const { runId } = await owner.send(rille, "Ta bort Facebook-inlägget med Relay-id " + postId);

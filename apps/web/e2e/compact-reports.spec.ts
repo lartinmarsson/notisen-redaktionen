@@ -14,7 +14,7 @@ const handoff = {
 
 async function show(page: Page, entries: {
   trigger: string; text?: string; decision?: boolean; manual?: boolean; incoming?: boolean; steered?: boolean;
-  review?: RunReview;
+  review?: RunReview; failedSteps?: number;
 }[]) {
   const threadId = crypto.randomUUID();
   const messages = entries.map((entry, index) => ({
@@ -28,11 +28,13 @@ async function show(page: Page, entries: {
     } : null,
   }));
   const runs = messages.map((message, index) => ({
-    id: message.runId, threadId, status: "completed", trigger: entries[index]!.trigger, manual: !!entries[index]!.manual,
+    id: message.runId, threadId, status: entries[index]!.failedSteps ? "failed" : "completed",
+    trigger: entries[index]!.trigger, manual: !!entries[index]!.manual,
     review: entries[index]!.review ?? null,
   }));
   await page.routeWebSocket("**/ws", () => {});
-  await page.route("**/api/exchanges/" + handoff.id, route => route.fulfill({ json: { exchange: handoff } }));
+  const exchange = { ...handoff, status: runs.find((_, i) => entries[i]?.incoming)?.status ?? handoff.status };
+  await page.route("**/api/exchanges/" + handoff.id, route => route.fulfill({ json: { exchange } }));
   await page.route("**/api/bots/*/messages?*", route => {
     const botId = new URL(route.request().url()).pathname.split("/")[3]!;
     return route.fulfill({ json: {
@@ -45,11 +47,32 @@ async function show(page: Page, entries: {
         };
         return [request, answer];
       }),
-      runs: runs.map(run => ({ ...run, botId })), toolCalls: [], approvals: [], nextBefore: null, nextAfter: null,
+      runs: runs.map(run => ({ ...run, botId })), approvals: [], nextBefore: null, nextAfter: null,
+      toolCalls: messages.flatMap((message, index) => {
+        const count = entries[index]!.failedSteps ?? 0;
+        return Array.from({ length: count }, (_, i) => ({
+          id: crypto.randomUUID(), botId, runId: message.runId, tool: "web_search", toolClass: "read",
+          categories: [], arguments: {}, outcome: i === count - 1 ? "error" : "ok",
+          error: i === count - 1 ? "Sökningen misslyckades" : null, errorCode: null, durationMs: 50,
+          approvalId: null, connectorId: null, connectorName: null, exchangeId: null, code: null,
+          createdAt: new Date(Date.parse(message.createdAt) + (i + 1) * 100).toISOString(),
+        }));
+      }),
     } });
   });
   await signIn(page, "Martin");
 }
+
+test("a failed handoff without a final answer shows failed steps instead of perpetual activity", async ({ page }) => {
+  await show(page, [{ trigger: "handoff", incoming: true, text: handoff.question, failedSteps: 6 }]);
+  await expect(page.getByTestId("handoff-message").getByTestId("exchange-status")).toContainText("Misslyckades");
+  const group = page.getByTestId("transcript").getByTestId("tool-group");
+  await expect(group).toHaveAttribute("data-working", "false");
+  await expect(group).toContainText("Misslyckades · 6 steg · 1 fel");
+  await group.getByRole("button").click();
+  await expect(group.getByTestId("tool-row")).toHaveCount(6);
+  await expect(group).not.toContainText("Arbetar");
+});
 
 test("the handoff and result open independently, with the original link and files intact", async ({ page }) => {
   await show(page, [{ trigger: "handoff", incoming: true, text: handoff.question }, { trigger: "handoff" }]);

@@ -38,8 +38,8 @@ import {
   toolRules,
   users,
 } from "../db/schema.js";
-import { type RegisteredTool, type ToolContext, ToolError } from "../gateway/types.js";
-import { editorialOperation } from "../gateway/editorial.js";
+import { type RegisteredTool, type ToolContext, ToolError, type ToolOutput } from "../gateway/types.js";
+import { editorialOperation, editorialReceipt } from "../gateway/editorial.js";
 import { decryptSecret, encryptSecret, randomToken, sha256 } from "../lib/crypto.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
 import { iso, isoOrNull, within } from "../lib/time.js";
@@ -69,7 +69,7 @@ import {
   revokeToken,
 } from "./oauth.js";
 import { type CredentialOpts, describeError, isConnectionError, McpPool } from "./pool.js";
-import { formatToolResult } from "./result.js";
+import { cap, formatToolResult } from "./result.js";
 import { compileSchema, type SchemaIssue } from "./validation.js";
 import { expandFileRefs, fileArgHint, hasFileRefs } from "./file-args.js";
 import {
@@ -1811,7 +1811,7 @@ export class ConnectorService {
     args: Record<string, unknown>,
     ctx: ToolContext,
     toolClass: string,
-  ): Promise<string> {
+  ): Promise<string | ToolOutput> {
     const cfg = this.app.config.connectors;
     // A file from the owner's workspace as an argument (file-args.ts): only its reference has been shown and
     // recorded; the content is put in here, for this call alone.
@@ -1859,12 +1859,23 @@ export class ConnectorService {
     const casePage = ctx.caseRead && (
       (connector.slug === "relay" && ["list_account_comments", "get_post_comments"].includes(row.name)) ||
       (connector.slug === "hub" && ["article", "error_report", "error_reports"].includes(row.name)));
-    const { text, isError, empty } = formatToolResult(result, statusPage || casePage ? 240_000 : cfg.resultMaxChars);
+    const operation = editorialOperation(connector, row);
+    // Only the pinned, reviewed Riks tools need the complete JSON to prove identity.
+    // Apply the usual cap before returning any text, including connector errors.
+    const article = operation === "riks.inspect" || operation === "riks.draft";
+    const limit = statusPage || casePage ? 240_000 : cfg.resultMaxChars;
+    const formatted = formatToolResult(result, article ? Number.MAX_SAFE_INTEGER : limit);
+    const text = article ? cap(formatted.text, limit) : formatted.text;
+    const { isError, empty } = formatted;
     if (isError) throw new ToolError(statusPage ? "Relay kunde inte kontrollera Facebookstatus." :
       `${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
     // Gmail can return a genuine empty result as JSON. A missing payload carries no such evidence.
-    if (empty && editorialOperation(connector, row) === "gmail.read") {
+    if (empty && operation === "gmail.read") {
       throw new ToolError(`${connector.name} saknade ett läsbart svar. Antalet träffar är okänt.`, { code: "connector_error" });
+    }
+    if (article && formatted.text.length > limit) {
+      const articleReceipt = editorialReceipt(operation, args, formatted.text, ctx.ownerId);
+      if (articleReceipt) return { text, imageIds: [], articleReceipt };
     }
     return text;
   }

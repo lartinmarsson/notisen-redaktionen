@@ -3,7 +3,7 @@ import type { ReportDecision } from "@redaktionen/shared";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { bots, messages, reportCases, routineRuns, runs, users } from "../db/schema.js";
+import { botConnectors, bots, connectors, messages, reportCases, routineRuns, runs, users } from "../db/schema.js";
 import { privateThreadId } from "../services/bots.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { sha256 } from "../lib/crypto.js";
@@ -12,6 +12,7 @@ import type { RunRow } from "../services/serialize.js";
 import { applyPatch, assessReport, type Assessment } from "./report-assess.js";
 import { followReport } from "./report-followup.js";
 import { articleLink, sourceLink } from "./report-links.js";
+import { reportContext, reportTakedown } from "./report-context.js";
 import { checkSocialPost } from "./report-social.js";
 import type { ReportInput } from "./report-input.js";
 import { type ReportMandate, reportGrant, reportTools, reviewStart } from "./report-mandate.js";
@@ -45,7 +46,7 @@ export type ReportPayload = {
   pendingSocial?: import("./social-decision.js").PendingSocial;
   link: string; since: number; snapshot?: Snapshot; assessment?: Assessment; result?: string;
   choice?: string; postId?: string; concern?: string;
-  reviewOnly?: boolean; instructionHash?: string;
+  reviewOnly?: boolean; instructionHash?: string; decisionRunId?: string;
 };
 // An issue heading is selected by the server, not quoted from an unverified complaint.
 function subject(text: string) {
@@ -106,6 +107,46 @@ async function current(read: Read, id: string) {
   if (d.article.id !== article.id || d.article.url !== article.url || !article.isPublished ||
       d.article.updatedAt !== article.updatedAt || !match(article, d.report)) throw Error("Artikelns identitet ändrades.");
   return { article, reportHash: sha256(JSON.stringify(d.report)), description: d.report.description, sourceUrls };
+}
+
+// Read through the original review's read-only connector. The write belongs
+// to the separate owner run and uses the ordinary gateway and bot permissions.
+export async function prepareReportTakedown(app: AppContext, runId: string, signal: AbortSignal) {
+  const c = await reportContext(app.db, runId);
+  if (!c?.order || !c.reviewRunId) return null;
+  const [entry] = await app.db.select({ review: runs, row: reportCases }).from(reportCases)
+    .innerJoin(runs, eq(runs.id, reportCases.runId))
+    .where(and(eq(reportCases.reportId, c.reportId), eq(reportCases.ownerId, c.ownerId),
+      eq(runs.id, c.reviewRunId), eq(runs.botId, c.botId)));
+  if (!entry?.review.routineRunId) return null;
+  const grant = await reportGrant(app.db, entry.review, c.ownerId);
+  const snapshot = entry.row.payload.snapshot;
+  const pin = grant?.tools.hub__article;
+  if (!grant || grant.mode !== "review" || !pin || !snapshot || grant.since !== entry.row.payload.since)
+    throw Error("Granskningen ändrades.");
+  const read = reportTools(app, entry.review, grant, signal);
+  const fresh = await current(read, c.reportId);
+  if (!fresh || fresh.reportHash !== snapshot.reportHash || !isDeepStrictEqual(fresh.article, snapshot.article))
+    throw Error("Artikeln eller anmälan ändrades.");
+  const article = snapshot.article;
+  return {
+    article, both: c.order === "both", connectorId: pin.id,
+    verify: async () => {
+      const verified = full.parse(await read("hub__article", { article: article.id })).article;
+      return isDeepStrictEqual({ ...verified, updatedAt: article.updatedAt }, { ...article, isPublished: false });
+    },
+  };
+}
+
+export async function reportRelayRecipient(app: AppContext, ownerId: string) {
+  const peers = await app.db.select({ id: bots.id, name: bots.name }).from(bots)
+    .innerJoin(botConnectors, eq(botConnectors.botId, bots.id))
+    .innerJoin(connectors, eq(connectors.id, botConnectors.connectorId))
+    .where(and(eq(bots.ownerId, ownerId), eq(bots.archived, false), eq(bots.paused, false),
+      eq(botConnectors.access, "read_write"), eq(connectors.enabled, true), eq(connectors.kind, "remote"),
+      eq(connectors.url, "https://relay.notisen.se/mcp")));
+  const matches = peers.filter(peer => /^(?:rille\b.*\brelay\b|relay\b)/iu.test(peer.name));
+  return matches.length === 1 ? matches[0]!.id : null;
 }
 
 function reviewCard(a: Article, assessment: Assessment, description: string) {
@@ -375,11 +416,12 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
       const [bot] = await tx.select().from(bots).where(and(eq(bots.id, botId), eq(bots.ownerId, ownerId)));
       const version = z.string().datetime({ offset: true }).safeParse(row.payload.snapshot.article.updatedAt);
       if (!person || !bot || !version.success) throw badRequest("Kan inte kontrollera artikelversionen.");
-      // Only identifiers, a timestamp and the authenticated owner's input are instructions.
-      // The article, source, reader and suggested edit stay in the referenced card as data.
-      const text = "HUB-anmälan " + row.reportId + ", artikel " + row.articleId + " (version " + version.data + "). " +
-        (custom ?? "Ändra enligt felanmälan. Kontrollera mot originalkällan och rätta bara den styrkta sakuppgiften i denna artikel enligt kortet. Läs tillbaka, kontrollera även om samma fel finns på Facebook och rapportera kort. Inga andra ändringar.") +
-        " Läs först anmälan och artikeln i HUB. Om ärendet redan är hanterat, versionen ändrats eller källan inte räcker, ändra inget och återkom med ett konkret förslag.";
+      // Other is the owner's own decision. Never append the factual correction
+      // conditions to it. The engine resolves the case separately by run id.
+      const text = custom ?? (
+        "HUB-anmälan " + row.reportId + ", artikel " + row.articleId + " (version " + version.data + "). " +
+        "Ändra enligt felanmälan. Kontrollera mot originalkällan och rätta bara den styrkta sakuppgiften i denna artikel enligt kortet. Läs tillbaka, kontrollera även om samma fel finns på Facebook och rapportera kort. Inga andra ändringar." +
+        " Läs först anmälan och artikeln i HUB. Om ärendet redan är hanterat, versionen ändrats eller källan inte räcker, ändra inget och återkom med ett konkret förslag.");
       return { request: { run, row, person, bot, text, card: decision, grant } };
     }
     if (choice === "draft") {
@@ -406,7 +448,7 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
   }
   if (claimed.request) {
     const { run, row, person, bot, text, card, grant } = claimed.request;
-    if (choice === "apply") {
+    if (choice === "apply" || (custom && reportTakedown(custom))) {
       const read = reportTools(app, run, grant, AbortSignal.timeout(30_000));
       const fresh = await current(read, row.reportId!).catch(() => {
         throw badRequest("Kunde inte kontrollera artikelversionen i HUB. Försök igen om en stund.");
@@ -418,12 +460,12 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
     }
     const result = "Ditt uppdrag har skickats. Du får besked här i chatten.";
     const decision = { ...card, selected: choice, result };
-    const started = await app.engine.handleUserMessage(person, bot, { text, replyToId: messageId }, async tx => {
+    const started = await app.engine.handleUserMessage(person, bot, { text, replyToId: messageId }, async (tx, decisionRunId) => {
       const currentGrant = await reportGrant(tx, run, ownerId);
       if (currentGrant?.mode !== "review" || currentGrant.since !== row.payload.since)
         throw badRequest("Granskningen har ändrats.");
       const [accepted] = await tx.update(reportCases).set({ phase: "done", updatedAt: new Date(), payload: {
-        ...row.payload, choice, result, ...(custom ? { instructionHash: sha256(custom) } : {}),
+        ...row.payload, choice, result, ...(custom ? { instructionHash: sha256(custom), decisionRunId } : {}),
       } }).where(and(eq(reportCases.id, row.id), eq(reportCases.phase, "waiting"), eq(reportCases.messageId, messageId))).returning();
       if (!accepted) throw badRequest("Beslutet är redan fattat.");
       const [updated] = await tx.update(messages).set({ reportDecision: decision, updatedAt: new Date() })

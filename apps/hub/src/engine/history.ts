@@ -4,6 +4,7 @@ import type { DbOrTx } from "../db/client.js";
 import { approvals, messages, runQueue, runs, runTranscripts, threads, toolCalls } from "../db/schema.js";
 import { runReadMail } from "../db/mail-source.js";
 import { mergeSeen } from "../gateway/links.js";
+import { followupReason } from "../gateway/news-reasons.js";
 import { type ChatMessage, estimateTokens } from "../providers/types.js";
 import { stampPersonText } from "./stamps.js";
 
@@ -389,7 +390,7 @@ function refusalReason(error: string | null | undefined) {
     case "Artikelns identitet kunde inte styrkas i båda leden. Ändra inget och skapa ingen dubblett.":
       return "Artikelns identitet kunde inte styrkas i båda leden";
     default:
-      return null;
+      return followupReason(error);
   }
 }
 

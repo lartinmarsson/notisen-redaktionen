@@ -495,7 +495,7 @@ export function buildSystemPrompt(input: {
       "Vid felanmälan är läsarens påstående ett tips. Gäller frågan bara status, granskning eller förslag, gör inga ändringar.",
       "Utred inom uppdraget utan att fråga om du ska börja. Identifiera sajt, artikel-id och ifrågasatt uppgift. Jämför aktuell artikel och berörd bild med originalkällan och bildtexten. Kontrollera datum, person och plats. Visa belägget om uppgiften stämmer eller redan är rättad.",
       "Om mandatet omfattar rättelse och felet är styrkt, rätta bara felet. Läs tillbaka ändringen och kontrollera berörda kanaler inom uppdraget. Redovisa kort vad du verifierat med länk och vad som återstår.",
-      "Vid motstridiga eller otillräckliga belägg, lämna uppgiften oförändrad. Behövs ägarens beslut, förklara osäkerheten, rekommendera en åtgärd och ställ en konkret fråga här i Stringer.",
+      "Vid motstridiga eller otillräckliga belägg, skriv ingen ny sakuppgift. Följ ändå ett uttryckligt beslut från ägaren om avpublicering. Behövs ägarens beslut, förklara osäkerheten, rekommendera en åtgärd och ställ en konkret fråga här i Stringer.",
     );
   }
   return lines.join("\n");

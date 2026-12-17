@@ -67,6 +67,19 @@ function envelope(text: string): Args {
   } catch { return {}; }
 }
 
+// Only these public Notisen addresses are equivalent. Never discard arbitrary
+// query strings, slug segments or changes of host on external sources.
+export function riksLinkHash(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const path = /^https:\/\/(?:www\.)?notisen\.se(\/[\w-]+\/[\w-]+)\/?$/i.exec(value)?.[1];
+  if (path) return sha256("https://notisen.se" + path);
+}
+
+export function publicationKey(event: unknown, author: unknown, category: unknown): string | undefined {
+  if (![event, author, category].every(s => typeof s === "string" && s.trim() && s.length <= 256)) return;
+  return sha256(JSON.stringify([event, author, category]));
+}
+
 // Do not parse IDs from prose, HTML, prompts or links. A missing receipt just
 // means a later request will need confirmation.
 export function editorialReceipt(op: EditorialOperation | undefined, args: Args, text: string, ownerId: string): Receipt | undefined {
@@ -74,16 +87,29 @@ export function editorialReceipt(op: EditorialOperation | undefined, args: Args,
   if (op === "riks.inspect") {
     const item = object(envelope(text).article);
     const article = articleId(item.id);
-    if (!article || article !== articleId(args.id) || item.status !== "published" || item.visible_to_readers !== true ||
-        typeof item.category !== "string" || typeof item.url !== "string" ||
-        !/^https:\/\/(?:www\.)?notisen\.se\/[\w-]+\/[\w-]+\/?$/i.test(item.url)) return;
-    return { ownerId, site: "riks", article, action: "inspect", linkHash: sha256(item.url), category: item.category };
+    const linkHash = riksLinkHash(item.url);
+    if (!article || !linkHash || item.status !== "published" || item.visible_to_readers !== true ||
+        typeof item.category !== "string" || !item.category || item.category.length > 256 ||
+        (args.id === undefined && args.url === undefined) ||
+        (args.id !== undefined && article !== articleId(args.id)) ||
+        (args.url !== undefined && riksLinkHash(args.url) !== linkHash)) return;
+    const key = publicationKey(item.event_id, item.author_slug, item.category);
+    const at = typeof item.published_at === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(item.published_at)
+      ? Date.parse(item.published_at) : NaN;
+    return { ownerId, site: "riks", article, action: "inspect", linkHash, category: item.category,
+      ...(key && Number.isFinite(at) ? { publicationKey: key, publishedAtMs: at } : {}) };
   }
   const site = op.startsWith("hub.") ? "hub" : op.startsWith("riks.") ? "riks" : "bild";
   if (op.endsWith(".draft")) {
     const data = envelope(text);
     const item = object(data.article ?? data);
     const article = articleId(item.id ?? item.article_id ?? item.articleId);
+    // create_article can publish directly. Never infer publication from the
+    // request alone or turn a request to create a draft into a publish receipt.
+    if (op === "riks.draft" && article && args.status === "published" && item.status === "published" &&
+        item.visible_to_readers === true && item.published !== false) {
+      return { ownerId, site, article, action: "publish" };
+    }
     if (!article || args.publish === true || args.status === "published" || item.published === true ||
       (item.status !== undefined && item.status !== "draft" && item.status !== "review")) return;
     return { ownerId, site, article, action: "draft" };

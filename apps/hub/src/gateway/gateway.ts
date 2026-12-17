@@ -59,6 +59,8 @@ export interface Invocation {
   relayRead?: { connectorId: string; operation: "get_post" | "list_posts" };
   /** Engine-only constraint. The invocation must use checkedRemoval on this reviewed tool. */
   relayRemoval?: { connectorId: string; hash: string; choiceId?: string };
+  /** Restriction only. Use the same reviewed HUB as the owner decision's article read. */
+  reportUnpublish?: { connectorId: string };
   /** One final inspection of a successful write recorded on this same news handoff. */
   newsReadConnector?: string;
   /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
@@ -815,6 +817,13 @@ export class ToolGateway {
       return result(tool.name, `Fel: ${msg}`);
     }
     const eff = await this.effectiveRule(inv.botId, tool);
+    if (inv.reportUnpublish && (tool.connector?.id !== inv.reportUnpublish.connectorId ||
+        resolved?.connector.url !== "https://hub.notisen.se/api/mcp" || !tool.reviewed ||
+        tool.name !== "hub__article_publish" || !inv.humanSourceMessageId || inv.exchange || inv.slack || inv.skill)) {
+      const message = "Kunde inte verifiera HUB-kopplingen för avpubliceringen.";
+      await this.recordImmediate(inv, tool, {}, "refused", message, "refused");
+      return result(tool.name, "Fel: " + message);
+    }
     if (inv.relayRemoval && (tool.connector?.id !== inv.relayRemoval.connectorId ||
         tool.connector.reviewedHash !== inv.relayRemoval.hash || !removalClass(tool) || !removalRule(eff) ||
         inv.skill || inv.slack || inv.exchange || inv.preApproved || !inv.humanSourceMessageId ||
@@ -1799,8 +1808,11 @@ export class ToolGateway {
       inv.signal.throwIfAborted();
       const raw: string | ToolOutput = await tool.execute(args, ctx);
       const out: ToolOutput = typeof raw === "string" ? { text: raw, imageIds: [] } : raw;
+      const operation = tool.connector?.editorial;
+      const articleReceipt = tool.reviewed && (operation === "riks.inspect" || operation === "riks.draft")
+        ? out.articleReceipt : undefined;
       await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null,
-        editorialReceipt(tool.connector?.editorial, args, out.text, inv.ownerId));
+        articleReceipt ?? editorialReceipt(operation, args, out.text, inv.ownerId));
       const text = scrub(out.text);
       // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
       if (tool.connector && tool.toolClass === "write") {

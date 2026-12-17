@@ -61,6 +61,8 @@ export interface ToolContext {
 export interface ToolOutput {
   text: string;
   imageIds: string[];
+  /** Server-only identity extracted by a reviewed Riks connector before truncating its JSON. */
+  articleReceipt?: NonNullable<ReturnType<typeof import("./editorial.js").editorialReceipt>>;
   /** delegate_research only. Links found by the gateway and cited by the same part. */
   sourceLinks?: string[];
   /** use_skill: the run uses this skill from now on (the engine attaches it). */
