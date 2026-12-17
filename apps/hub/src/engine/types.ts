@@ -1,6 +1,7 @@
 import type { MessageFile, ModelTier } from "@redaktionen/shared";
 import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
 import type { StopKind } from "./signals.js";
+import type { DbOrTx } from "../db/client.js";
 
 /** A person's message in the bot's thread; `tier` / `modelId` lock its task (B-08). */
 export interface UserMessageInput {
@@ -29,7 +30,9 @@ export interface HandleMessageResult {
  */
 export interface AgentEngine {
   modelCooldowns(): { modelId: string; until: string }[];
-  handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput): Promise<HandleMessageResult>;
+  /** Claim an owner decision atomically with a fresh private task, never steering another task. */
+  handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
+    claimDecision?: (tx: DbOrTx) => Promise<void>): Promise<HandleMessageResult>;
   /** Continue a parked run after its approval was decided. */
   resume(runId: string, botId: string): void;
   stop(runId: string, kind?: StopKind): Promise<void>;

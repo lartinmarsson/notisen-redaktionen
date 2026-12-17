@@ -84,6 +84,7 @@ export type RoutinePausedReason = z.infer<typeof RoutinePausedReasonSchema>;
 
 export const RoutineSchema = z.object({
   reportMandate: z.literal(true).optional(),
+  reportReview: z.literal(true).optional(),
   id: IdSchema,
   botId: IdSchema,
   /** Owner-facing description only. Grant creation is never accepted from a routine payload. */

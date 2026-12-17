@@ -3,7 +3,8 @@ import type { ReportDecision } from "@redaktionen/shared";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { bots, messages, reportCases, routineRuns, runs } from "../db/schema.js";
+import { bots, messages, reportCases, routineRuns, runs, users } from "../db/schema.js";
+import { privateThreadId } from "../services/bots.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { sha256 } from "../lib/crypto.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated } from "../services/messages.js";
@@ -13,7 +14,7 @@ import { followReport } from "./report-followup.js";
 import { articleLink, sourceLink } from "./report-links.js";
 import { checkSocialPost } from "./report-social.js";
 import type { ReportInput } from "./report-input.js";
-import { type ReportMandate, reportGrant, reportTools } from "./report-mandate.js";
+import { type ReportMandate, reportGrant, reportTools, reviewStart } from "./report-mandate.js";
 
 type Read = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 type Review = (system: string, data: string) => Promise<string>;
@@ -26,6 +27,13 @@ const report = z.object({
 const index = z.object({ reports: z.array(report), total: z.number().int().nonnegative() });
 const identity = z.object({ id: z.string().uuid(), url: z.string(), isPublished: z.boolean(), updatedAt: z.string() });
 const detail = z.object({ report, article: identity });
+const sourceFields = z.object({
+  sourceUrl: z.unknown().optional(), sourceUrls: z.unknown().optional(), sources: z.unknown().optional(),
+}).transform(({ sourceUrl, sourceUrls, sources }) => {
+  const entries = [sourceUrl, ...[sourceUrls, sources].flatMap(v => Array.isArray(v) ? v.slice(0, 10) : [])];
+  return entries.map(x => typeof x === "object" && x && "url" in x ? x.url : x)
+    .filter((u): u is string => typeof u === "string" && u.length <= 510 && sourceLink(u));
+});
 const full = z.object({ article: identity.extend({
   externalId: z.string().regex(/^\d+$/u), title: z.string(), excerpt: z.string().nullish().transform(s => s ?? ""),
   content: z.string(), siteId: z.string().uuid(), siteName: z.string(), imageUrl: z.string().nullish(),
@@ -37,6 +45,7 @@ export type ReportPayload = {
   pendingSocial?: import("./social-decision.js").PendingSocial;
   link: string; since: number; snapshot?: Snapshot; assessment?: Assessment; result?: string;
   choice?: string; postId?: string; concern?: string;
+  reviewOnly?: boolean; instructionHash?: string;
 };
 // An issue heading is selected by the server, not quoted from an unverified complaint.
 function subject(text: string) {
@@ -91,10 +100,40 @@ export async function locateReport(input: ReportInput, since: number, read: Read
 async function current(read: Read, id: string) {
   const d = detail.parse(await read("hub__error_report", { id }));
   if (d.report.id !== id || !open(d.report.status) || !d.article.isPublished) return null;
-  const { article } = full.parse(await read("hub__article", { article: d.article.id }));
+  const raw = await read("hub__article", { article: d.article.id });
+  const { article } = full.parse(raw);
+  const sourceUrls = z.object({ article: sourceFields }).parse(raw).article;
   if (d.article.id !== article.id || d.article.url !== article.url || !article.isPublished ||
       d.article.updatedAt !== article.updatedAt || !match(article, d.report)) throw Error("Artikelns identitet ändrades.");
-  return { article, reportHash: sha256(JSON.stringify(d.report)), description: d.report.description };
+  return { article, reportHash: sha256(JSON.stringify(d.report)), description: d.report.description, sourceUrls };
+}
+
+function reviewCard(a: Article, assessment: Assessment, description: string) {
+  const patch = assessment.patch && applyPatch(a, assessment.patch) ? assessment.patch : undefined;
+  const links = assessment.sources.filter(sourceLink).map(u => "[" + new URL(u).hostname.replace(/^www\./u, "") + "](" + u + ")");
+  const proposal = assessment.proposal && simple(assessment.proposal);
+  const change = patch ? "Byt ”" + patch.before + "” mot ”" + patch.after + "”." : proposal;
+  const recommended = !links.length ? "other" :
+    assessment.verdict === "dismiss" || assessment.recommended === "leave" ? "leave" :
+    change && (assessment.verdict === "correct" || assessment.recommended === "apply") ? "apply" : "other";
+  const decision: ReportDecision = {
+    question: "Hur gör vi med " + heading(a) + "?", recommended,
+    options: [
+      { id: "apply", label: "Ändra enligt felanmälan", detail: change
+        ? "Rätta i HUB efter ny kontroll. Kontrollera även Facebook utan att ändra där."
+        : "Rätta bara om uppgiften kan bekräftas. Annars återkom med förslag." },
+      { id: "leave", label: "Låt det stå", detail: "Avsluta i Stringer utan att ändra i HUB." },
+      { id: "other", label: "Övrigt", detail: "Skriv här vad vi ska göra." },
+    ],
+  };
+  const recommendation = recommended === "apply" ? "att vi ändrar enligt felanmälan." :
+    recommended === "leave" ? "att vi låter artikeln stå." :
+      "att vi inväntar säkrare underlag innan vi ändrar.";
+  const summary = simple(description.replace(/https?:\/\/\S+|\S+@\S+|(?:\d[ -]*){9,}/gu, " ")).slice(0, 165);
+  const text = "**" + articleLink(a) + "**" + (summary ? "\n\n**Anmält** · " + summary : "") +
+    "\n\n" + simple(assessment.basis) + "\n\n**Jag rekommenderar " + recommendation + "**" +
+    (change ? " " + change : "") + "\n\n" + (links.length ? links.join(" · ") + " · " : "");
+  return { decision, text };
 }
 
 function choices(a: Article, review: Assessment): ReportDecision {
@@ -198,8 +237,8 @@ async function execute(row: Case, choice: string, read: Read): Promise<Outcome> 
 // reports about the same article even across workers. An interruption is not retried.
 const unknown: Outcome = { complete: false, text: "Kontrollen avbröts. Utfallet är obekräftat. Kontrollera HUB, Atlas och Facebook innan ett nytt försök." };
 
-async function handle(app: AppContext, run: RunRow, row: Case, input: ReportInput, read: Read, model: Review) {
-  const found = await locateReport(input, row.payload.since, read);
+async function handle(app: AppContext, run: RunRow, row: Case, input: ReportInput, read: Read, model: Review, since: number) {
+  const found = await locateReport(input, since, read);
   if (!found) return notify(app, run, row, "Jag kan inte koppla felanmälan till en unik post i HUB. Kan du kontrollera vilken artikel den gäller? ");
   let linked: Case | undefined;
   try {
@@ -221,14 +260,18 @@ async function handle(app: AppContext, run: RunRow, row: Case, input: ReportInpu
   if (!state || state.reportHash !== sha256(JSON.stringify(found))) {
     return notify(app, run, linked, "HUB har ändrats eller artikeln är redan avpublicerad. Kontrollera anmälan och eventuell delning. ");
   }
-  const { description, ...snapshot } = state;
+  const { description, sourceUrls, ...snapshot } = state;
   const a = snapshot.article;
   const assessment = await assessReport({ title: a.title, content: a.content, excerpt: a.excerpt,
-    url: a.url, description: description.replace(/\S+@\S+/gu, "[e-post]") }, read, model);
+    url: a.url, sourceUrls, description: description.replace(/\S+@\S+/gu, "[e-post]") }, read, model);
   const payload = { ...row.payload, snapshot, assessment, concern: subject(description) };
   const [ready] = await app.db.update(reportCases).set({ articleId: a.id, payload, updatedAt: new Date() })
     .where(and(eq(reportCases.id, row.id), eq(reportCases.phase, "received"))).returning();
   if (!ready) return;
+  if (row.payload.reviewOnly) {
+    const card = reviewCard(a, assessment, description);
+    return notify(app, run, ready, card.text, card.decision);
+  }
   if (assessment.verdict === "uncertain") {
     return notify(app, run, ready, explanation(a, assessment, payload.concern), choices(a, assessment));
   }
@@ -259,7 +302,9 @@ async function finishChoice(app: AppContext, row: Case, outcome: Outcome) {
 }
 
 export async function processReports(app: AppContext, run: RunRow, grant: ReportMandate, inputs: ReportInput[], read: Read, model: Review) {
-  if ((await reportGrant(app.db, run, grant.ownerId))?.since !== grant.since) throw Error("Inaktiv felbevakning.");
+  const active = await reportGrant(app.db, run, grant.ownerId);
+  if (!active || active.since !== grant.since || active.mode !== grant.mode) throw Error("Inaktiv felbevakning.");
+  const since = reviewStart(active);
   const { ownerId, routineId, botId } = grant;
   const channel = grant.binding.split(":")[2];
   const pending: { row: Case; input: ReportInput }[] = [];
@@ -267,15 +312,16 @@ export async function processReports(app: AppContext, run: RunRow, grant: Report
   // with several independent reports in the same second.
   for (const input of inputs) {
     const link = "https://app.slack.com/archives/" + channel + "/p" + input.ts.replace(".", "");
-    if (link !== input.link || !/^\d{10}\.\d{6}$/u.test(input.ts) || Number(input.ts) * 1000 < grant.since) continue;
+    if (link !== input.link || !/^\d{10}\.\d{6}$/u.test(input.ts) || Number(input.ts) * 1000 < since) continue;
     const [row] = await app.db.insert(reportCases).values({ botId, ownerId, routineId, runId: run.id,
-      sourceKey: channel + ":" + input.ts, phase: "received", payload: { link, since: grant.since } })
+      sourceKey: channel + ":" + input.ts, phase: "received", payload: { link, since: grant.since,
+        ...(active.mode === "review" ? { reviewOnly: true } : {}) } })
       .onConflictDoNothing().returning();
     if (row) pending.push({ row, input });
   }
   for (const { row, input } of pending) {
     try {
-      await handle(app, run, row, input, read, model);
+      await handle(app, run, row, input, read, model, since);
     } catch {
       await notify(app, run, row, "Jag kunde inte slutföra kontrollen av felanmälan. Kontrollera artikel och källa innan du går vidare. ");
     }
@@ -291,7 +337,9 @@ export async function processReports(app: AppContext, run: RunRow, grant: Report
   }
 }
 
-export async function decideReport(app: AppContext, ownerId: string, botId: string, messageId: string, choice: string) {
+export async function decideReport(app: AppContext, ownerId: string, botId: string, messageId: string, choice: string, instruction?: string) {
+  const custom = instruction?.trim();
+  if (choice === "other" ? !custom || custom.length > 1500 : instruction !== undefined) throw badRequest("Kontrollera din instruktion.");
   const claimed = await app.db.transaction(async tx => {
     const [entry] = await tx.select({ row: reportCases, run: runs }).from(reportCases)
       .innerJoin(runs, eq(runs.id, reportCases.runId)).innerJoin(bots, eq(bots.id, reportCases.botId))
@@ -304,12 +352,36 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
     const decision = m?.reportDecision;
     if (!decision || !decision.options.some(o => o.id === choice)) throw badRequest("Ogiltigt val.");
     if (decision.selected) {
-      if (decision.selected !== choice) throw badRequest("Beslutet är redan fattat.");
+      if (decision.selected !== choice || (custom && row.payload.instructionHash !== sha256(custom)))
+        throw badRequest("Beslutet är redan fattat.");
       return { decision };
     }
     const grant = await reportGrant(tx, run, ownerId);
     if (!grant || grant.since !== row.payload.since || row.phase !== "waiting" || !row.payload.snapshot ||
         row.routineId !== grant.routineId) throw badRequest("Ärendet eller mandatet har ändrats.");
+    if (grant.mode === "review" || row.payload.reviewOnly) {
+      if (grant.mode !== "review" || !row.payload.reviewOnly || !row.reportId ||
+          row.articleId !== row.payload.snapshot.article.id || !["apply", "leave", "other"].includes(choice) ||
+          run.threadId !== await privateThreadId(tx, botId)) throw badRequest("Det här ärendet behöver granskas på nytt.");
+      if (choice === "leave") {
+        const result = "Artikeln står kvar. Ärendet är avslutat i Stringer utan ändring i HUB.";
+        await tx.update(reportCases).set({ phase: "done", updatedAt: new Date(), payload: { ...row.payload, choice, result } })
+          .where(eq(reportCases.id, row.id));
+        const [preview] = await tx.update(messages).set({ reportDecision: { ...decision, selected: choice, result }, updatedAt: new Date() })
+          .where(eq(messages.id, messageId)).returning();
+        return { decision: preview!.reportDecision!, preview };
+      }
+      const [person] = await tx.select().from(users).where(eq(users.id, ownerId));
+      const [bot] = await tx.select().from(bots).where(and(eq(bots.id, botId), eq(bots.ownerId, ownerId)));
+      const version = z.string().datetime({ offset: true }).safeParse(row.payload.snapshot.article.updatedAt);
+      if (!person || !bot || !version.success) throw badRequest("Kan inte kontrollera artikelversionen.");
+      // Only identifiers, a timestamp and the authenticated owner's input are instructions.
+      // The article, source, reader and suggested edit stay in the referenced card as data.
+      const text = "HUB-anmälan " + row.reportId + ", artikel " + row.articleId + " (version " + version.data + "). " +
+        (custom ?? "Ändra enligt felanmälan. Kontrollera mot originalkällan och rätta bara den styrkta sakuppgiften i denna artikel enligt kortet. Läs tillbaka, kontrollera även om samma fel finns på Facebook och rapportera kort. Inga andra ändringar.") +
+        " Läs först anmälan och artikeln i HUB. Om ärendet redan är hanterat, versionen ändrats eller källan inte räcker, ändra inget och återkom med ett konkret förslag.";
+      return { request: { run, row, person, bot, text, card: decision, grant } };
+    }
     if (choice === "draft") {
       if (decision.draft) return { decision };
       const a = row.payload.snapshot.article;
@@ -331,6 +403,37 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
   if (claimed.decision) {
     if (claimed.preview) publishMessageCompleted(app, { id: botId, ownerId }, claimed.preview);
     return { decision: claimed.decision };
+  }
+  if (claimed.request) {
+    const { run, row, person, bot, text, card, grant } = claimed.request;
+    if (choice === "apply") {
+      const read = reportTools(app, run, grant, AbortSignal.timeout(30_000));
+      const fresh = await current(read, row.reportId!).catch(() => {
+        throw badRequest("Kunde inte kontrollera artikelversionen i HUB. Försök igen om en stund.");
+      });
+      if (!fresh || !row.payload.snapshot || fresh.reportHash !== row.payload.snapshot.reportHash ||
+          !isDeepStrictEqual(fresh.article, row.payload.snapshot.article)) {
+        throw badRequest("Artikeln eller anmälan har ändrats. Inget har skrivits över. Välj Övrigt för en ny granskning.");
+      }
+    }
+    const result = "Ditt uppdrag har skickats. Du får besked här i chatten.";
+    const decision = { ...card, selected: choice, result };
+    const started = await app.engine.handleUserMessage(person, bot, { text, replyToId: messageId }, async tx => {
+      const currentGrant = await reportGrant(tx, run, ownerId);
+      if (currentGrant?.mode !== "review" || currentGrant.since !== row.payload.since)
+        throw badRequest("Granskningen har ändrats.");
+      const [accepted] = await tx.update(reportCases).set({ phase: "done", updatedAt: new Date(), payload: {
+        ...row.payload, choice, result, ...(custom ? { instructionHash: sha256(custom) } : {}),
+      } }).where(and(eq(reportCases.id, row.id), eq(reportCases.phase, "waiting"), eq(reportCases.messageId, messageId))).returning();
+      if (!accepted) throw badRequest("Beslutet är redan fattat.");
+      const [updated] = await tx.update(messages).set({ reportDecision: decision, updatedAt: new Date() })
+        .where(and(eq(messages.id, messageId), eq(messages.senderBotId, botId), eq(messages.runId, run.id))).returning();
+      if (!updated) throw notFound("Ärendet");
+    });
+    if (!started.runId || started.steered) throw badRequest("Kunde inte starta ett eget uppdrag.");
+    const [updated] = await app.db.select().from(messages).where(eq(messages.id, messageId));
+    if (updated) publishMessageCompleted(app, { id: botId, ownerId }, updated);
+    return { decision };
   }
   const { writer, message, run, grant } = claimed;
   publishMessageCompleted(app, { id: botId, ownerId }, message);

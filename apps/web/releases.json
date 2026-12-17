@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.33",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Källgranskning och tre val vid felanmälningar",
+    "changes": [
+      "I en bevakning med källgranskning jämför boten anmälan med artikeln i HUB och söker efter källan. Du får en motivering och ett markerat förslag.",
+      "Välj Ändra enligt felanmälan, Låt det stå eller skriv en egen instruktion under Övrigt. Inget i artikeln ändras av själva bevakningen."
+    ]
+  },
+  {
     "version": "0.1.32",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

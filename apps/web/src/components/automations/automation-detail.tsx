@@ -52,7 +52,8 @@ function ReportMandate({ routine }: { routine: Routine }) {
     try {
       const updated = await api.updateRoutine(routine.id, { revokeReportMandate: true });
       upsertRoutine(qc, updated.routine);
-      toast.info("Rättelsemandatet är återkallat. Slack-bevakningen finns kvar.");
+      toast.info(routine.reportReview ? "Källgranskningen är avstängd. Slack-bevakningen finns kvar." :
+        "Rättelsemandatet är återkallat. Slack-bevakningen finns kvar.");
     } catch (error) {
       toast.error(error);
     } finally {
@@ -61,16 +62,20 @@ function ReportMandate({ routine }: { routine: Routine }) {
   }
   return (
     <section className="space-y-2 rounded-lg border border-line p-3 text-[13.5px]" data-testid="report-mandate">
-      <h3 className="font-medium">Mandat för felanmälningar</h3>
+      <h3 className="font-medium">{routine.reportReview ? "Källgranskning av felanmälningar" : "Mandat för felanmälningar"}</h3>
+      {routine.reportReview ? (
+        <p className="text-text-2">{source.name} jämför anmälan med artikeln i HUB och söker efter källan. Du får en rekommendation och tre val i chatten. Bevakningen ändrar inget på egen hand.</p>
+      ) : <>
       <p className="text-text-2">
         Slack läses i bakgrunden. Vid en matchande anmälan i HUB får {source.name} kontrollera källan,
         rätta en entydigt felaktig tidsuppgift eller avfärda en motbevisad anmälan efter två samstämmiga
         granskningar. En rättelse loggas i Atlas och kontrolleras mot Relay.
       </p>
       <p className="text-text-2">Osäkra fall och avpubliceringar kräver ditt beslut. Inget skickas till läsaren.</p>
+      </>}
       <p className="text-text-3">Om du ändrar uppgiften, schemat, färdigheten eller leveransen upphör mandatet.</p>
       <Button variant="secondary" disabled={busy} onClick={() => void revoke()} data-testid="revoke-report-mandate">
-        Återkalla rättelsemandatet
+        {routine.reportReview ? "Stäng av källgranskning" : "Återkalla rättelsemandatet"}
       </Button>
     </section>
   );

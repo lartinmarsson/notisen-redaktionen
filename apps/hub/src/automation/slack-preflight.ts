@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { botConnectors, connectorConnections, connectors, connectorTools, events, routineRuns, routines, runs, toolCalls } from "../db/schema.js";
 import type { Invocation } from "../gateway/gateway.js";
@@ -80,6 +80,8 @@ export async function slackPreflight(
   run: RunRow,
   base: Omit<Invocation, "call">,
   incident = false,
+  /** Server-verified activation time for a read-only review, never Slack or model input. */
+  reviewFrom?: number,
 ): Promise<SlackPlan | null> {
   if (run.trigger !== "routine" || !run.routineId || !run.routineRunId || !run.startedAt || run.status !== "running" ||
       run.botId !== base.botId || run.threadId !== base.threadId || run.id !== base.runId ||
@@ -121,7 +123,9 @@ export async function slackPreflight(
     : routine.updated;
   const routineId = run.routineId, startedAt = run.startedAt;
   const dayAgo = new Date(startedAt.getTime() - 24 * 60 * 60_000);
-  const checkpoint = (recover: boolean) => db.select({
+  if (reviewFrom !== undefined && (!incident || !Number.isSafeInteger(reviewFrom) ||
+      reviewFrom < 0 || reviewFrom >= startedAt.getTime())) return null;
+  const checkpoint = (recover: boolean, review?: { from: Date; id: string; name: string; channel: string }) => db.select({
     id: runs.id, since: runs.startedAt, incomplete: routineRuns.slackWindowIncomplete,
   }).from(routineRuns)
     .innerJoin(runs, eq(runs.id, routineRuns.runId))
@@ -131,11 +135,22 @@ export async function slackPreflight(
         or(isNull(routineRuns.slackWindowIncomplete), eq(routineRuns.slackWindowIncomplete, false)),
       eq(runs.botId, run.botId), eq(runs.routineId, routineId), eq(runs.routineRunId, routineRuns.id),
       eq(runs.threadId, run.threadId), lt(runs.startedAt, startedAt), gte(runs.startedAt, dayAgo),
+      // A concise notification never inspected the report. Only a completed
+      // detailed window on this binding can advance the review checkpoint.
+      review && and(gte(runs.startedAt, review.from), eq(routineRuns.backgroundThreadId, run.threadId),
+        ne(routineRuns.trigger, "manual"), eq(runs.manual, false), isNull(runs.triggerMessageId),
+        exists(db.select({ id: toolCalls.id }).from(toolCalls).where(and(
+          eq(toolCalls.runId, runs.id), eq(toolCalls.botId, run.botId), eq(toolCalls.connectorId, review.id),
+          eq(toolCalls.tool, review.name), eq(toolCalls.toolClass, "read"), eq(toolCalls.outcome, "ok"),
+          sql`${toolCalls.arguments} ->> 'response_format' = 'detailed'`,
+          sql`${toolCalls.arguments} ->> 'limit' = '8'`,
+          sql`${toolCalls.arguments} ->> 'latest' = (trunc(extract(epoch from ${runs.startedAt}), 3)::text || '001')`,
+          sql`${toolCalls.arguments} ->> 'channel_id' = ${review.channel}`)))),
       recover ? and(eq(routineRuns.backgroundThreadId, run.threadId), inArray(routineRuns.trigger, ["schedule", "catch_up"]),
         isNull(runs.triggerMessageId), isNull(runs.skillId), eq(runs.important, false), eq(runs.manual, false)) :
         gte(runs.startedAt, earliest < routine.updated ? earliest : routine.updated)))
     .orderBy(desc(routineRuns.createdAt)).limit(1);
-  let [previous] = await checkpoint(false);
+  let [previous] = reviewFrom === undefined ? await checkpoint(false) : [];
   // A model-led first check after resume (NULL) is not evidence that the gap
   // was covered. A subsequent verified window (false) closes recovery.
   if (!incident && previous?.incomplete !== false && readOnly && target.label === "#facebook-comments" &&
@@ -187,7 +202,18 @@ export async function slackPreflight(
     const [reader, other] = readers.filter(r => !target.connector || r.source.toLowerCase() === target.connector);
     if (!reader?.connected || other || reader.categories.length) return null;
     const window = Math.min(15, minutes || routine.schedule.minutes) * 60_000;
-    const start = Math.max(routine.updated.getTime(), routine.anchor.getTime(), reader.connected.getTime(), run.startedAt.getTime() - window);
+    let start = Math.max(routine.updated.getTime(), routine.anchor.getTime(), reader.connected.getTime(),
+      reviewFrom ?? run.startedAt.getTime() - window, dayAgo.getTime());
+    if (reviewFrom !== undefined) {
+      // SlackWatch.set records the binding change separately from updatedAt.
+      const [binding] = await db.select({ at: events.createdAt }).from(events).where(and(
+        eq(events.objectType, "routine"), eq(events.objectId, routineId), eq(events.type, "routine.updated"),
+        eq(events.botId, run.botId), eq(events.ownerId, base.ownerId), gte(events.createdAt, new Date(start)),
+        sql`${events.payload} ->> 'slackWatch' = 'true'`)).orderBy(desc(events.createdAt)).limit(1);
+      if (binding) start = Math.max(start, binding.at.getTime());
+      const [covered] = await checkpoint(false, { from: new Date(start), id: reader.id, name: reader.name, channel: target.channel });
+      if (covered?.since) start = Math.max(start, covered.since.getTime());
+    }
     if (start >= run.startedAt.getTime()) return null;
     return issue(reader, target.channel, String(start / 1000));
   }

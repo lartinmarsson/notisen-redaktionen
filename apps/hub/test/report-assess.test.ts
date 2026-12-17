@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { applyPatch, assessReport } from "../src/automation/report-assess.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
+import { formatWebHits } from "../src/gateway/tools/web-search.js";
 
 const source = "https://stockholm.se/nyheter/bibliotek";
 const quote = "Biblioteket öppnar klockan 14 på söndag.";
@@ -131,7 +132,135 @@ it("keeps a safe exact proposal when the change involves more than an isolated o
   const closing = correction.after + " på söndag.";
   const result = await assessReport(input, async () => page(closing),
     async () => JSON.stringify({ ...review, patch: correction, evidence: [{ source: 1, quote: closing }] }));
-  expect(result).toEqual({ verdict: "uncertain", basis, sources: [source], patch: correction });
+  expect(result).toEqual({ verdict: "uncertain", basis, sources: [source], patch: correction, recommended: "other" });
+});
+
+it("offers an exact human-only headline correction when the full claim is confirmed in both texts", async () => {
+  const url = "https://www.nu-sjukvarden.se/nyheter/statistik";
+  const report = { ...input, title: "Ökat tryck på akuten vid Uddevalla sjukhus",
+    description: "Rubriken anger fel plats. Det ska vara NÄL.", sourceUrls: [url] };
+  const change = { field: "title", before: "vid Uddevalla sjukhus", after: "på NÄL" };
+  const fact = "Ökat tryck på akuten på NÄL den 17 december 2026.";
+  const check = (body: string, citation: string) => assessReport({ ...report, content: body },
+    async () => page(citation, url), async () => JSON.stringify({
+      verdict: "uncertain", basis: "Statistiken gäller NÄL.", evidence: [{ source: 1, quote: citation }], patch: change,
+    }));
+  const result = await check(fact, fact);
+  expect(result).toMatchObject({ verdict: "uncertain", recommended: "apply", patch: change, sources: [url] });
+  expect(applyPatch(report, result.patch!)).toBe("Ökat tryck på akuten på NÄL");
+  const address = "Akutmottagningen finns på NÄL i Trollhättan.";
+  for (const [body, citation] of [[fact, address], [address, fact], [fact, fact.replace("17", "16")],
+    [fact, "Det är inte ökat tryck på akuten på NÄL."], [fact, fact + " Men inte för alla enheter."]] as const) {
+    const disputed = await check(body, citation);
+    expect(disputed).toMatchObject({ verdict: "uncertain", recommended: "other" });
+    expect(disputed.patch).toBeUndefined();
+    expect(disputed.basis).not.toContain("Statistiken gäller NÄL");
+  }
+});
+
+const hospital = {
+  ...input, title: "Ökat tryck på akuten vid Uddevalla sjukhus",
+  description: "Rubriken anger fel plats. Se privat@example.org eller https://privat.example.org/",
+  excerpt: "Uddevalla sjukhus tar emot fler patienter.", content: "Flera sjukhus i Västra Götaland tar emot fler patienter.",
+  sourceUrls: ["https://www.svt.se/nyheter/lokalt/vast/test"],
+};
+const guidance = "https://www.nusjukvarden.se/patient-hos-oss/sok-ratt-vard/";
+const directory = "NU-sjukvårdens akutmottagning finns på NÄL i Trollhättan. För ögonvård gäller Uddevalla sjukhus. " +
+  "Organisationen består av Norra Älvsborgs Länssjukhus (NÄL) och Uddevalla sjukhus.";
+const event = "Även akutmottagningen på Norra Älvsborgs länssjukhus rapporterar man om ett ökat tryck.";
+const lookup = (news = event, official = directory) => vi.fn(async (tool: string, args: Record<string, unknown>) => {
+  if (tool === "web_search") return formatWebHits({ organic: [
+    { title: "Om oss", link: "https://nusjukvarden.se.example.org/om/", snippet: directory },
+    { title: "Vårdgivaren", link: guidance, date: "15 dec 2026" },
+  ] }).join("\n");
+  return args.url === guidance ? page(official, guidance) : page(news, hospital.sourceUrls[0]);
+});
+
+it("researches the service from the public title and compares its official site with the linked news source", async () => {
+  const fetch = lookup();
+  const evaluate = vi.fn(model);
+  const result = await assessReport(hospital, fetch, evaluate);
+  expect(result).toMatchObject({ verdict: "uncertain", sources: [...hospital.sourceUrls, guidance], recommended: "apply" });
+  expect(result.basis).toContain("akutmottagning finns på NÄL");
+  expect(result.proposal).toContain("Ökat tryck på akuten på NÄL");
+  expect(result.proposal).toContain("ingress");
+  expect(result.patch).toBeUndefined();
+  expect(fetch.mock.calls).toEqual([
+    ["web_fetch", { url: hospital.sourceUrls[0] }],
+    ["web_search", { query: '"akutmottagning finns" "Uddevalla sjukhus" sök rätt vård', antal: 3 }],
+    ["web_fetch", { url: guidance }],
+  ]);
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("does not turn a regional trend, a negation, or an unverified abbreviation into a local fact", async () => {
+  for (const [news, official] of [[hospital.content, directory], [event.replace("om ett", "inte om ett"), directory],
+    [event, directory.replace("(NÄL)", "(XYZ)")]] as const) {
+    const result = await assessReport(hospital, lookup(news, official), model);
+    expect(result).toMatchObject({ verdict: "uncertain", recommended: "other" });
+    expect(result.proposal).toContain("Ökat tryck på flera sjukhus i Västra Götaland");
+    expect(result.patch).toBeUndefined();
+  }
+});
+
+it("does not recommend a location when multiple units, special services or unsupported figures are involved", async () => {
+  for (const [content, directoryText] of [
+    ["Artikeln gäller ögonsjukvård.", directory],
+    [hospital.content, directory + " NU-sjukvårdens akutmottagning finns på Södra sjukhuset."],
+    ["NU-sjukvårdens akutmottagning tog emot 261 patienter.", directory],
+  ] as const) {
+    const result = await assessReport({ ...hospital, content }, lookup(event, directoryText), model);
+    expect(result).toMatchObject({ verdict: "uncertain", recommended: "other" });
+    expect(result.patch).toBeUndefined();
+  }
+});
+
+it("offers the editor a bounded title edit when another service unambiguously belongs to the provider", async () => {
+  const report = { ...input, title: "Nya öppettider för biblioteket i Skogby", description: "Fel adress i rubriken.",
+    content: "Kustby kommuns bibliotek utökar öppettiderna." };
+  const result = await assessReport(report, async () => page("Kustby kommuns enda bibliotek ligger i Hamnby."), model);
+  expect(result).toMatchObject({ verdict: "uncertain", recommended: "apply", patch: {
+    field: "title", before: "i Skogby", after: "i Hamnby",
+  } });
+  expect(applyPatch(report, result.patch!)).toBe("Nya öppettider för biblioteket i Hamnby");
+});
+
+it("uses dated search results for investigation only and never mistakes an empty page for a source", async () => {
+  const url = "https://www.1177.se/hitta-vard/akutmottagningen/";
+  const text = "Akutmottagningen finns på NÄL i Trollhättan.";
+  const hits = formatWebHits({ organic: [{ title: "Akuten", link: url, date: "17 dec 2026" }] }).join("\n");
+  const fetch = vi.fn(async (tool: string) => tool === "web_search" ? hits : page(text, url));
+  const evaluate = vi.fn(async () => JSON.stringify({
+    verdict: "correct", basis: "Ökningen gäller NÄL.", evidence: [{ source: 1, quote: text }], patch: null,
+  }));
+  const report = { ...input, title: "Ökat tryck på akuten", sourceUrls: [] };
+  const result = await assessReport(report, fetch, evaluate);
+  expect(result).toMatchObject({ verdict: "uncertain", recommended: "other", sources: [url] });
+  expect(result.basis).toContain("originalkällan");
+  expect(result.basis).not.toContain("Ökningen gäller NÄL");
+  expect(evaluate).toHaveBeenCalledOnce();
+  const direct = await assessReport({ ...report, sourceUrls: [url] }, fetch, evaluate);
+  expect(direct).toMatchObject({ verdict: "uncertain", recommended: "other", sources: [url] });
+  expect(direct.basis).toContain("vilken enhet siffrorna gäller");
+  expect(direct.basis).not.toContain("Ökningen gäller NÄL");
+  evaluate.mockClear();
+  const missing = await assessReport(input, async () => page("[Sidan gav ingen läsbar text. Den byggs kanske med JavaScript.]"), evaluate);
+  expect(missing).toMatchObject({ recommended: "other", sources: [] });
+  expect(missing.basis).toContain("originalkällan");
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("recommends leaving a sensitive exact match for the owner and drops unsupported explanations", async () => {
+  const fact = "Sjukhuset har öppet på helgerna.";
+  const report = { ...input, title: fact, description: "”" + fact + "” är fel." };
+  const dismiss = async () => JSON.stringify({
+    verdict: "dismiss", basis: "Det står i källan.", evidence: [{ source: 1, quote: fact }], patch: null,
+  });
+  expect(await assessReport(report, async () => page(fact), dismiss)).toMatchObject({ verdict: "uncertain", recommended: "leave" });
+  const unsupported = await assessReport(input, read, async () =>
+    JSON.stringify({ verdict: "uncertain", basis: "Jag har ringt kommunen.", evidence: [], patch: null }));
+  expect(unsupported).toMatchObject({ recommended: "other", verdict: "uncertain" });
+  expect(unsupported.basis).not.toContain("ringt");
 });
 
 it("fails closed on disagreement, unknown output, unsupported evidence or invented references", async () => {

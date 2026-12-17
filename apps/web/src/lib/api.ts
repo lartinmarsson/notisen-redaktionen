@@ -386,8 +386,9 @@ export const api = {
     post<SendMessageResponse>(`/bots/${botId}/messages`, body),
   feedback: (messageId: string, body: FeedbackRequest) =>
     post<FeedbackResponse>(`/messages/${messageId}/feedback`, body),
-  decideReport: (botId: string, messageId: string, choice: string) =>
-    post<{ decision: ReportDecision }>(`/bots/${botId}/reports/${messageId}/decision`, { choice }),
+  decideReport: (botId: string, messageId: string, choice: string, instruction?: string) =>
+    post<{ decision: ReportDecision }>(`/bots/${botId}/reports/${messageId}/decision`,
+      choice === "other" ? { choice, instruction } : { choice }),
 
   // runs & activity
   runs: (botId: string) => get<RunsResponse>(`/bots/${botId}/runs${qs({ limit: 30, summary: "1" })}`),

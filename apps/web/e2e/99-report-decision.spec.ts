@@ -66,13 +66,75 @@ test("only a structured private report offers actions and its choice survives a 
   await expect(card.locator("button:enabled")).toHaveCount(2);
   const apply = card.getByRole("button", { name: /Skriv om/ });
   await apply.click();
-  await expect(card.getByRole("link", { name: "Facebookinlägget" })).toHaveAttribute("href", link);
+  await expect(card.getByRole("link", { name: "Facebook-inlägg" })).toHaveAttribute("href", link);
   socket!.send(event);
   await expect(apply).toHaveAttribute("aria-pressed", "true");
   await expect(card.getByTestId("report-draft")).toContainText(draft);
   await expect(card.locator("button:enabled")).toHaveCount(0);
   expect(choices).toEqual([{ choice: "draft" }, { choice: "apply" }]);
   await expect(page.getByTestId("user-message")).toHaveCount(0);
+});
+
+test("a report shows one recommendation and Övrigt submits only the owner's typed instruction", async ({ page }) => {
+  const proposal = "Ändra rubriken till ”Ökat tryck på akuten på NÄL”.";
+  const reportDecision = {
+    question: "Hur gör vi med rubriken?",
+    recommended: "apply",
+    options: [
+      { id: "apply", label: "Ändra enligt felanmälan", detail: proposal },
+      { id: "leave", label: "Låt det stå" },
+      { id: "other", label: "Övrigt" },
+    ],
+  };
+  const message = { ...botMessage("Jag rekommenderar att vi skriver ut vilket sjukhus det gäller."), reportDecision };
+  const choices: unknown[] = [];
+  const result = "Jag har tagit emot din instruktion.";
+  await page.routeWebSocket("**/ws", () => {});
+  await page.route("**/api/bots/*/messages?*", route => {
+    message.senderBotId = new URL(route.request().url()).pathname.split("/")[3]!;
+    return route.fulfill({ json: { messages: [message], runs: [], toolCalls: [], approvals: [], nextBefore: null, nextAfter: null } });
+  });
+  await page.route("**/api/bots/*/reports/*/decision", route => {
+    expect(new URL(route.request().url()).pathname).toBe(`/api/bots/${message.senderBotId}/reports/${message.id}/decision`);
+    choices.push(route.request().postDataJSON());
+    if (choices.length === 1) return route.fulfill({ status: 409, json: { error: { code: "busy", message: "Försök igen." } } });
+    return route.fulfill({ json: { decision: { ...reportDecision, selected: "other", result } } });
+  });
+  await signIn(page, "Martin");
+  const card = page.getByTestId("report-decision");
+  const other = card.getByRole("button", { name: /Övrigt/ });
+  const instruction = card.getByRole("textbox", { name: "Skriv här vad vi ska göra" });
+  const send = card.getByRole("button", { name: "Skicka" });
+  await expect(card.getByRole("button")).toHaveCount(3);
+  await expect(card.getByRole("button", { name: /Ändra enligt felanmälan/ })).toContainText(proposal);
+  await expect(card.getByText("Rekommenderas")).toHaveCount(1);
+  await expect(card.getByRole("button").first()).toHaveAccessibleName(/^1.*Rekommenderas/);
+  await expect(card.getByRole("button").nth(1)).toHaveAccessibleName(/^2.*Låt det stå/);
+  await expect(other).toHaveAccessibleName(/^3.*Övrigt/);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await other.click();
+  await expect(instruction).toBeFocused();
+  await expect(instruction).toHaveAttribute("maxlength", "1500");
+  await instruction.fill("   ");
+  await expect(send).toBeDisabled();
+  await card.getByRole("button", { name: "Avbryt" }).click();
+  await expect(instruction).toHaveCount(0);
+  await expect(other).toBeFocused();
+  expect(choices).toEqual([]);
+  await other.click();
+  const text = "Kontrollera även ingressen.\nVisa mig förslaget.";
+  await instruction.fill("  " + text + "  ");
+  expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await send.click();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(instruction).toHaveValue("  " + text + "  ");
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(card.getByRole("status")).toHaveText(result);
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+  await expect(card.locator("button:enabled")).toHaveCount(0);
+  await expect(instruction).toHaveCount(0);
+  expect(choices).toEqual(Array(2).fill({ choice: "other", instruction: text }));
 });
 
 test("rechecking a missing comment refreshes the same card and requires a separate decision", async ({ page }) => {

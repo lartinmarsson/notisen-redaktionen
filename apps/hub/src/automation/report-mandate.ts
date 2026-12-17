@@ -18,7 +18,17 @@ const operations = new Set([...writes, "hub__article", "hub__error_report", "hub
   "atlas__fellogg", "relay__list_posts", "relay__get_post"]);
 type Pin = { id: string; hash: string; write: boolean };
 type Scope = { ownerId: string; botId: string; routineId: string; taskHash: string; binding: string };
-export type ReportMandate = Scope & { since: number; tools: Record<string, Pin> };
+const reviewReads = new Set(["hub__error_reports", "hub__error_report", "hub__article"]);
+export type ReportMandate = Scope & {
+  since: number; tools: Record<string, Pin>;
+  /** Source review only. No standing write permission, even for an unequivocal error. */
+  mode?: "review"; reviewFrom?: number;
+};
+
+export function reviewStart(grant: ReportMandate) {
+  return grant.mode === "review" && grant.reviewFrom !== undefined && Number.isSafeInteger(grant.reviewFrom)
+    ? Math.max(grant.since - 86_400_000, Math.min(grant.reviewFrom, grant.since)) : grant.since;
+}
 
 async function scope(db: DbOrTx, id: string, owner: string, bot: string) {
   const [r] = await db.select({ grant: routines.reportMandate, task: routines.task, binding: routines.slackWatchId,
@@ -33,7 +43,7 @@ async function scope(db: DbOrTx, id: string, owner: string, bot: string) {
 }
 
 // Administrative provisioning only. A Slack post, routine form or model can never issue this grant.
-export async function grantReportMandate(db: DbOrTx, input: Scope) {
+export async function grantReportMandate(db: DbOrTx, input: Scope & { mode?: "review"; reviewFrom?: number }) {
   return db.transaction(async tx => {
     await tx.select({ id: routines.id }).from(routines).where(eq(routines.id, input.routineId)).for("update");
     const r = await scope(tx, input.routineId, input.ownerId, input.botId);
@@ -42,16 +52,17 @@ export async function grantReportMandate(db: DbOrTx, input: Scope) {
       .innerJoin(connectors, eq(connectors.id, connectorTools.connectorId))
       .where(and(inArray(connectors.slug, Object.keys(urls)), eq(connectors.kind, "remote"), eq(connectors.enabled, true),
         eq(connectorTools.available, true), eq(connectorTools.reviewed, true)));
+    const required = input.mode === "review" ? reviewReads : operations;
     const tools: Record<string, Pin> = {};
     for (const { server, t } of rows) {
       const name = server.slug + "__" + t.name;
       const write = writes.has(name);
-      if (!operations.has(name) || server.url !== urls[server.slug] || t.reviewedHash !== t.contentHash ||
+      if (!required.has(name) || server.url !== urls[server.slug] || t.reviewedHash !== t.contentHash ||
           t.toolClass !== (write ? "write" : "read") || t.categories.some(c => !write || c !== "send_external")) continue;
       if (tools[name]) throw Error("Flera anslutningar med samma namn.");
       tools[name] = { id: server.id, hash: t.contentHash, write };
     }
-    for (const name of operations) if (!tools[name]) throw Error("Saknar granskat verktyg " + name);
+    for (const name of required) if (!tools[name]) throw Error("Saknar granskat verktyg " + name);
     const grant: ReportMandate = { ...input, since: Date.now(), tools };
     await tx.update(routines).set({ reportMandate: grant }).where(eq(routines.id, input.routineId));
     return grant;
@@ -75,9 +86,11 @@ export function reportTools(app: AppContext, run: RunRow, grant: ReportMandate, 
   return async (name: string, args: Record<string, unknown>): Promise<unknown> => {
     signal.throwIfAborted();
     const current = await reportGrant(app.db, run, grant.ownerId);
-    if (current?.since !== grant.since) throw Error("Ärendet saknar aktivt mandat.");
+    if (current?.since !== grant.since || current.mode !== grant.mode) throw Error("Ärendet saknar aktivt mandat.");
     const web = name === "web_fetch" || name === "web_search";
     const pin = current.tools[name];
+    if (current.mode === "review" && !web && (!reviewReads.has(name) || pin?.write !== false))
+      throw Error("Bevakningen får bara läsa anmälan, artikeln och källorna.");
     if (!web && (!pin || !operations.has(name))) throw Error("Okänt ärendeverktyg.");
     const res = await app.gateway.invoke({
       ownerId: grant.ownerId, botId: grant.botId, runId: run.id, threadId: run.threadId,

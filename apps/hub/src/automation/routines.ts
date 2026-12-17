@@ -143,7 +143,7 @@ export class RoutineService {
       } : {}),
       ...(r.reportMandate && r.reportMandate.ownerId === r.ownerId && r.reportMandate.botId === r.botId &&
         r.reportMandate.routineId === r.id && r.reportMandate.binding === r.slackWatchId
-        ? { reportMandate: true as const } : {}),
+        ? { reportMandate: true as const, ...(r.reportMandate.mode === "review" ? { reportReview: true as const } : {}) } : {}),
       name: r.name,
       task: r.task,
       sourceText: r.sourceText,

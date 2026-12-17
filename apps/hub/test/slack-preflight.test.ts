@@ -301,6 +301,62 @@ it("binds the plan to a successful read in this routine and checks current bot p
     const resumed = await plan();
     expect(resumed?.readOnly).toBe(true);
     expect(resumed?.call.arguments).toBe(explicit!.call.arguments);
+
+    // Ralle sent a concise alert before read-only review was enabled. Cover
+    // the report once, including retries of a partial cursor chain.
+    await client.query("SAVEPOINT report_review");
+    const reportTask = privateTask.replace(label, "#error-reports").replace("nya händelser", "nya meddelanden");
+    const reviewFrom = +earlier + 60_000;
+    const review = (from = reviewFrom, incident = true) => slackPreflight(app, active!, base, incident, from);
+    const oldest = async (from?: number) => JSON.parse((await review(from))!.call.arguments).oldest;
+    expect(await review()).toBeNull(); // #facebook-comments
+    await update({ task: reportTask, updatedAt: earlier });
+    await db.update(routineRuns).set({ backgroundThreadId: threadId }).where(eq(routineRuns.routineId, routineId));
+    for (const invalid of [-1, Number.NaN, +now, +now + 1]) expect(await review(invalid)).toBeNull();
+    expect(await review(reviewFrom, false)).toBeNull();
+    const first = await review();
+    expect(first).toMatchObject({ readOnly: true, reports: true, privateUpdate: { channel, binding } });
+    const bounds = JSON.parse(first!.call.arguments);
+    expect(bounds).toEqual({ channel_id: channel, response_format: "detailed", limit: 8,
+      oldest: String(reviewFrom / 1000), latest: (+now / 1000).toFixed(3) + "001" });
+    const detailed = { ...bounds, latest: (+since / 1000).toFixed(3) + "001" };
+    const priorRead = (args: Record<string, unknown>) =>
+      db.update(toolCalls).set({ arguments: args }).where(eq(toolCalls.runId, prior!.id));
+    await priorRead({ ...detailed, channel_id: "C9876543210" });
+    expect(await oldest()).toBe(bounds.oldest);
+    await priorRead({ ...detailed, latest: "456.000001" });
+    expect(await oldest()).toBe(bounds.oldest);
+    await priorRead(detailed);
+    await db.insert(toolCalls).values({
+      botId, runId: prior!.id, modelCallId: "page2", connectorId, tool: modelName, toolClass: "read",
+      categories: [], outcome: "ok", arguments: { ...detailed, cursor: "abcdef==" },
+    });
+    await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(eq(routineRuns.id, oldId));
+    expect(await oldest()).toBe(bounds.oldest);
+    await db.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, oldId));
+    expect(await oldest()).toBe(String(+since / 1000));
+    expect(await oldest(+since + 500)).toBe(String((+since + 500) / 1000));
+    const longAgo = new Date(+now - 48 * 3_600_000);
+    const connect = (connectedAt: Date) => db.update(connectorConnections).set({ connectedAt })
+      .where(eq(connectorConnections.connectorId, connectorId));
+    await db.update(routineRuns).set({ slackWindowIncomplete: true }).where(eq(routineRuns.id, oldId));
+    await connect(longAgo);
+    await update({ updatedAt: longAgo, anchorAt: longAgo });
+    expect(await oldest(+longAgo)).toBe(String((+now - 86_400_000) / 1000));
+    await update({ anchorAt: earlier });
+    expect(await oldest(+longAgo)).toBe(String(+earlier / 1000));
+    await update({ updatedAt: new Date(reviewFrom) });
+    expect(await oldest(+longAgo)).toBe(bounds.oldest);
+    await connect(since);
+    expect(await oldest()).toBe(String(+since / 1000));
+    await db.insert(events).values({ botId, ownerId, objectType: "routine", objectId: routineId,
+      actorType: "user", actorId: ownerId, type: "routine.updated", payload: { slackWatch: true },
+      createdAt: new Date(+since + 2_000) });
+    expect(await oldest()).toBe(String((+since + 2_000) / 1000));
+    await update({ slackWatchId: binding.replace(channel, "C9876543210") });
+    expect(await review()).toBeNull();
+    await client.query("ROLLBACK TO SAVEPOINT report_review");
+
     for (const patch of [
       { slackWatchId: binding.replace(channel, "C9876543210") }, { slackWatchTokenEnc: null },
       { task: privateTask.replace("Läs bara;", "") }, { task: privateTask.replace(name, "Slack Annan") },

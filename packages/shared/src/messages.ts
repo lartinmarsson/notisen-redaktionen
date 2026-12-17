@@ -102,10 +102,12 @@ export const ReportDecisionSchema = z.object({
   })).min(2).max(4),
   /** Prepared locally for review. Requesting this does not settle the report. */
   draft: z.string().min(1).optional(),
+  recommended: z.string().min(1).optional(),
   selected: z.string().optional(),
   result: z.string().optional(),
-}).refine(({ options, selected }) =>
+}).refine(({ options, selected, recommended }) =>
   new Set(options.map(({ id }) => id)).size === options.length &&
+  (recommended === undefined || options.some(({ id }) => id === recommended)) &&
   (selected === undefined || options.some(({ id }) => id === selected)),
 );
 export type ReportDecision = z.infer<typeof ReportDecisionSchema>;

@@ -77,7 +77,7 @@ import { saveTranscript } from "./transcripts.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
 import { missingArticleRead, newsFailure } from "../automation/news-outcome.js";
 import { type SlackPlan, readReports, slackPreflight, slackResultEmpty, slackNextPage, slackWindowComplete } from "../automation/slack-preflight.js";
-import { reportGrant, reportTools } from "../automation/report-mandate.js";
+import { reportGrant, reportTools, reviewStart } from "../automation/report-mandate.js";
 import { processReports } from "../automation/reports.js";
 import { reviewSocialWatch } from "../automation/social-triage.js";
 import { offerSocialDecision, recoverSocial } from "../automation/social-decision.js";
@@ -279,10 +279,11 @@ export class RunEngine implements AgentEngine {
    * Stores a message from the bot's owner and starts a run — or, if a run is already active
    * in the thread, hands the message to that run (steering). Never two active runs per thread.
    */
-  async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput): Promise<HandleMessageResult> {
+  async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
+    claimDecision?: (tx: DbOrTx) => Promise<void>): Promise<HandleMessageResult> {
     const { db } = this.app;
     const threadId = await privateThreadId(db, bot.id);
-    const reopened = await this.closeOpenApprovals(threadId, bot);
+    const reopened = claimDecision ? new Set<string>() : await this.closeOpenApprovals(threadId, bot);
 
     let outcome!: {
       message: MessageRow;
@@ -311,16 +312,18 @@ export class RunEngine implements AgentEngine {
             .for("update");
           if (active) {
             // A skill's run starts fresh with the skill attached; it never steers another run.
-            if (input.skillId) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
+            if (input.skillId || claimDecision) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
             const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
             if (input.important && !active.important) await tx.update(runs).set({ important: true }).where(eq(runs.id, active.id));
             return { message, runId: active.id, steered: true, blocked: null, start: false };
           }
           const blocked = await this.blockReason(tx, bot);
           if (blocked) {
+            if (claimDecision) throw new AppError(409, "bot_busy", "Boten kan inte starta uppdraget nu. Ditt val finns kvar.");
             const message = await insertMessageRow(tx, base);
             return { message, runId: null, steered: false, blocked, start: false };
           }
+          await claimDecision?.(tx);
           const modelName = await this.modelDisplayName(tx, bot.modelId!);
           const [run] = await tx
             .insert(runs)
@@ -957,7 +960,8 @@ export class RunEngine implements AgentEngine {
       if (fresh && backgroundRun(rc.run)) {
         await this.checkLimits(rc);
         const grant = await reportGrant(db, rc.run, rc.owner.id);
-        const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc), !!grant);
+        const plan = await slackPreflight(this.app, rc.run, this.invocationBase(rc), !!grant,
+          grant?.mode === "review" && grant.reviewFrom !== undefined ? reviewStart(grant) : undefined);
         if (grant && (!plan?.reports || plan.privateUpdate?.binding !== grant.binding)) {
           throw new RunFailure("Det gick inte att verifiera kopplingen till felanmälningarna.");
         }

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ReportInput } from "../src/automation/report-input.js";
 import { reportGrant, type ReportMandate } from "../src/automation/report-mandate.js";
 import { processReports } from "../src/automation/reports.js";
 import { routineFacts } from "../src/automation/routine-facts.js";
-import { bots, reportCases, routineRuns, routines, runs } from "../src/db/schema.js";
+import { bots, messages, reportCases, routineRuns, routines, runs } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -37,7 +37,7 @@ afterEach(async () => {
 afterAll(() => t.close());
 
 type Args = Record<string, unknown>;
-async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
+async function setup(options: { stale?: boolean; uncertain?: boolean; review?: boolean; unavailable?: boolean } = {}) {
   const app = t.hub.ctx;
   const db = app.db;
   const bot = await owner.createBot(t, { selfCheck: "off", startWithoutApps: true });
@@ -48,6 +48,7 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
   const grant: ReportMandate = {
     ownerId, botId, routineId, taskHash: sha256(task), binding: "slack:T0123456789:" + channel,
     since: now.valueOf() - 3_600_000, tools: {},
+    ...(options.review ? { mode: "review", since: now.valueOf() - 1, reviewFrom: now.valueOf() - 15_000 } as const : {}),
   };
   for (const name of ["hub__error_reports", "hub__error_report", "hub__article", "hub__article_update", "hub__article_publish",
     "hub__error_report_update", "atlas__fellogg", "atlas__logga_fel", "relay__list_posts", "relay__get_post"]) {
@@ -91,7 +92,7 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
       case "hub__error_reports": return { reports: [{ ...report }], total: 1 };
       case "hub__error_report": return { report: { ...report }, article: { ...article } };
       case "hub__article": return { article: { ...article } };
-      case "web_fetch": return "Adress: " + source + "\nTitel: Nyheter\n\n" + quote;
+      case "web_fetch": return options.unavailable ? "" : "Adress: " + source + "\nTitel: Nyheter\n\n" + quote;
       case "hub__article_update": {
         Object.assign(article, args, { updatedAt: now.toISOString() });
         return { success: true, article: { ...article } };
@@ -125,7 +126,7 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
     });
   });
   return {
-    report, article, calls, model, input, botId,
+    report, article, calls, model, input, botId, run: run!,
     fakeGateway: () => vi.spyOn(app.gateway, "invoke").mockImplementation(async ({ call, reportTool }) => {
       if (!grant.tools[call.name] || typeof reportTool !== "object" || reportTool.id !== grant.tools[call.name]!.id)
         throw Error("Missing test grant");
@@ -134,10 +135,79 @@ async function setup(options: { stale?: boolean; uncertain?: boolean } = {}) {
     }),
     process: (event = input) => processReports(app, run!, grant, [event], read, model),
     cases: () => db.select().from(reportCases).where(eq(reportCases.botId, botId)),
-    decision: (client: Client, id: string, choice: string) => client.post("/bots/" + botId + "/reports/" + id + "/decision", { choice }),
+    decision: (client: Client, id: string, choice: string, instruction?: string) =>
+      client.post("/bots/" + botId + "/reports/" + id + "/decision", { choice, instruction }),
     writes: () => calls.map(c => c.name).filter(name => /_update$|_publish$|__logga_fel$/u.test(name)),
   };
 }
+
+it.each(["apply", "leave", "other"])("read-only review gives three choices and handles %s once as an owner decision", async choice => {
+  const f = await setup({ review: true });
+  const db = t.hub.ctx.db;
+  await f.process();
+  await f.process();
+  expect(f.writes()).toEqual([]);
+  expect((await owner.get("/routines/" + routineId)).body.routine.reportReview).toBe(true);
+  const [receipt] = await f.cases();
+  expect(receipt?.phase).toBe("waiting");
+  const id = receipt!.messageId!;
+  const [m] = await db.select().from(messages).where(eq(messages.id, id));
+  expect(m?.reportDecision?.options.map(o => o.id)).toEqual(["apply", "leave", "other"]);
+  expect(m?.reportDecision?.recommended).toBe("apply");
+  expect(m?.text).toContain("Jag rekommenderar");
+  expect(m?.text).toContain(after);
+  expect(m?.text).toContain(source);
+  const instruction = choice === "other" ? "Kontrollera även morgondagens öppettider." : undefined;
+  f.fakeGateway();
+  expect([403, 404]).toContain((await f.decision(colleague, id, choice, instruction)).status);
+  for (const invalid of ["  ", "x".repeat(1501)]) expect((await f.decision(owner, id, "other", invalid)).status).toBe(400);
+  expect((await f.decision(owner, id, "unpublish")).status).toBe(400);
+  expect((await f.decision(owner, id, "apply", "Gör något annat")).status).toBe(400);
+  // The card must not steer or close an active turn.
+  if (choice !== "leave") expect((await f.decision(owner, id, choice, instruction)).status).toBe(409);
+  expect((await f.cases())[0]?.phase).toBe("waiting");
+  await db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
+  const result = await f.decision(owner, id, choice, instruction);
+  expect(result.status).toBe(200);
+  expect(result.body.decision.selected).toBe(choice);
+  expect((await f.decision(owner, id, choice, instruction)).body).toEqual(result.body);
+  if (instruction) expect((await f.decision(owner, id, choice, "Nytt uppdrag")).status).toBe(400);
+  const sent = await db.select().from(messages).where(and(eq(messages.replyToId, id), eq(messages.senderUserId, owner.user.id)));
+  expect(sent).toHaveLength(choice === "leave" ? 0 : 1);
+  if (choice !== "leave") {
+    expect(sent[0]?.text).toContain(instruction ?? "Ändra enligt felanmälan");
+    expect(sent[0]?.text).toContain(f.article.id);
+    expect(sent[0]?.text).toContain(f.report.id);
+    expect(sent[0]?.text).not.toContain(f.report.description);
+    expect(sent[0]?.runId).not.toBe(f.run.id);
+  }
+  expect(f.writes()).toEqual([]);
+  expect(f.report.status).toBe("pending");
+});
+
+it("keeps the card open and starts no task when another editor changed the article", async () => {
+  const f = await setup({ review: true });
+  await f.process();
+  const [receipt] = await f.cases();
+  f.fakeGateway();
+  f.article.title = "Redan ändrad";
+  await t.hub.ctx.db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
+  const result = await f.decision(owner, receipt!.messageId!, "apply");
+  expect(result.status).toBe(400);
+  expect(JSON.stringify(result.body)).toContain("ändrats");
+  expect((await f.cases())[0]?.phase).toBe("waiting");
+  expect(f.writes()).toEqual([]);
+});
+
+it("discloses missing sources without ever claiming verification or writing", async () => {
+  const f = await setup({ review: true, unavailable: true });
+  await f.process();
+  const [receipt] = await f.cases();
+  const [m] = await t.hub.ctx.db.select().from(messages).where(eq(messages.id, receipt!.messageId!));
+  expect(m?.text).toContain("kunde inte läsa");
+  expect(m?.reportDecision?.recommended).toBe("other");
+  expect(f.writes()).toEqual([]);
+});
 
 it("reads the current owner's actual schedule and most recent run without leaking the task", async () => {
   const { botId } = await setup();
