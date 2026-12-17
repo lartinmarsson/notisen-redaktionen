@@ -6,9 +6,47 @@ import { insertMessageRow } from "../services/messages.js";
 import { followupReason } from "../gateway/news-reasons.js";
 import { matchesHandoffSources, type NewsMandate } from "../gateway/news-mandate.js";
 import { directContacts, newsSourceHash } from "../gateway/tools/web-fetch.js";
-import type { RunRow } from "../services/serialize.js";
+import type { Exchange } from "@redaktionen/shared";
+import type { ExchangeRow, RunRow } from "../services/serialize.js";
 
 export const BLOCKED_NEWS = "Nyhetsuppdraget blev inte klart. ";
+
+/** Project a partial delivery for both old and new handoff cards. The failed
+ * edit stays in the audit history. Neither a model's answer nor a successful
+ * tool transport is evidence that the article became public. */
+export async function publishedEdits(db: DbOrTx, rows: ExchangeRow[]) {
+  const targets = new Map(rows.flatMap(r =>
+    r.kind === "handoff" && !r.crossOwner && r.askerOwnerId === r.targetOwnerId && r.targetRunId &&
+    r.status === "failed" && r.statusMessage?.startsWith(BLOCKED_NEWS)
+      ? [[r.targetRunId, r] as const] : []));
+  const result = new Map<string, Exchange["publishedEdit"]>();
+  if (!targets.size) return result;
+  const log = await db.select({ run: toolCalls.runId, bot: toolCalls.botId, connector: toolCalls.connectorId,
+    tool: toolCalls.tool, ref: toolCalls.editorial, outcome: toolCalls.outcome }).from(toolCalls)
+    .where(and(inArray(toolCalls.runId, [...targets.keys()]),
+      inArray(toolCalls.tool, ["riks__publish_article", "riks__get_article", "riks__update_article"])))
+    .orderBy(asc(toolCalls.createdAt), asc(toolCalls.finishedAt));
+  const publications = new Map<string, { connector: string; article: string; visible: boolean; edit?: Exchange["publishedEdit"] }>();
+  for (const call of log) {
+    const target = targets.get(call.run);
+    if (!target || target.targetBotId !== call.bot || !call.connector) continue;
+    const ref = call.ref?.site === "riks" && call.ref.ownerId === target.targetOwnerId ? call.ref : null;
+    if (call.tool === "riks__publish_article" && call.outcome === "ok" && ref?.action === "publish") {
+      publications.set(call.run, { connector: call.connector, article: ref.article, visible: false });
+    }
+    const p = publications.get(call.run);
+    if (!p || p.connector !== call.connector) continue;
+    if (call.tool === "riks__get_article" && call.outcome === "ok" && ref?.action === "inspect" &&
+        ref.linkHash && ref.article === p.article) p.visible = true;
+    if (call.tool === "riks__update_article") {
+      if (call.outcome === "refused" || call.outcome === "denied") p.edit = "blocked";
+      else if (call.outcome === "error") p.edit = "unconfirmed";
+      else if (call.outcome === "ok" && ref?.action === "update" && ref.article === p.article) p.edit = undefined;
+    }
+  }
+  for (const [run, p] of publications) if (p.visible && p.edit) result.set(run, p.edit);
+  return result;
+}
 
 async function newsLog(db: DbOrTx, run: RunRow) {
   return db.select({ tool: toolCalls.tool, name: connectorTools.name, connector: toolCalls.connectorId,
@@ -25,7 +63,7 @@ type Check = { connector: string; article: string; publish: boolean; uncertain: 
 // public read. A transport interruption may also have committed a write, but
 // only a prior server receipt can identify its target. Never replay a write.
 function publicationChecks(log: Awaited<ReturnType<typeof newsLog>>, ownerId: string, connectorId?: string) {
-  const known = new Map<string, "draft" | "inspect">();
+  const known = new Map<string, "draft" | "publish" | "inspect">();
   const pending = new Map<string, Check>();
   for (const row of log) {
     const connector = row.connector;
@@ -48,8 +86,12 @@ function publicationChecks(log: Awaited<ReturnType<typeof newsLog>>, ownerId: st
     const publish = row.name === "publish_article";
     if (!publish && (row.name !== "update_article" || known.get(key) === "draft")) continue;
     const uncertain = row.outcome === "error" && (row.code === "connector_timeout" || row.code === "connector_connection_lost");
-    if (uncertain ? known.get(key) !== (publish ? "draft" : "inspect")
+    const prior = known.get(key);
+    if (uncertain ? (publish ? prior !== "draft" : prior !== "inspect" && prior !== "publish")
       : row.outcome !== "ok" || ref?.action !== (publish ? "publish" : "update")) continue;
+    // From now on an edit is a live write, even before the first readback.
+    // A public read can confirm visibility but cannot resolve a timed-out edit.
+    if (publish && !uncertain) known.set(key, "publish");
     pending.set(key, { connector, article, publish, uncertain, attempted: false });
   }
   return [...pending.values()];
@@ -96,6 +138,7 @@ function safeReason(error: string | null, outcome: string) {
   if (outcome === "denied") return "ägaren nekade åtgärden";
   const detail = followupReason(error);
   if (detail) return detail;
+  if (error === "Artikel-id saknas eller artikeln har redan publicerats.") return "artikel-id saknades eller artikeln var redan publicerad";
   if (error?.includes("efter kvitterad")) return "överlämningen har inte kvitterats av rätt mottagare";
   if (error?.includes("Artikelns identitet")) return "befintlig artikel kunde inte styrkas i båda leden";
   if (error?.includes("originalkälla från överlämningen")) return "utkastet eller källorna stämde inte med överlämningen";

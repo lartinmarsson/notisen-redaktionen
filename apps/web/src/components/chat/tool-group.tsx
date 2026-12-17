@@ -1,6 +1,6 @@
 "use client";
 
-import type { Message, Run, RunStatus, ToolCall } from "@redaktionen/shared";
+import type { Exchange, Message, Run, RunStatus, ToolCall } from "@redaktionen/shared";
 import { Check, ChevronRight, CircleAlert, Clock, Square } from "lucide-react";
 import { useState } from "react";
 import { formatTime } from "@/lib/format";
@@ -13,9 +13,7 @@ import { ToolRow } from "./tool-row";
 /** From this many tool rows in a row they are gathered under one line (fewer are shown as they are). */
 export const TOOL_GROUP_MIN = 4;
 
-function HandoffOrigin({ message, exchangeId }: { message?: Message; exchangeId: string | null }) {
-  // Share the card's query. A queued handoff may have arrived on an earlier page.
-  const ex = useExchange(exchangeId).data?.exchange;
+function HandoffOrigin({ message, ex }: { message?: Message; ex?: Exchange }) {
   const time = message?.createdAt ?? ex?.createdAt;
   const summary = ex?.question ?? message?.text.replace(/^Överlämning från [^\n]+\nSammanfattning:\s*/i, "") ?? "";
   const subject = handoffPreview(summary.replace(/https?:\/\/\S+/gi, ""), 68);
@@ -57,7 +55,10 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
   const failures = toolCalls.filter((t) => t.outcome === "error" || t.outcome === "refused");
   const state = status ?? (toolCalls.some((t) => t.outcome === "running") ? "running" : "completed");
   const busy = state === "running";
-  const reason = state === "failed" && failureReason(run?.error, failures.at(-1));
+  // Share the card's query even if the handoff arrived on an earlier page.
+  const ex = useExchange(handoff?.exchangeId ?? (run?.trigger === "handoff" ? run.exchangeId : null)).data?.exchange;
+  const partial = state === "failed" && ex?.publishedEdit;
+  const reason = state === "failed" && !partial && failureReason(run?.error, failures.at(-1));
   const what = displayToolName(latest.tool, latest.connectorId ? (latest.connectorName ?? "App") : null, undefined);
   return (
     <div className="pl-10" data-testid="tool-group" data-count={toolCalls.length} data-working={busy} data-status={state}>
@@ -69,12 +70,13 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         {busy ? <Spinner className="size-3.5 shrink-0 text-accent" />
+          : partial ? <CircleAlert className="size-3.5 shrink-0 text-attention" aria-hidden />
           : state === "failed" ? <CircleAlert className="size-3.5 shrink-0 text-danger" aria-hidden />
           : state === "stopped" ? <Square className="size-3 shrink-0 text-text-3" aria-hidden />
           : state === "completed" ? <Check className="size-3.5 shrink-0 text-ok" aria-hidden />
           : <Clock className="size-3.5 shrink-0 text-attention" aria-hidden />}
         <span className="min-w-0 truncate">
-          <span className="font-medium text-text">{RUN_STATUS_LABELS[state]}</span>
+          <span className="font-medium text-text">{partial === "blocked" ? "Ändring stoppad" : partial === "unconfirmed" ? "Ändring obekräftad" : RUN_STATUS_LABELS[state]}</span>
           <span className="text-text-3">
             {" "}
             · {toolCalls.length} steg{failures.length > 0 ? ` · ${failures.length} fel` : ""}
@@ -82,7 +84,7 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
           </span>
         </span>
         {(handoff || run?.trigger === "handoff") && (
-          <HandoffOrigin message={handoff} exchangeId={handoff?.exchangeId ?? run?.exchangeId ?? null} />
+          <HandoffOrigin message={handoff} ex={ex} />
         )}
       </button>
       {reason && <p className="mt-1 ml-2 text-[13px] text-danger [overflow-wrap:anywhere]" data-testid="tool-group-error">{reason}</p>}

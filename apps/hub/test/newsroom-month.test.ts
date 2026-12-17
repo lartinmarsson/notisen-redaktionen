@@ -3,7 +3,7 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import type { RoutineResponse } from "@redaktionen/shared";
-import { newsFailure } from "../src/automation/news-outcome.js";
+import { newsFailure, publishedEdits } from "../src/automation/news-outcome.js";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, exchanges, messages, routineRuns, runs, toolCalls, approvals } from "../src/db/schema.js";
 import { grantNewsMandate } from "../src/gateway/news-mandate.js";
 import { webFetchTool } from "../src/gateway/tools/web-fetch.js";
@@ -34,7 +34,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   let visible: boolean | undefined = true;
   let failRead = false;
   let failDiscovery = false;
-  let lostWrite: "create_article" | "publish_article" | undefined;
+  let lostWrite: "create_article" | "publish_article" | "update_article" | undefined;
   vi.spyOn(apps.pool, "warm").mockResolvedValue(undefined);
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (app, _owner, name, args) => {
@@ -100,14 +100,19 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       failDiscovery = day % 10 === 7;
       const badSource = day % 10 === 6;
       const draftError = day % 10 === 3;
-      lostWrite = draftError ? "create_article" : day % 10 === 2 ? "publish_article" : undefined;
+      // Public edits must work immediately after publishing and after readback.
+      // A timeout on that edit cannot be resolved just by seeing the article.
+      const correction = [0, 7].includes(day % 10) || day % 20 === 4;
+      const refusedEdit = day % 20 === 9;
+      lostWrite = draftError ? "create_article" : day % 10 === 2 ? "publish_article" :
+        day % 20 === 4 ? "update_article" : undefined;
       const wrong = day % 10 === 1;
       const edit = wrong || day % 10 === 7;
       const noReadback = day % 5 === 0 || day % 5 === 2;
       const recovered = day % 10 === 9;
       failRead = day % 10 === 8 || recovered;
-      visible = day % 10 === 2 ? undefined : day % 10 !== 4;
-      const needsDecision = !visible || (failRead && !recovered);
+      visible = day % 10 === 2 ? undefined : day % 20 !== 14;
+      const needsDecision = !visible || lostWrite === "update_article" || (failRead && !recovered);
       const event = "Verifierat besked " + day;
       const watch = [
         call("leif__search", { q: "myndigheter", limit: 3 }),
@@ -121,13 +126,16 @@ it("checks scheduled newsroom work against connector receipts across simulated d
           sources: [{ name: "Test", title: event, time: "12.00", url: "https://news.example.test/" + (badSource ? "2" : "1") }] }),
         ...(edit ? [call("riks__update_article", { id: article, title: event + " efter kontroll" })] : []),
         ...(badSource || draftError ? [] : [call("riks__publish_article", { id: wrong ? randomUUID() : article })]),
+        ...(correction && failDiscovery ? [call("riks__get_article", { id: article })] : []),
+        ...(correction ? [call("riks__update_article", { id: article, title: event + " efter publiceringen" })] : []),
+        ...(refusedEdit ? [call("riks__update_article", { id: article, status: "draft" })] : []),
         ...(badSource || wrong || draftError || noReadback ? [] : [call("riks__get_article", { id: article })]),
         ...(recovered ? [call("riks__get_article", { id: article })] : []),
         { text: "Klart" },
       ];
       t.script.reset();
       http.length = 0;
-      for (let k = 0; k < 10; k++) t.script.push(messages =>
+      for (let k = 0; k < 14; k++) t.script.push(messages =>
         (messages[0]?.content?.startsWith("Du är " + source.name) ? watch : desk).shift() ?? { text: "TYST" });
       await routines.tick();
       await engine.idle();
@@ -138,9 +146,20 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       const info = JSON.stringify({ day, state: latest?.status, http, calls: rows.slice(-7) });
       expect(http, info).toEqual(empty || badSource ? ["search"] : draftError ? ["search", "create_article"] :
         wrong ? ["search", "create_article", "update_article"] :
-        ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article", "get_article", ...(recovered ? ["get_article"] : [])]);
+        ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article",
+          ...(correction && failDiscovery ? ["get_article"] : []), ...(correction ? ["update_article"] : []),
+          "get_article", ...(recovered ? ["get_article"] : [])]);
       expect(latest?.deliveredTo, info).toBe(needsDecision ? "decision" : null);
-      expect(latest?.status, info).toBe(badSource || draftError || wrong || needsDecision ? "failed" : "completed");
+      expect(latest?.status, info).toBe(badSource || draftError || wrong || needsDecision || refusedEdit ? "failed" : "completed");
+      if (!empty) {
+        const [ex] = await db.select().from(exchanges).where(eq(exchanges.askerRunId, latest!.runId!));
+        const edits = await publishedEdits(db, [ex!]);
+        expect(edits.get(ex!.targetRunId!), info).toBe(refusedEdit ? "blocked" : lostWrite === "update_article" ? "unconfirmed" : undefined);
+        if (edits.size) {
+          expect((await publishedEdits(db, [{ ...ex!, crossOwner: true }])).size).toBe(0);
+          expect((await publishedEdits(db, [{ ...ex!, targetBotId: source.id }])).size).toBe(0);
+        }
+      }
       if (failDiscovery) {
         const reads = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome })
           .from(toolCalls).where(eq(toolCalls.runId, latest!.runId!));

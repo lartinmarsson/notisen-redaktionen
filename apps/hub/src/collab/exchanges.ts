@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BLOCKED_NEWS } from "../automation/news-outcome.js";
+import { BLOCKED_NEWS, publishedEdits } from "../automation/news-outcome.js";
 import type { DecideExchangePermissionRequest, Exchange, ExchangeStatus, InboxItem, ToolCallErrorCode, ToolCallOutcome } from "@redaktionen/shared";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
@@ -959,6 +959,7 @@ export class ExchangeService {
     const liveRunIds = rows.filter((r) => r.targetRunId && !r.finishedAt).map((r) => r.targetRunId!);
     const live = liveRunIds.length ? await db.select({ id: runs.id, costUsd: runs.costUsd }).from(runs).where(inArray(runs.id, liveRunIds)) : [];
     const liveCost = new Map(live.map((r) => [r.id, r.costUsd]));
+    const edits = await publishedEdits(db, rows);
     const party = (botId: string, ownerId: string) => {
       const b = byId.get(botId);
       return { botId, botName: b?.name ?? "Borttagen bot", ownerId, ownerName: b?.ownerName ?? "Okänd" };
@@ -990,6 +991,7 @@ export class ExchangeService {
         runId: full ? r.targetRunId : null,
         chain: full ? r.chain : null,
         handoffDelivery: r.kind !== "handoff" || !r.threadId ? null : r.targetRunId ? "started" : "queued",
+        publishedEdit: full && r.targetRunId ? edits.get(r.targetRunId) : undefined,
       };
     });
   }

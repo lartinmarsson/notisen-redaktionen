@@ -19,15 +19,18 @@ export function ExchangeStatusText({
   status,
   kind = "ask",
   delivery = null,
+  publishedEdit,
   className = "",
 }: {
   status: ExchangeStatus;
   kind?: ExchangeKind;
   /** Hand-overs: delivered and waiting in the recipient's queue, or its run has started. */
   delivery?: HandoffDelivery | null;
+  publishedEdit?: Exchange["publishedEdit"];
   className?: string;
 }) {
-  const tone = exchangeTone(status);
+  const partial = status === "failed" && kind === "handoff" && publishedEdit;
+  const tone = partial ? "attention" : exchangeTone(status);
   const icon =
     status === "running" && kind === "handoff" && delivery === "started" ? (
       <Spinner className="size-3.5 text-accent" />
@@ -47,9 +50,9 @@ export function ExchangeStatusText({
       <Ban className="size-3.5" aria-hidden />
     );
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status} data-delivery={delivery ?? undefined}>
+    <span className={`inline-flex items-center gap-1 ${partial ? "whitespace-normal" : "whitespace-nowrap"} ${TONE_CLASSES[tone]} ${className}`} data-testid="exchange-status" data-status={status} data-delivery={delivery ?? undefined}>
       {icon}
-      {exchangeStatusLabel(kind, status, delivery)}
+      {partial === "blocked" ? "Publicerad · ändring stoppad" : partial === "unconfirmed" ? "Publicerad · ändring obekräftad" : exchangeStatusLabel(kind, status, delivery)}
     </span>
   );
 }
@@ -67,6 +70,8 @@ export function exchangeReason(ex: Exchange, meId: string | undefined): string |
   if (ex.status === "stopped")
     return handoff ? `${ex.target.botName}s uppdrag stoppades.` : `${ex.target.botName}s uppdrag stoppades innan det hann svara.`;
   if (handoff && ex.status === "expired") return "Ingen gav tillstånd i tid, så överlämningen gick ut.";
+  if (handoff && ex.status === "failed" && ex.publishedEdit)
+    return ex.publishedEdit === "blocked" ? "Artikeln publicerades. Stringer stoppade en senare ändring." : "Artikeln publicerades. En senare ändring kunde inte bekräftas.";
   if (handoff && ex.status === "failed") return `${ex.target.botName}s uppdrag misslyckades.`;
   const target = partyName(ex.target, meId);
   return askReason(ex.errorCode, target, ex.target.ownerName, ex.declineReason) ?? ex.statusMessage;

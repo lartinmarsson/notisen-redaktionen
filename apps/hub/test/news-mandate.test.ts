@@ -268,6 +268,22 @@ it("binds a quiet mandate to a private owner, schedule, reviewed tools, a single
       expect(await pass(editor, edit, { id: article, sources: data.sources })).toBe(true);
       expect(await pass(editor, edit, { id: article, status: "published" })).toBe(false);
       expect(await pass(editor, create, data)).toBe(false);
+      const release = id();
+      await db.insert(toolCalls).values({ ...action, id: release, modelCallId: id(), tool: publish.name,
+        editorial: editorialReceipt("riks.publish", { id: article }, "{}", ownerId) });
+      expect(await pass(editor, edit, { id: article, title: "Rättad rubrik" })).toBe(true);
+      expect(await pass(editor, edit, { id: article, sources: data.sources })).toBe(true);
+      expect(await pass(editor, edit, { id: article, sources: [{ url: "https://www.scb.se/" }] })).toBe(false);
+      expect(await pass(editor, edit, { id: article, status: "published" })).toBe(false);
+      expect(await pass(editor, edit, { id: article })).toBe(false);
+      expect(await pass(editor, edit, { title: "Saknar id" })).toBe(false);
+      expect(await pass(editor, edit, { id: old, title: "Fel artikel" })).toBe(false);
+      expect(await pass(editor, publish, { id: article })).toBe(false);
+      expect(await pass(editor, create, data)).toBe(false);
+      await db.update(routines).set({ newsMandate: { ...binding, allowFollowups: false } }).where(eq(routines.id, routineId));
+      expect(await pass(editor, edit, { id: article, title: "Ej tillåtet" })).toBe(false);
+      await db.update(routines).set({ newsMandate: binding }).where(eq(routines.id, routineId));
+      await db.delete(toolCalls).where(eq(toolCalls.id, release));
       await db.update(routines).set({ task: "Ändrad uppgift" }).where(eq(routines.id, routineId));
       expect(await pass(editor, publish, { id: article })).toBe(false);
       await db.insert(toolCalls).values({ ...action, modelCallId: id(), tool: publish.name,

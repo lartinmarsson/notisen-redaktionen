@@ -113,6 +113,8 @@ export const ExchangeSchema = z.object({
    * has started. null for ask, and for a hand-over not yet delivered (e.g. awaiting permission).
    */
   handoffDelivery: HandoffDeliverySchema.nullable(),
+  /** A verified publication with a separate, unsuccessful correction. */
+  publishedEdit: z.enum(["blocked", "unconfirmed"]).optional(),
 });
 export type Exchange = z.infer<typeof ExchangeSchema>;
 

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.42",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Rättelser efter publicering",
+    "changes": [
+      "Ricke kan rätta artikeln han just publicerat i samma uppdrag när rutinen tillåter uppföljningar. Han läser tillbaka den efter ändringen.",
+      "När publiceringen är bekräftad visar chatten om en senare ändring stoppades eller saknar bekräftelse."
+    ]
+  },
+  {
     "version": "0.1.41",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

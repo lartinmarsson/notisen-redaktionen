@@ -247,13 +247,24 @@ export async function newsDecision(
     return permit;
   }
   const id = typeof args.id === "string" ? args.id : "";
-  if (!id || own.some(r => r.action === "publish")) return deny("Artikel-id saknas eller artikeln har redan publicerats.");
+  if (!id) return deny(followupReasons.missingId);
   const fresh = drafts.length === 1 && drafts[0]!.article === id;
+  const published = own.filter(r => r.action === "publish");
+  if (op === "riks.publish" && published.length) return deny(followupReasons.published);
   if (op === "riks.publish") return fresh && only(args, ["id"]) ? permit :
     deny("Bara det verifierade utkastet från den här överlämningen får publiceras.");
   if (op === "riks.update" && args.sources !== undefined && !matchesHandoffSources(args.sources, link))
     return deny("Källorna måste innehålla en giltig originalkälla från överlämningen.");
   if (op !== "riks.update" || !only(args, [...fields, "id", "mark_updated"])) return deny(followupReasons.fields);
+  // The watch cannot have read a story that did not exist at handoff time.
+  // A correction in this delivery must match BOTH same-run receipts. Older
+  // articles still go through priorArticle and its two independent reads.
+  if (published.length) {
+    if (!m.allowFollowups) return deny(followupReasons.disabled);
+    if (!fresh || published.length !== 1 || published[0]!.article !== id) return deny(followupReasons.draft);
+    if (!fields.some(field => Object.hasOwn(args, field))) return deny(followupReasons.fields);
+    return permit;
+  }
   if (fresh) return permit;
   if (drafts.length) return deny(followupReasons.draft);
   return priorArticle(db, m, inv, link, id);

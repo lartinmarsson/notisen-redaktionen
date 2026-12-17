@@ -148,8 +148,11 @@ export function newsInstructions(ctx: NewsContext): string {
         " Kontrollera och publicera med publish_article en gång med exakt id från utkastet om kraven uppfylls. Läs tillbaka och verifiera innan du bekräftar."
     );
   }
+  if (ctx.role === "editor" && ctx.followups) common.push(
+    "Behöver den nyss publicerade artikeln rättas i samma uppdrag, använd update_article med exakt id från utkastet och bara ändrade innehållsfält. Läs tillbaka med get_article efter sista ändringen. Publicera aldrig igen."
+  );
   common.push(ctx.followups
-    ? "Vid uppföljning krävs att båda botarna läser samma befintliga artikel med riks__get_article och exakt id. Ange hela artikelns adress och id i överlämningen. Kontrollera källan igen och ändra enbart bekräftade uppgifter. Skapa aldrig en dubblett."
+    ? "Vid uppföljning av en artikel som redan fanns före överlämningen krävs att båda botarna läser samma befintliga artikel med riks__get_article och exakt id. Ange hela artikelns adress och id i överlämningen. Kontrollera källan igen och ändra enbart bekräftade uppgifter. Skapa aldrig en dubblett."
     : "Ändra inte redan publicerade artiklar.");
   return common.join("\n");
 }
