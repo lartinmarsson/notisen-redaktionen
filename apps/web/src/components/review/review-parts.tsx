@@ -58,7 +58,7 @@ export function ImportantMark({ title = "Granskas av en annan modell innan du f�
 
 const remarksText = (n: number) => (n === 1 ? "1 anmärkning" : `${n} anmärkningar`);
 
-/** The compact line: "Granskad av X · inga anmärkningar", "Rättad efter granskning", "Kunde inte granskas: …". */
+/** Keep the diagnostic in the expandable details, never in the status button. */
 export function reviewLineText(review: RunReview): string {
   const by = review.reviewerModelName ?? "en annan modell";
   switch (review.status) {
@@ -70,7 +70,7 @@ export function reviewLineText(review: RunReview): string {
       return review.corrected ? "Rättad efter granskning" : `Granskad av ${by} · ${remarksText(review.remarks.length)}`;
     case "not_available":
     case "error":
-      return `Kunde inte granskas${review.note ? `: ${review.note}` : ""}`;
+      return "Kunde inte granskas";
   }
 }
 
@@ -101,7 +101,7 @@ function independenceText(review: RunReview): string | null {
 export function ReviewFacts({ review }: { review: RunReview }) {
   const independence = independenceText(review);
   return (
-    <div className="flex flex-col gap-1.5 text-[13px]" data-testid="review-facts" data-status={review.status}>
+    <div className="flex min-w-0 flex-col gap-1.5 text-[13px] [overflow-wrap:anywhere]" data-testid="review-facts" data-status={review.status}>
       {review.remarks.length > 0 && (
         <div>
           <p className="font-medium">{review.corrected ? "Anmärkningarna som svaret rättades efter" : "Anmärkningar"}</p>
@@ -145,18 +145,19 @@ export function ReviewLine({ run }: { run: Pick<Run, "id" | "review"> }) {
   if (!review) return null;
   const expandable = review.status !== "pending";
   return (
-    <div data-testid="review-line" data-status={review.status} data-corrected={review.corrected || undefined}>
+    <div className="min-w-0 max-w-full" data-testid="review-line" data-status={review.status} data-corrected={review.corrected || undefined}>
       <button
         type="button"
         aria-expanded={expandable ? open : undefined}
         disabled={!expandable}
         onClick={() => setOpen(!open)}
+        data-work-toggle
         className={`-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-[12px] hover:bg-surface-2 disabled:hover:bg-transparent ${tone(review)}`}
         data-testid="review-line-toggle"
       >
         <ChevronRight className={`size-3 shrink-0 text-text-3 transition-transform ${open ? "rotate-90" : ""} ${expandable ? "" : "invisible"}`} aria-hidden />
         <ReviewIcon review={review} />
-        <span className="truncate" data-testid="review-line-text">
+        <span className="min-w-0 truncate text-left" data-testid="review-line-text">
           {reviewLineText(review)}
         </span>
       </button>

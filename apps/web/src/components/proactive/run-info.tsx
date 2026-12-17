@@ -37,7 +37,7 @@ export function RunFacts({ run, withoutReview = false }: { run: Run; withoutRevi
   const why = tierWhy(run);
   const check = run.selfCheck;
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]" data-testid="run-facts">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px] [overflow-wrap:anywhere]" data-testid="run-facts">
       {run.tier && (
         <>
           <dt className="text-text-3">Nivå</dt>

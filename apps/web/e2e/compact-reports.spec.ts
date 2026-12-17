@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { RunReview } from "@redaktionen/shared";
 import { signIn } from "./helpers";
 
 const link = "https://notisen.example/ekonomi/arbetsmarknaden-vantas-starkas-under-nasta-ar";
@@ -13,6 +14,7 @@ const handoff = {
 
 async function show(page: Page, entries: {
   trigger: string; text?: string; decision?: boolean; manual?: boolean; incoming?: boolean; steered?: boolean;
+  review?: RunReview;
 }[]) {
   const threadId = crypto.randomUUID();
   const messages = entries.map((entry, index) => ({
@@ -27,6 +29,7 @@ async function show(page: Page, entries: {
   }));
   const runs = messages.map((message, index) => ({
     id: message.runId, threadId, status: "completed", trigger: entries[index]!.trigger, manual: !!entries[index]!.manual,
+    review: entries[index]!.review ?? null,
   }));
   await page.routeWebSocket("**/ws", () => {});
   await page.route("**/api/exchanges/" + handoff.id, route => route.fulfill({ json: { exchange: handoff } }));
@@ -155,4 +158,50 @@ test("chat uses local link icons and keeps names, destinations and narrow screen
   await expect(bubble.locator(fbIcon)).toHaveCount(2);
   expect(await bubble.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
   expect(external).toEqual([]);
+});
+
+test("a long HTTP 429 review stays readable without sideways scrolling on desktop or mobile", async ({ page }) => {
+  const note = "Granskning misslyckades med HTTP 429. Försök igen senare. Referens " + "x".repeat(360) + ". Slut på felet.";
+  const reviewerModelName = "Granskare-" + "m".repeat(250);
+  const review: RunReview = {
+    status: "error", note, reviewerModelId: crypto.randomUUID(), reviewerModelName, reviewerProviderName: "Test",
+    answerProviderName: "Test", independence: "vendor", answerVendor: "A", reviewerVendor: "B",
+    remarks: [], corrected: false, costUsd: 0,
+  };
+  await show(page, [{ trigger: "message", text: "Artikeln är uppdaterad.", review }]);
+  const toggle = page.getByTestId("review-line-toggle");
+  const label = page.getByTestId("review-line-text");
+  const facts = page.getByTestId("review-facts");
+  const assertNoHorizontalScroll = async () => {
+    const sizes = await page.getByTestId("transcript").evaluate(transcript => {
+      function measure(el: Element) {
+        el.scrollLeft = 100;
+        const moved = el.scrollLeft;
+        el.scrollLeft = 0;
+        return { overflow: el.scrollWidth - el.clientWidth, moved };
+      }
+      return { transcript: measure(transcript), document: measure(document.scrollingElement!) };
+    });
+    expect(sizes).toEqual({ transcript: { overflow: 0, moved: 0 }, document: { overflow: 0, moved: 0 } });
+  };
+  for (const width of [1366, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(label).toHaveText(/^Kunde inte granskas/);
+    expect((await label.innerText()).length).toBeLessThan(60);
+    await expect(facts).toBeHidden();
+    await assertNoHorizontalScroll();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(facts).toBeVisible();
+    await expect(facts).toContainText(note);
+    await expect(facts.getByTestId("review-reviewer")).toContainText(reviewerModelName);
+    for (const text of [note, reviewerModelName]) {
+      const paragraph = facts.getByText(text);
+      await expect(paragraph).toBeVisible();
+      expect(await paragraph.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    }
+    await assertNoHorizontalScroll();
+    await toggle.click();
+  }
 });

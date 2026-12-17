@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.1.29",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-17",
+    "title": "Granskningsfel ryms i chatten",
+    "changes": [
+      "Tryck på ”Kunde inte granskas” för att läsa hela felet. Långa feltexter och modellnamn radbryts så att chatten behåller sin bredd på mobil och dator."
+    ]
+  },
+  {
     "version": "0.1.28",
     "desktopVersion": "0.1.3",
     "date": "2026-12-17",

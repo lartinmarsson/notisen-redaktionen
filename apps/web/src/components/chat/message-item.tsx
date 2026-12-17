@@ -442,7 +442,7 @@ export const MessageItem = memo(function MessageItem({
           )}
         <StatusMarker status={message.status} />
         {run && !streaming && run.review && (
-          <div className="mt-1">
+          <div className="mt-1 w-full min-w-0 sm:max-w-[85%]">
             <ReviewLine run={run} />
           </div>
         )}
