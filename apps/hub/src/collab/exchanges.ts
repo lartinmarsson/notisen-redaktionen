@@ -16,6 +16,7 @@ import {
   exchanges,
   messages,
   models,
+  reportCases,
   runQueue,
   runs,
   threadParticipants,
@@ -1000,7 +1001,7 @@ export class ExchangeService {
 
   async inbox(user: UserRow): Promise<InboxItem[]> {
     const { db } = this.app;
-    const [approvalRows, askRows, connRows] = await Promise.all([
+    const [approvalRows, askRows, connRows, decisions] = await Promise.all([
       db
         .select()
         .from(approvals)
@@ -1032,6 +1033,30 @@ export class ExchangeService {
           ),
         )
         .orderBy(asc(connectors.name)),
+      // The card in the owner's chat is authoritative. Bell notifications can be
+      // read, disabled or retained long after the case was decided.
+      db
+        .select({
+          botId: reportCases.botId,
+          messageId: messages.id,
+          createdAt: messages.createdAt,
+          text: messages.text,
+          decision: messages.reportDecision,
+        })
+        .from(reportCases)
+        .innerJoin(bots, and(eq(bots.id, reportCases.botId), eq(bots.ownerId, user.id), eq(bots.archived, false)))
+        .innerJoin(runs, and(eq(runs.id, reportCases.runId), eq(runs.botId, bots.id), eq(runs.routineId, reportCases.routineId)))
+        .innerJoin(messages, and(
+          eq(messages.id, reportCases.messageId), eq(messages.runId, runs.id), eq(messages.threadId, runs.threadId),
+          eq(messages.senderBotId, bots.id), eq(messages.senderType, "bot"),
+          eq(messages.status, "complete"), eq(messages.superseded, false),
+        ))
+        .where(and(
+          eq(reportCases.ownerId, user.id),
+          inArray(reportCases.phase, ["waiting", "social_waiting", "photo_waiting"]),
+          isNotNull(messages.reportDecision),
+        ))
+        .orderBy(asc(messages.createdAt), asc(messages.id)),
     ]);
     // Who asked (cards in an exchange) and which group (cards in a group chat).
     const exIds = [...new Set(approvalRows.map((a) => a.exchangeId).filter((id): id is string => !!id))];
@@ -1067,6 +1092,9 @@ export class ExchangeService {
       group: (a.groupId && groupById.get(a.groupId)) || null,
       substituteFor: null,
     }));
+    for (const { createdAt, decision, ...card } of decisions) {
+      if (decision && !decision.selected) items.push({ kind: "report_decision", ...card, createdAt: iso(createdAt), decision });
+    }
     // M8 step A (G-04): colleagues' cards you may decide as their substitute, marked with whose they are.
     items.push(...(await this.app.substitutes.inboxItems(user)));
     for (const exchange of await this.views(askRows, user)) items.push({ kind: "ask_permission", exchange });

@@ -54,6 +54,7 @@ export function ReportDecisionCard({ botId, messageId, decision }: {
       await refresh(qc, { queryKey: qk.messages(botId), exact: true });
     } finally {
       setBusy(null);
+      void refresh(qc, { queryKey: qk.inbox, exact: true });
     }
   }
 

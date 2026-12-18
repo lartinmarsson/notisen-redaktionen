@@ -16,6 +16,8 @@ import { clearKeptDecided, upsertToolWish, useKeptDecided } from "@/lib/improvem
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { ApprovalCard } from "../chat/approval-card";
+import { Markdown } from "../chat/markdown";
+import { ReportDecisionCard } from "../chat/report-decision-card";
 import { SlackRequestCard } from "../slack/slack-request-card";
 import { slackConversationHref, slackOrigin } from "../slack/slack-parts";
 import { LoginRequestCard } from "../browser/login-request-card";
@@ -27,6 +29,8 @@ import { Spinner } from "../ui/spinner";
 
 function itemKey(item: InboxItem): string {
   switch (item.kind) {
+    case "report_decision":
+      return `d-${item.messageId}`;
     case "approval":
       return `a-${item.approval.id}`;
     case "ask_permission":
@@ -295,6 +299,7 @@ function sectionOf(item: InboxItem): Section {
     case "browser_login":
     case "slack_request":
     case "task_review":
+    case "report_decision":
       return "decide";
     case "routine_paused":
     case "trigger_paused":
@@ -310,6 +315,8 @@ function sectionOf(item: InboxItem): Section {
 /** The bot an item belongs to (for grouping); null when it is not one bot's. */
 function botOf(item: InboxItem): string | null {
   switch (item.kind) {
+    case "report_decision":
+      return item.botId;
     case "approval":
       // A colleague's card you decide as their substitute is not one of your bots'.
       return item.substituteFor ? null : item.approval.botId;
@@ -335,6 +342,7 @@ function botOf(item: InboxItem): string | null {
 }
 
 const KIND_PLURAL: Record<InboxItem["kind"], string> = {
+  report_decision: "beslut",
   approval: "godkännanden",
   ask_permission: "frågor från kollegors bots",
   browser_login: "inloggningar",
@@ -364,7 +372,8 @@ function entriesOf(items: InboxItem[]): Entry[] {
   for (const it of items) {
     const b = botOf(it);
     const k = b ? `${it.kind}:${b}` : null;
-    if (k && b && (counts.get(k) ?? 0) >= COLLAPSE_AT) {
+    // Keep decision buttons visible and an open free-text answer mounted as the count changes.
+    if (it.kind !== "report_decision" && k && b && (counts.get(k) ?? 0) >= COLLAPSE_AT) {
       const g = groups.get(k);
       if (g) g.items.push(it);
       else {
@@ -397,6 +406,26 @@ function sharedOutsideNotes(items: InboxItem[]): SharedNotes {
 
 function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: SharedNotes }) {
   const key = itemKey(item);
+  if (item.kind === "report_decision") {
+    const bot = own.find(b => b.id === item.botId);
+    return (
+      <article className="min-w-0 rounded-2xl border border-line bg-surface [overflow-wrap:anywhere]" data-testid="inbox-report-decision">
+        <Link
+          href={`/bot/${item.botId}?meddelande=${item.messageId}`}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-t-2xl border-b border-line px-4 py-2 text-[13.5px] hover:bg-surface-2"
+        >
+          {bot && <BotAvatar avatar={bot.avatar} size={20} />}
+          <span className="font-medium">{bot?.name ?? "Din bot"}</span>
+          <span className="text-text-3">{formatWhen(item.createdAt)}</span>
+          <span className="ml-auto text-accent-text">Visa i chatten</span>
+        </Link>
+        <div className="px-4 py-3 text-[14.5px]">
+          <Markdown text={item.text} compactUrls />
+          <ReportDecisionCard botId={item.botId} messageId={item.messageId} decision={item.decision} />
+        </div>
+      </article>
+    );
+  }
   if (item.kind === "approval" && item.substituteFor) {
     const sf = item.substituteFor;
     return (

@@ -7,7 +7,7 @@ import { ConnectorTriggerSchema } from "./connector-triggers.js";
 import { SuggestionSchema } from "./proactive.js";
 import { ImprovementProposalSchema, ToolWishSchema } from "./improvement.js";
 import { IdSchema, TimestampSchema } from "./common.js";
-import { MessageSchema } from "./messages.js";
+import { MessageSchema, ReportDecisionSchema } from "./messages.js";
 import { RunSchema, ToolCallSchema } from "./runs.js";
 import { SlackRequestSchema } from "./slack.js";
 import { SubstituteForSchema } from "./team.js";
@@ -214,6 +214,14 @@ export type UpdateAskEntryRequest = z.infer<typeof UpdateAskEntryRequestSchema>;
 // Väntar på dig (N-03)
 
 export const InboxItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("report_decision"),
+    botId: IdSchema,
+    messageId: IdSchema,
+    createdAt: TimestampSchema,
+    text: z.string(),
+    decision: ReportDecisionSchema,
+  }),
   /**
    * An approval card for one of your bots (also those in exchanges: approval.exchangeId, and in
    * group chats: approval.groupId). `asker`: for a card in an exchange (a question or a

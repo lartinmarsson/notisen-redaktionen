@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { InboxResponseSchema } from "@redaktionen/shared";
 import * as pictureReview from "../src/automation/picture-review.js";
 import { reportCases } from "../src/db/schema.js";
 import { socialExamples } from "../src/automation/social-experience.js";
@@ -120,6 +121,56 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
   };
 }
 
+async function inbox(client = owner) {
+  const response = InboxResponseSchema.parse((await client.get("/inbox")).body);
+  expect(response.count).toBe(response.items.length);
+  return response;
+}
+
+it("keeps a decision after reading all notifications and updates other sessions when answered", async () => {
+  const before = await inbox();
+  const ws = await owner.ws();
+  try {
+    const f = await setup({ replay: true });
+    await ws.waitFor(e => e.type === "inbox.updated" && e.count === before.count + 1);
+    expect((await owner.post("/notifications/read", {})).body.unreadCount).toBe(0);
+    const current = await inbox();
+    expect(current.count).toBe(before.count + 1);
+    expect(current.items.filter(i => i.kind === "report_decision")).toEqual([{
+      kind: "report_decision", messageId: f.card.id, botId: bot.id, createdAt: f.card.createdAt.toISOString(),
+      text: f.card.text, decision: f.card.reportDecision,
+    }]);
+    expect((await inbox(colleague)).items.some(i => i.kind === "report_decision")).toBe(false);
+    expect((await f.decide(owner, "keep_comment")).status).toBe(200);
+    await ws.waitFor(e => e.type === "inbox.updated" && e.count === before.count);
+    expect(await inbox()).toEqual(before);
+  } finally {
+    ws.close();
+  }
+});
+
+it("excludes cards from archived bots and cases no longer waiting for a choice", async () => {
+  const { db } = t.hub.ctx;
+  const f = await setup();
+  const present = async () => (await inbox()).items.some(i => i.kind === "report_decision" && i.messageId === f.card.id);
+  expect(await present()).toBe(true);
+  const ws = await owner.ws();
+  const { count } = await inbox();
+  try {
+    expect((await owner.post("/bots/" + bot.id + "/archive", {})).status).toBe(200);
+    await ws.waitFor(e => e.type === "inbox.updated" && e.count === count - 1);
+    expect(await present()).toBe(false);
+    expect((await owner.post("/bots/" + bot.id + "/unarchive", {})).status).toBe(200);
+    await ws.waitFor(e => e.type === "inbox.updated" && e.count === count);
+    expect(await present()).toBe(true);
+  } finally {
+    ws.close();
+    await db.update(bots).set({ archived: false }).where(eq(bots.id, bot.id));
+  }
+  await db.update(reportCases).set({ phase: "social_closed" }).where(eq(reportCases.messageId, f.card.id));
+  expect(await present()).toBe(false);
+});
+
 it.each(["photo_1", "photo_keep"])("binds %s to a single owner and consumes concurrent clicks exactly once", async choice => {
   const f = await setup({ legal: true });
   const { db } = t.hub.ctx;
@@ -132,6 +183,11 @@ it.each(["photo_1", "photo_keep"])("binds %s to a single owner and consumes conc
     { id: "photo_1", label: "Byt", preview }, { id: "photo_keep", label: "Låt stå" },
   ] } }).where(eq(messages.id, f.card.id));
   const apply = vi.spyOn(pictureReview, "applyPicture").mockResolvedValue(true);
+  expect((await inbox()).items).toContainEqual(expect.objectContaining({
+    kind: "report_decision", messageId: f.card.id, decision: expect.objectContaining({
+      options: expect.arrayContaining([expect.objectContaining({ id: "photo_1", preview })]),
+    }),
+  }));
   expect([403, 404]).toContain((await f.decide(colleague, choice)).status);
   expect((await f.decide(owner, "photo_2")).status).toBe(400);
   expect((await owner.post(f.endpoint, { choice, imageUrl: "https://example.org" })).status).toBe(400);
@@ -142,6 +198,7 @@ it.each(["photo_1", "photo_keep"])("binds %s to a single owner and consumes conc
   expect((await f.decide(owner, choice === "photo_keep" ? "photo_1" : "photo_keep")).status).toBe(400);
   const [row] = await db.select().from(reportCases).where(eq(reportCases.messageId, f.card.id));
   expect(row?.phase).toBe("photo_closed");
+  expect((await inbox()).items.some(i => i.kind === "report_decision")).toBe(false);
   expect(row?.payload.result).toContain(choice === "photo_keep" ? "oförändrad" : "Relay bekräftar");
 });
 
@@ -208,6 +265,9 @@ it("offers read-only recheck before any action if Relay hasn't indexed a comment
   const checked = await f.decide(owner, "check_comment");
   expect(checked.status).toBe(200);
   expect(checked.body.decision.options.map((o: { id: string }) => o.id)).toEqual(["hide_comment", "keep_comment"]);
+  expect((await inbox()).items).toContainEqual(expect.objectContaining({
+    messageId: f.card.id, decision: checked.body.decision,
+  }));
   expect(f.writes()).toHaveLength(0);
   expect((await f.decide(owner, "keep_comment")).status).toBe(200);
   expect(f.writes()).toHaveLength(0);
