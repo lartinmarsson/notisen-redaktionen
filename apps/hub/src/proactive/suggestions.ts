@@ -282,7 +282,8 @@ export class SuggestionService {
     const [{ n }] = (await db
       .select({ n: count() })
       .from(suggestions)
-      .where(and(eq(suggestions.botId, bot.id), eq(suggestions.day, day), eq(suggestions.featured, true)))) as [{ n: number }];
+      .where(and(eq(suggestions.botId, bot.id), eq(suggestions.day, day), eq(suggestions.featured, true),
+        isNotNull(suggestions.scanRunId)))) as [{ n: number }];
     const slots = Math.max(0, SUGGESTIONS_SHOWN_PER_DAY - Number(n));
     const chosen = fresh.slice(0, slots);
     for (const row of chosen) {

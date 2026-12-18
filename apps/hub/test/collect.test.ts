@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { signWebhook } from "../src/automation/webhooks.js";
 import { reconcileCollect } from "../src/automation/collect-sync.js";
-import { bots, botConnectors, connectorConnections, connectors, connectorTools, toolCalls, webhookEvents, webhooks } from "../src/db/schema.js";
+import { bots, botConnectors, connectorConnections, connectors, connectorTools, notifications, suggestions, toolCalls, webhookEvents, webhooks } from "../src/db/schema.js";
 import { collectNames, grantCollect, parseCollect } from "../src/gateway/collect.js";
 import { webFetchTool, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
 import { sha256 } from "../src/lib/crypto.js";
@@ -29,6 +29,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
   const { db, connectors: apps } = t.hub.ctx;
   const image = { src: "images/bank", credit: "Bildbanken" };
   const writes: string[] = [];
+  const fixtures: string[] = [];
   let id = "", article = "", live = false, done = false;
   const source = vi.spyOn(webFetchTool, "execute").mockImplementation(async (_args, ctx) => ({
     text: "Kontrollerade uppgifter.", imageIds: [],
@@ -38,8 +39,10 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (_app, _owner, name, args) => {
     const reply = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v) }] });
+    if (name === "story" && id === "sty_unread") return reply({ error: "unavailable" });
     if (name === "story") return reply({ id, status: done ? "published" : "collect", newsvalue: 70,
-      risk: { needs_human: false }, sources: [{ url }], grok: { status: done ? "published" : null, nextgen_id: done ? article : null } });
+      risk: { needs_human: ["sty_manual", "sty_compact"].includes(id) || (id === "sty_late" && writes.includes("create_article")) },
+      sources: [{ url }], grok: { status: done ? "published" : null, nextgen_id: done ? article : null } });
     if (name === "search_images") return reply({ images: [{ public_id: image.src, credit: image.credit }] });
     if (name === "search_articles") return reply({ articles: id === "sty_existing" ? [{ event_id: id }] : [] });
     if (name === "get_article") return reply({ article: { id: article, title: "Test", sources: [{ url }], status: live ? "published" : "draft", event_id: id,
@@ -60,6 +63,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       const connectorId = randomUUID();
       await db.insert(connectors).values({ id: connectorId, name: slug, slug, authMode: "oauth", kind: "remote",
         iconInitial: "S", iconColor: "#123456", url: endpoint });
+      fixtures.push(connectorId);
       await db.insert(connectorConnections).values({ connectorId, userId: owner.user.id, status: "connected" });
       await db.insert(botConnectors).values({ botId: bot.id, connectorId, access: "read_write" });
       for (const modelName of collectNames) {
@@ -127,5 +131,56 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
         expect(writes).toEqual(["create_article", "publish_article", "set_status"]);
       }
     }
-  } finally { source.mockRestore(); await t.close(); }
+    for (const scenario of ["manual", "cleared", "unread", "compact", "late"]) {
+      id = "sty_" + scenario;
+      article = randomUUID();
+      live = done = false;
+      writes.length = 0;
+      const { webhook, secret } = (await owner.post("/bots/" + bot.id + "/webhooks", { name: id, task })).body;
+      await grantCollect(db, { ownerId: owner.user.id, botId: bot.id, hookId: webhook.id, automatic: true, taskHash: sha256(task) });
+      if (scenario === "compact" || scenario === "late") t.script.push(call("leif__story", { id }));
+      if (scenario === "late") t.script.push(call("web_fetch", { url }), call("riks__search_articles", { query: "bank" }),
+        call("riks__search_images", { query: "bank" }), call("riks__create_article", { event_id: id,
+          title: "Test", lede: "En nyhet", content_html: "<p>Artikel</p>", status: "draft", image_ok: true,
+          author_slug: "martin-larsson", image }));
+      const body = JSON.stringify({ ...sample, story_id: id, title: "LKAB " + scenario, uncertainties: ["Vad står i årsredovisningen?"],
+        needs_human: scenario === "compact" ? undefined : scenario !== "late", requires_full_read: scenario === "compact" });
+      const ts = String(Math.floor(Date.now() / 1000));
+      const send = (signature: string) => fetch(t.baseUrl + "/hooks/" + webhook.id, { method: "POST", body,
+        headers: { "content-type": "application/json", "x-redaktionen-timestamp": ts, "x-redaktionen-signature": signature,
+          "x-redaktionen-event-id": "leif:notisen.se:collect:" + id } });
+      expect((await send(signWebhook(secret, ts, body + " "))).status).toBe(401);
+      expect((await send(signWebhook(secret, ts, body))).status).toBe(202);
+      expect((await send(signWebhook(secret, ts, body))).status).toBe(200);
+      const events = () => db.select().from(webhookEvents).where(eq(webhookEvents.webhookId, webhook.id));
+      await vi.waitFor(async () => expect(["completed", "failed"]).toContain((await events())[0]?.status), { timeout: 10000 });
+      const [event] = await events();
+      expect(event?.status, id + " " + event?.error).toBe("completed");
+      expect(event?.result).toContain("Väntar på dig");
+      expect(event?.result).toContain(scenario === "unread" ? "kunde inte bekräfta" : "Jag läste kortet");
+      expect(event?.result).not.toContain("signatur");
+      expect(writes).toEqual(scenario === "late" ? ["create_article"] : []);
+      const calls = await db.select().from(toolCalls).where(eq(toolCalls.runId, event!.runId!));
+      if (scenario !== "late") expect(calls.map(c => [c.tool, c.arguments])).toEqual([["leif__story", { id }]]);
+      const proposals = await db.select().from(suggestions).where(eq(suggestions.dedupeKey, "collect-review:" + id));
+      expect(proposals).toHaveLength(1);
+      const proposal = proposals[0]!;
+      expect(proposal.action).toContain("Publicera inget");
+      expect(proposal.why).toContain("Vad står i årsredovisningen?");
+      expect(proposal.why.includes("utkast")).toBe(scenario === "late");
+      expect(proposal.sources).toEqual([{ url, title: "news.example.test" }]);
+      expect((await owner.get("/inbox")).body.items).toContainEqual(
+        expect.objectContaining({ kind: "suggestion", suggestion: expect.objectContaining({ id: proposal.id }) }));
+      const bell = await db.select().from(notifications).where(eq(notifications.linkId, proposal.id));
+      expect(bell).toHaveLength(1);
+      expect(bell[0]!.title + bell[0]!.body).not.toContain("LKAB");
+      await reconcileCollect(t.hub.ctx);
+      expect(writes).toEqual(scenario === "late" ? ["create_article"] : []);
+    }
+  } finally {
+    source.mockRestore();
+    try {
+      for (const fixture of fixtures) await db.delete(connectors).where(eq(connectors.id, fixture));
+    } finally { await t.close(); }
+  }
 }, 60000);

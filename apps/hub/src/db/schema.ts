@@ -683,7 +683,7 @@ export const toolCalls = pgTable(
     /** Server-derived reference from a successful call, never a model argument or article body. */
     editorial: jsonb("editorial").$type<{
       ownerId: string; site: "hub" | "riks" | "bild" | "web" | "leif"; action: "draft" | "update" | "publish" | "upload" | "inspect";
-      collect?: { story?: string; phase: "card" | "search" | "images" | "draft" | "ready" | "live" | "ack" | "confirmed"; hashes?: string[] };
+      collect?: { story?: string; phase: "card" | "review" | "search" | "images" | "draft" | "ready" | "live" | "ack" | "confirmed"; hashes?: string[] };
       /** For a web source, article is the hash of the final URL without a fragment. */
       article: string; imageHash?: string; linkHash?: string; category?: string;
       titleHash?: string; excerptHash?: string;
