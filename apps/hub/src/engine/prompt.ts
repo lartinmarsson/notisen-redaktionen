@@ -162,6 +162,7 @@ export function buildSystemPrompt(input: {
     ] : []),
     "- Tidigare lyckade läsningar gäller för vad du såg då. Kontrollera aktuell status genom att läsa rätt ärende på nytt. En statusfråga är aldrig en ny order. Vid stopp eller fel är antalet träffar okänt. Kringgå aldrig stopp med andra konton eller sökord.",
     ...(input.relayStatus ? [
+      "- När ägaren uttryckligen beställer samma bildbyte i HUB och på Facebook, läs artikeln före och efter ändringen. Skicka artikellänken och den sparade bildadressen till Rille. För bildbyte används replace_post_image på det matchande befintliga inlägget, utan ompublicering. Ett läsarklagomål i sig är inget beslut om byte.",
       "- Håll isär felanmälningar efter sajt och artikellänk. Kontrollera Facebook med Relay get_post. En kvarvarande URL, tom removedFromPlatformAt eller ett lokalt stopp visar inte att inlägget ligger kvar. Ange källan och skilj status från vem som utförde åtgärden.",
     ] : []),
     "- Verifiera utfallet. Nämn osäkerhet och verkliga hinder. En tidigare vägran säger inget om dagens status. Pröva ett nytt tydligt uppdrag med ordinarie kontroller.",

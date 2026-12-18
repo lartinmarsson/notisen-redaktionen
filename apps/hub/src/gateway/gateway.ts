@@ -1118,7 +1118,8 @@ export class ToolGateway {
       return result(tool.name, "Fel: " + message);
     }
     const reportWrite = inv.reportTool && inv.reportTool !== "web" && inv.reportTool.write;
-    const facebookEdit = inv.exchange && !inv.preApproved && !news && tool.connector?.relay === "edit_published_post" &&
+    const facebookEdit = inv.exchange && !inv.preApproved && !news &&
+      (tool.connector?.relay === "edit_published_post" || tool.connector?.relay === "replace_post_image") &&
       eff.rule === "allow" && connectorWriteRuleCovers(tool) && await this.autonomy(inv.botId) === "free";
     const covered = reportWrite || removal || facebookEdit || (inv.collect && eff.rule === "allow") ||
       (news?.allow && (eff.rule === "allow" || eff.rule === "allow_within")) || freeWork ||

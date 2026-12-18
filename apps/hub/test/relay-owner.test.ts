@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { botConnectors, bots, connectorConnections, connectors, connectorTools, messages, reportCases, routines, runs, toolCalls, toolRules, users } from "../src/db/schema.js";
 import { relayPost, removalRequest } from "../src/gateway/relay-removal.js";
-import { facebookEditOrder } from "../src/gateway/relay-edit.js";
+import { facebookEditOrder, facebookPictureOrder } from "../src/gateway/relay-edit.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import { directRemovalId } from "../src/gateway/relay-direct.js";
 import { choiceTarget } from "../src/gateway/relay-choice.js";
@@ -29,6 +29,10 @@ let firstComment: string, removed: boolean;
 let staleRead = false;
 let hubEdit: { id: string; title: string; excerpt: string } | undefined;
 let applyEdit = false, postContent = "";
+const imageRoot = "https://res.cloudinary.com/notisen/image/upload/";
+const layout = "$rubrik_!Simhall!/t_fb_rubrik/c_limit,h_2048,w_2048,q_auto:good/";
+const nextPhoto = imageRoot + "v12345/images/hall.jpg";
+let hubPhoto: string | undefined, postPhoto: string | undefined;
 let externalStatus: "published" | "cancelled" | undefined;
 let duplicate: ReturnType<typeof duplicatePosts> | undefined;
 
@@ -76,9 +80,10 @@ beforeAll(async () => {
     return id;
   }
   const hub = await register(ralle, { article_publish: ["article", "published"],
-    article_update: ["article", "title", "excerpt"], article: ["article"] });
+    article_update: ["article", "title", "excerpt", "imageUrl"], article: ["article"] });
   const relay = await register(rille, { get_post: ["postId"], unpublish_post: ["postId", "confirm"],
     edit_published_post: ["postId", "content"],
+    replace_post_image: ["postId", "imageUrl"],
     create_post: ["accountId", "content", "link", "mediaItems", "publishNow", "firstComment"],
     list_posts: ["accountId", "sortBy", "full", "page", "limit"] });
   relayId = relay;
@@ -98,13 +103,18 @@ beforeAll(async () => {
     if (name === "create_post") throw new Error("Unexpected create_post");
     if (name === "article_publish") return json({ article: { url: article, published: false, status: "draft" } });
     if (name === "article_update") {
+      hubPhoto = typeof args.imageUrl === "string" ? args.imageUrl : undefined;
       hubEdit = { id: String(args.article), title: String(args.title), excerpt: String(args.excerpt) };
       return json({ success: true });
     }
     if (name === "article") {
       if (!hubEdit || args.article !== hubEdit.id) throw new Error("Unexpected article read");
       return json({ article: { ...hubEdit, ...(staleHubCopy ? { title: "Gamla rubriken" } : {}),
-        url: article, externalId: "123456", isPublished: true } });
+        imageUrl: staleHubCopy ? undefined : hubPhoto, url: article, externalId: "123456", isPublished: true } });
+    }
+    if (name === "replace_post_image") {
+      if (applyEdit) postPhoto = String(args.imageUrl);
+      return json({ success: true });
     }
     if (name === "edit_published_post") {
       if (applyEdit) postContent = String(args.content);
@@ -120,8 +130,10 @@ beforeAll(async () => {
       return json({ success: true, postId });
     }
     const status = removed && !staleRead ? "cancelled" : "published";
-    return json({ post: { id: postId, status, ...(hubEdit ? { content: postContent } : {}), platforms: [{
-      platform: "facebook", status: externalStatus ?? status, accountId: { slug: "testnytt" }, platformSpecificData: { firstComment },
+    return json({ post: { id: postId, status, ...(hubEdit ? { content: postContent } : {}),
+      ...(postPhoto ? { dryRun: false, mediaItems: [{ type: "image", url: postPhoto }] } : {}), platforms: [{
+      platform: "facebook", status: externalStatus ?? status, accountId: { slug: "testnytt", isActive: true, _id: "test" },
+      platformPostId: "123_456", platformSpecificData: { firstComment },
       platformPostUrl: "https://www.facebook.com/123/posts/456",
       ...(externalStatus ? { removedFromPlatformAt: null }
         : removed ? { removedFromPlatformAt: new Date().toISOString() } : {}),
@@ -149,6 +161,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const id of connectorIds) await owner.del("/admin/connectors/" + id);
+  // The integration suites share the local owner. Release the two reserved
+  // bot names before the moderation suite starts.
+  for (const id of [ralle, rille]) {
+    if (id) await t.hub.ctx.db.update(bots).set({ name: "Test " + id, archived: true }).where(eq(bots.id, id));
+  }
   await t?.close();
   for (const server of servers) await server.stop();
 });
@@ -161,6 +178,7 @@ beforeEach(() => {
   removed = false;
   staleRead = false;
   hubEdit = undefined;
+  hubPhoto = postPhoto = undefined;
   applyEdit = false;
   postContent = "Trafiken vid Högfjällshotellet påverkas av snöfallet.";
   externalStatus = undefined;
@@ -284,6 +302,45 @@ it.each(["verified", "wrong first comment", "unchanged text", "stale HUB title",
     expect(postContent).toBe(ok ? content : original);
   },
 );
+
+const photoOrder = "byt bild till en generisk simhallsbild samt byt på facebook med Rille.";
+const photoQuestion = "Martin bad uttryckligen: ”" + photoOrder + "” Byt bilden på det befintliga Facebook-inlägget. Publicera inte ett extra inlägg.";
+it.each(["Byt bild på artikeln och Facebook", "Byt bilden på Facebook också", "Ändra bild i HUB och även på FB"])(
+  "recognizes an explicit request to change both images: %s", text => {
+    expect(facebookPictureOrder(text, photoQuestion)).toBe(true);
+    expect(facebookPictureOrder(text, "Kontrollera bara Facebook.")).toBe(false);
+  });
+it.each(["Byt bild men ändra inte Facebook", "Låt bilden stå på Facebook", "Föreslå en ny bild på Facebook",
+  "Byt bild och kontrollera Facebook", "Byt bild på Facebook om den blir godkänd"])("declines %s", text => {
+  expect(facebookPictureOrder(text, photoQuestion)).toBe(false);
+});
+it.each(["correct", "stale", "unrelated", "new layout", "no change", "wrong article"] as const)(
+  "checks the owner's photo order, current HUB copy, page, image and readback (%s)", async scenario => {
+    const id = randomUUID();
+    hubEdit = { id, title: "Simhall", excerpt: "En ny simhall" };
+    postPhoto = imageRoot + layout + "v45678/images/old.jpg";
+    applyEdit = scenario !== "no change";
+    staleHubCopy = scenario === "stale";
+    if (scenario === "wrong article") firstComment = "https://testnytt.se/artikel/annan-123457";
+    const expected = nextPhoto.replace(imageRoot, imageRoot + layout);
+    const imageUrl = scenario === "unrelated" ? imageRoot + "images/annan.jpg" :
+      scenario === "new layout" ? expected.replace("Simhall", "Annat") : nextPhoto;
+    t.script.push(
+      toolCall("hub__article", { article: id }),
+      toolCall("hub__article_update", { article: id, imageUrl: nextPhoto }),
+      toolCall("ask_bot", { recipient: rille, question: photoQuestion }),
+      toolCall("relay__replace_post_image", { postId, imageUrl }),
+      { text: "Bilden är ändrad." }, { text: "Jag har fått svar från Rille." },
+    );
+    const { runId } = await owner.send(ralle, photoOrder);
+    const parent = await results(runId!);
+    const writes = calls.filter(c => c.name === "replace_post_image");
+    const changed = scenario === "correct";
+    expect(writes).toEqual(changed || scenario === "no change" ?
+      [{ name: "replace_post_image", args: { postId, imageUrl: expected } }] : []);
+    expect(postPhoto === expected).toBe(changed);
+    expect(parent[2]).toMatchObject({ tool: "ask_bot", outcome: changed ? "ok" : "error" });
+  });
 
 const request = "Ta ner artikeln direkt och be relay ta ner också";
 it.each(["ok", "still published", "changed before write"])("runs an owner decision through HUB and Relay only after verified readback (%s)", async scenario => {

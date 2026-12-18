@@ -140,6 +140,8 @@ function hubCopy(fields: Args) {
   return {
     ...(typeof fields.title === "string" ? { titleHash: hash(fields.title) } : {}),
     ...(typeof fields.excerpt === "string" ? { excerptHash: hash(fields.excerpt) } : {}),
+    ...(typeof fields.imageUrl === "string" && /^https:\/\/res\.cloudinary\.com\/notisen\/image\/upload\/(?:v\d+\/)?images\/[\w-]+(?:\.(?:png|jpe?g|webp))?$/u.test(fields.imageUrl)
+      ? { imageHash: sha256(fields.imageUrl) } : {}),
   };
 }
 

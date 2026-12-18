@@ -211,16 +211,18 @@ async function completionFailure(tx: DbOrTx, run: RunRow, answer?: string | null
   if (error) return { error, parentHistory: null, alert: null };
   const news = await newsFailure(tx, run, answer);
   if (news || !run.exchangeId || (run.trigger !== "exchange" && run.trigger !== "handoff")) return news;
-  const edits = await tx.select({ outcome: toolCalls.outcome, postId: sql<unknown>`${toolCalls.arguments}->'postId'` })
+  const edits = await tx.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, postId: sql<unknown>`${toolCalls.arguments}->'postId'` })
     .from(toolCalls)
-    .where(and(eq(toolCalls.runId, run.id), eq(toolCalls.botId, run.botId), eq(toolCalls.tool, "relay__edit_published_post"),
+    .where(and(eq(toolCalls.runId, run.id), eq(toolCalls.botId, run.botId),
+      inArray(toolCalls.tool, ["relay__edit_published_post", "relay__replace_post_image"]),
       inArray(toolCalls.outcome, ["ok", "refused", "error"])))
     .orderBy(asc(toolCalls.createdAt), sql`case when ${toolCalls.outcome} = 'ok' then 0 else 1 end`);
   const pending = new Set<string>();
   for (const edit of edits) {
     const id = typeof edit.postId === "string" && edit.postId.trim() ? edit.postId : "";
-    if (edit.outcome !== "ok") pending.add(id);
-    else if (id) pending.delete(id);
+    const key = edit.tool + ":" + id;
+    if (edit.outcome !== "ok") pending.add(key);
+    else if (id) pending.delete(key);
   }
   return pending.size ? { error: RELAY_EDIT_FAILURE, parentHistory: null, alert: null } : null;
 }

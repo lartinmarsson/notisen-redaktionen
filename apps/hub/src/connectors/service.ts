@@ -1787,7 +1787,7 @@ export class ConnectorService {
         relay: connector.kind === "remote" && connector.authMode === "user_secret" &&
           connector.url === "https://relay.notisen.se/mcp" && row.reviewed && row.reviewedHash &&
           row.contentHash === row.reviewedHash && (row.name === "get_post" || row.name === "list_posts" || row.name === "unpublish_post" ||
-            (row.name === "edit_published_post" && row.annotations.destructiveHint !== true))
+            ((row.name === "edit_published_post" || row.name === "replace_post_image") && row.annotations.destructiveHint !== true))
           ? row.name : undefined,
         reviewedHash: row.reviewedHash,
       },
