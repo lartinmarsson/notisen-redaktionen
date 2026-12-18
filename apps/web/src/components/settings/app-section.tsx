@@ -88,6 +88,10 @@ export function AppSection() {
           <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-text-2">Testversion</span>
         </div>
         <IPhonePreview />
+        <p className="mt-3 text-sm text-text-2">
+          Expo Go hämtar webbändringar när Stringer laddas om. För pushnotiser på iPhone behöver du lägga till
+          stringer.notisenmedia.se på hemskärmen i Safari. Öppna sedan webbappen och gå till Inställningar → Notiser och brief.
+        </p>
       </section>
       <LinkedComputers />
     </div>

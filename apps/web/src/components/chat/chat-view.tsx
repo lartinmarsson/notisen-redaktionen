@@ -27,7 +27,7 @@ function useMarkRead(bot: Bot) {
   botRef.current = bot;
 
   const mark = useCallback(() => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible" || (window.stringerBadge && !document.hasFocus())) return;
     const id = botRef.current.id;
     api
       .markRead(id)
@@ -40,7 +40,11 @@ function useMarkRead(bot: Bot) {
   useEffect(() => {
     mark();
     document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
+    if (window.stringerBadge) window.addEventListener("focus", mark);
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+      window.removeEventListener("focus", mark);
+    };
   }, [bot.id, mark]);
 
   useEffect(() => {

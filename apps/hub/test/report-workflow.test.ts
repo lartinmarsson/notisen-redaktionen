@@ -166,6 +166,9 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   expect(m?.reportDecision?.options.map(o => o.id)).toEqual(["apply", "leave", "other"]);
   expect(m?.reportDecision?.recommended).toBe("apply");
   const inbox = (await owner.get("/inbox")).body;
+  expect((await owner.get("/notifications")).body.notifications).toContainEqual(expect.objectContaining({
+    botId: f.botId, link: { type: "report_decision", id }, urgent: true,
+  }));
   expect(inbox.items).toContainEqual({
     kind: "report_decision", botId: f.botId, messageId: id, createdAt: m!.createdAt.toISOString(),
     text: m!.text, decision: m!.reportDecision,

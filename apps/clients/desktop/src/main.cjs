@@ -8,6 +8,7 @@ const {
 const { secureSession, restrictNavigation } = require("./security.cjs");
 const { authApi, createPairing } = require("./pair.cjs");
 const { trackIdle } = require("./idle.cjs");
+const { bindUnreadBadge } = require("./unread-badge.cjs");
 const { createUpdates } = require("./updates.cjs");
 const { saveChat, takeChat } = require("./resume.cjs");
 const { SITE, GATE, classify, returnPath, topFrameRequest } = require("./policy.cjs");
@@ -220,6 +221,7 @@ function create(landing = "/") {
   });
   const wc = win.webContents;
   bindUpdates(wc);
+  if (process.platform === "win32") bindUnreadBadge(win, nativeImage);
   win.on("show", checkUpdates);
   let state = { state: "checking" };
   let checking = false;

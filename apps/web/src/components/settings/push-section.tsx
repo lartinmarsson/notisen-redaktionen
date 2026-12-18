@@ -116,16 +116,23 @@ export function PushSection() {
   return (
     <section className="flex flex-col gap-2" data-testid="push-settings">
       <h3 className="text-[14.5px] font-semibold">Pushnotiser på den här enheten</h3>
-      <p className="text-[13.5px] text-text-2">
-        Notiserna kommer till telefonen eller datorn även när appen är stängd. Samma val och arbetstid som nedan gäller.
-      </p>
+      {state && state !== "ios-webview" && state !== "unsupported" && (
+        <p className="text-[13.5px] text-text-2">
+          Push kan visa notiser även när appen är stängd. Samma val och arbetstid som nedan gäller.
+        </p>
+      )}
       {state === null ? (
         <Spinner className="size-4 text-text-3" label="Kontrollerar pushnotiser" />
-      ) : state === "ios-install-first" ? (
-        <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px]" data-testid="push-ios-hint">
-          Lägg till Stringer på hemskärmen först: Dela → Lägg till på hemskärmen, öppna appen därifrån och slå på här. Kräver iOS 16.4
-          eller senare.
-        </p>
+      ) : state === "ios-install-first" || state === "ios-webview" ? (
+        <div className="space-y-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px]" data-testid="push-ios-hint">
+          {state === "ios-webview" && <p>Den här iPhone-appen visar notiser i klockan. För push till låsskärmen behöver du webbappen på hemskärmen.</p>}
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Öppna <span className="select-all font-medium">stringer.notisenmedia.se</span> i Safari på iOS 16.4 eller senare.</li>
+            <li>Välj Dela → Lägg till på hemskärmen. Låt ”Öppna som webbapp” vara på om valet visas.</li>
+            <li>Öppna Stringer från hemskärmen och logga in. Gå till Inställningar → Notiser och brief och tryck på ”Slå på”.</li>
+            <li>Tillåt notiser och välj ”Skicka en testnotis”.</li>
+          </ol>
+        </div>
       ) : state === "unsupported" ? (
         <p className="text-[13.5px] text-text-3">Den här webbläsaren kan inte ta emot pushnotiser.</p>
       ) : state === "denied" ? (

@@ -16,6 +16,13 @@ if (process.isMainFrame && location.href === "stringer-shell://ui/") {
   });
 } else if (process.isMainFrame && location.origin === "https://stringer.notisenmedia.se") {
   const { contextBridge, ipcRenderer, webFrame } = require("electron");
+  if (process.platform === "win32") {
+    contextBridge.exposeInMainWorld("stringerBadge", {
+      setUnread(count) {
+        if (Number.isSafeInteger(count) && count >= 0) ipcRenderer.send("badge:unread", count);
+      },
+    });
+  }
   // Only an actual anchor activation in this isolated main frame can request a
   // direct handoff. No browser-opening method or reusable permission on window.
   function openLink(event) {

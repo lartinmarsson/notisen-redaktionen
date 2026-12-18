@@ -1,6 +1,7 @@
 import type { Notification, PushDevice, PushPayload, PushSubscribeRequest, PushTestResponse } from "@redaktionen/shared";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
+import { pendingHref } from "@redaktionen/shared";
 import { pushSubscriptions, pushVapid } from "../db/schema.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { decryptSecret, encryptSecret } from "../lib/crypto.js";
@@ -153,7 +154,7 @@ export class PushService implements NotificationChannel {
       title: n.botName ?? "Stringer",
       body: pushBody(n),
       url: hrefFor(n),
-      tag: n.botId ? `bot-${n.botId}` : `notis-${n.kind}`,
+      tag: n.link?.type === "report_decision" ? `beslut-${n.link.id}` : n.botId ? `bot-${n.botId}` : `notis-${n.kind}`,
       badge: await this.app.exchanges.inboxCount(userId),
     };
     const urgent = n.urgent || n.kind === "approval";
@@ -239,7 +240,8 @@ export function hrefFor(n: Pick<Notification, "botId" | "link">): string {
   switch (n.link?.type) {
     case "approval":
     case "suggestion":
-      return "/vantar";
+    case "report_decision":
+      return pendingHref(n.link, bot);
     case "routine":
     case "connector_trigger":
       return bot ? `/bot/${bot}?flik=automatik` : "/vantar";

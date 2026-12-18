@@ -24,6 +24,7 @@ export function pushSupported(): boolean {
 }
 
 export type PushState =
+  | "ios-webview"
   /** iOS in Safari, not installed: push only works from the home screen app. */
   | "ios-install-first"
   | "unsupported"
@@ -32,11 +33,16 @@ export type PushState =
   | "on";
 
 export async function pushState(): Promise<PushState> {
+  if (isStringerIos()) return "ios-webview";
   if (isIos() && !isStandalone()) return "ios-install-first";
   if (!pushSupported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const sub = await currentSubscription();
   return sub && Notification.permission === "granted" ? "on" : "off";
+}
+
+export function isStringerIos(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Stringer-iOS/");
 }
 
 async function registration(): Promise<ServiceWorkerRegistration> {

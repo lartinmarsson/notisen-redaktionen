@@ -4,7 +4,7 @@ import type { Bot } from "@redaktionen/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { useInbox, useMe } from "@/lib/queries";
+import { useBots, useGroups, useInbox, useMe } from "@/lib/queries";
 import { useRealtime } from "@/lib/realtime";
 import { isSigningOut, loginHref } from "@/lib/return-to";
 import { CreateBotDialog } from "../dialogs/create-bot-dialog";
@@ -216,13 +216,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 /** The tab's title carries how many things wait for you: "(3) Stringer" (seen from another tab, and on a phone). */
 function PendingTitle() {
   const count = useInbox().data?.count ?? 0;
+  const bots = useBots().data;
+  const groups = useGroups().data;
+  const unread = (bots ?? []).reduce((n, b) => b.archived || b.hidden ? n : n + b.unreadCount, 0)
+    + (groups ?? []).reduce((n, g) => g.archived ? n : n + g.unreadCount, 0);
+  useEffect(() => {
+    window.stringerBadge?.setUnread(unread);
+  }, [unread]);
+  useEffect(() => () => window.stringerBadge?.setUnread(0), []);
   const pathname = usePathname();
   useEffect(() => {
     // Set again on navigation: the page's metadata may have put the plain title back.
     document.title = count > 0 ? `(${count}) Stringer` : "Stringer";
   }, [count, pathname]);
-  // N-01: the installed app's icon shows the same count (where the platform supports badges).
+  // The installed web app keeps its decision count. Electron owns the Windows overlay.
   useEffect(() => {
+    if (window.stringerBadge) return;
     const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     if (count > 0) nav.setAppBadge?.(count).catch(() => undefined);
     else nav.clearAppBadge?.().catch(() => undefined);

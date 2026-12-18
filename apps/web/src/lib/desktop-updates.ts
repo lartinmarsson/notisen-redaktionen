@@ -12,6 +12,7 @@ export type DesktopStatus = {
 
 declare global {
   interface Window {
+    stringerBadge?: { setUnread: (count: number) => void };
     stringerUpdates?: {
       watch: (fn: (status: DesktopStatus) => void) => () => void;
       check: () => void;

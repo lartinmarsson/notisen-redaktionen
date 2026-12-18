@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { InboxResponseSchema } from "@redaktionen/shared";
 import * as pictureReview from "../src/automation/picture-review.js";
-import { reportCases } from "../src/db/schema.js";
+import { notifications, reportCases } from "../src/db/schema.js";
 import { socialExamples } from "../src/automation/social-experience.js";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -133,6 +133,8 @@ it("keeps a decision after reading all notifications and updates other sessions 
   try {
     const f = await setup({ replay: true });
     await ws.waitFor(e => e.type === "inbox.updated" && e.count === before.count + 1);
+    const notices = await t.hub.ctx.db.select().from(notifications).where(eq(notifications.linkId, f.card.id));
+    expect(notices).toMatchObject([{ linkType: "report_decision", botId: bot.id, userId: owner.user.id }]);
     expect((await owner.post("/notifications/read", {})).body.unreadCount).toBe(0);
     const current = await inbox();
     expect(current.count).toBe(before.count + 1);

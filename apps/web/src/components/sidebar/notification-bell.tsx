@@ -1,6 +1,6 @@
 "use client";
 
-import type { Notification } from "@redaktionen/shared";
+import { pendingHref, type InboxItem, type Notification } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, Settings } from "lucide-react";
 import Link from "next/link";
@@ -9,20 +9,20 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { markReadInCache, useNotifications, useUnreadCount } from "@/lib/proactive-queries";
-import { qk, refresh, useBots } from "@/lib/queries";
+import { qk, refresh, useBots, useInbox } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { useToast } from "../ui/toast";
 
 /** Where a notification leads: the place in the app where you act on it. */
-function hrefFor(n: Notification, primaryBotId: string | null): string {
+function hrefFor(n: Notification, primaryBotId: string | null, inbox: InboxItem[]): string {
   const bot = n.botId;
   switch (n.link?.type) {
     case "approval":
-      return "/vantar";
     case "suggestion":
-      return "/vantar";
+    case "report_decision":
+      return pendingHref(n.link, bot);
     case "routine":
     case "connector_trigger":
       return bot ? `/bot/${bot}?flik=automatik` : "/vantar";
@@ -33,8 +33,16 @@ function hrefFor(n: Notification, primaryBotId: string | null): string {
       return `/kopplingar/${n.link.id}`;
     case "brief":
       return bot ? `/bot/${bot}` : primaryBotId ? `/bot/${primaryBotId}` : "/vantar";
-    case "bot":
+    case "bot": {
+      // Older decision notices only linked to the bot. Resolve a unique open card
+      // from the same bot and time, never infer an action from notification text.
+      if (n.kind === "suggestion" && bot && n.link.id === bot) {
+        const ids = inbox.flatMap(i => i.kind === "report_decision" && i.botId === bot && i.decision.question === n.body &&
+          Math.abs(Date.parse(n.createdAt) - Date.parse(i.createdAt)) < 60_000 ? [i.messageId] : []);
+        if (ids.length === 1) return pendingHref({ type: "report_decision", id: ids[0]! }, bot);
+      }
       return `/bot/${n.link.id}`;
+    }
     case "improvement":
       // Proposals are decided in one place: Väntar på dig, filtered on the bot.
       return bot ? `/vantar?bot=${bot}` : "/vantar";
@@ -50,6 +58,7 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const list = useNotifications();
+  const inbox = useInbox().data?.items ?? [];
   const bots = useBots();
   const primary = (bots.data ?? []).find((b) => b.isPrimary)?.id ?? null;
   const items = (list.data?.pages ?? []).flatMap((p) => p.notifications);
@@ -95,7 +104,7 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
           {items.map((n) => (
             <li key={n.id} data-testid="notification" data-kind={n.kind} data-read={n.read}>
               <Link
-                href={hrefFor(n, primary)}
+                href={hrefFor(n, primary, inbox)}
                 onClick={() => {
                   if (!n.read) void markRead([n.id]);
                   onNavigate();

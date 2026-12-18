@@ -20,7 +20,7 @@ function preload(origin = SITE, isMainFrame = true) {
   const document = { hidden: false, documentElement: { hasAttribute: () => blocked } };
   vm.runInNewContext(source, {
     require: () => ({ ipcRenderer, contextBridge }),
-    process: { isMainFrame }, location: { origin }, document,
+    process: { isMainFrame, platform: "win32" }, location: { origin }, document,
     performance: { now: () => now },
     window: { addEventListener(event, fn) { events.on(event, fn); } },
   });
@@ -66,11 +66,19 @@ test("direct links require a trusted activation of an external HTTPS anchor in t
   assert.deepEqual(view.calls, [["link:activated", url], ["link:activated", url]]);
 });
 
+test("the taskbar accepts only nonnegative integer counts", () => {
+  const { api, calls } = preload();
+  for (const n of ["3", {}, -1, 0.1, NaN, Infinity, null]) api.stringerBadge.setUnread(n);
+  api.stringerBadge.setUnread(2);
+  api.stringerBadge.setUnread(0);
+  assert.deepEqual(calls, [["badge:unread", 2], ["badge:unread", 0]]);
+});
+
 test("the update bridge exposes no IPC, pairing, installer or frame privileges", () => {
   assert.deepEqual(preload(SITE, false).api, {});
   assert.deepEqual(preload("https://example.org").api, {});
   const { api, ipcRenderer, calls } = preload();
-  assert.deepEqual(Object.keys(api), ["stringerUpdates"]);
+  assert.deepEqual(Object.keys(api), ["stringerBadge", "stringerUpdates"]);
   const seen = [];
   const stop = api.stringerUpdates.watch((...args) => seen.push(args));
   ipcRenderer.emit("update:status", { sender: "private" }, { phase: "idle" });

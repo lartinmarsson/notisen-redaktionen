@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bot, InboxItem } from "@redaktionen/shared";
+import { IdSchema, type Bot, type InboxItem } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CalendarX, Check, ClipboardCheck, ChevronRight, Hash, Inbox, MessagesSquare, Play, RefreshCw, UserRoundCheck, UsersRound, Wrench, X } from "lucide-react";
 import Link from "next/link";
@@ -8,7 +8,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { upsertRoutine, useBotSuggestions } from "@/lib/proactive-queries";
+import { upsertRoutine, useBotSuggestions, useSuggestion } from "@/lib/proactive-queries";
+import { SUGGESTION_STATUS_LABELS } from "@/lib/labels";
 import { useBots, useInbox, useMeId } from "@/lib/queries";
 import { SuggestionCard } from "../proactive/suggestion-card";
 import { ImprovementCard, OutsideNote } from "../improvement/improvement-card";
@@ -599,6 +600,23 @@ function MoreSuggestions({ bot, shown }: { bot: Bot; shown: Set<string> }) {
   );
 }
 
+function LinkedSuggestion({ id }: { id: string }) {
+  const query = useSuggestion(id);
+  const s = query.data?.suggestion;
+  if (query.isPending) return <Spinner label="Hämtar förslaget" />;
+  if (!s) return <p role="status">Förslaget kunde inte hämtas.</p>;
+  if (s.status === "open" || s.status === "snoozed") return <SuggestionCard suggestion={s} />;
+  return (
+    <div className="rounded-xl border border-line bg-surface px-4 py-3 text-sm [overflow-wrap:anywhere]" data-testid="past-suggestion">
+      <p className="font-medium">{s.title}</p>
+      <p className="mt-1 text-text-2">{SUGGESTION_STATUS_LABELS[s.status]}{s.decidedAt && ` · ${formatWhen(s.decidedAt)}`}</p>
+      <Link className="mt-2 inline-block text-accent-text" href={s.runId ? `/bot/${s.botId}?flik=aktivitet&uppdrag=${s.runId}` : `/bot/${s.botId}`}>
+        {s.runId ? "Visa uppdraget" : "Visa chatten"} · {s.botName}
+      </Link>
+    </div>
+  );
+}
+
 export function PendingPage() {
   const inbox = useInbox();
   const bots = useBots();
@@ -608,6 +626,10 @@ export function PendingPage() {
   const own = bots.data ?? [];
   // ?bot=<id>: only that bot's items (from "N förslag från <bot>" in its Översikt, or a notification).
   const botFilter = params.get("bot");
+  const messageId = IdSchema.safeParse(params.get("beslut")).data;
+  const chatId = IdSchema.safeParse(params.get("chatt")).data;
+  const suggestionId = !messageId && IdSchema.safeParse(params.get("forslag")).data;
+  const linkedId = messageId || suggestionId;
   const filterBot = botFilter ? own.find((b) => b.id === botFilter) : undefined;
   // Förslag answered here stay in place (with Ångra) until the page is left.
   const decided = useKeptDecided();
@@ -619,6 +641,8 @@ export function PendingPage() {
     ...decided.filter((p) => !inInbox.has(p.id)).map((proposal) => ({ kind: "improvement" as const, proposal })),
   ].filter((i) => !botFilter || botOf(i) === botFilter);
   const waitingCount = items.filter((i) => i.kind !== "improvement" || i.proposal.status === "open").length;
+  const linked = items.find(i => (i.kind === "report_decision" && i.messageId === messageId) ||
+    (i.kind === "suggestion" && i.suggestion.id === suggestionId));
   const scanning = own.filter((b) => !b.archived && b.scanEnabled);
   const ongoing = own.filter((b) => !b.archived && !b.hidden && (b.status === "working" || b.status === "error" || b.unreadCount));
   const shownSuggestions = new Set(items.flatMap((i) => (i.kind === "suggestion" ? [i.suggestion.id] : [])));
@@ -647,7 +671,7 @@ export function PendingPage() {
           </span>
         )}
       </header>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div key={linkedId || "all"} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-3 py-5 sm:px-6" data-testid="pending-list">
           {inbox.isPending ? (
             <div className="flex justify-center py-8 text-text-3">
@@ -672,7 +696,21 @@ export function PendingPage() {
                   </Button>
                 </div>
               )}
-              {waitingCount === 0 && items.length === 0 && (
+              {linkedId && (
+                <section className="flex min-w-0 flex-col gap-2" data-testid="linked-notification">
+                  <div className="flex items-center justify-between gap-2 px-1 text-sm">
+                    <h2 className="font-semibold">{linked ? "Behöver ditt beslut" : "Från notisen"}</h2>
+                    <Link href="/vantar" className="text-accent-text">Visa hela listan</Link>
+                  </div>
+                  {linked ? <ItemCard key={itemKey(linked)} item={linked} own={own} shared={new Map()} /> :
+                    suggestionId ? <LinkedSuggestion id={suggestionId} /> :
+                    <div className="rounded-xl border border-line bg-surface px-4 py-3 text-sm" role="status">
+                      Det här beslutet finns inte längre i väntelistan.
+                      {chatId && <Link className="ml-2 text-accent-text" href={`/bot/${chatId}?meddelande=${messageId}`}>Visa i chatten</Link>}
+                    </div>}
+                </section>
+              )}
+              {!linkedId && waitingCount === 0 && items.length === 0 && (
                 <>
                   <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-5 py-10 text-center" data-testid="pending-empty">
                     <span className="mb-3 grid size-11 place-items-center rounded-full bg-ok/10 text-ok"><Check className="size-6" aria-hidden /></span>
@@ -700,7 +738,7 @@ export function PendingPage() {
                 </>
               )}
               {SECTIONS.map((sec) => {
-                const list = items.filter((i) => sectionOf(i) === sec.id);
+                const list = items.filter((i) => i !== linked && sectionOf(i) === sec.id);
                 const shared = sharedOutsideNotes(list);
                 const showMore = sec.id === "suggest" && scanning.length > 0 && !botFilter;
                 if (list.length === 0 && !showMore) return null;

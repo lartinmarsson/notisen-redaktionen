@@ -6,13 +6,18 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pushSubscriptions, pushVapid, users } from "../src/db/schema.js";
 import { decryptSecret } from "../src/lib/crypto.js";
-import { deviceLabel, PushService, pushBody } from "../src/push/service.js";
+import { deviceLabel, hrefFor, PushService, pushBody } from "../src/push/service.js";
 import { allowedEndpoint, b64url, encryptPayload, fromB64url, vapidAuthorization } from "../src/push/webpush.js";
 import { toolCall } from "./support/connectors.js";
 import { testConfig } from "./support/env.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
 // ------------------------------------------------------------------ the crypto against the RFCs
+
+it("links directly to a specific decision or a previously handled suggestion", () => {
+  expect(hrefFor({ botId: "bot", link: { type: "report_decision", id: "card" } })).toBe("/vantar?beslut=card&chatt=bot");
+  expect(hrefFor({ botId: "bot", link: { type: "suggestion", id: "proposal" } })).toBe("/vantar?forslag=proposal");
+});
 
 describe("web push crypto (RFC 8291, RFC 8292)", () => {
   it("encrypts RFC 8291's example to exactly the example's body", () => {

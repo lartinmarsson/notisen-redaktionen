@@ -221,7 +221,7 @@ async function notify(app: AppContext, run: RunRow, row: Case, text: string, dec
     publishMessageCreated(app, { id: row.botId, ownerId: row.ownerId }, message);
     await app.notifications.notify({ userId: row.ownerId, botId: row.botId, kind: "suggestion",
       title: "Felanmälan behöver din bedömning", body: decision?.question ?? "En kontroll återstår. Se ärendet i Stringer.",
-      urgent: true, link: { type: "bot", id: row.botId },
+      urgent: true, link: decision ? { type: "report_decision", id: message.id } : { type: "bot", id: row.botId },
     }).catch(() => console.warn("Felanmälan finns i chatten men aviseringen misslyckades."));
   }
 }

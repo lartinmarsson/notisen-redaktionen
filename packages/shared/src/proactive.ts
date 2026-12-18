@@ -285,7 +285,7 @@ export const MANDATORY_NOTIFICATION_KINDS = [
 ] as const satisfies readonly NotificationKind[];
 
 export const NotificationLinkSchema = z.object({
-  type: z.enum(["approval", "suggestion", "run", "routine", "connector", "brief", "bot", "browser_login", "improvement", "connector_trigger"]),
+  type: z.enum(["approval", "suggestion", "report_decision", "run", "routine", "connector", "brief", "bot", "browser_login", "improvement", "connector_trigger"]),
   id: IdSchema,
 });
 export type NotificationLink = z.infer<typeof NotificationLinkSchema>;
@@ -307,6 +307,13 @@ export const NotificationSchema = z.object({
   deliveredAt: TimestampSchema,
 });
 export type Notification = z.infer<typeof NotificationSchema>;
+
+/** Identical targets from the bell and Web Push. The server verifies ownership on each read and decision. */
+export function pendingHref(link: NotificationLink, botId: string | null): string {
+  if (link.type === "report_decision") return `/vantar?beslut=${link.id}${botId ? "&chatt=" + botId : ""}`;
+  if (link.type === "suggestion") return `/vantar?forslag=${link.id}`;
+  return "/vantar";
+}
 
 /** GET /notifications — delivered ones only, newest first. */
 export const NotificationsQuerySchema = z.object({

@@ -2,7 +2,7 @@
 
 import { Download, Share, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isAutomated, isIos, isStandalone } from "@/lib/push";
+import { isAutomated, isIos, isStandalone, isStringerIos } from "@/lib/push";
 import { Button, IconButton } from "../ui/button";
 
 const SEEN_KEY = "stringer:install-hint";
@@ -38,6 +38,7 @@ export function InstallHint() {
         // private mode: it may show again
       }
     };
+    if (isStringerIos()) return;
     if (isIos()) {
       show("ios");
       return;
@@ -68,7 +69,7 @@ export function InstallHint() {
         <>
           <Share className="size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">
-            Lägg till Stringer på hemskärmen: tryck på Dela och sedan Lägg till på hemskärmen. Då får du pushnotiser.
+            För pushnotiser, välj Dela → Lägg till på hemskärmen. Öppna Stringer från hemskärmen och slå på push under Notiser och brief.
           </span>
         </>
       ) : (

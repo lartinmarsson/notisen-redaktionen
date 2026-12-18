@@ -167,7 +167,7 @@ export async function offerSocialDecision(app: AppContext, run: RunRow, ownerId:
     if (consult && target && !automatic && pins.legalHide && item.review.verdict === "ask" &&
         await reconsiderSocial(app, run, ownerId, signal, consult, message.id).catch(() => false)) return true;
     await app.notifications.notify({ userId: ownerId, botId: run.botId, kind: "suggestion", title: "Kommentar behöver beslut",
-      body: question, urgent: false, link: { type: "bot", id: run.botId } }).catch(() => console.warn("Avisering saknas för kommentar."));
+      body: question, urgent: false, link: { type: "report_decision", id: message.id } }).catch(() => console.warn("Avisering saknas för kommentar."));
   }
   return true;
 }
