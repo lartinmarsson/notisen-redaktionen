@@ -7,6 +7,7 @@ import { wrapToolResult } from "../gateway/wrap.js";
 import type { ChatMessage, ModelToolCall } from "../providers/types.js";
 import type { RunRow } from "../services/serialize.js";
 import { reportPage, type ReportInput } from "./report-input.js";
+import { routineSteps, socialCheck } from "./routine-steps.js";
 
 // Only skip an AI turn when a single channel's new top-level messages are the whole task.
 // In particular, a thread check, another source, or another task needs the ordinary model.
@@ -27,7 +28,8 @@ const instructions = [
 ];
 
 export function slackWatchTarget(task: string) {
-  const [first, ...rest] = task.trim().replace(/\s+/gu, " ").split(/[.;]\s*/u);
+  const { base, extra: steps } = routineSteps(task);
+  const [first, ...rest] = base.trim().replace(/\s+/gu, " ").split(/[.;]\s*/u);
   // Directives normally save just "Kolla Slack #namn". Also accept a full
   // instruction in a manually created routine, without discarding other work.
   const [watch, ...extra] = (first ?? "").split(/ och /iu);
@@ -40,6 +42,8 @@ export function slackWatchTarget(task: string) {
   const parts = match && channelSpec.exec(match[2]!);
   if (!match || !parts || (!parts[1] && !parts[2])) return null;
   const label = parts[1]?.toLowerCase() ?? null;
+  if (steps.length && (label !== "#facebook-comments" || !steps.every(socialCheck) ||
+      !rest.some(line => /^läs bara$/iu.test(line)))) return null;
   const channel = parts[2]?.replace(/[()]/g, "") ?? null;
   const source = match[1]!.toLowerCase();
   return { channel, label, connector: source === "slack" || source === "slack-kanalen" ? null : source };
@@ -103,7 +107,8 @@ export async function slackPreflight(
   const target = slackWatchTarget(routine.task);
   if (!target) return null;
 
-  const parts = routine.task.split(/[.;]/u).map(part => part.trim());
+  const { base: original, extra } = routineSteps(routine.task);
+  const parts = original.split(/[.;]/u).map(part => part.trim());
   const readOnly = parts.some(part => /^läs bara$/iu.test(part));
   // An edit normally invalidates the baseline. For a currently bound, private
   // read-only watch, accept a verified checkpoint still inside the owner's
@@ -161,8 +166,18 @@ export async function slackPreflight(
       routine.delivery === "decision" && /sedan (?:den )?senaste lyckade kontrollen$/iu.test(parts[0]!) &&
       notify.length === 1 && /^meddela mig bara när jag behöver fatta beslut$/iu.test(notify[0]!)) {
     const [verified] = await checkpoint(true);
-    if (verified?.since && verified.since < routine.updated &&
-        await failureResume(db, run, base.ownerId, verified.since, routine.anchor, routine.updated)) previous = verified;
+    if (verified?.since && verified.since < routine.updated) {
+      // Only a task-only append performed by this owner on the original channel
+      // can reuse a verified cursor. Any other edit still breaks continuity.
+      const edits = extra.length ? await db.select({ type: events.type, data: events.payload, actor: events.actorId, kind: events.actorType })
+        .from(events).where(and(eq(events.ownerId, base.ownerId), eq(events.botId, run.botId),
+          eq(events.objectType, "routine"), eq(events.objectId, routineId), gte(events.createdAt, verified.since),
+          ne(events.type, "routine.run_skipped"))).limit(extra.length + 1) : [];
+      const appended = edits.length <= extra.length && edits.some(e => e.data.watchUpdated === routine.updated.getTime()) &&
+        edits.every(e => e.type === "routine.updated" && e.data.operation === "append" &&
+          ((e.kind === "bot" && e.actor === run.botId) || (e.kind === "user" && e.actor === base.ownerId)));
+      if (appended || await failureResume(db, run, base.ownerId, verified.since, routine.anchor, routine.updated)) previous = verified;
+    }
   }
   const latest = (run.startedAt.getTime() / 1000).toFixed(3) + "001";
   const issue = async (read: { id: string; name: string }, channel: string, oldest: string): Promise<SlackPlan | null> => {

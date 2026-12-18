@@ -1031,11 +1031,11 @@ export class ToolGateway {
     }
     // Bind a recurring job to the current owner's words, not model arguments.
     let directRoutine = false;
-    if (tool.name === "propose_routine" && !tool.connector && (inv.untrustedMail || args.action === "update" || routineChange(args.text) ||
+    if (tool.name === "propose_routine" && !tool.connector && (inv.untrustedMail || args.action === "append" || args.action === "update" || routineChange(args.text) ||
         (eff.isDefault && (await this.autonomy(inv.botId)) === "free"))) {
       const request = await ownerRoutine(this.app.db, inv, args);
       if (!request) {
-        const msg = "Ingen rutin skapad eller ändrad. Be ägaren om en tydlig privat order med uppgift, schema och önskad leverans i tråden. Vid ändring: Ändra bevakningen: Kolla tipsen var tionde minut och meddela mig bara när jag behöver fatta beslut.";
+        const msg = "Ingen rutin skapad eller ändrad. För extra steg behövs bara ägarens egen instruktion, exempelvis ”Lägg till i rutinen: Kontrollera även bilderna.” Använd append utan schema eller leverans. För schemaändring krävs uppgift, schema och leverans.";
         await this.recordImmediate(inv, tool, {}, "refused", msg, "refused");
         return result(tool.name, "Fel: " + msg);
       }
@@ -1234,12 +1234,13 @@ export class ToolGateway {
       const args = checked.data;
       // An approval (including a cross-owner or edited card) must not turn a
       // creation proposal into an edit or silently change its target.
-      if (!tool.connector && tool.name === "propose_routine" && args.action === "update") {
+      if (!tool.connector && tool.name === "propose_routine" && (args.action === "update" || args.action === "append" || row.arguments.action === "append")) {
         const request = await ownerRoutine(this.app.db, {
           ...inv, call: { id: row.modelCallId, name: tool.name, arguments: "" },
         }, args);
-        if (request?.action !== "update" || request.text !== args.text || request.delivery !== args.delivery) {
-          const msg = "Ingen rutin ändrad. Be ägaren ange uppgift, schema och leverans i sin privata chatt.";
+        if (!request || request.action !== args.action || request.text !== args.text || request.delivery !== args.delivery ||
+            (row.arguments.action === "append" && args.action !== "append")) {
+          const msg = "Ingen rutin ändrad. Rutinuppdraget måste stämma med ägarens privata meddelande.";
           await this.finish(row, "refused", msg, null, inv, "refused");
           return result(tool.name, `Fel: ${msg}`);
         }

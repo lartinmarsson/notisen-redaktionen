@@ -1878,7 +1878,8 @@ export class ConnectorService {
     // larger bodies into model context or chat. A truncated page is inconclusive.
     const statusPage = ctx.relayStatusRead && (row.name === "list_posts" || row.name === "get_post");
     const casePage = ctx.caseRead && (
-      (connector.slug === "relay" && ["list_account_comments", "get_post_comments"].includes(row.name)) ||
+      (connector.slug === "relay" && ["list_account_comments", "get_post_comments", "list_posts", "get_post"].includes(row.name)) ||
+      (connector.slug === "bildhantering" && ["search_images", "get_image"].includes(row.name)) ||
       (connector.slug === "hub" && ["article", "error_report", "error_reports"].includes(row.name)));
     // Pinned, reviewed article tools need the complete JSON to prove identity.
     // Apply the usual cap before returning any text, including connector errors.

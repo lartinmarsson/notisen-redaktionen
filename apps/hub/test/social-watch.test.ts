@@ -39,6 +39,15 @@ const leave = async (_system: string, data: string) => JSON.stringify({
 });
 
 describe("Rille consults Lalle privately", () => {
+  it("only sends image complaints to picture review when the owner added the step", async () => {
+    const text = "Det är fel bild på artikeln!";
+    const batch = [comment(text), comment("Fin artikel", 75)];
+    const config = [{ ...watch, task: task + "\n\nTillägg: När någon klagar på fel eller missvisande bild i en Facebookkommentar, granska bild och inlägg. Sök i Bildnotisen efter bättre alternativ. Visa förhandsbilder, förklara kort varför varje alternativ passar bättre och ge mig knappval för att byta bilden på just det Facebookinlägget eller låta den stå. Gör inget bildbyte innan jag valt." }];
+    const reviewed = await run(batch, leave, config);
+    expect(reviewed?.pictures.map(p => p.text)).toEqual([text]);
+    expect(reviewed?.factRefs).toEqual([]);
+    expect((await run(batch, leave))?.pictures).toEqual([]);
+  });
   it("reviews both examples once, isolates the comments and preserves the exact owner decision", async () => {
     const model = vi.fn(async (system: string, data: string, adviser: SocialAdviser) => {
       expect(adviser).toEqual({ id: "lalle", name: watch.name, modelId: "lätt", fallbackModelId: null });

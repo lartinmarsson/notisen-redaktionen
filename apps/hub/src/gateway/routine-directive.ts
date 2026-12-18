@@ -1,5 +1,6 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { parseRoutineText } from "../automation/parse.js";
+import { routineAddition } from "../automation/routine-steps.js";
 import type { DbOrTx } from "../db/client.js";
 import { messages } from "../db/schema.js";
 import { editorialOrigin } from "./editorial-origin.js";
@@ -72,6 +73,10 @@ const formats = [
 ] as const;
 
 export function routineInstruction(source: string, proposal: string, delivery: unknown, action: unknown) {
+  if (routineAddition(source) || action === "append") {
+    if (action !== "append" || delivery !== undefined || !routineAddition(source)) return null;
+    return { action: "append", text: source.trim(), delivery: undefined };
+  }
   const change = routineChange(source);
   if (!change && (action === "update" || routineChange(proposal))) return null;
   if (delivery !== undefined && delivery !== "thread" && delivery !== "decision" && delivery !== "updates") return null;
@@ -95,11 +100,12 @@ export function routineInstruction(source: string, proposal: string, delivery: u
 export async function ownerRoutine(db: DbOrTx, inv: Invocation, args: Record<string, unknown>) {
   if (!inv.humanSourceMessageId || inv.exchange ||
     typeof args.text !== "string" || await editorialOrigin(db, inv) !== "owner") return null;
-  const [last] = await db.select({ id: messages.id, text: messages.text }).from(messages)
+  const [last] = await db.select({ id: messages.id, text: messages.text, files: messages.files, reply: messages.replyToId }).from(messages)
     .where(and(eq(messages.threadId, inv.threadId), eq(messages.runId, inv.runId),
       eq(messages.senderType, "user"), eq(messages.senderUserId, inv.ownerId), eq(messages.kind, "chat"),
       eq(messages.status, "complete"), isNull(messages.slack), eq(messages.superseded, false)))
     .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
   if (!last || last.id !== inv.humanSourceMessageId) return null;
+  if (args.action === "append" && (last.files.length || last.reply || inv.untrustedMail || inv.skill)) return null;
   return routineInstruction(last.text, args.text, args.delivery, args.action);
 }

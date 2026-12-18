@@ -10,6 +10,7 @@ import { relayStatusQuestion } from "../gateway/relay-status-question.js";
 import { answerRelayQuestion } from "../gateway/relay-status.js";
 import { directRemovalId, removeByOwnerId } from "../gateway/relay-direct.js";
 import { isRoutineResume, resumeFailedWatch } from "../automation/routine-resume.js";
+import { routineAddition } from "../automation/routine-steps.js";
 import { inspectSources, watchBrief } from "../proactive/watch.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
@@ -82,6 +83,8 @@ import { reportGrant, reportTools, reviewStart } from "../automation/report-mand
 import { prepareReportTakedown, processReports, reportRelayRecipient } from "../automation/reports.js";
 import { reportContext, reportContextPrompt, reportTakedown } from "../automation/report-context.js";
 import { reviewSocialWatch } from "../automation/social-triage.js";
+import { offerPicture, recoverPictures } from "../automation/picture-decision.js";
+import type { PhotoInput } from "../automation/picture-review.js";
 import { offerSocialDecision, recoverSocial, reconsiderSocial, type SocialConsult } from "../automation/social-decision.js";
 import { routineFacts } from "../automation/routine-facts.js";
 import type { AutomationRunEnd } from "../automation/routines.js";
@@ -264,6 +267,7 @@ interface RunCtx extends AckRun {
   relayQuestion?: boolean;
   relayRemovalId?: string;
   resumeWatch?: boolean;
+  appendRoutine?: boolean;
   unfinishedSlack?: SlackPlan;
   readOnlySlackReview?: boolean;
   verifiedSocialWatch?: boolean;
@@ -1016,7 +1020,7 @@ export class RunEngine implements AgentEngine {
           this.rememberLinks(rc, given);
           await this.saveState(rc);
         }
-        if (!rc.sourceInventory && !rc.state.buttonRequest && !rc.relayRemovalId && !rc.resumeWatch &&
+        if (!rc.sourceInventory && !rc.state.buttonRequest && !rc.relayRemovalId && !rc.resumeWatch && !rc.appendRoutine &&
             (!rc.triggerText || !relayStatusQuestion(rc.triggerText) || rc.run.trigger !== "message" || rc.run.groupId)) {
           await this.chooseTier(rc);
           startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
@@ -1080,12 +1084,13 @@ export class RunEngine implements AgentEngine {
           const empty = slackResultEmpty(plan, rc.state.turns.at(-1));
           if (plan.readOnly && plan.label === "#facebook-comments") {
             await recoverSocial(this.app, rc.run, rc.owner.id, rc.signal);
+            await recoverPictures(this.app, rc.run.botId, rc.owner.id);
           }
           const complete = empty || slackWindowComplete(plan, rc.state.turns);
-          const review = async (system: string, data: string) => {
+          const review = async (system: string, data: string, images?: PhotoInput[]) => {
             await this.checkLimits(rc);
             rc.model ??= await this.resolveModel(rc.run.modelId);
-            const turn = await this.callModel(rc, { noTools: true, review: { system, data } });
+            const turn = await this.callModel(rc, { noTools: true, review: { system, data, images } });
             if (turn.toolCalls.length) throw new RunFailure("Källgranskningen kan inte utföra verktygsanrop.");
             return turn.text;
           };
@@ -1145,10 +1150,21 @@ export class RunEngine implements AgentEngine {
                 if (await offerSocialDecision(this.app, rc.run, rc.owner.id, item,
                   AbortSignal.any([rc.signal, AbortSignal.timeout(25_000)]), consult).catch(() => false)) offered.push(item.ref);
               }
+              const unchecked: string[] = [];
+              for (const picture of assessment?.pictures ?? []) {
+                await this.checkLimits(rc);
+                const handled = await offerPicture(this.app, rc.run, rc.owner.id, picture,
+                  AbortSignal.any([rc.signal, AbortSignal.timeout(60000)]), review).catch(() => false);
+                if (!handled) unchecked.push(picture.ref);
+                rc.signal.throwIfAborted();
+              }
+              if (unchecked.length) rc.state.turns.push({ role: "user", content:
+                "Det gick inte att verifiera bildärendet för " + unchecked.join(", ") +
+                ". Vid bildklagomål, meddela kort att bildval saknas, med länk till inlägget. Ingen bild ändrades." });
               // A completed consultation is the result. A second free-text pass can
               // re-open an old incident or ask permission to consult the same colleague.
               rc.signal.throwIfAborted();
-              if (assessment?.complete && offered.length === candidates.length && await this.tryComplete(rc)) return;
+              if (!unchecked.length && assessment?.complete && offered.length === candidates.length && await this.tryComplete(rc)) return;
               if (assessment?.advice) rc.state.turns.push({ role: "user", content: assessment.advice });
               if (offered.length) rc.state.turns.push({ role: "user", content:
                 "Stringer har redan lagt ett eget beslutskort för " + offered.join(", ") +
@@ -1170,6 +1186,19 @@ export class RunEngine implements AgentEngine {
       }
       if (fresh && rc.run.trigger === "message" && !rc.run.groupId && !rc.run.skillId && rc.bot.autonomy === "free" &&
           rc.triggerText && reportTakedown(rc.triggerText) && await this.runReportTakedown(rc)) return;
+      if (fresh && rc.appendRoutine && rc.triggerText) {
+        await this.injectUserMessages(rc);
+        if (rc.state.injectedMessageIds.length === 1 && rc.state.humanSourceMessageId === rc.run.triggerMessageId) {
+          await this.checkLimits(rc);
+          const call = { id: randomUUID(), name: "propose_routine", arguments: JSON.stringify({ action: "append", text: rc.triggerText }) };
+          rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
+          await this.saveState(rc);
+          if (await this.runTools(rc, [call], 0)) return;
+          const receipt = rc.state.turns.at(-1);
+          if (receipt?.role === "tool" && receipt.toolCallId === call.id &&
+              await this.tryComplete(rc, receipt.content.split("\n").slice(2, -1).join("\n"))) return;
+        }
+      }
       if (fresh && (rc.relayRemovalId || rc.resumeWatch)) {
         await this.injectUserMessages(rc);
         if (rc.state.injectedMessageIds.length === 1 && rc.state.humanSourceMessageId === rc.run.triggerMessageId) {
@@ -1416,10 +1445,11 @@ export class RunEngine implements AgentEngine {
           !rc.run.slackThreadId && rc.bot.autonomy === "free") {
         rc.relayRemovalId = directRemovalId(trigger.text);
         rc.resumeWatch = isRoutineResume(trigger.text);
+        rc.appendRoutine = !!routineAddition(trigger.text);
         // These exact commands verify the current user message and the
         // target again server-side. Replaying a previous inbox or unrelated
         // task would attach its provenance to the new instruction.
-        if (rc.resumeWatch || rc.relayRemovalId) return;
+        if (rc.resumeWatch || rc.relayRemovalId || rc.appendRoutine) return;
       }
       if (!rc.state.buttonRequest && !rc.relayRemovalId && !relayStatusQuestion(trigger.text)) scheduleReceipt(this.app, rc, trigger.text);
     }
@@ -2390,7 +2420,7 @@ export class RunEngine implements AgentEngine {
 
   /** One streamed model call: deltas go out over WebSocket, usage and cost are recorded. */
   private async callModel(rc: RunCtx, opts: { noTools?: boolean; review?: {
-    system: string; data: string; reviewer?: ResolvedModel;
+    system: string; data: string; reviewer?: ResolvedModel; images?: PhotoInput[];
     reviewerFallback?: (failed: ResolvedModel) => Promise<ResolvedModel | null>;
   } } = {}): Promise<ModelTurn> {
     const selectedModel = opts.review?.reviewer ?? rc.model!;
@@ -2494,7 +2524,8 @@ export class RunEngine implements AgentEngine {
       : schedule ? prompt + "\n\n" + schedule : prompt;
     rc.system = system;
     const buildChat = (): ChatMessage[] => opts.review
-      ? [{ role: "system", content: opts.review.system }, { role: "user", content: opts.review.data }]
+      ? [{ role: "system", content: opts.review.system }, { role: "user", content: opts.review.data,
+        ...(opts.review.images?.length ? { images: opts.review.images } : {}) }]
       : [{ role: "system", content: system }, ...(news ? newsMessages(rc.state.history, rc.state.turns)
         : exchange?.kind === "handoff" && !exchange.crossOwner && !rc.state.humanSourceMessageId
           ? handoffMessages(rc.state.history, rc.state.turns) : [...rc.state.history, ...rc.state.turns])];
@@ -2558,6 +2589,8 @@ export class RunEngine implements AgentEngine {
         call: async (m) => {
           model = m.model;
           chat = buildChat();
+          if (opts.review?.images?.length && (!model.supportsImages || !chat.some(m => m.role === "user" && m.images?.length)))
+            throw new RunFailure("Bildgranskning kräver en modell som ser bilderna.");
           const messages = model.supportsImages ? await this.withImages(chat, rc.owner) : withoutImages(chat);
           started = Date.now();
           firstDeltaMs = null;
@@ -2577,7 +2610,7 @@ export class RunEngine implements AgentEngine {
           } catch (err) {
             // A picture the provider does not take would fail this run and every later one in the thread (the
             // picture stays in the conversation): once more without the person's pictures, and the model is told.
-            if (created !== null || !refusedPictures(err, messages)) throw err;
+            if (opts.review?.images?.length || created !== null || !refusedPictures(err, messages)) throw err;
             started = Date.now();
             return send(withoutRefusedPictures(messages));
           }

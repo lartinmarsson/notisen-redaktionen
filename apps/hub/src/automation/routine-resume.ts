@@ -6,6 +6,7 @@ import type { Invocation } from "../gateway/gateway.js";
 import { STOCKHOLM } from "../lib/time.js";
 import { MAX_CONSECUTIVE_FAILURES, NOT_FOLLOWUP } from "./routines.js";
 import { slackWatchTarget } from "./slack-preflight.js";
+import { routineSteps } from "./routine-steps.js";
 
 const recentMs = 15 * 60_000;
 const clarify = "Jag har inte ändrat något. Vilken pausad rutin vill du återuppta?";
@@ -32,7 +33,7 @@ export async function resumeFailedWatch(app: AppContext, base: Omit<Invocation, 
       watch.delivery !== "decision" || watch.important || watch.skillId || watch.slackWatchId || watch.slackWatchTokenEnc ||
       watch.reportMandate || watch.newsMandate || watch.consecutiveFailures !== MAX_CONSECUTIVE_FAILURES) return clarify;
   const target = slackWatchTarget(watch.task);
-  const parts = watch.task.split(/[.;]/u).map(part => part.trim());
+  const parts = routineSteps(watch.task).base.split(/[.;]/u).map(part => part.trim());
   const notify = parts.filter(part => /^(?:avisera|meddela) /iu.test(part));
   if (!target?.channel?.startsWith("C") || !target.label || !target.connector || !parts.some(part => /^läs bara$/iu.test(part)) ||
       notify.length !== 1 || !/^meddela mig (?:bara|endast) när jag behöver (?:fatta|ta) (?:ett )?beslut$/iu.test(notify[0]!)) return clarify;

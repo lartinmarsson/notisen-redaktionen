@@ -98,6 +98,12 @@ export function ReportDecisionCard({ botId, messageId, decision }: {
                   )}
                 </span>
                 {option.detail && <span className="mt-0.5 block text-[13px] whitespace-pre-wrap text-text-2">{option.detail}</span>}
+                {option.preview && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="mt-2 max-h-56 w-full rounded-lg bg-surface-2 object-contain"
+                    src={option.preview} alt={option.id === "photo_keep" ? "Nuvarande Facebookbild" : option.label}
+                    loading="lazy" referrerPolicy="no-referrer" />
+                )}
               </span>
               {(selected || (!locked && drafted(option.id))) && <Check className="size-4 shrink-0 text-accent" aria-hidden />}
               {!locked && !drafted(option.id) && busy === option.id && <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />}

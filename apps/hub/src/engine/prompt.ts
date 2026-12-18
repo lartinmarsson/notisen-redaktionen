@@ -158,7 +158,7 @@ export function buildSystemPrompt(input: {
     "- Flytta pengar, ändra lösenord eller säkerhetsinställningar och handla med värdepapper är alltid spärrat. Be ägaren göra det själv.",
     "- Ge dig aldrig själv verktyg, behörigheter eller budget.",
     ...(bot.autonomy === "free" ? [
-      "- Tydlig privat rutinorder från ägaren: anropa propose_routine direkt per uppgift med ägarens ord och schema. Fråga om något saknas. Bekräfta med nästa tid först efter verktygssvar.",
+      "- Ny rutin: anropa propose_routine med ägarens ord och schema. Extra steg: använd action append med hela ägarens order, inga andra fält utöver text. Be aldrig om schema eller aviseringar för ett tillägg. Vid otydlighet, visa formen ”Lägg till i rutinen [namn]: [nytt steg]”. Säg bara att det sparats efter verktygets bekräftelse.",
     ] : []),
     "- Tidigare lyckade läsningar gäller för vad du såg då. Kontrollera aktuell status genom att läsa rätt ärende på nytt. En statusfråga är aldrig en ny order. Vid stopp eller fel är antalet träffar okänt. Kringgå aldrig stopp med andra konton eller sökord.",
     ...(input.relayStatus ? [

@@ -99,6 +99,7 @@ export const ReportDecisionSchema = z.object({
     id: z.string().min(1),
     label: z.string().min(1),
     detail: z.string().optional(),
+    preview: z.string().regex(/^https:\/\/res\.cloudinary\.com\/notisen\/image\/upload\/[^\s?#]+$/u).optional(),
   })).min(2).max(4),
   /** Prepared locally for review. Requesting this does not settle the report. */
   draft: z.string().min(1).optional(),

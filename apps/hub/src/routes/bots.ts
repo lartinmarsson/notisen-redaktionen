@@ -21,6 +21,7 @@ import { requireUser } from "../auth/sessions.js";
 import { z } from "zod";
 import { decideReport } from "../automation/reports.js";
 import { decideSocial } from "../automation/social-decision.js";
+import { decidePicture } from "../automation/picture-decision.js";
 import { ruleAllowed } from "../gateway/gateway.js";
 import { argInSchema } from "../gateway/limits.js";
 import { jsonSchemaOf } from "../gateway/registry.js";
@@ -51,10 +52,11 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
     const user = requireUser(req);
     const { id, messageId } = parse(z.object({ id: z.string().uuid(), messageId: z.string().uuid() }), req.params);
     const body = parse(z.discriminatedUnion("choice", [
-      z.strictObject({ choice: z.enum(["apply", "leave", "draft", "unpublish", "keep_comment", "hide_comment", "check_comment"]) }),
+      z.strictObject({ choice: z.enum(["apply", "leave", "draft", "unpublish", "keep_comment", "hide_comment", "check_comment", "photo_1", "photo_2", "photo_keep"]) }),
       z.strictObject({ choice: z.literal("other"), instruction: z.string().trim().min(1).max(1500) }),
     ]), req.body);
     const { choice } = body;
+    if (choice === "photo_1" || choice === "photo_2" || choice === "photo_keep") return decidePicture(ctx, user.id, id, messageId, choice);
     if (choice === "keep_comment" || choice === "hide_comment" || choice === "check_comment") return decideSocial(ctx, user.id, id, messageId, choice);
     return decideReport(ctx, user.id, id, messageId, choice, body.choice === "other" ? body.instruction : undefined);
   });

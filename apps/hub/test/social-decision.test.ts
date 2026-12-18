@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import * as pictureReview from "../src/automation/picture-review.js";
+import { reportCases } from "../src/db/schema.js";
 import { socialExamples } from "../src/automation/social-experience.js";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -117,6 +119,31 @@ async function setup(options: { loseResponse?: boolean; staysVisible?: boolean; 
     writes: () => calls.filter(c => c.name === "relay__hide_comment").map(c => c.args),
   };
 }
+
+it.each(["photo_1", "photo_keep"])("binds %s to a single owner and consumes concurrent clicks exactly once", async choice => {
+  const f = await setup({ legal: true });
+  const { db } = t.hub.ctx;
+  const preview = "https://res.cloudinary.com/notisen/image/upload/v12345/images/test.jpg";
+  const plan = { target: { site: "testnytt", id: f.postId, platform: "123_456", account: "test" },
+    original: "original", photos: [{ id: randomUUID(), hash: "test", imageUrl: preview }] };
+  await db.update(reportCases).set({ phase: "photo_waiting", payload: { link: preview, since: Date.now(),
+    photo: { plan, pins: f.pins, writePin: "ok" } } }).where(eq(reportCases.messageId, f.card.id));
+  await db.update(messages).set({ reportDecision: { question: "Bildval?", options: [
+    { id: "photo_1", label: "Byt", preview }, { id: "photo_keep", label: "Låt stå" },
+  ] } }).where(eq(messages.id, f.card.id));
+  const apply = vi.spyOn(pictureReview, "applyPicture").mockResolvedValue(true);
+  expect([403, 404]).toContain((await f.decide(colleague, choice)).status);
+  expect((await f.decide(owner, "photo_2")).status).toBe(400);
+  expect((await owner.post(f.endpoint, { choice, imageUrl: "https://example.org" })).status).toBe(400);
+  expect(apply).not.toHaveBeenCalled();
+  const clicks = await Promise.all([f.decide(owner, choice), f.decide(owner, choice)]);
+  expect(clicks.map(x => x.status)).toEqual([200, 200]);
+  expect(apply).toHaveBeenCalledTimes(choice === "photo_keep" ? 0 : 1);
+  expect((await f.decide(owner, choice === "photo_keep" ? "photo_1" : "photo_keep")).status).toBe(400);
+  const [row] = await db.select().from(reportCases).where(eq(reportCases.messageId, f.card.id));
+  expect(row?.phase).toBe("photo_closed");
+  expect(row?.payload.result).toContain(choice === "photo_keep" ? "oförändrad" : "Relay bekräftar");
+});
 
 it("reconsiders a verified recommendation with the matching post, then acts on a firm verdict once", async () => {
   const f = await setup({ legal: true });

@@ -1,9 +1,11 @@
 import type { RoutineSchedule } from "@redaktionen/shared";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { parseRoutineText, ROUTINE_EXAMPLES } from "../../automation/parse.js";
 import { describeSchedule, nextOccurrence, nextRuns } from "../../automation/schedule.js";
-import { bots, routines } from "../../db/schema.js";
+import { bots, messages, routines, runs } from "../../db/schema.js";
+import { routineAddition, routineSteps, stepSeparator } from "../../automation/routine-steps.js";
+import { slackWatchTarget } from "../../automation/slack-preflight.js";
 import { AppError } from "../../lib/errors.js";
 import { formatStockholm } from "../../lib/time.js";
 import { logActivity } from "../../services/activity.js";
@@ -27,12 +29,13 @@ const schema = z.object({
   delivery: z.enum(["thread", "decision", "updates", "board", "email"]).optional().describe(
     "decision bara vid beslut, updates vid nytt (Slack-bevakning), thread varje gång.",
   ),
-  action: z.enum(["create", "update"]).optional(),
+  action: z.enum(["create", "update", "append"]).optional(),
 });
 
 type Proposal = z.infer<typeof schema>;
 
 function describe(args: Proposal, preview = false) {
+  if (args.action === "append") return args.text + "\nSchema och aviseringar behålls.";
   const update = args.action === "update";
   const label = update ? "Ändra befintlig rutin" : "Ny rutin";
   const p = parseRoutineText(args.text);
@@ -48,6 +51,62 @@ function describe(args: Proposal, preview = false) {
     lines.push(`Nästa körningar: ${nextRuns(p.schedule, now, now).map(formatStockholm).join("; ")}`);
   }
   return lines.join("\n");
+}
+
+const same = (text: string) => text.normalize("NFC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("sv");
+
+// Re-read the current order under the run lock. Lock the bot before resolving
+// a unique recurring job so concurrent creates and repeated additions serialize.
+async function appendStep(ctx: ToolContext, args: Proposal) {
+  const { app, botId, ownerId } = ctx;
+  const order = routineAddition(args.text);
+  if (!order || args.delivery || args.name || !ctx.humanSourceMessageId) throw new ToolError("Ange bara rutin och nytt steg.");
+  const { target, step } = order;
+  const result = await app.db.transaction(async tx => {
+    const [run] = await tx.select({ id: runs.id }).from(runs).where(and(eq(runs.id, ctx.runId), eq(runs.botId, botId),
+      eq(runs.threadId, ctx.threadId), eq(runs.status, "running"), eq(runs.trigger, "message"))).for("update");
+    const [last] = await tx.select().from(messages).where(and(eq(messages.runId, ctx.runId), eq(messages.senderType, "user")))
+      .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
+    if (!run || !last || last.id !== ctx.humanSourceMessageId || last.senderUserId !== ownerId || last.superseded ||
+        last.text.trim() !== args.text || last.replyToId || last.slack || last.files.length)
+      throw new ToolError("Uppdraget har ändrats. Inget steg lades till.");
+    const [bot] = await tx.select({ id: bots.id }).from(bots)
+      .where(and(eq(bots.id, botId), eq(bots.ownerId, ownerId), eq(bots.archived, false))).for("update");
+    if (!bot) throw new ToolError("Boten finns inte.");
+    const all = await tx.select().from(routines).where(and(eq(routines.botId, botId), eq(routines.ownerId, ownerId),
+      sql`${routines.schedule}->>'kind' <> 'once'`)).orderBy(routines.id).for("update");
+    const matches = all.filter(r => !target || same(r.name) === same(target) ||
+      (target.startsWith("#") && slackWatchTarget(r.task)?.label === same(target)));
+    const [r] = matches;
+    if (matches.length !== 1 || !r) {
+      if (!all.length) return "Du har ingen återkommande rutin här. Jag har inte skapat någon.";
+      return "Inget steg tillagt. Ange rutinens namn. " + all.map(x => "”" + x.name + "”").join(", ") + ".";
+    }
+    if (r.status !== "active" || r.newsMandate || r.reportMandate || r.slackWatchId || r.slackWatchTokenEnc ||
+        !["thread", "decision", "updates"].includes(r.delivery) || r.slackChannelId)
+      return "Jag har inte ändrat ”" + r.name + "”. Granska rutinen under Automatik → Ändra för att behålla kontroll över paus, behörigheter och leverans.";
+    const prior = routineSteps(r.task);
+    const norm = (v: string) => same(v).replace(/[.!]+$/u, "");
+    if ([prior.base, ...prior.extra].some(part => norm(part) === norm(step)))
+      return "Steget finns redan i ”" + r.name + "”. Schema och aviseringar är oförändrade.";
+    const task = r.task + stepSeparator + step;
+    if (task.length > 4000) return "Steget ryms inte i rutinen. Korta tillägget med minst " + (task.length - 4000) + " tecken.";
+    const watch = slackWatchTarget(r.task);
+    if (watch?.label === "#facebook-comments" && !slackWatchTarget(task))
+      return "Steget passar inte i den här läsbevakningen. Inget ändrat.";
+    ctx.signal.throwIfAborted();
+    const [row] = await tx.update(routines).set({ task, updatedAt: new Date() })
+      .where(and(eq(routines.id, r.id), eq(routines.botId, botId), eq(routines.ownerId, ownerId), eq(routines.task, r.task))).returning();
+    if (!row) throw new ToolError("Rutinen har ändrats. Kontrollera uppgiften igen.");
+    await logActivity(tx, { actorType: "bot", actorId: botId, type: "routine.updated", objectType: "routine", objectId: r.id,
+      botId, ownerId, payload: { fields: ["task"], operation: "append", messageId: last.id, watchUpdated: row.updatedAt.getTime() } });
+    return row;
+  });
+  if (typeof result === "string") return result;
+  const routine = app.routines.toRoutine(result);
+  app.realtime.toUser(ownerId, { type: "routine.updated", botId, routine });
+  await app.improvements.refreshUndo(botId);
+  return "Jag har lagt till steget i ”" + routine.name + "”. Schema och aviseringar är oförändrade.";
 }
 
 // Match by the owner's complete task, never an id, a channel substring or a
@@ -103,19 +162,21 @@ export const proposeRoutineTool: RegisteredTool = {
   ...defineTool({
     name: "propose_routine",
     description:
-      'Rutin på svenska, minst en minut. update kräver ändringsorder för samma uppgift.',
+      'Rutin på svenska. append lägger till ett steg i en befintlig rutin med ägarens ord, utan schema, name eller delivery. update ändrar schema och leverans för samma uppgift.',
     schema,
     toolClass: "write",
     categories: [],
     alwaysAsk: true,
-    statusLine: (args) => args.action === "update" ? "Ändrar rutinen …" : "Lägger upp en rutin …",
+    statusLine: (args) => args.action === "append" ? "Lägger till ett steg …" : args.action === "update" ? "Ändrar rutinen …" : "Lägger upp en rutin …",
     summarize: (args) => describe(args),
     describeForApproval: async (args) => describe(args, true),
     async precheck(args) {
+      if (args.action === "append") return null;
       const p = parseRoutineText(routineBody(args.text));
       return p.ok ? null : `Rutinen gick inte att tolka: ${p.reason} ${ROUTINE_EXAMPLES}`;
     },
     async execute(args, ctx) {
+      if (args.action === "append") return appendStep(ctx, args);
       const p = parseRoutineText(args.text);
       if (!p.ok) throw new ToolError(`Rutinen gick inte att tolka: ${p.reason}`);
       try {

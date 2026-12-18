@@ -42,6 +42,7 @@ const full = z.object({ article: identity.extend({
 type Article = z.infer<typeof full>["article"];
 type Snapshot = { article: Article; reportHash: string };
 export type ReportPayload = {
+  photo?: import("./picture-decision.js").PhotoCase;
   social?: import("./social-decision.js").SocialPayload;
   pendingSocial?: import("./social-decision.js").PendingSocial;
   link: string; since: number; snapshot?: Snapshot; assessment?: Assessment; result?: string;

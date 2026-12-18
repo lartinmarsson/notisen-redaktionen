@@ -11,6 +11,7 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated } from "../services/messages.js";
 import type { RunRow } from "../services/serialize.js";
 import { slackWatchTarget } from "./slack-preflight.js";
+import { routineSteps } from "./routine-steps.js";
 import { commentLookup, resolveSocialTarget, socialState, type CommentLookup, type SocialTarget } from "./social-target.js";
 import { anonymize, socialAdviser, type SocialAdviser, type SocialCandidate } from "./social-triage.js";
 import type { SlackPlan } from "./slack-preflight.js";
@@ -56,14 +57,14 @@ export const socialAccess = {
       hashes.set(t.name, t.contentHash);
     }
     if (hashes.size !== 3) return null;
-    const legalHide = /[.;]\s*dölj verifierade kommentarer i relay när lalle beslutat att dölja\.?$/iu.test(watch.task) &&
+    const legalHide = /[.;]\s*dölj verifierade kommentarer i relay när lalle beslutat att dölja\.?$/iu.test(routineSteps(watch.task).base) &&
       !/ändra ingenting/iu.test(watch.task);
     return { connectorId, taskHash: sha256(watch.task), ...(legalHide ? { legalHide: true } : {}), listHash: hashes.get(operations[0]!)!,
       postHash: hashes.get(operations[1]!)!, hideHash: hashes.get(operations[2]!)! };
   },
 };
 
-function relay(app: AppContext, run: RunRow, ownerId: string, pins: Pins, signal: AbortSignal) {
+export function relay(app: AppContext, run: RunRow, ownerId: string, pins: Pins, signal: AbortSignal) {
   const call = async (name: string, args: Record<string, unknown>, hash: string, write: boolean) => {
     signal.throwIfAborted();
     if (!isDeepStrictEqual(await socialAccess.pins(app.db, run, ownerId), pins)) throw Error("Åtkomsten ändrades.");
