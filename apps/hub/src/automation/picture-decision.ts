@@ -12,7 +12,7 @@ import { imageStep, routineSteps } from "./routine-steps.js";
 import { relay, socialAccess } from "./social-decision.js";
 import { resolveSocialTarget } from "./social-target.js";
 import { anonymize, type PictureComment } from "./social-triage.js";
-import { applyPicture, comparePictures, pictureByLink, picturePost, type PhotoPlan, type PhotoReview } from "./picture-review.js";
+import { applyPicture, comparePictures, pictureByLink, picturePost, pictureSearchResult, type PhotoPlan, type PhotoReview } from "./picture-review.js";
 
 type Pins = NonNullable<Awaited<ReturnType<typeof socialAccess.pins>>>;
 type Case = typeof reportCases.$inferSelect;
@@ -53,7 +53,7 @@ function client(app: AppContext, run: RunRow, ownerId: string, pins: Pins, signa
     if (r.kind !== "result") throw Error("Inget svar");
     const text = r.content.split("\n").slice(2, -1).join("\n");
     if (wrapToolResult(name, text) !== r.content) throw Error("Ofullständigt svar");
-    return JSON.parse(text);
+    return name === "bildhantering__search_images" ? pictureSearchResult(text) : JSON.parse(text);
   };
 }
 

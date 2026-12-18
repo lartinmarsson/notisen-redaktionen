@@ -123,6 +123,7 @@ import { collectContext, collectFailure, collectModelTools, collectNames, collec
 import { randomUUID } from "node:crypto";
 import { callWithRetry } from "./model-retry.js";
 import { ModelCooldowns } from "./model-cooldowns.js";
+import { preferReserve, QuotaPlanner } from "./quota-plan.js";
 import { checkGoal, GOAL_EVERY_TOOLS, GOAL_NOTE, MAX_GOAL_CHECKS } from "./goal.js";
 import { recordTiming } from "./timings.js";
 import { type SkillSnapshot, skillText } from "../skills/service.js";
@@ -308,6 +309,9 @@ const usd = (n: number) => n.toFixed(2).replace(".", ",");
 export class RunEngine implements AgentEngine {
   private readonly cooldowns = new ModelCooldowns();
   modelCooldowns() { return this.cooldowns.status(); }
+  private readonly quota = new QuotaPlanner();
+  modelQuotaPlan() { return this.quota.current(this.app.clock.now().getTime()); }
+  private refreshQuota() { return this.quota.refresh(this.app.config.dataDir, this.app.clock.now().getTime()); }
 
   private readonly loops = new Map<string, ActiveLoop>();
   private expiryTimer: NodeJS.Timeout | null = null;
@@ -476,6 +480,7 @@ export class RunEngine implements AgentEngine {
    */
   async recover(): Promise<void> {
     const { db } = this.app;
+    await this.refreshQuota();
     await this.app.groups.recover();
     await this.app.exchanges.recover();
     const mine = [...this.loops.keys()];
@@ -519,6 +524,7 @@ export class RunEngine implements AgentEngine {
 
   startExpiryTimer(intervalMs = 60_000): void {
     this.expiryTimer = setInterval(() => {
+      void this.refreshQuota();
       this.reconcileAutomation().catch((err) => console.error("reconcileAutomation failed", err));
       this.expireApprovals().catch((err) => console.error("expireApprovals failed", err));
       this.app.exchanges.expire().catch((err) => console.error("expire exchanges failed", err));
@@ -1162,7 +1168,7 @@ export class RunEngine implements AgentEngine {
               }
               if (unchecked.length) rc.state.turns.push({ role: "user", content:
                 "Det gick inte att verifiera bildärendet för " + unchecked.join(", ") +
-                ". Vid bildklagomål, meddela kort att bildval saknas, med länk till inlägget. Ingen bild ändrades." });
+                ". Bildgranskningen är sparad. Ingen bild ändrades. Vid bildklagomål, säg kort att jämförelsen inte kunde slutföras och länka till inlägget. Fråga aldrig om bildbyte utan verifierade alternativ." });
               // A completed consultation is the result. A second free-text pass can
               // re-open an old incident or ask permission to consult the same colleague.
               rc.signal.throwIfAborted();
@@ -1794,6 +1800,21 @@ export class RunEngine implements AgentEngine {
   /** Picks the fresh run's tier and model and records them (and why) on the run. */
   private async chooseTier(rc: RunCtx): Promise<void> {
     const choice = await this.pickTier(rc);
+    // At a boundary, join the single scheduled read even if the minute timer hasn't fired yet.
+    await this.refreshQuota();
+    const plan = this.modelQuotaPlan();
+    if (choice.modelId && preferReserve(plan, rc.run, rc.bot, choice)) {
+      const backup = fallbackModelId(rc.bot, choice.tier);
+      if (backup && backup !== choice.modelId) {
+        const [primary, reserve] = await Promise.all([loadUsableModel(this.app, choice.modelId), loadUsableModel(this.app, backup)]);
+        if (primary && reserve && this.quotaPairAllowed(primary, reserve) && !this.cooldowns.current(reserve)) {
+          rc.state.quotaPair = { primary: choice.modelId, reserve: backup };
+          choice.modelId = backup;
+          const window = plan?.reason === "fiveHour" ? "femtimmarskvot" : "veckokvot";
+          choice.note += `. Claude valdes för att spara GPT:s ${window}.`;
+        }
+      }
+    }
     const modelName = choice.modelId ? await this.modelDisplayName(this.app.db, choice.modelId) : null;
     // Speed: the classification's quick line is the status line (never on the demo model).
     if (rc.ackLine && (await isDemoModelId(this.app, choice.modelId))) rc.ackLine = undefined;
@@ -1801,6 +1822,7 @@ export class RunEngine implements AgentEngine {
       tier: choice.tier,
       tierReason: choice.reason,
       tierNote: choice.note,
+      ...(rc.state.quotaPair ? { state: rc.state } : {}),
       modelId: choice.modelId,
       modelName: modelName ?? rc.run.modelName,
       ...(rc.ackLine ? { statusLine: rc.ackLine } : {}),
@@ -2318,6 +2340,15 @@ export class RunEngine implements AgentEngine {
     return last && typeof last.content === "string" ? last.content : "";
   }
 
+  private quotaPairAllowed(primary: ResolvedModel, reserve: ResolvedModel): boolean {
+    const from = toModel(primary.model, primary.providerRow.name);
+    const to = toModel(reserve.model, reserve.providerRow.name);
+    return primary.providerRow.kind === "openai-compatible" && reserve.providerRow.kind === "openai-compatible" &&
+      proxyChatFamily(from) === "GPT" && sharedProxyFallback(from, to)?.id === to.id &&
+      (!from.supportsImages || to.supportsImages) && primary.providerRow.baseUrl === reserve.providerRow.baseUrl &&
+      primary.providerRow.apiKeyEncrypted === reserve.providerRow.apiKeyEncrypted;
+  }
+
   /**
    * Retry just this turn, keeping the tool results. The tier's own reserve takes precedence.
    * The shared reserve is restricted to the same proxy connection and shown in run details.
@@ -2328,10 +2359,17 @@ export class RunEngine implements AgentEngine {
     await this.checkLimits(rc);
     if (rc.bot.lockedModelId) return null;
     const own = fallbackModelId(rc.bot, rc.run.tier);
-    const fbId = own ?? (rc.bot.useDefaultFallback === false ? null : rc.defaultFallbackModelId);
+    // Planned starts have not spent the run's one retry. Re-check the approved
+    // pair before returning to GPT, including on runs resumed after a restart.
+    const pair = rc.state.quotaPair;
+    const reverse = pair && rc.model.model.id === pair.reserve;
+    if (reverse && (own !== pair.reserve || !rc.run.tier || rc.bot.lockedTier ||
+        tierModelId(rc.bot, rc.run.tier) !== pair.primary)) return null;
+    const fbId = reverse ? pair.primary : own ?? (rc.bot.useDefaultFallback === false ? null : rc.defaultFallbackModelId);
     if (!fbId || (own && fbId === rc.model.model.id)) return null;
     let fb = await loadUsableModel(this.app, fbId);
     if (!fb) return null;
+    if (reverse && !this.quotaPairAllowed(fb, rc.model)) return null;
     if (!own) {
       const primary = toModel(rc.model.model, rc.model.providerRow.name);
       const reserve = toModel(fb.model, fb.providerRow.name);

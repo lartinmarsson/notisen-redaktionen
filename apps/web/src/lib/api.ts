@@ -1,4 +1,5 @@
 import type {
+  ModelQuotaPlan,
   FollowupsResponse,
   AdminBotActionRequest,
   AdminBotResponse,
@@ -675,7 +676,7 @@ export const api = {
     deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
     syncModels: (id: string, family?: "claude") => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models${qs({ family })}`),
     models: () => get<ModelsResponse>("/admin/models"),
-    modelCooldowns: () => get<{ cooldowns: { modelId: string; until: string }[]; quota?: ModelQuota }>("/admin/model-cooldowns"),
+    modelCooldowns: () => get<{ cooldowns: { modelId: string; until: string }[]; quota?: ModelQuota; plan?: ModelQuotaPlan }>("/admin/model-cooldowns"),
     usage: (days: UsageDays) => get<{ days: number; since: string; bots: AdminBotUsage[] }>(`/admin/usage?days=${days}`),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),

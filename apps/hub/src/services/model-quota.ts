@@ -27,6 +27,8 @@ const snapshot = z.strictObject({
   return accounts.every(({ provider, slot }) => slot <= slots[provider].size);
 });
 
+export type ModelQuota = z.infer<typeof snapshot>;
+
 /** Optional, anonymized local snapshot. Fail closed without logging file contents or interrupting cooldowns. */
 export async function readModelQuota(dataDir: string, now?: number): Promise<z.infer<typeof snapshot> | undefined> {
   try {

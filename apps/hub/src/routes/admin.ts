@@ -47,7 +47,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     requireAdmin(req);
     reply.header("Cache-Control", "no-store");
     const quota = await readModelQuota(ctx.config.dataDir);
-    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}) };
+    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}), plan: ctx.engine.modelQuotaPlan() };
   });
 
   app.get("/admin/usage", async (req, reply) => {

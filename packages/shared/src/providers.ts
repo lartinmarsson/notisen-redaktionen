@@ -75,6 +75,14 @@ export function isClaudeChatModel(name: string): boolean {
   return /^(?:anthropic\/)?claude-(?:(?:sonnet|haiku|opus|fable)-\d+(?:[.-]\d+)*|\d+(?:[.-]\d+)*-(?:sonnet|haiku|opus)(?:-\d+)?)(?:-latest)?$/i.test(name);
 }
 
+/** Local Swedish hours. A plan affects new work only, never persisted bot settings. */
+export const QUOTA_REVIEW_HOURS = [6, 11, 16, 21] as const;
+export interface ModelQuotaPlan {
+  reason: "normal" | "week" | "fiveHour" | "protect" | "reserve" | "unknown";
+  checkedAt: string;
+  nextCheckAt: string;
+}
+
 export function proxyChatFamily(model: Model | undefined): "GPT" | "Claude" | undefined {
   if (!model?.enabled || model.purpose !== "chat" || !isCliProxy(model.providerName)) return;
   const maker = model.vendor?.toLowerCase();

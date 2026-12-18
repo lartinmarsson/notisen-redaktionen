@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { routineAddition, stepSeparator } from "../src/automation/routine-steps.js";
+import { routineFacts } from "../src/automation/routine-facts.js";
 import { slackWatchTarget } from "../src/automation/slack-preflight.js";
-import { events, messages, routines } from "../src/db/schema.js";
+import { events, messages, routines, routineRuns, toolCalls } from "../src/db/schema.js";
 import { routineInstruction } from "../src/gateway/routine-directive.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -58,6 +59,32 @@ describe("appending by private message", () => {
     expect(await send("Lägg till i rutinen: " + step)).toContain("finns redan");
     expect(await list()).toEqual([{ ...watch, task: task + stepSeparator + step, updatedAt: expect.any(Date) }]);
     expect(await db.select().from(events).where(eq(events.objectId, watch.id))).toHaveLength(1);
+  });
+
+  it("reports the live image step instead of stale chat without promoting arbitrary task text", async () => {
+    const { db, watch, send } = await setup();
+    const ask = (q: string) => routineFacts(db, owner.user.id, watch.botId, q);
+    const question = "härnösandsnytt så skrev någon bilden? fångade du upp det enligt dina regler/rutiner?";
+    expect(await ask(question)).not.toContain("Bildgranskning i");
+    await send(order);
+    for (const q of [question, "Ja låt den ligga men hur får vi in rutien", "Är bildgranskningen sparad?"]) {
+      const facts = await ask(q);
+      expect(facts).toContain("Bildgranskning i #facebook-comments är redan sparad (aktiv)");
+      expect(facts).not.toContain(step);
+    }
+    const [orderCall] = await db.select().from(toolCalls).where(eq(toolCalls.botId, watch.botId));
+    const [tick] = await db.insert(routineRuns).values({
+      routineId: watch.id, botId: watch.botId, runId: orderCall!.runId, trigger: "schedule",
+      status: "completed", scheduledFor: new Date(),
+    }).returning();
+    expect(await ask(question)).not.toContain("Senaste körningen sökte");
+    await db.insert(toolCalls).values({ runId: orderCall!.runId, botId: watch.botId, modelCallId: "library",
+      tool: "bildhantering__search_images", outcome: "ok", toolClass: "read", categories: [], arguments: {} });
+    expect(await ask(question)).toContain("Senaste körningen sökte");
+    await db.update(routineRuns).set({ runId: null }).where(eq(routineRuns.id, tick!.id));
+    expect(await ask(question)).not.toContain("Senaste körningen sökte");
+    await db.update(routines).set({ status: "paused" }).where(eq(routines.id, watch.id));
+    expect(await ask(question)).toContain("redan sparad (pausad)");
   });
 
   it("asks on ambiguity and matches an exact routine name without changing a different watch", async () => {

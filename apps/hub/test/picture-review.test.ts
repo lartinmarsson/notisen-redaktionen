@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { applyPicture, comparePictures, pictureByLink, picturePost } from "../src/automation/picture-review.js";
+import { applyPicture, comparePictures, pictureByLink, picturePost, pictureSearchResult } from "../src/automation/picture-review.js";
 
 const signal = new AbortController().signal;
 const target = { site: "testnytt", id: "111111111111111111111111", account: "test", platform: "123_456" };
@@ -21,6 +21,20 @@ const data = (image: string, text = "Polisen gör fler kontroller") => ({ post: 
 } });
 const load = async (address: string, label: string) => ({ mediaType: "image/jpeg", data: address, label });
 const post = picturePost(data(url), target);
+
+it("handles an empty locality search, broadens the subject and only offers verified previews", async () => {
+  const review = vi.fn().mockResolvedValueOnce('{"complaint":true,"search":["Västanå"]}')
+    .mockResolvedValueOnce('{"search":["VÄSTANÅ","friluftsliv"]}')
+    .mockResolvedValueOnce('{"reason":"Skidspåren visar fel aktivitet.","recommend":1,"choices":[{"n":1,"label":"Vandringsled","reason":"Visar leden som nyheten gäller."}]}');
+  const read = vi.fn(async (_name: string, args: Record<string, unknown>) => pictureSearchResult(
+    args.q === "västanå" ? "Inga träffar." : JSON.stringify([asset("led")])));
+  const result = await comparePictures(target, { ...post, content: "Västanå utvecklar vandringsled" }, "Bilden ?", read, review, signal, load);
+  expect(read.mock.calls.map(c => c[1].q)).toEqual(["västanå", "friluftsliv"]);
+  expect(result?.decision?.options.map(o => o.label)).toEqual(["Byt till Vandringsled", "Låt stå"]);
+  expect(result?.decision?.options.every(o => o.preview)).toBe(true);
+  expect(() => pictureSearchResult("Åtkomst nekad")).toThrow();
+  expect(() => pictureSearchResult('{"error":"unavailable"}')).toThrow();
+});
 
 it("recognizes an exact post URL on the verified page even when the comment feed is busy", async () => {
   const entry = data(url).post;
@@ -87,7 +101,7 @@ it("will not choose an arbitrary image, other post, wrong page, test post or car
   test.post.dryRun = false;
   test.post.mediaItems.push({ type: "image", url });
   expect(() => picturePost(test, target)).toThrow();
-  const review = vi.fn().mockResolvedValueOnce('{"complaint":true,"search":["polis"]}')
+  const review = vi.fn().mockResolvedValueOnce('{"complaint":true,"search":["polis","polisbil"]}')
     .mockResolvedValueOnce('{"reason":"Annat motiv.","recommend":1,"choices":[{"n":1,"label":"Fel","reason":"Ingen bild."}]}');
   await expect(comparePictures(target, post, "Fel bild", async () => [], review, signal, load)).rejects.toThrow();
 });
@@ -95,7 +109,7 @@ it("will not choose an arbitrary image, other post, wrong page, test post or car
 it("keeps a suitable picture without offering a false choice or looking up unrelated comments", async () => {
   const read = vi.fn(async () => []);
   const review = vi.fn().mockResolvedValueOnce('{"complaint":false,"search":[]}')
-    .mockResolvedValueOnce('{"complaint":true,"search":["polis"]}')
+    .mockResolvedValueOnce('{"complaint":true,"search":["polis","polisbil"]}')
     .mockResolvedValueOnce('{"reason":"Rätt motiv.","recommend":0,"choices":[]}');
   expect(await comparePictures(target, post, "Fin bild", read, review, signal, load)).toBeNull();
   expect(read).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 "use client";
 
-import { modelDisplayName, type Model } from "@redaktionen/shared";
+import { modelDisplayName, QUOTA_REVIEW_HOURS, type Model, type ModelQuotaPlan } from "@redaktionen/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -82,6 +82,34 @@ function QuotaSummary({ quota, now }: { quota: ModelQuota; now: number }) {
   );
 }
 
+const reviewTime = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" });
+const quotaText: Record<ModelQuotaPlan["reason"], string> = {
+  normal: "Ordinarie modellval gäller.",
+  week: "Claude tar nya bakgrundsjobb för att spara GPT:s veckokvot.",
+  protect: "Högst 10 % av GPT:s veckokvot återstår. Claude tar även frågor mellan botar.",
+  fiveHour: "Claude tar nya bakgrundsjobb tills GPT:s femtimmarskvot fylls på eller planen ändras.",
+  reserve: "Claude har också lite utrymme. Ordinarie modellval gäller.",
+  unknown: "Aktuella kvoter saknas. Ordinarie modellval gäller.",
+};
+
+function QuotaPlan({ plan, now }: { plan: ModelQuotaPlan; now: number }) {
+  const next = new Date(plan.nextCheckAt);
+  if (!(next.getTime() > now)) return null;
+  return (
+    <details className="mt-2 min-w-0 text-xs leading-5 text-text-2">
+      <summary className="cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-2">
+        <span className="font-medium text-text">{quotaText[plan.reason]}</span>{" "}
+        Nästa kontroll kl. <time dateTime={plan.nextCheckAt}>{reviewTime.format(next)}</time>
+      </summary>
+      <p className="px-2 py-1">
+        Avstämning kl. {QUOTA_REVIEW_HOURS.map(h => String(h).padStart(2, "0")).join(", ")} svensk tid.
+        {" "}Senast {cooldownTime.format(new Date(plan.checkedAt))}. Gäller botar med GPT och egen Claude-reserv hos samma CLIProxy.
+        {" "}Direktchattar, viktiga uppdrag och låsta modeller behåller sina vanliga val. Reserven kan fortfarande ta över vid fel.
+      </p>
+    </details>
+  );
+}
+
 export function ModelStatus({ models, showQuota = false }: { models: Model[]; showQuota?: boolean }) {
   const [now, setNow] = useState(visibleTime);
   useEffect(() => {
@@ -146,6 +174,7 @@ export function ModelStatus({ models, showQuota = false }: { models: Model[]; sh
       {showQuota && now !== null && (isPending ? <Spinner label="Hämtar kvoter" /> : quota ? (
         <QuotaSummary quota={quota} now={time} />
       ) : <p className="text-xs text-text-3">Inga kvotuppgifter från CLIProxy just nu.</p>)}
+      {showQuota && now !== null && data?.plan && <QuotaPlan plan={data.plan} now={time} />}
     </>
   );
 }

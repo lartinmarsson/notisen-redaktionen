@@ -1,7 +1,9 @@
 import { RoutineScheduleSchema, type AutomationRunStatus } from "@redaktionen/shared";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.js";
-import { bots, routineRuns, routines } from "../db/schema.js";
+import { bots, routineRuns, routines, toolCalls } from "../db/schema.js";
+import { imageStep, routineSteps } from "./routine-steps.js";
+import { slackWatchTarget } from "./slack-preflight.js";
 import { STOCKHOLM } from "../lib/time.js";
 import { describeSchedule } from "./schedule.js";
 
@@ -9,7 +11,8 @@ import { describeSchedule } from "./schedule.js";
 export function routineQuestion(text: string): boolean {
   const q = text.toLocaleLowerCase("sv").replace(/[^\p{L}\d]+/gu, " ").trim();
   if (!q || /^(?:(?:kan|ska|vill) du |du ska |snälla )?(?:skapa|lägg|sätt|pausa|stoppa|starta|avbryt|aktivera|inaktivera|ändra|ta bort) /.test(q)) return false;
-  const scheduled = /\b(?:rutin(?:en|er|erna)?|schema(?:t|n|lag[dt][ae]?)?|körning(?:en|ar|arna)?|schemaläggning(?:en)?)\b/.test(q);
+  const scheduled = /\b(?:rutin(?:en|er|erna)?|rutien|bildgranskning(?:en)?|schema(?:t|n|lag[dt][ae]?)?|körning(?:en|ar|arna)?|schemaläggning(?:en)?)\b/.test(q);
+  if (/(?:bild|foto)/u.test(q) && /(?:fångade du|plockade du|bevakning|bevakade du|enligt dina regler)/u.test(q)) return true;
   if (scheduled && (text.includes("?") || /(?:^| )(?:du|vad|vilka|hur|när|varför|status|visa|lista|kolla|aktiv[at]?|pausad[et]?|igång|körs)(?: |$)/.test(q))) return true;
   if (/\b(?:varför|hur kommer det sig)\b/.test(q) && /\bnyheter(?:na)?\b/.test(q) &&
       /\b(?:körs?|leverera\w*|publicera\w*|skicka\w*|kommer)\b/.test(q)) return true;
@@ -31,10 +34,16 @@ export async function routineFacts(db: DbOrTx, ownerId: string, botId: string, t
   const latest = db.select({
     status: routineRuns.status, trigger: routineRuns.trigger, started: routineRuns.startedAt,
     created: routineRuns.createdAt, reason: routineRuns.skipReason, incomplete: routineRuns.slackWindowIncomplete,
+    runId: routineRuns.runId,
   }).from(routineRuns).where(and(eq(routineRuns.routineId, routines.id), eq(routineRuns.botId, botId)))
     .orderBy(desc(routineRuns.createdAt), desc(routineRuns.id)).limit(1).as("latest_check");
   const rows = await db.select({
     schedule: routines.schedule, status: routines.status, pausedReason: routines.pausedReason,
+    // Parse locally. Only fixed labels may reach the trusted prompt.
+    watch: sql<string | null>`case when ${routines.task} ilike '%#facebook-comments%' then ${routines.task} end`,
+    imageSearch: sql<boolean>`exists (select 1 from ${toolCalls}
+      where ${toolCalls.runId} = ${latest.runId} and ${toolCalls.botId} = ${routines.botId}
+      and ${toolCalls.tool} = 'bildhantering__search_images' and ${toolCalls.outcome} = 'ok')`,
     next: routines.nextRunAt, pausedBot: bots.paused, delivery: routines.delivery,
     slack: sql<boolean>`${routines.slackWatchId} is not null`,
     category: sql<string | null>`case when ${routines.newsMandate}->>'ownerId' = ${routines.ownerId}::text
@@ -57,6 +66,16 @@ export async function routineFacts(db: DbOrTx, ownerId: string, botId: string, t
     "En körning bevisar varken publicering eller leverans. Kontrollera utfallet separat vid behov. Gissa inte orsaken till uteblivna nyheter.",
   ];
   if (saved[0]?.pausedBot) lines.push("Själva boten är pausad.");
+  for (const row of saved) {
+    if (!row.watch || slackWatchTarget(row.watch)?.label !== "#facebook-comments" ||
+        !routineSteps(row.watch).extra.some(imageStep)) continue;
+    const activeWatch = row.status === "active" && !row.pausedBot;
+    lines.push("Bildgranskning i #facebook-comments är redan sparad (" + (activeWatch ? "aktiv" : "pausad") +
+      "). Den omfattar kontroll vid bildklagomål, sökning i Bildnotisen och knappval vid bättre alternativ. " +
+      "Inget automatiskt bildbyte. Lägg inte till samma steg igen och be inte om lov att söka. " +
+      "Skilj ett misslyckat bildval från rutinens status. Äldre chatt kan vara inaktuell." +
+      (row.imageSearch ? " Senaste körningen sökte i Bildnotisen. Det bevisar inte vilken kommentar som behandlades." : ""));
+  }
   for (const [i, row] of saved.slice(0, 10).entries()) {
     const category = row.category === "sverige" ? "Sverige" : row.category === "varlden" ? "Världen" : `Rutin ${i + 1}`;
     const schedule = RoutineScheduleSchema.safeParse(row.schedule);
