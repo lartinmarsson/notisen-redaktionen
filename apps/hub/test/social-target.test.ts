@@ -24,6 +24,21 @@ const stub = (first: unknown, second: unknown) =>
     throw Error("Unexpected call");
   });
 
+it.each([["gagnefsnyheter", "gagnefsnytt"], ["malmonyheter", "malmodirekt"]])(
+  "resolves the verified %s feed alias without allowing a wrong account or ambiguous comment",
+  async (site, slug) => {
+    const source = { ...candidate, site };
+    const page = { ...listed, account: { ...account, slug } };
+    const read = stub(page, post);
+    expect(await resolveSocialTarget(source, read)).toMatchObject({ site: slug, commentId: item.id });
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ accountId: slug });
+    expect(await resolveSocialTarget(source, stub(listed, post))).toBeNull();
+    expect(await resolveSocialTarget(source, stub(page, { ...post, meta: { ...meta, accountId: "other" } }))).toBeNull();
+    const repeated = [feed, { ...feed, id: "101_103" }];
+    expect(await resolveSocialTarget(source, stub({ ...page, comments: repeated }, post))).toBeNull();
+  }
+);
+
 it("binds two independent reads, retains no personal data and checks actual visibility after a decision", async () => {
   const read = stub(listed, post);
   const target = await resolveSocialTarget(candidate, read);

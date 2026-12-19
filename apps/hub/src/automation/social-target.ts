@@ -78,8 +78,10 @@ export async function resolveSocialTarget(candidate: Candidate | CommentLookup, 
     const lookup = "digest" in candidate ? candidate : commentLookup(candidate);
     if (!lookup || !slug.safeParse(lookup.site).success) return null;
     const { time, digest } = lookup;
-    // The Slack feed uses the old Malmö page slug. Still require both independent reads.
-    const site = lookup.site === "malmonyheter" ? "malmodirekt" : lookup.site;
+    // The feed still uses old page names. Only map known aliases, and require
+    // the same two independent reads for the account and comment as usual.
+    const site = lookup.site === "malmonyheter" ? "malmodirekt" :
+      lookup.site === "gagnefsnyheter" ? "gagnefsnytt" : lookup.site;
     const data = readPage(await read("relay__list_account_comments", {
       accountId: site, limit, includeHidden: true, since: new Date(time - 120_000).toISOString(),
     }));
