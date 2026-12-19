@@ -446,7 +446,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         body: JSON.stringify(body),
         signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout,
       });
-      if (!res.ok) throw httpError(res.status, await errorDetail(res));
+      if (!res.ok) throw httpError(res.status, await errorDetail(res, req.model), res.headers.get("retry-after"));
       json = (await res.json().catch(() => null)) as typeof json;
     } catch (err) {
       if (err instanceof ProviderError) throw err;

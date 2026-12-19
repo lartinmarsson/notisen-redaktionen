@@ -200,7 +200,10 @@ export class RealtimeHub {
         console.error("realtime observer failed", err);
       }
     }
-    if (INBOX_EVENTS.has(event.type)) this.scheduleInbox(userId);
+    if (INBOX_EVENTS.has(event.type) ||
+        ((event.type === "message.created" || event.type === "message.completed") && event.message.reportDecision)) {
+      this.scheduleInbox(userId);
+    }
     if (this.hidden(event)) {
       const exchangeId = this.exchangeOf(event);
       if (exchangeId && "botId" in event && typeof event.botId === "string") this.scheduleActivity(userId, exchangeId, event.botId);

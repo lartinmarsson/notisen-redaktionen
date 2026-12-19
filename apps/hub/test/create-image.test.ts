@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { imageSlug } from "../src/gateway/tools/create-image.js";
 import { imageTypeOf } from "../src/providers/openai-compatible.js";
 import { guessPurpose } from "../src/services/providers.js";
@@ -28,7 +28,7 @@ beforeAll(async () => {
   const p = await martin.post("/admin/providers", { name: "Bildfejk", baseUrl: fake.baseUrl, apiKey: "good-key" });
   expect(p.status).toBe(201);
   providerId = p.body.provider.id;
-  for (const name of ["gpt-image-test", "fake-image-url", "fake-image-text", "fake-image-refused", "fake-plain"]) {
+  for (const name of ["gpt-image-test", "fake-image-url", "fake-image-text", "fake-image-refused", "fake-image-limit", "fake-plain"]) {
     const m = await martin.post("/admin/models", { providerId, name });
     expect(m.status).toBe(201);
     ids[name] = m.body.model.id;
@@ -172,6 +172,33 @@ describe("create_image", () => {
     expect(await pictures()).toBe(before);
     const msgs = (await martin.get(`/bots/${bot.id}/messages`)).body.messages as { files: unknown[] }[];
     expect(msgs.every((m) => m.files.length === 0)).toBe(true);
+  });
+
+  it("honours the image provider's Retry-After across runs and allows new probes after expiry", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    const attempts = () => fake.requests.filter(r => r.body.model === "fake-image-limit").length;
+    const at = Date.now();
+    const clock = vi.spyOn(t.hub.ctx.clock, "now").mockReturnValue(new Date(at));
+    const invoke = async () => {
+      t.script.push({ toolCalls: [{ name: "create_image", args: { prompt: "En räv i snön" } }] }, { text: "Väntar." });
+      const id = (await martin.send(bot.id, "Rita en räv")).runId!;
+      await martin.waitForRun(id);
+      return (await martin.get(`/runs/${id}`)).body.toolCalls[0];
+    };
+    try {
+      await martin.patch("/admin/settings", { imageModelId: ids["fake-image-limit"] });
+      const first = await invoke();
+      expect(first.error).toContain("HTTP 429");
+      expect(first.error).not.toContain("provider detail");
+      clock.mockReturnValue(new Date(at + 119_999));
+      expect((await invoke()).error).toBe(first.error);
+      expect(attempts()).toBe(1);
+      clock.mockReturnValue(new Date(at + 120_001));
+      expect((await invoke()).error).toContain("HTTP 429");
+      expect(attempts()).toBe(2);
+      await martin.patch("/admin/settings", { imageModelId: ids["gpt-image-test"] });
+      expect((await invoke()).outcome).toBe("ok");
+    } finally { clock.mockRestore(); }
   });
 
   it("a chosen image model that is turned off: the tool says so", async () => {

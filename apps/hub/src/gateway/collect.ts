@@ -9,22 +9,28 @@ import type { Invocation } from "./gateway.js";
 import type { RegisteredTool } from "./types.js";
 import { editorialReceipt, riksLinkHash } from "./editorial.js";
 import { newsSourceHash } from "./tools/web-fetch.js";
+import { sourceLink } from "../automation/report-links.js";
 
 const cardId = z.string().regex(/^sty_[A-Za-z0-9_-]{1,120}$/);
 const delivery = z.object({
   event: z.literal("story.collected"), site: z.literal("notisen.se"), stage: z.literal("collect"),
   verification: z.literal("passed"), story_id: cardId, score: z.number().min(70).max(100),
-  needs_human: z.literal(false).optional(), requires_full_read: z.boolean().optional(), test: z.literal(false).optional(),
+  needs_human: z.boolean().optional(), requires_full_read: z.boolean().optional(), test: z.literal(false).optional(),
   sources: z.array(z.object({ url: z.string(), primary: z.boolean().optional() })),
 });
-export function parseCollect(body: string) {
+function collectDelivery(body: string) {
   try {
     const data = delivery.parse(JSON.parse(body));
     // Compact events omit needs_human. Always check the full card's current risk before writing.
-    if (data.needs_human !== false && !data.requires_full_read) return;
+    if (data.needs_human === undefined && !data.requires_full_read) return;
     const sources = data.sources.filter(s => s.primary).map(s => newsSourceHash(s.url)).filter(s => !!s);
-    if (sources.length) return { id: data.story_id, sources };
+    if (sources.length || data.needs_human) return { id: data.story_id, sources, reviewOnly: data.needs_human === true };
   } catch { /* An unrelated event cannot activate this workflow. */ }
+}
+// Publication retries and reconciliation must never include a manual-review delivery.
+export function parseCollect(body: string) {
+  const c = collectDelivery(body);
+  if (c && !c.reviewOnly) return { id: c.id, sources: c.sources };
 }
 const eventName = (id: string) => "leif:notisen.se:collect:" + id;
 const operations = ["leif__story", "leif__set_status", "riks__search_articles", "riks__get_article",
@@ -51,7 +57,7 @@ export type CollectGrant = {
   pins: Record<string, { connector: string; hash: string }>;
   retry?: { event: string; hash: string };
 };
-export type CollectContext = NonNullable<ReturnType<typeof parseCollect>> & { grant: CollectGrant };
+export type CollectContext = NonNullable<ReturnType<typeof collectDelivery>> & { grant: CollectGrant };
 type Run = Pick<typeof runs.$inferSelect, "id" | "botId" | "threadId">;
 type Args = Record<string, unknown>;
 
@@ -115,7 +121,7 @@ export async function collectContext(db: DbOrTx, run: Run, ownerId: string): Pro
   if (grant.hookId !== h.id || grant.botId !== run.botId || grant.ownerId !== ownerId || h.task !== task || h.paused ||
       h.relayInbox || h.skillId || h.slackChannelId || grant.keyDate !== h.secretCreatedAt.valueOf() ||
       e.receivedAt.valueOf() < grant.since) return;
-  const card = parseCollect(e.body);
+  const card = collectDelivery(e.body);
   if (!card || !(grant.automatic && e.eventId === eventName(card.id) ||
       grant.retry?.event === e.eventId && grant.retry.hash === sha256(e.body))) return;
   return { ...card, grant };
@@ -140,6 +146,8 @@ export function collectReceipt(name: string, args: Args, text: string, ownerId: 
       if (c.id !== args.id) return;
       if (c.grok.status === "published" && c.grok.nextgen_id && c.status === "published")
         return { ownerId, site: "leif", action: "inspect", article: c.grok.nextgen_id, collect: { story: c.id, phase: "confirmed" } };
+      if (c.risk.needs_human && c.status === "collect")
+        return { ownerId, site: "leif", action: "inspect", article: c.id, collect: { story: c.id, phase: "review" } };
       if (c.status === "collect" && !c.grok.status && !c.grok.nextgen_id && c.newsvalue >= 70 && !c.risk.needs_human)
         return { ownerId, site: "leif", action: "inspect", article: c.id, collect: { story: c.id, phase: "card",
           hashes: c.sources.map(s => newsSourceHash(s.url)).filter((s): s is string => !!s) } };
@@ -190,10 +198,47 @@ async function evidence(db: DbOrTx, runId: string, id: string) {
   return { calls, ok, card, draft, verified, sent, live, confirmed };
 }
 
+// Only a signed request for human review or a structured receipt for this exact
+// story can hand a card to the editor. Never infer a decision from model prose.
+export async function collectReview(db: DbOrTx, run: Run, ctx: CollectContext) {
+  const e = await evidence(db, run.id, ctx.id);
+  if (!ctx.reviewOnly && !e.ok.some(r => r.collect?.phase === "review" && r.collect.story === ctx.id)) return;
+  if (e.sent("riks__publish_article") || e.sent("leif__set_status")) return;
+  const [event] = await db.select({ body: webhookEvents.body }).from(webhookEvents)
+    .where(and(eq(webhookEvents.runId, run.id), eq(webhookEvents.webhookId, ctx.grant.hookId)));
+  if (!event) return;
+  const raw = JSON.parse(event.body);
+  const data = delivery.parse(raw);
+  if (data.story_id !== ctx.id) return;
+  const plain = (value: unknown) => typeof value === "string"
+    ? value.replace(/[^\p{L}\p{N} .,!?–—-]+/gu, " ").replace(/\s+/g, " ").trim() : "";
+  const title = "Leif behöver din bedömning – " + (plain(raw.title).slice(0, 130) || ctx.id);
+  const question = Array.isArray(raw.uncertainties) ? plain(raw.uncertainties[0]) : "";
+  const read = e.card?.collect?.story === ctx.id;
+  const why = "Leif begär redaktionell granskning (" + data.score + " poäng). " +
+    (read ? "Jag läste kortet." : "Jag kunde inte bekräfta hela kortet.") +
+    (e.sent("riks__create_article") ? " Kontrollera befintligt utkast." : "") +
+    " Jag har inte publicerat något eller markerat kortet som publicerat." +
+    (question ? " Leif har flaggat ”" +
+      (question.length > 240 ? question.slice(0, 239) + "…" : question) + "” som oklart." : "");
+  const sources = data.sources.filter(s => s.primary && sourceLink(s.url) && !new URL(s.url).search)
+    .slice(0, 5).map(s => ({ title: new URL(s.url).hostname, url: s.url }));
+  return {
+    answer: title + "\n\n" + why + " Förslaget finns i Väntar på dig.",
+    suggestion: {
+      title, why, sources,
+      action: "Kontrollera källorna för " + ctx.id + " och föreslå om vi ska gå vidare. Publicera inget och ändra inget i Leif.",
+      dedupeKey: "collect-review:" + ctx.id,
+    },
+  };
+}
+export type CollectReview = NonNullable<Awaited<ReturnType<typeof collectReview>>>;
+
 export async function collectBlock(db: DbOrTx, inv: Invocation, tool: RegisteredTool, args: Args) {
   const ctx = await collectContext(db, { id: inv.runId, botId: inv.botId, threadId: inv.threadId }, inv.ownerId);
   if (!ctx || inv.preApproved || inv.humanSourceMessageId || inv.exchange || inv.untrustedMail || inv.skill ||
       hasFileRefs(args) || !collectNames.has(tool.name)) return "Collect-uppdraget är inte längre giltigt.";
+  if (ctx.reviewOnly && tool.name !== "leif__story") return "Leif begär redaktionell granskning. Bara kortet får läsas.";
   if (!tool.connector && tool.name === "web_fetch") return;
   const pin = ctx.grant.pins[tool.name];
   if (!pin || !tool.reviewed || tool.connector?.id !== pin.connector || tool.connector.reviewedHash !== pin.hash ||
@@ -203,6 +248,8 @@ export async function collectBlock(db: DbOrTx, inv: Invocation, tool: Registered
   if (tool.name === "leif__story") return onlyId(id) ? undefined : "Läs bara kortet " + id;
   if (!["riks__create_article", "riks__publish_article", "leif__set_status"].includes(tool.name)) return;
   const e = await evidence(db, inv.runId, id);
+  if (e.ok.some(r => r.collect?.phase === "review" && r.collect.story === id))
+    return "Leif begär redaktionell granskning. Inget får publiceras eller kvitteras.";
   if (tool.name === "leif__set_status") {
     return inv.collectFollowup && e.live && !e.confirmed && args.story_id === id && args.status === "published" &&
       args.nextgen_id === e.draft?.article && Object.keys(args).length === 3 ? undefined : "Saknar bekräftad publicering för kortet.";
@@ -238,6 +285,7 @@ export async function finishCollect(db: DbOrTx, runId: string, id: string, invok
   let e = await inspect();
   if (e.verified === "ready" && !e.sent("riks__publish_article")) {
     await invoke("leif__story", { id });
+    if ((await state()).card?.collect?.phase === "review") return "Leif begär redaktionell granskning av utkastet.";
     await invoke("riks__publish_article", { id: article });
     e = await inspect();
   }

@@ -165,6 +165,15 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   const [m] = await db.select().from(messages).where(eq(messages.id, id));
   expect(m?.reportDecision?.options.map(o => o.id)).toEqual(["apply", "leave", "other"]);
   expect(m?.reportDecision?.recommended).toBe("apply");
+  const inbox = (await owner.get("/inbox")).body;
+  expect((await owner.get("/notifications")).body.notifications).toContainEqual(expect.objectContaining({
+    botId: f.botId, link: { type: "report_decision", id }, urgent: true,
+  }));
+  expect(inbox.items).toContainEqual({
+    kind: "report_decision", botId: f.botId, messageId: id, createdAt: m!.createdAt.toISOString(),
+    text: m!.text, decision: m!.reportDecision,
+  });
+  expect((await colleague.get("/inbox")).body.items).not.toContainEqual(expect.objectContaining({ messageId: id }));
   expect(m?.text).toContain("Jag rekommenderar");
   expect(m?.text).toContain(after);
   expect(m?.text).toContain(source);
@@ -181,6 +190,7 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   const result = await f.decision(owner, id, choice, instruction);
   expect(result.status).toBe(200);
   expect(result.body.decision.selected).toBe(choice);
+  expect((await owner.get("/inbox")).body.items).not.toContainEqual(expect.objectContaining({ messageId: id }));
   expect((await f.decision(owner, id, choice, instruction)).body).toEqual(result.body);
   if (instruction) expect((await f.decision(owner, id, choice, "Nytt uppdrag")).status).toBe(400);
   const sent = await db.select().from(messages).where(and(eq(messages.replyToId, id), eq(messages.senderUserId, owner.user.id)));

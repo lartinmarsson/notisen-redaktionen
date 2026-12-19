@@ -258,6 +258,14 @@ function DmView({ bot }: { bot: Bot }) {
 
   const onJump = useCallback((id: string) => void jumpTo(id), [jumpTo]);
 
+  const linkedMessage = useSearchParams().get("meddelande");
+  const jumped = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedMessage || !messagesQuery.isSuccess || jumped.current === linkedMessage) return;
+    jumped.current = linkedMessage;
+    void jumpTo(linkedMessage);
+  }, [linkedMessage, messagesQuery.isSuccess, jumpTo]);
+
   const onReply = useCallback((m: Message) => {
     setReplyTo(m);
     composer.current?.focus();

@@ -32,6 +32,15 @@ export function imageSlug(prompt: string): string {
   return slug || "bild";
 }
 
+// There is one selected image model per hub. Keep only the rate limit, never
+// the request or provider response. Changing the connection clears the pause.
+const imagePauses = new WeakMap<ToolContext["app"], { key: string; until: number }>();
+function imageLimit(until: number) {
+  const at = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", dateStyle: "short", timeStyle: "medium" }).format(until);
+  return new ToolError("Bildmodellen har nått sin gräns (HTTP 429). Nästa försök tidigast " + at +
+    " svensk tid. Gör inga fler bildanrop nu. Sök en befintlig bild i bildbanken om uppdraget tillåter det.");
+}
+
 /** The admin's image model with its provider, or a Swedish reason why there is none to use. */
 async function imageModel(ctx: ToolContext) {
   const { imageModelId } = await getSettings(ctx.app.db);
@@ -68,6 +77,9 @@ export const createImageTool = defineTool({
   summarize: (a) => `Skapa en bild${a.format ? ` (${FORMAT_NAMES[a.format]})` : ""}: ${a.prompt}`,
   async execute(args, ctx) {
     const { model, provider } = await imageModel(ctx);
+    const key = JSON.stringify([provider.id, provider.updatedAt.getTime(), model.id, model.name]);
+    const pause = imagePauses.get(ctx.app);
+    if (pause?.key === key && pause.until > ctx.app.clock.now().getTime()) throw imageLimit(pause.until);
     let image;
     try {
       image = await ctx.app.providers.openAICompatible(provider).generateImage({
@@ -77,6 +89,14 @@ export const createImageTool = defineTool({
         signal: ctx.signal,
       });
     } catch (err) {
+      if (err instanceof ProviderError && err.status === 429) {
+        const delay = err.retryAfterMs && Number.isFinite(err.retryAfterMs) && err.retryAfterMs > 0
+          ? Math.min(err.retryAfterMs, 7 * 86400_000) : 60_000;
+        const previous = imagePauses.get(ctx.app);
+        const until = Math.max(previous?.key === key ? previous.until : 0, ctx.app.clock.now().getTime() + delay);
+        imagePauses.set(ctx.app, { key, until });
+        throw imageLimit(until);
+      }
       if (err instanceof ProviderError) throw new ToolError(`Bilden kunde inte skapas. ${err.message}`);
       throw err;
     }

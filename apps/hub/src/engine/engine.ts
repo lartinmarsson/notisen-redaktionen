@@ -33,6 +33,7 @@ import {
   runQueue,
   runs,
   skills,
+  suggestions,
   toolCalls,
   users,
   webhookEvents,
@@ -61,7 +62,7 @@ import { professionalMemory, relevantExperience } from "../services/professional
 import { insertMessageRow, publishMessageCompleted, publishMessageCreated, postSystemMessage } from "../services/messages.js";
 import { type BotRow, type MessageRow, type ModelRow, type RunRow, type UserRow, toApproval, toModel, toRun } from "../services/serialize.js";
 import { getSettings } from "../services/settings.js";
-import { within } from "../lib/time.js";
+import { stockholmDate, within } from "../lib/time.js";
 import { AppError } from "../lib/errors.js";
 import { sameVendor, vendorOf } from "../lib/vendor.js";
 import { buildHistory, IMAGE_FILE, MAX_ATTACHED_IMAGE_BYTES, traceOutcome, withAttachedImages, withFileNote } from "./history.js";
@@ -119,7 +120,7 @@ import { type AckRun, cancelReceipt, isDemoModelId, landQuickCall, quickAckAppli
 import { wantsReceipt } from "./ack-message.js";
 import { compactTurns } from "./compact.js";
 import { newsContext, newsTools, newsToolNames, newsMessages, handoffMessages, type NewsContext } from "./news-context.js";
-import { collectContext, collectFailure, collectModelTools, collectNames, collectPrompt, finishCollect, type CollectContext } from "../gateway/collect.js";
+import { collectContext, collectFailure, collectModelTools, collectNames, collectPrompt, collectReview, finishCollect, type CollectContext, type CollectReview } from "../gateway/collect.js";
 import { randomUUID } from "node:crypto";
 import { callWithRetry } from "./model-retry.js";
 import { ModelCooldowns } from "./model-cooldowns.js";
@@ -1022,7 +1023,7 @@ export class RunEngine implements AgentEngine {
           this.rememberLinks(rc, given);
           await this.saveState(rc);
         }
-        if (!rc.sourceInventory && !rc.state.buttonRequest && !rc.relayRemovalId && !rc.resumeWatch && !rc.appendRoutine &&
+        if (!rc.collect?.reviewOnly && !rc.sourceInventory && !rc.state.buttonRequest && !rc.relayRemovalId && !rc.resumeWatch && !rc.appendRoutine &&
             (!rc.triggerText || !relayStatusQuestion(rc.triggerText) || rc.run.trigger !== "message" || rc.run.groupId)) {
           await this.chooseTier(rc);
           startQuickAck(this.app, rc, () => this.taskText(rc), () => this.publishRun(rc));
@@ -1046,6 +1047,14 @@ export class RunEngine implements AgentEngine {
             if (await this.tryComplete(rc, answer)) return;
           }
         }
+      }
+      if (rc.collect?.reviewOnly) {
+        // A manual card goes straight to the editor, without a model or the publication prompt.
+        await this.checkLimits(rc);
+        const call = { id: randomUUID(), name: "leif__story", arguments: JSON.stringify({ id: rc.collect.id }) };
+        rc.state.turns.push({ role: "assistant", content: null, toolCalls: [call] });
+        if (await this.runTools(rc, [call], 0)) return;
+        throw new RunFailure("Leif begär redaktionell granskning. Kunde inte lämna över kortet.");
       }
       if (fresh && rc.run.trigger === "scan" && rc.bot.scanWatch?.sources.length) {
         await this.checkLimits(rc);
@@ -2844,6 +2853,16 @@ export class RunEngine implements AgentEngine {
       rc.state.approvedOnceTools.push(out.approvedOnceTool);
     }
     await this.saveState(rc);
+    if (rc.collect && (call.name === "leif__story" || call.name === "riks__create_article")) {
+      // Compact deliveries can reveal the review flag only on the live read.
+      const review = await collectReview(this.app.db, rc.run, rc.collect);
+      if (review) {
+        rc.signal.throwIfAborted();
+        await this.injectUserMessages(rc);
+        if (await this.tryComplete(rc, review.answer, review)) return true;
+        throw new RunFailure("Leif begär granskning. Ett nytt meddelande kom under överlämningen.");
+      }
+    }
     if (out.endsRun) return this.endAfterDecline(rc, calls, i);
     return null;
   }
@@ -3096,7 +3115,7 @@ export class RunEngine implements AgentEngine {
   }
 
   /** Completes the run unless a steering message arrived after the last injection. */
-  private async tryComplete(rc: RunCtx, checkedAnswer?: string): Promise<boolean> {
+  private async tryComplete(rc: RunCtx, checkedAnswer?: string, review?: CollectReview): Promise<boolean> {
     const { db } = this.app;
     if (rc.news?.role === "editor" && !rc.state.humanSourceMessageId && !rc.state.untrustedMail) {
       // Check the article once, outside the completion transaction. The normal
@@ -3124,7 +3143,18 @@ export class RunEngine implements AgentEngine {
         await tx.update(routineRuns).set({ slackWindowIncomplete: false }).where(eq(routineRuns.id, rc.run.routineRunId));
         rc.verifiedSlackUpdate = rc.unfinishedSlack.privateUpdate;
       }
-      const blocked = await completionFailure(tx, rc.run, answer);
+      let proposal;
+      if (review) {
+        const current = await collectContext(tx, rc.run, rc.owner.id);
+        const verified = current && await collectReview(tx, rc.run, current);
+        if (!verified || verified.answer !== answer) throw new RunFailure("Leif-uppdraget har ändrats under granskningen.");
+        const now = this.app.clock.now();
+        [proposal] = await tx.insert(suggestions).values({
+          ...verified.suggestion, ownerId: rc.owner.id, botId: rc.bot.id,
+          featured: true, day: stockholmDate(now), deliveredAt: now,
+        }).returning();
+      }
+      const blocked = proposal ? null : await completionFailure(tx, rc.run, answer);
       const [row] = await tx
         .update(runs)
         .set({ status: blocked ? "failed" : "completed", error: blocked?.error ?? null,
@@ -3149,10 +3179,18 @@ export class RunEngine implements AgentEngine {
       const notice = blocked ? null : checkedAnswer ? await insertMessageRow(tx, {
         threadId: rc.run.threadId, senderType: "bot", senderBotId: rc.bot.id, runId: rc.run.id, text: checkedAnswer,
       }) : rc.state.humanSourceMessageId ? null : await publishableResult(tx, row!, answer, rc.verifiedSlackUpdate);
-      return { run: row!, notice, blocked };
+      return { run: row!, notice, blocked, proposal };
     });
     if (!finished) return false;
     const { run: done, notice, blocked } = finished;
+    if (finished.proposal) {
+      const p = finished.proposal;
+      await this.app.suggestions.publish(p);
+      await this.app.notifications.notify({ userId: p.ownerId, botId: p.botId, kind: "suggestion",
+        title: "Ett Leif-tips behöver din bedömning", body: "Granska underlaget i Väntar på dig.",
+        link: { type: "suggestion", id: p.id }, urgent: false,
+      }).catch(err => console.error("collect review notification", err));
+    }
     if (checkedAnswer) rc.state.turns.push({ role: "assistant", content: checkedAnswer });
     if (blocked?.parentHistory) await this.app.routines.publishRun(blocked.parentHistory);
     if (blocked?.alert) publishMessageCreated(this.app, blocked.alert.bot, blocked.alert.message);

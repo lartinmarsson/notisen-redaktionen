@@ -97,7 +97,7 @@ export async function offerPicture(app: AppContext, run: RunRow, ownerId: string
   publishMessageCreated(app, { id: run.botId, ownerId }, created);
   if (decision) await app.notifications.notify({ userId: ownerId, botId: run.botId, kind: "suggestion",
     title: "Bildval på " + target.site, body: decision.question, urgent: false,
-    link: { type: "bot", id: run.botId } }).catch(() => console.warn("Bildval saknar avisering"));
+    link: { type: "report_decision", id: created.id } }).catch(() => console.warn("Bildval saknar avisering"));
   return true;
 }
 

@@ -47,6 +47,10 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; requests: Fa
         const json = (status: number, payload: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
         if (req.headers.authorization !== "Bearer good-key") return void json(401, { error: { message: "Incorrect API key provided" } });
         switch (body.model) {
+          case "fake-image-limit":
+            res.writeHead(429, { "content-type": "application/json", "retry-after": "120" })
+              .end(JSON.stringify({ error: { code: "model_cooldown", message: "provider detail" } }));
+            return;
           case "gpt-image-test":
             return void json(200, { created: 1, data: [{ b64_json: TINY_PNG_B64 }] });
           case "fake-image-url":

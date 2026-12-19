@@ -80,6 +80,8 @@ it("keeps the active assignment and earlier owner corrections but no stale hando
   expect(editor).toContain("[Sajt.se – kort ämne](URL)");
   expect(editor).toContain("exakt URL inklusive frågedel");
   expect(newsInstructions({ role: "watch", recipient: "abc", followups: false, section: "varlden" })).toContain("60 ord");
+  expect(newsInstructions({ role: "watch", recipient: "abc", followups: true, section: "varlden" })).toContain("riks__get_article innan du lämnar över");
+  expect(newsInstructions({ role: "editor", recipient: "abc", followups: true, section: "sverige" })).toContain("befintligt artikel-id och länk");
 });
 
 it("keeps the owner exchange in an ordinary handover, without carrying forward autonomous reports", () => {

@@ -2,18 +2,29 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, eq, like } from "drizzle-orm";
 import { it, expect, vi } from "vitest";
-import { bots, botConnectors, connectors, connectorTools, connectorConnections, events } from "../src/db/schema.js";
+import { bots, botConnectors, connectors, connectorTools, connectorConnections, events, suggestions } from "../src/db/schema.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { startHub } from "./support/harness.js";
 import { deskTick, shareQueue, editFront } from "../src/automation/desk.js";
 import { configureDesk, deskClient, type Call, type DeskGrant } from "../src/automation/desk-access.js";
-import { hour, minute, selectShare, type Article, type Assessment } from "../src/automation/desk-policy.js";
+import { hour, minute, readAssessment, selectShare, type Article, type Assessment } from "../src/automation/desk-policy.js";
 import * as fetcher from "../src/gateway/tools/web-fetch.js";
 import { asCandidate, relayArgs, relayHistory } from "../src/automation/desk-relay.js";
 import { sourceBox, sourcesOnly } from "../src/gateway/article-sources.js";
 import { validateToolArgs } from "../src/gateway/args.js";
 
 const account = "a".repeat(24), postId = "b".repeat(24);
+it("keeps decisions from verbose classifiers and rejects unrecognised verdicts", () => {
+  const verdict = { urgent: "ordinary", interest: "broad", reason: "Kort motivering" };
+  for (const length of [179, 220, 221, 257, 281, 4000]) {
+    const reason = "Ä".repeat(length);
+    const result = readAssessment("```json\n" + JSON.stringify({ ...verdict, reason }) + "\n```");
+    expect(result).toEqual({ ...verdict, reason: length <= 220 ? reason : "Ä".repeat(219) + "…" });
+  }
+  for (const bad of [{ urgent: "yes" }, { interest: "maybe" }, { reason: null }, { reason: "  " }, { reason: "x".repeat(4001) }])
+    expect(() => readAssessment(JSON.stringify({ ...verdict, ...bad }))).toThrow();
+  expect(() => readAssessment("{} {}")).toThrow();
+});
 const now = Date.parse("2026-12-17T13:30:00Z");
 const base = "https://example.test/a?x=1&b=2";
 const body = "<p>Enligt <a href='https://example.test'>myndigheten</a> gäller nya regler.</p>";
@@ -165,13 +176,30 @@ it("runs the real scheduler path with pinned tools, on restart, on revocation an
     await expect(pinned("relay__list_posts", {})).rejects.toThrow("unavailable");
     await db.update(bots).set({ paused: false }).where(eq(bots.id, social));
     fresh.published_at = new Date().toISOString();
-    t.script.push({ text: JSON.stringify(assessment) });
+    t.script.push({ text: JSON.stringify({ ...assessment, reason: "Nyheten berör många. ".repeat(15) }) });
     await Promise.all([deskTick(app), deskTick(app)]);
     await deskTick(app);
     const records = await db.select().from(events).where(and(eq(events.botId, editor), like(events.type, "notisen.desk.%")));
     expect(records.map(r => r.type)).toContain("notisen.desk.front");
     expect(records.find(r => r.type === "notisen.desk.checked")?.payload.box).toBe("verified");
     expect(calls).toEqual(["get_account", "get_front_page", "get_article", "get_front_page", "set_front_page", "get_front_page"]);
+    const stuck = randomUUID();
+    for (const id of [stuck, a.id, editor]) {
+      for (const type of [...Array<string>(4).fill("article.error"), "alert.front"]) {
+        await db.insert(events).values({ ownerId: owner.user.id, actorType: "system", botId: editor,
+          type: "notisen.desk." + type, objectId: id, objectType: "article", payload: { body: "Kontroll saknas." } });
+      }
+    }
+    await Promise.all([deskTick(app), deskTick(app)]);
+    const proposals = () => db.select().from(suggestions).where(eq(suggestions.botId, editor));
+    const rows = await proposals();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.action).toContain(stuck);
+    expect(rows[0]?.featured).toBe(true);
+    expect(rows[0]?.deliveredAt).toBeTruthy();
+    await db.update(suggestions).set({ status: "dismissed" }).where(eq(suggestions.id, rows[0]!.id));
+    await deskTick(app);
+    expect(await proposals()).toHaveLength(1);
     await configureDesk(app, input, "disable");
     await expect(pinned("riks__set_front_page", { id: a.id, top: true })).rejects.toThrow("disabled");
     await deskTick(app);

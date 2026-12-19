@@ -171,6 +171,7 @@ export function registerBotRoutes(app: FastifyInstance, ctx: AppContext): void {
       .where(eq(bots.id, bot.id))
       .returning();
     await log(user, bot, archived ? "bot.archived" : "bot.unarchived");
+    ctx.realtime.scheduleInbox(user.id);
     await setBotStatus(ctx, bot.id, "working");
     return { bot: await toBotView(db, row!) };
   }

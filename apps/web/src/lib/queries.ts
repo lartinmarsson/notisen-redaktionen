@@ -664,6 +664,10 @@ export function keepReportDecision(held: Message, next: Message): Message {
 
 /** Patch just the decision on the original report, preserving any concurrent feedback. */
 export function storeReportDecision(qc: QueryClient, botId: string, messageId: string, decision: ReportDecision): void {
+  updateInbox(qc, items => items.flatMap((item): InboxItem[] => {
+    if (item.kind !== "report_decision" || item.botId !== botId || item.messageId !== messageId) return [item];
+    return decision.selected ? [] : [{ ...item, decision }];
+  }));
   qc.setQueryData<MessagesData>(qk.messages(botId), (old) => old && ({
     ...old,
     pages: old.pages.map((p) => {

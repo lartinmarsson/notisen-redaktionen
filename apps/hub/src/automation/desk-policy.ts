@@ -32,6 +32,22 @@ export const assessment = z.object({
 });
 export type Assessment = z.infer<typeof assessment>;
 
+// Only the explanation is display text. A verbose model must not invalidate an
+// otherwise complete verdict. Never repair missing or unknown decision fields.
+const modelAssessment = assessment.extend({
+  reason: z.string().trim().min(1).max(4000).transform(text => {
+    if (text.length <= 220) return text;
+    const prefix = text.slice(0, 219).replace(/[\uD800-\uDBFF]$/, "");
+    const space = prefix.lastIndexOf(" ");
+    return (space > 140 ? prefix.slice(0, space) : prefix).trimEnd() + "…";
+  }),
+}).pipe(assessment);
+
+export function readAssessment(text: string): Assessment {
+  const json = text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+  return modelAssessment.parse(JSON.parse(json));
+}
+
 export function planFront(p: Page, at: number, since: number, incoming: Story | undefined,
   verdicts: Map<string, Assessment>) {
   const top = p.top_story;

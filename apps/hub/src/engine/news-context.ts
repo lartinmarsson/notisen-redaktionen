@@ -139,6 +139,9 @@ export function newsInstructions(ctx: NewsContext): string {
       "Lämna högst ett nytt, verifierat uppslag med hand_off utan filer. Använd exakt detta mottagar-id: " + ctx.recipient + ". Håll det till datum, nyhet, betydelse, viktiga förbehåll och originalets exakta HTTPS-länk. Sikta på högst 60 ord plus länkar.",
       "Ingen överlämning vid tomt resultat. Rapportera enligt rutinens villkor."
     );
+    if (ctx.followups) common.push(
+      "Före hand_off ska du söka i Riks Notisen på händelsen. Finns en möjlig träff, läs den med riks__get_article innan du lämnar över. Vid en bekräftad uppföljning ska du skicka artikelns id och fullständiga länk från läsningen tillsammans med originalkällan och exakt vad som är nytt. Avstå vid ren dubblett."
+    );
   } else {
     common.push(
       "Kvittera först med handoff_accept eller avböj med handoff_decline. Ta bara emot verifierade uppslag inom ditt uppdrag. Kontrollera redaktionella regler och dubbletter i Notisen.",
@@ -151,6 +154,7 @@ export function newsInstructions(ctx: NewsContext): string {
     );
   }
   if (ctx.role === "editor" && ctx.followups) common.push(
+    "Hittar du en artikel om samma händelse som bevakaren inte har läst och länkat ska du avstå från att skriva. Vid ren dubblett, svara Dubblett. Finns en ny uppgift, svara Redaktionellt beslut och ange vad som behöver följas upp, befintligt artikel-id och länk.",
     "Behöver den nyss publicerade artikeln rättas i samma uppdrag, använd update_article med exakt id från utkastet och bara ändrade innehållsfält. Läs tillbaka med get_article efter sista ändringen. Publicera aldrig igen."
   );
   if (ctx.role === "editor") common.push(sourceRule);

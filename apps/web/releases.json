@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.50",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-19",
+    "title": "Samlad inkorg och säkrare nyhetskontroller",
+    "changes": [
+      "Väntar på dig visar öppna felanmälningar, kommentarer och bildval även när du har läst notisen. Nya notiser länkar direkt till beslutet.",
+      "Ricke lämnar flaggade Leif-kort till redaktören för granskning. Kontroller som har misslyckats fyra gånger får ett eget uppföljningskort.",
+      "Långa motiveringar kortas så att nyhetsbedömningen kan användas för förstasidan och Facebookurvalet.",
+      "Bildverktyget väntar när leverantören har nått sin gräns. Nyhetsbevakaren får tydligare instruktioner för uppföljningar."
+    ]
+  },
+  {
     "version": "0.1.46",
     "desktopVersion": "0.1.3",
     "date": "2026-12-18",
