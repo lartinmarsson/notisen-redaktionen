@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { sha256 } from "../lib/crypto.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectorTools, exchanges, routineRuns, routines, runs, threadParticipants, threads, toolCalls } from "../db/schema.js";
 import { insertMessageRow } from "../services/messages.js";
@@ -50,6 +51,7 @@ export async function publishedEdits(db: DbOrTx, rows: ExchangeRow[]) {
 
 async function newsLog(db: DbOrTx, run: RunRow) {
   return db.select({ tool: toolCalls.tool, name: connectorTools.name, connector: toolCalls.connectorId,
+    image: sql<string | null>`${toolCalls.arguments} -> 'image' ->> 'src'`,
     outcome: toolCalls.outcome, error: toolCalls.error, code: toolCalls.errorCode, ref: toolCalls.editorial,
     argId: sql<string | null>`${toolCalls.arguments} ->> 'id'` }).from(toolCalls)
     .leftJoin(connectorTools, and(eq(connectorTools.connectorId, toolCalls.connectorId), eq(connectorTools.modelName, toolCalls.tool)))
@@ -64,6 +66,7 @@ type Check = { connector: string; article: string; publish: boolean; uncertain: 
 // only a prior server receipt can identify its target. Never replay a write.
 function publicationChecks(log: Awaited<ReturnType<typeof newsLog>>, ownerId: string, connectorId?: string) {
   const known = new Map<string, "draft" | "publish" | "inspect">();
+  const illustrations = new Map<string, string>();
   const pending = new Map<string, Check>();
   for (const row of log) {
     const connector = row.connector;
@@ -72,14 +75,18 @@ function publicationChecks(log: Awaited<ReturnType<typeof newsLog>>, ownerId: st
     const article = ref?.article ?? row.argId;
     if (!article) continue;
     const key = connector + ":" + article;
-    if (row.name === "create_article" && row.outcome === "ok" && ref?.action === "draft") known.set(key, "draft");
+    if (row.name === "create_article" && row.outcome === "ok" && ref?.action === "draft") {
+      known.set(key, "draft");
+      if (row.image?.startsWith("images/editorial/")) illustrations.set(key, sha256(row.image));
+    }
     if (row.name === "get_article") {
       const check = pending.get(key);
       if (check) check.attempted = true;
       if (row.outcome === "ok" && ref?.action === "inspect" && ref.linkHash) {
         known.set(key, "inspect");
         // Visibility confirms a publish, but not the contents of a timed-out edit.
-        if (check && (!check.uncertain || check.publish)) pending.delete(key);
+        if (check && (!check.uncertain || check.publish) &&
+          (!illustrations.has(key) || illustrations.get(key) === ref.imageHash)) pending.delete(key);
       }
       continue;
     }

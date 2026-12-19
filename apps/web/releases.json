@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.51",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-19",
+    "title": "Blyertsskiss när bildbanken saknar ett passande motiv",
+    "changes": [
+      "Ricke söker i bildbanken. Om inget passar i en ny överlämning eller ett granskat Collect-uppdrag skapas en illustration före publicering.",
+      "Ralle laddar upp skissen till Bildnotisen. Om bilden inte kan bekräftas får du ett ärende i Väntar på dig."
+    ]
+  },
+  {
     "version": "0.1.50",
     "desktopVersion": "0.1.3",
     "date": "2026-12-19",

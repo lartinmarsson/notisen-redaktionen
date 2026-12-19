@@ -107,6 +107,8 @@ export function editorialReceipt(op: EditorialOperation | undefined, args: Args,
     const at = typeof item.published_at === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(item.published_at)
       ? Date.parse(item.published_at) : NaN;
     return { ownerId, site: "riks", article, action: "inspect", linkHash, category: item.category,
+      ...(item.image_ok === true && typeof object(item.image).src === "string"
+        ? { imageHash: sha256(String(object(item.image).src)) } : {}),
       ...(key && Number.isFinite(at) ? { publicationKey: key, publishedAtMs: at } : {}) };
   }
   const site = op.startsWith("hub.") ? "hub" : op.startsWith("riks.") ? "riks" : "bild";

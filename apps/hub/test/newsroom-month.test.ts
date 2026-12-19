@@ -4,6 +4,8 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import type { RoutineResponse } from "@redaktionen/shared";
 import { newsFailure, publishedEdits } from "../src/automation/news-outcome.js";
+import * as deskAccess from "../src/automation/desk-access.js";
+import * as illustration from "../src/gateway/news-illustration.js";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, exchanges, messages, routineRuns, runs, toolCalls, approvals } from "../src/db/schema.js";
 import { grantNewsMandate } from "../src/gateway/news-mandate.js";
 import { webFetchTool } from "../src/gateway/tools/web-fetch.js";
@@ -30,6 +32,10 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   const riks = randomUUID(), leif = randomUUID();
   const published = new Set<string>();
   const http: string[] = [];
+  const picture = { src: "images/editorial/demo", caption: "Illustration", alt: "Skiss", credit: "Illustrationsbild: Bildnotisen" };
+  const draw = vi.spyOn(illustration, "preparePicture").mockResolvedValue(picture);
+  const active = vi.spyOn(deskAccess, "activeDesk").mockResolvedValue(undefined);
+  let attached: unknown;
   let article = randomUUID();
   let visible: boolean | undefined = true;
   let failRead = false;
@@ -40,6 +46,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   vi.spyOn(apps.pool, "callTool").mockImplementation(async (app, _owner, name, args) => {
     if (app !== riks && app !== leif) throw new Error("Unconfigured connector");
     http.push(name);
+    if (name === "create_article") attached = args.image_ok ? args.image : undefined;
     if (failDiscovery && name === "search") throw new McpError(ErrorCode.RequestTimeout, "Discovery timed out");
     if (name === "get_article" && args.id !== article) throw new Error("Readback must match the current article");
     if (name === "get_article" && failRead) {
@@ -52,7 +59,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
     }
     if (name === lostWrite) throw new McpError(ErrorCode.RequestTimeout, "PRIVATE CONNECTOR ERROR");
     const result = name === "search" ? { source: "https://news.example.test/1" }
-      : { article: { id: article, status: published.has(article) ? "published" : "draft", category: "sverige",
+      : { article: { id: article, status: published.has(article) ? "published" : "draft", category: "sverige", image: attached, image_ok: !!attached,
         visible_to_readers: published.has(article) ? visible : false, url: "https://notisen.se/sverige/test-" + article } };
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
   });
@@ -94,6 +101,8 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       leifConnectorId: leif, riksConnectorId: riks, taskHash: sha256(task), category: "sverige", allowFollowups: true });
     let count = 0, missing = 0, automatic = 0, quiet = 0, prevented = 0;
     for (let day = 0; day < days; day++) {
+      active.mockResolvedValue(day === 0 ? { editor: target.id, owner: owner.user.id, since: now,
+        social: randomUUID(), account: "c".repeat(24), pins: { riks__get_article: riks + "/1/abc" } } : undefined);
       now += 86_400_000;
       article = randomUUID();
       const empty = day % 10 === 5;
@@ -123,6 +132,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       const desk = [
         call("handoff_accept"),
         call("riks__create_article", { category: "sverige", status: "draft", author_slug: "test", title: event,
+          ...(day === 0 ? { image_ok: false } : {}),
           sources: [{ name: "Test", title: event, time: "12.00", url: "https://news.example.test/" + (badSource ? "2" : "1") }] }),
         ...(edit ? [call("riks__update_article", { id: article, title: event + " efter kontroll" })] : []),
         ...(badSource || draftError ? [] : [call("riks__publish_article", { id: wrong ? randomUUID() : article })]),
@@ -144,6 +154,10 @@ it("checks scheduled newsroom work against connector receipts across simulated d
       const rows = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, error: toolCalls.error })
         .from(toolCalls).where(inArray(toolCalls.botId, [source.id, target.id])).orderBy(desc(toolCalls.createdAt)).limit(8);
       const info = JSON.stringify({ day, state: latest?.status, http, calls: rows.slice(-7) });
+      if (day === 0) {
+        expect(draw, info).toHaveBeenCalledTimes(1);
+        expect(attached).toEqual(picture);
+      }
       expect(http, info).toEqual(empty || badSource ? ["search"] : draftError ? ["search", "create_article"] :
         wrong ? ["search", "create_article", "update_article"] :
         ["search", "create_article", ...(edit ? ["update_article"] : []), "publish_article",
@@ -209,6 +223,8 @@ it("checks scheduled newsroom work against connector receipts across simulated d
     console.log(JSON.stringify({ days, published: published.size, quiet, prevented, automatic, missing }));
   } finally {
     original.mockRestore();
+    active.mockRestore();
+    draw.mockRestore();
     await db.delete(connectors).where(inArray(connectors.id, [leif, riks]));
     await t.close();
   }

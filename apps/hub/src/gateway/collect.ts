@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { sourceRule } from "./article-sources.js";
+import { newsImageRule } from "./news-image-rule.js";
 import type { DbOrTx } from "../db/client.js";
 import { bots, connectors, connectorTools, messages, runs, toolCalls, webhookEvents, webhooks } from "../db/schema.js";
 import { hasFileRefs } from "../connectors/file-args.js";
@@ -49,6 +50,7 @@ export function collectPrompt(id: string) {
     "Läs leif__story med id " + id + ", läs den primära originalkällan med web_fetch, jämför uppgifterna och kontrollera datum. Sök på ämnet med riks__search_articles. Vid dubblett, inaktuell nyhet eller osäkerhet, skapa inget och motivera kort.",
     "Läs riks__get_editorial_rules. Välj en relevant bild från riks__search_images. Prova flera enkla sökord vid behov, t.ex. sedlar för svensk ekonomi. Använd public_id direkt som image.src, bildens kredit som image.credit och beskrivande alt och bildtext. Skriv inte in en bild som saknar stöd.",
     "När text och bild är publiceringsklara, anropa riks__create_article EN gång med status draft, event_id exakt " + id + ", author_slug martin-larsson, image, image_ok true, kort saklig rubrik, ingress och färdig content_html med källstöd. Ange korrekt datum, aldrig en gammal händelse som pågående.",
+    newsImageRule,
     "Detta startar direktpublicering. Stringer läser tillbaka utkastet, publicerar det, kontrollerar synlighet och bild och uppdaterar Leif åt dig. Anropa inga andra skrivverktyg. Svara kort med länk och utfall efter kvittot.",
   ].join("\n");
 }
@@ -153,7 +155,7 @@ export function collectReceipt(name: string, args: Args, text: string, ownerId: 
           hashes: c.sources.map(s => newsSourceHash(s.url)).filter((s): s is string => !!s) } };
     }
     if (name === "riks__search_images" && Array.isArray(data.images)) {
-      const hashes = data.images.flatMap((i: Args) => typeof i.public_id === "string" && typeof i.credit === "string" &&
+      const hashes = data.images.flatMap((i: Args) => i.usable !== false && typeof i.public_id === "string" && typeof i.credit === "string" &&
         i.credit.trim() ? [picture(i.public_id, i.credit)] : []);
       return { ownerId, site: "riks", action: "inspect", article: "images", collect: { phase: "images", hashes } };
     }
@@ -234,7 +236,8 @@ export async function collectReview(db: DbOrTx, run: Run, ctx: CollectContext) {
 }
 export type CollectReview = NonNullable<Awaited<ReturnType<typeof collectReview>>>;
 
-export async function collectBlock(db: DbOrTx, inv: Invocation, tool: RegisteredTool, args: Args) {
+export async function collectBlock(db: DbOrTx, inv: Invocation, tool: RegisteredTool, args: Args,
+  illustration?: "preflight" | { src: string; credit: string }) {
   const ctx = await collectContext(db, { id: inv.runId, botId: inv.botId, threadId: inv.threadId }, inv.ownerId);
   if (!ctx || inv.preApproved || inv.humanSourceMessageId || inv.exchange || inv.untrustedMail || inv.skill ||
       hasFileRefs(args) || !collectNames.has(tool.name)) return "Collect-uppdraget är inte längre giltigt.";
@@ -264,10 +267,13 @@ export async function collectBlock(db: DbOrTx, inv: Invocation, tool: Registered
   if (!searches.length) return "Sök efter dubbletter med riks__search_articles och query.";
   if (searches.some(r => r.collect?.hashes?.includes(sha256(id)))) return "Kortet finns redan i Notisen.";
   const img = image.safeParse(args.image);
-  if (!img.success || !e.ok.some(r => r.collect?.phase === "images" && r.collect.hashes?.includes(picture(img.data.src, img.data.credit))))
+  const pending = illustration === "preflight" && args.image == null && args.image_ok === false;
+  const uploaded = illustration && illustration !== "preflight" && img.success &&
+    img.data.src === illustration.src && img.data.credit === illustration.credit && args.image_ok === true;
+  if (!pending && !uploaded && (!img.success || !e.ok.some(r => r.collect?.phase === "images" && r.collect.hashes?.includes(picture(img.data.src, img.data.credit)))))
     return "Välj en bild från riks__search_images med exakt public_id som src och bildens credit.";
   if (args.event_id !== id || args.status !== "draft" || args.author_slug !== "martin-larsson" ||
-      args.published_at != null || !args.content_html || !args.lede || args.image_ok === false)
+      args.published_at != null || !args.content_html || !args.lede || (!pending && args.image_ok === false))
     return "Använd status draft, event_id " + id + ", author_slug martin-larsson, image_ok true, lede och content_html. Utelämna published_at.";
 }
 

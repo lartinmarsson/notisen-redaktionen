@@ -50,6 +50,8 @@ import { checkedFacebookEdit } from "./relay-edit.js";
 import { removeByOwnerId } from "./relay-direct.js";
 import { newsDecision } from "./news-mandate.js";
 import { collectBlock } from "./collect.js";
+import { activeDesk } from "../automation/desk-access.js";
+import { missingPicture, preparePicture } from "./news-illustration.js";
 import { ownerRoutine, routineChange } from "./routine-directive.js";
 import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-authority.js";
 import { prepareMemoryCall } from "./tools/memory.js";
@@ -1090,8 +1092,14 @@ export class ToolGateway {
     const external = inv.tainted && tool.categories.some((c) => APPROVAL_CATEGORIES.includes(c));
     // Narrow, owner-pinned authorization for a scheduled news desk. Apply
     // the same target constraints even if no earlier call tainted the run.
+    const newDraft = tool.name === "riks__create_article" && tool.connector?.editorial === "riks.draft" &&
+      args.status === "draft" && !inv.humanSourceMessageId && !inv.preApproved && !withinLimits &&
+      (inv.collect || (inv.newsScoped && inv.exchange?.kind === "handoff"));
+    const desk = newDraft && missingPicture(args) ? await activeDesk(this.app) : undefined;
+    const draw = desk && desk.editor === inv.botId && desk.owner === inv.ownerId &&
+      desk.pins.riks__get_article?.split("/")[0] === tool.connector?.id && eff.rule === "allow";
     if (inv.collect) {
-      const why = await collectBlock(this.app.db, inv, tool, args);
+      const why = await collectBlock(this.app.db, inv, tool, args, draw ? "preflight" : undefined);
       if (why) {
         await this.recordImmediate(inv, tool, {}, "refused", why, "refused");
         return result(tool.name, "Fel: " + why);
@@ -1132,6 +1140,28 @@ export class ToolGateway {
       );
     }
     if (needsApproval && !inv.preApproved && !covered) return this.park(inv, tool, args, "rule");
+
+    // Nothing from another bot or a webhook can choose an upload destination,
+    // supply bytes or override a denied draft. Recheck after the model wait.
+    if (desk && draw && (news?.allow || inv.collect)) {
+      const valid = async (image?: { src: string; credit: string }) => {
+        const draft = image ? { ...args, image_ok: true, image } : args;
+        const rule = await this.effectiveRule(inv.botId, tool);
+        if (!rule.enabled || rule.rule !== "allow" || !tool.schema.safeParse(draft).success) return false;
+        return inv.collect ? !await collectBlock(this.app.db, inv, tool, draft, image ?? "preflight")
+          : !!(await newsDecision(this.app.db, inv, tool, draft))?.allow;
+      };
+      try {
+        const image = await preparePicture(this.app, inv, desk, tool.connector!.id, String(args.title ?? ""), valid);
+        if (!await valid(image)) throw new ToolError("Uppdraget eller kopplingen ändrades innan utkastet kunde sparas.");
+        args = { ...args, image, image_ok: true };
+      } catch (error) {
+        if (inv.signal.aborted) throw error;
+        const message = error instanceof ToolError ? error.message : "Bild saknas. Kunde inte bekräfta bildsteget.";
+        await this.recordImmediate(inv, tool, {}, "refused", message, "refused");
+        return result(tool.name, "Fel: " + message);
+      }
+    }
 
     if (tool.startsExchange) return this.startExchange(inv, tool, args, null);
     if (tool.startsHandoff) return this.startHandoff(inv, tool, args, null);

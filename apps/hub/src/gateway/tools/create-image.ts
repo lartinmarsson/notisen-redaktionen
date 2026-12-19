@@ -42,7 +42,7 @@ function imageLimit(until: number) {
 }
 
 /** The admin's image model with its provider, or a Swedish reason why there is none to use. */
-async function imageModel(ctx: ToolContext) {
+async function imageModel(ctx: Pick<ToolContext, "app">) {
   const { imageModelId } = await getSettings(ctx.app.db);
   if (!imageModelId) throw new ToolError(NO_MODEL);
   const [row] = await ctx.app.db
@@ -76,6 +76,15 @@ export const createImageTool = defineTool({
   statusLine: () => "Skapar en bild …",
   summarize: (a) => `Skapa en bild${a.format ? ` (${FORMAT_NAMES[a.format]})` : ""}: ${a.prompt}`,
   async execute(args, ctx) {
+    const image = await renderImage(ctx, args);
+    return storeImage(ctx, args.prompt, image);
+  },
+});
+
+// The news desk sends only newly rendered bytes to Bildnotisen. Share the
+// provider and its cooldown, without creating an attachment or reading a file.
+export async function renderImage(ctx: Pick<ToolContext, "app" | "signal">,
+  args: { prompt: string; format?: keyof typeof SIZES }) {
     const { model, provider } = await imageModel(ctx);
     const key = JSON.stringify([provider.id, provider.updatedAt.getTime(), model.id, model.name]);
     const pause = imagePauses.get(ctx.app);
@@ -101,6 +110,10 @@ export const createImageTool = defineTool({
       throw err;
     }
 
+    return image;
+}
+
+async function storeImage(ctx: ToolContext, prompt: string, image: Awaited<ReturnType<typeof renderImage>>) {
     const { dataDir } = ctx.app.config;
     const room = await checkRoom(dataDir, ctx.ownerId, ctx.app.config.workspace.maxTotalBytes, image.data.length);
     if (!room.ok) throw new ToolError(workspaceFullMessage(room.used, image.data.length, room.limit), { code: "workspace_full" });
@@ -112,7 +125,7 @@ export const createImageTool = defineTool({
     if (!(await realpath(dir)).startsWith((await realpath(root)) + path.sep)) {
       throw new ToolError("Mappen bilder i arbetsytan pekar utanför arbetsytan.");
     }
-    const name = `${new Date().toISOString().slice(0, 10)}-${imageSlug(args.prompt)}-${randomBytes(2).toString("hex")}.${image.ext}`;
+    const name = `${new Date().toISOString().slice(0, 10)}-${imageSlug(prompt)}-${randomBytes(2).toString("hex")}.${image.ext}`;
     await writeFile(path.join(dir, name), image.data);
     const shown = `/workspace/bilder/${name}`;
 
@@ -130,5 +143,4 @@ export const createImageTool = defineTool({
     });
     publishMessageCreated(ctx.app, { id: ctx.botId, ownerId: ctx.ownerId }, row);
     return `Bilden är sparad som ${shown} (${image.data.length} byte) och visas nu för ägaren i tråden. Du ser den inte själv; svara kort.`;
-  },
-});
+}

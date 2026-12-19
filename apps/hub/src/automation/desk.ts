@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { bots, events, suggestions, toolCalls } from "../db/schema.js";
 import { stockholmDate } from "../lib/time.js";
+import { pictureReview } from "../gateway/news-illustration.js";
 import { fallbackModelId, isDemoModel, loadUsableModel, quickCall, tierModelId } from "../engine/tiers.js";
 import { activeDesk, deskClient, type Call, type DeskGrant } from "./desk-access.js";
 import {
@@ -187,7 +188,7 @@ export async function deskTick(app: AppContext) {
     const signal = AbortSignal.timeout(90_000), call = deskClient(app, g, signal);
     const last = records.find(e => e.type === "front");
     const calls = await app.db.select({
-      ref: toolCalls.editorial, at: toolCalls.createdAt,
+      ref: toolCalls.editorial, at: toolCalls.createdAt, runId: toolCalls.runId,
       id: sql<string>`${toolCalls.arguments}->>'id'`, top: sql<string>`${toolCalls.arguments}->>'top'`, tool: toolCalls.tool
     })
       .from(toolCalls).where(and(eq(toolCalls.botId, g.editor), eq(toolCalls.outcome, "ok"),
@@ -229,6 +230,12 @@ export async function deskTick(app: AppContext) {
           let step = "hämtning av artikeln";
           try {
             const a = await readArticle(call, id);
+            const own = pubs.find(c => c.ref!.article === id);
+            if (own && (!a.image_ok || !a.image?.src)) {
+              await pictureReview(app, g, own.runId, a.title,
+                "Artikeln är publicerad men en synlig huvudbild kunde inte bekräftas. " + a.url)
+                .catch(() => console.warn("Kunde inte skapa en uppföljning för den saknade huvudbilden."));
+            }
             step = "nyhetsbedömning";
             const review = await judge(app, g, a, signal, save);
             reviews.set(a.id, review);
