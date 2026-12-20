@@ -9,7 +9,21 @@ import { webFetchTool, newsSourceHash } from "../src/gateway/tools/web-fetch.js"
 import { sha256 } from "../src/lib/crypto.js";
 import { startHub } from "./support/harness.js";
 import { illustrator } from "./support/illustrator.js";
-import { uploadedId } from "../src/gateway/news-illustration.js";
+import { mapPlace, uploadedId } from "../src/gateway/news-illustration.js";
+import * as maps from "../src/gateway/tools/create-map.js";
+import { TINY_PNG_B64 } from "./support/fake-openai.js";
+
+it("only maps an unambiguous public locality requested for this headline", () => {
+  const title = "Vägen mellan Växjö och Finnerödja";
+  expect(mapPlace(title, ["landsväg", "Karta Finnerödja"])).toBe("Finnerödja");
+  for (const q of [["karta Växjö", "karta Finnerödja"], ["karta Finnerödja 12"], ["karta Örebro"], ["karta Väx"]])
+    expect(mapPlace(title, q)).toBeNull();
+  const village = { name: "Finnerödja", addresstype: "village" };
+  expect(maps.singleLocality([village], "Finnerödja")).toBe(true);
+  expect(maps.singleLocality([village, village], "Finnerödja")).toBe(false);
+  expect(maps.singleLocality([village], "Växjö")).toBe(false);
+  expect(maps.singleLocality([{ ...village, addresstype: "road" }], "Finnerödja")).toBe(false);
+});
 
 it("accepts only unambiguous editorial upload receipts", () => {
   const src = "images/editorial/Gaza_1";
@@ -43,7 +57,8 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
   const writes: string[] = [];
   const fixtures: string[] = [];
   let sketch: Awaited<ReturnType<typeof illustrator>> | undefined;
-  const art = { src: "images/editorial/first", credit: "Illustrationsbild: Bildnotisen" };
+  const art = { src: "images/editorial/first", credit: "Illustration: Notisen (AI-genererad)" };
+  const cartography = vi.spyOn(maps, "renderLocalityMap").mockResolvedValue(null);
   let id = "", article = "", live = false, done = false;
   const source = vi.spyOn(webFetchTool, "execute").mockImplementation(async (_args, ctx) => ({
     text: "Kontrollerade uppgifter.", imageIds: [],
@@ -61,7 +76,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       writes.push(name);
       return reply(id === "sty_broken" ? { ok: false } : { public_id: art.src });
     }
-    if (name === "create_article" && id === "sty_sketch") expect(args).toMatchObject({ image: art, image_ok: true });
+    if (name === "create_article" && writes.includes("upload_image")) expect(args).toMatchObject({ image: art, image_ok: true });
     if (name === "story" && id === "sty_unread") return reply({ error: "unavailable" });
     if (name === "story") return reply({ id, status: done ? "published" : "collect", newsvalue: 70,
       risk: { needs_human: ["sty_manual", "sty_compact"].includes(id) || (id === "sty_late" && writes.includes("create_article")) },
@@ -69,7 +84,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
     if (name === "search_images") return reply({ images: [{ public_id: image.src, credit: image.credit }] });
     if (name === "search_articles") return reply({ articles: id === "sty_existing" ? [{ event_id: id }] : [] });
     if (name === "get_article") return reply({ article: { id: article, title: "Test", sources: [{ url }], status: live ? "published" : "draft", event_id: id,
-      category: "ekonomi", author_slug: "martin-larsson", image_ok: true, image: id === "sty_lost" ? null : id === "sty_sketch" ? art : image,
+      category: "ekonomi", author_slug: "martin-larsson", image_ok: true, image: id === "sty_lost" ? null : writes.includes("upload_image") ? art : image,
       visible_to_readers: live && id !== "sty_invisible", url: "https://notisen.se/ekonomi/bank" } });
     writes.push(name);
     if (name === "create_article") return reply({ article: { id: article, status: "draft" } });
@@ -101,8 +116,13 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
     }
     const task = "Läs verifierade händelser för Notisen";
     const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ name, args }] });
-    for (const scenario of ["success", "missing", "lost", "invisible", "nosync", "existing", "wrong", "stalled", "sketch", "broken", "repeat", "limit"]) {
-      const illustrate = ["sketch", "broken", "repeat", "limit"].includes(scenario);
+    for (const scenario of ["success", "missing", "lost", "invisible", "nosync", "existing", "wrong", "stalled", "sketch", "map", "fallback", "broken", "repeat", "limit"]) {
+      const location = scenario === "map" || scenario === "fallback";
+      const illustrate = location || ["sketch", "broken", "repeat", "limit"].includes(scenario);
+      cartography.mockClear();
+      art.credit = scenario === "map" ? "© OpenStreetMap contributors" : "Illustration: Notisen (AI-genererad)";
+      if (scenario === "map") cartography.mockResolvedValueOnce(Buffer.from(TINY_PNG_B64, "base64"));
+      if (scenario === "fallback") cartography.mockRejectedValueOnce(new Error("Map unavailable"));
       if (scenario === "sketch") sketch = await illustrator(t, owner, bot.id, fixtures[1]!);
       if (scenario === "limit") sketch!.render.mockRejectedValueOnce(new Error("HTTP 429"));
       sketch?.render.mockClear();
@@ -113,9 +133,9 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       const { webhook, secret } = (await owner.post("/bots/" + bot.id + "/webhooks", { name: id, task })).body;
       await grantCollect(db, { ownerId: owner.user.id, botId: bot.id, hookId: webhook.id, automatic: true, taskHash: sha256(task) });
       const publish = () => t.script.push(call("leif__story", { id }), call("web_fetch", { url }), call("riks__search_articles", { query: "bank" }),
-        call("riks__search_images", { query: "bank" }), ...(illustrate ? [call("riks__search_images", { query: scenario === "repeat" ? " Bank " : "sedlar" })] : []),
+        call("riks__search_images", { query: "bank" }), ...(illustrate ? [call("riks__search_images", { query: location ? "karta Växjö" : scenario === "repeat" ? " Bank " : "sedlar" })] : []),
         call("riks__create_article", { event_id: scenario === "wrong" ? "sty_fake" : id,
-          title: "Test", lede: "En nyhet", content_html: "<p>Artikel</p>", status: "draft", image_ok: !illustrate,
+          title: location ? "Test i Växjö" : "Test", lede: "En nyhet", content_html: "<p>Artikel</p>", status: "draft", image_ok: !illustrate,
           author_slug: "martin-larsson", image: illustrate || scenario === "missing" ? null : image }), { text: "Klar" });
       if (scenario === "stalled") t.script.push(call("leif__story", { id }), { text: "Signaturen kunde inte verifieras." });
       else publish();
@@ -133,10 +153,11 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       const calls = await db.select().from(toolCalls).where(eq(toolCalls.runId, rows[0]!.runId!));
       const debug = JSON.stringify(calls.map(c => [c.tool, c.outcome, c.error, c.editorial?.collect?.phase]));
       if (illustrate) {
-        expect(writes, debug).toEqual(scenario === "sketch" ? ["upload_image", "create_article", "publish_article", "set_status"]
+        expect(writes, debug).toEqual(location || scenario === "sketch" ? ["upload_image", "create_article", "publish_article", "set_status"]
           : scenario === "broken" ? ["upload_image"] : []);
-        expect(sketch!.render).toHaveBeenCalledTimes(scenario === "repeat" ? 0 : 1);
-        expect(done).toBe(scenario === "sketch");
+        expect(cartography).toHaveBeenCalledTimes(location ? 1 : 0);
+        expect(sketch!.render).toHaveBeenCalledTimes(scenario === "repeat" || scenario === "map" ? 0 : 1);
+        expect(done).toBe(location || scenario === "sketch");
         const cards = await db.select().from(suggestions).where(eq(suggestions.dedupeKey, "desk-image:" + rows[0]!.runId));
         expect(cards).toHaveLength(["broken", "limit"].includes(scenario) ? 1 : 0);
         expect(JSON.stringify(calls)).not.toContain("base64,");

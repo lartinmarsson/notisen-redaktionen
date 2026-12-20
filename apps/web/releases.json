@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.52",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-20",
+    "title": "Besvara flera felanmälningar i följd",
+    "changes": [
+      "När boten arbetar kan du fortsätta med nästa felanmälan i Väntar på dig. Varje uppdrag sparas med rätt ärende och tas i turordning.",
+      "När bildbanken saknar ett passande motiv kan Ricke välja en översiktskarta över en svensk ort. Om kartan inte passar eller orten är osäker används en blyertsskiss."
+    ]
+  },
+  {
     "version": "0.1.51",
     "desktopVersion": "0.1.3",
     "date": "2026-12-19",

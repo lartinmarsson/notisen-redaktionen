@@ -9,9 +9,10 @@ import { stockholmDate } from "../lib/time.js";
 import { botBlockReason } from "../services/bots.js";
 import type { Invocation } from "./gateway.js";
 import { renderImage } from "./tools/create-image.js";
+import { renderLocalityMap } from "./tools/create-map.js";
 import { ToolError } from "./types.js";
 
-const credit = "Illustrationsbild: Bildnotisen";
+const pencilCredit = "Illustration: Notisen (AI-genererad)";
 const key = "notisen.illustration.";
 type Args = Record<string, unknown>;
 export const missingPicture = (a: Args) => a.image == null || a.image_ok === false ||
@@ -50,7 +51,21 @@ export function uploadedId(raw: unknown) {
   return [...ids][0]!;
 }
 
-async function access(app: AppContext, g: DeskGrant) {
+// Only ask for a locality explicitly chosen in the editor's own successful
+// image searches. Send the public place name alone, never the draft.
+export function mapPlace(title: string, searches: string[]) {
+  const places = new Set<string>();
+  const words = title.normalize("NFC").toLowerCase().split(/[^\p{L}-]+/u);
+  for (const q of searches) {
+    const place = /^karta ([\p{L}][\p{L}-]{1,39})$/iu.exec(q.trim().normalize("NFC"))?.[1]?.toLowerCase();
+    if (place && words.includes(place)) places.add(place);
+  }
+  if (places.size !== 1) return null;
+  const place = [...places][0]!;
+  return place[0]!.toUpperCase() + place.slice(1);
+}
+
+async function access(app: AppContext, g: DeskGrant, toolName: "create_image" | "create_map") {
   const current = await activeDesk(app);
   if (current?.editor !== g.editor || current.owner !== g.owner || current.since !== g.since ||
     current.pins.riks__get_article !== g.pins.riks__get_article) throw Error("Desk changed");
@@ -60,7 +75,7 @@ async function access(app: AppContext, g: DeskGrant) {
   const uploader = team.find(b => b.name === "Ralle Redaktör");
   if (team.length !== 2 || !editor || !uploader || editor.autonomy !== "free" || uploader.autonomy !== "free" ||
     await botBlockReason(app.db, editor) || await botBlockReason(app.db, uploader)) throw Error("Desk unavailable");
-  const draw = app.tools.get("create_image");
+  const draw = app.tools.get(toolName);
   const conn = await app.connectors.resolveForBot(uploader.id, g.owner, "bildhantering__upload_image");
   if (!draw || !conn || conn.refusal || conn.needsAuth || !conn.tool.reviewed ||
     conn.tool.connector?.editorial !== "bild.upload" || !conn.tool.connector.reviewedHash ||
@@ -95,10 +110,11 @@ export async function pictureReview(app: AppContext, g: DeskGrant, runId: string
 // it. A timed-out upload is ambiguous. Never repeat it or emit a bare draft.
 export async function preparePicture(app: AppContext, inv: Invocation, g: DeskGrant, connector: string, title: string,
   stillAuthorized: () => Promise<boolean>) {
-  const searches = await app.db.select({ q: sql<string>`${toolCalls.arguments}->>'query'` }).from(toolCalls)
+  const searches = await app.db.select({ q: sql<string | null>`${toolCalls.arguments}->>'query'` }).from(toolCalls)
     .where(and(eq(toolCalls.runId, inv.runId), eq(toolCalls.botId, g.editor), eq(toolCalls.connectorId, connector),
       eq(toolCalls.tool, "riks__search_images"), eq(toolCalls.outcome, "ok")));
-  if (new Set(searches.map(s => s.q?.trim().toLowerCase()).filter(Boolean)).size < 2)
+  const queries = [...new Set(searches.map(s => s.q?.trim().toLowerCase() ?? "").filter(Boolean))];
+  if (queries.length < 2)
     throw new ToolError("Sök först med två olika motiv i riks__search_images. Om inget passar, skicka samma utkast med image null och image_ok false.");
   const ref = { ownerId: g.owner, botId: g.editor, actorType: "system" as const, objectType: "run", objectId: inv.runId };
   const acquired = await app.db.transaction(async tx => {
@@ -112,9 +128,18 @@ export async function preparePicture(app: AppContext, inv: Invocation, g: DeskGr
   if (!acquired) throw new ToolError("Illustrationen har redan påbörjats. Gör inget nytt försök i uppdraget.");
   let stage = "behörighetskontrollen för Ricke och Ralle";
   try {
-    const actor = await access(app, g);
+    const place = mapPlace(title, queries);
+    // Nothing has been uploaded yet. Unavailable tiles, an ambiguous location
+    // or a disabled map tool can safely fall through to a separate pencil job.
+    const map = place && await access(app, g, "create_map").then(async actor => {
+      const signal = AbortSignal.any([inv.signal, AbortSignal.timeout(18_000)]);
+      const data = await renderLocalityMap({ app, signal }, place);
+      return data ? { actor, data, place } : null;
+    }).catch(() => null);
+    inv.signal.throwIfAborted();
+    const actor = map ? map.actor : await access(app, g, "create_image");
     stage = "bildgenereringen";
-    const image = await renderImage({ app, signal: inv.signal }, { format: "landscape", prompt: pencilPrompt(title) });
+    const image = map || await renderImage({ app, signal: inv.signal }, { format: "landscape", prompt: pencilPrompt(title) });
     inv.signal.throwIfAborted();
     // Bildnotisen keeps JPEG at <=1600 px. Avoid sending multi-megabyte PNGs
     // over MCP, where earlier uploads timed out without a receipt.
@@ -122,17 +147,19 @@ export async function preparePicture(app: AppContext, inv: Invocation, g: DeskGr
     const bytes = await sharp(image.data, { limitInputPixels: 24_000_000 }).rotate().flatten({ background: "white" })
       .resize({ width: 1600, withoutEnlargement: true }).jpeg({ quality: 91 }).toBuffer();
     stage = "kontrollen före uppladdning";
-    const { pin, conn } = await access(app, g);
+    const { pin, conn } = await access(app, g, map ? "create_map" : "create_image");
     if (pin !== actor.pin || !await stillAuthorized()) throw Error("Changed grant");
-    const caption = "Blyertsillustration. Motivet är generellt och visar inte den aktuella händelsen.";
-    const alt = "Blyertsskiss till nyheten ”" + title.slice(0, 200) + "”.";
+    const credit = map ? "© OpenStreetMap contributors" : pencilCredit;
+    const caption = map ? "Översiktskarta över " + map.place + ". Nålen markerar orten, inte en exakt händelseplats."
+      : "Blyertsillustration. Motivet är generellt och visar inte den aktuella händelsen.";
+    const alt = map ? "Översiktskarta över " + map.place + "." : "Blyertsskiss till nyheten ”" + title.slice(0, 200) + "”.";
     const payload = { byline: credit, provider: "Bildnotisen", caption, alt,
       image_base64: "data:image/jpeg;base64," + bytes.toString("base64") };
     if (!conn.tool.schema.safeParse(payload).success) throw Error("Invalid schema");
     stage = "uppladdningen till Bildnotisen";
     const src = uploadedId(await app.connectors.pool.callTool(conn.connector.id, g.owner, "upload_image", payload,
       AbortSignal.any([inv.signal, AbortSignal.timeout(45_000)]), undefined, conn.connector.configVersion));
-    await app.db.insert(events).values({ ...ref, type: key + "uploaded", payload: { src, uploader: actor.uploader } });
+    await app.db.insert(events).values({ ...ref, type: key + "uploaded", payload: { src, uploader: actor.uploader, kind: map ? "map" : "pencil" } });
     return { src, alt, credit, caption };
   } catch (e) {
     const why = "Bild saknas. Fel vid " + stage + "." +

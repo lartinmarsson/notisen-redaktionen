@@ -459,9 +459,10 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
         throw badRequest("Artikeln eller anmälan har ändrats. Inget har skrivits över. Välj Övrigt för en ny granskning.");
       }
     }
-    const result = "Ditt uppdrag har skickats. Du får besked här i chatten.";
-    const decision = { ...card, selected: choice, result };
-    const started = await app.engine.handleUserMessage(person, bot, { text, replyToId: messageId }, async (tx, decisionRunId) => {
+    const decision = { ...card, selected: choice, result: "" };
+    const started = await app.engine.handleUserMessage(person, bot, { text, replyToId: messageId }, async (tx, decisionRunId, queued) => {
+      const result = (queued ? "Uppdraget lades i kö." : "Ditt uppdrag har skickats.") + " Du får besked i botens chatt.";
+      decision.result = result;
       const currentGrant = await reportGrant(tx, run, ownerId);
       if (currentGrant?.mode !== "review" || currentGrant.since !== row.payload.since)
         throw badRequest("Granskningen har ändrats.");
@@ -473,7 +474,7 @@ export async function decideReport(app: AppContext, ownerId: string, botId: stri
         .where(and(eq(messages.id, messageId), eq(messages.senderBotId, botId), eq(messages.runId, run.id))).returning();
       if (!updated) throw notFound("Ärendet");
     });
-    if (!started.runId || started.steered) throw badRequest("Kunde inte starta ett eget uppdrag.");
+    if (!decision.result || started.steered) throw badRequest("Kunde inte spara ett eget uppdrag.");
     const [updated] = await app.db.select().from(messages).where(eq(messages.id, messageId));
     if (updated) publishMessageCompleted(app, { id: botId, ownerId }, updated);
     return { decision };

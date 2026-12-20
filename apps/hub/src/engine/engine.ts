@@ -325,7 +325,7 @@ export class RunEngine implements AgentEngine {
    * separate mandate, so private chat waits for its own turn. Never two active runs per thread.
    */
   async handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
-    claimDecision?: (tx: DbOrTx, runId: string) => Promise<void>): Promise<HandleMessageResult> {
+    claimDecision?: (tx: DbOrTx, runId: string, queued: boolean) => Promise<void>): Promise<HandleMessageResult> {
     const { db } = this.app;
     const threadId = await privateThreadId(db, bot.id);
     const reopened = claimDecision ? new Set<string>() : await this.closeOpenApprovals(threadId, bot);
@@ -357,16 +357,28 @@ export class RunEngine implements AgentEngine {
             .where(and(eq(runs.threadId, threadId), inArray(runs.status, ACTIVE)))
             .for("update");
           // A skill or a decision starts fresh, never as steering.
-          if (active && (input.skillId || claimDecision)) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
+          if (active && input.skillId) throw new AppError(409, "bot_busy", "Boten arbetar redan med ett uppdrag i tråden. Vänta tills det är klart.");
           const ownerChat = bot.ownerId === user.id && !input.skillId && !claimDecision;
           const waiting = and(eq(runQueue.threadId, threadId), eq(runQueue.botId, bot.id),
             eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting"));
           // The previous run can be complete while its end hooks are still
           // running. Lock the same first DM as drain() so a follow-up cannot
           // overtake its question in that gap, even with concurrent drains.
-          const [pending] = !active && ownerChat ? await tx.select({ id: runQueue.id })
+          const [pending] = !active && (ownerChat || claimDecision) ? await tx.select({ id: runQueue.id })
             .from(runQueue).where(waiting).orderBy(asc(runQueue.createdAt), asc(runQueue.id))
             .limit(1).for("update") : [];
+          if (claimDecision && (active || pending)) {
+            if (await this.blockReason(tx, bot))
+              throw new AppError(409, "bot_busy", "Boten kan inte starta uppdraget nu. Ditt val finns kvar.");
+            // Reserve the identity here so the case, instruction and future run
+            // stay bound across restarts without creating a second active run.
+            const runId = randomUUID();
+            const message = await insertMessageRow(tx, base);
+            await tx.insert(runQueue).values({ botId: bot.id, threadId, messageId: message.id,
+              trigger: "message", runId, createdAt: sql`clock_timestamp()` });
+            await claimDecision(tx, runId, true);
+            return { message, runId: null, steered: false, blocked: null, start: false, drain: !active };
+          }
           if (pending || (ownerChat && active && separateOwnerChat(active) && active.botId === bot.id &&
               active.status !== "waiting_approval" && !reopened.has(active.id))) {
             if (!STOP_WORDS.test(input.text)) {
@@ -376,7 +388,7 @@ export class RunEngine implements AgentEngine {
               return { message, runId: null, steered: false, blocked: null, start: false, drain: !active };
             }
             // An explicit interruption must still reach the current job immediately.
-            await tx.update(runQueue).set({ status: "cancelled" }).where(waiting);
+            await tx.update(runQueue).set({ status: "cancelled" }).where(and(waiting, isNull(runQueue.runId)));
           }
           if (active) {
             const message = await insertMessageRow(tx, { ...base, runId: active.id, steered: true });
@@ -407,7 +419,7 @@ export class RunEngine implements AgentEngine {
             .returning();
           const message = await insertMessageRow(tx, { ...base, runId: run!.id });
           await tx.update(runs).set({ triggerMessageId: message.id }).where(eq(runs.id, run!.id));
-          await claimDecision?.(tx, run!.id);
+          await claimDecision?.(tx, run!.id, false);
           return { message, runId: run!.id, steered: false, blocked: null, start: true };
         });
         break;
@@ -789,13 +801,18 @@ export class RunEngine implements AgentEngine {
         // A burst of private follow-ups ("Nu!", "lagt till dom nu") starts one
         // owner task. No routine IDs, approval state or model context are inherited.
         const ownerChat = queued && !group && item.trigger === "message";
-        const pending = ownerChat ? await tx.select({ id: runQueue.id, messageId: messages.id, important: messages.important })
+        const waitingMessages = ownerChat ? await tx.select({ id: runQueue.id, messageId: messages.id,
+          important: messages.important, reserved: runQueue.runId })
           .from(runQueue).innerJoin(messages, eq(messages.id, runQueue.messageId))
           .where(and(eq(runQueue.botId, bot.id), eq(runQueue.threadId, threadId), eq(runQueue.status, "waiting"),
             eq(runQueue.trigger, "message"), eq(messages.threadId, threadId), eq(messages.senderType, "user"),
             eq(messages.senderUserId, bot.ownerId), eq(messages.kind, "chat"), eq(messages.status, "complete"),
             eq(messages.steered, false), eq(messages.superseded, false), isNull(messages.slack), isNull(messages.runId)))
           .orderBy(asc(runQueue.createdAt), asc(runQueue.id)).for("update") : [];
+        // Only consecutive ordinary messages can share a turn. A decision is
+        // always a single independent task, even between two bursts of chat.
+        const firstCard = waitingMessages.findIndex(m => m.reserved !== null);
+        const pending = firstCard < 0 ? waitingMessages : waitingMessages.slice(0, firstCard || 1);
         if (ownerChat && pending[0]?.id !== queued.id) {
           await cancel();
           return { removed: true };
@@ -812,7 +829,7 @@ export class RunEngine implements AgentEngine {
             threadId,
             trigger: item.trigger,
             ...(source?.important || pending.some(m => m.important) ? { important: true } : {}),
-            ...(ownerChat ? { requestedTier: item.requestedTier } : {}),
+            ...(ownerChat ? { requestedTier: item.requestedTier, id: queued.runId ?? undefined } : {}),
             triggerMessageId: item.messageId,
             exchangeId: item.exchangeId,
             boardPostId: item.boardPostId,
@@ -3330,7 +3347,8 @@ export class RunEngine implements AgentEngine {
       if (separateOwnerChat(run) && (end.reason === "user" || end.reason === "emergency")) {
         await tx.update(runQueue).set({ status: "cancelled" }).where(and(
           eq(runQueue.threadId, run.threadId), eq(runQueue.botId, run.botId),
-          eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting")));
+          eq(runQueue.trigger, "message"), eq(runQueue.status, "waiting"),
+          end.reason === "user" ? isNull(runQueue.runId) : undefined));
       }
       const blocked = end.status === "failed" && (run.trigger === "handoff" || run.trigger === "exchange")
         ? await completionFailure(tx, run) : null;

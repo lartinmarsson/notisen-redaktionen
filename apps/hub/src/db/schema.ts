@@ -1086,6 +1086,7 @@ export const runQueue = pgTable(
     boardTriggerEventId: uuid("board_trigger_event_id"),
     connectorTriggerEventId: uuid("connector_trigger_event_id"),
     status: text("status").$type<"waiting" | "started" | "cancelled">().notNull().default("waiting"),
+    /** A waiting private card reserves its own future run ID when the decision is saved. */
     runId: uuid("run_id"),
     createdAt: createdAt(),
     startedAt: ts("started_at"),

@@ -113,11 +113,12 @@ function geocodeTurn<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>
   return turn;
 }
 
-const policyOf = (ctx: ToolContext) => ({ allowLoopback: ctx.app.config.webFetchAllowLoopback });
+type MapContext = Pick<ToolContext, "app" | "signal">;
+const policyOf = (ctx: MapContext) => ({ allowLoopback: ctx.app.config.webFetchAllowLoopback });
 
-async function geocode(place: string, ctx: ToolContext): Promise<Place | null> {
+async function geocode(place: string, ctx: MapContext, localityOnly = false): Promise<Place | null> {
   const base = ctx.app.config.mapGeocodeUrl;
-  const key = `${base} ${place.toLowerCase().replace(/\s+/g, " ")}`;
+  const key = `${base} ${localityOnly ? "se-locality" : "any"} ${place.toLowerCase().replace(/\s+/g, " ")}`;
   const known = recall(places, key, PLACE_TTL_MS);
   if (known !== undefined) return known;
   return geocodeTurn(ctx.signal, async () => {
@@ -127,7 +128,8 @@ async function geocode(place: string, ctx: ToolContext): Promise<Place | null> {
     const url = new URL(base);
     url.searchParams.set("q", place);
     url.searchParams.set("format", "jsonv2");
-    url.searchParams.set("limit", "1");
+    url.searchParams.set("limit", localityOnly ? "2" : "1");
+    if (localityOnly) url.searchParams.set("countrycodes", "se");
     url.searchParams.set("accept-language", "sv");
     let body: Buffer;
     try {
@@ -153,7 +155,7 @@ async function geocode(place: string, ctx: ToolContext): Promise<Place | null> {
     }
     if (!Array.isArray(list)) throw new ToolError("Platssökningen svarade inte som väntat. Ange lat och lon i stället.");
     const first = list[0] as { lat?: unknown; lon?: unknown; display_name?: unknown; boundingbox?: unknown } | undefined;
-    if (!first) {
+    if (!first || (localityOnly && !singleLocality(list, place))) {
       keep(places, key, null, MAX_PLACES);
       return null;
     }
@@ -176,7 +178,22 @@ async function geocode(place: string, ctx: ToolContext): Promise<Place | null> {
   });
 }
 
-async function fetchTile(t: PlannedTile, ctx: ToolContext): Promise<Buffer> {
+// An overview for a public article must not label a street, search result
+// for a namesake, or a specific accident location as the reported scene.
+export function singleLocality(matches: unknown[], place: string) {
+  const result = z.object({ name: z.string(), addresstype: z.enum(["city", "town", "village"]) }).safeParse(matches[0]);
+  return matches.length === 1 && result.success && result.data.name.toLowerCase() === place.toLowerCase();
+}
+
+export async function renderLocalityMap(ctx: MapContext, place: string) {
+  if (!await canDrawText()) return null;
+  const spot = await geocode(place, ctx, true);
+  if (!spot || spot.lat < 55 || spot.lat > 70 || spot.lon < 10 || spot.lon > 25) return null;
+  const plan = planMap(spot.lat, spot.lon, 9, MAP_WIDTH, MAP_HEIGHTS["16:9"]);
+  return renderMap(plan, await fetchTiles(plan, ctx), place);
+}
+
+async function fetchTile(t: PlannedTile, ctx: MapContext): Promise<Buffer> {
   const url = ctx.app.config.mapTileUrl.replace("{z}", String(t.z)).replace("{x}", String(t.x)).replace("{y}", String(t.y));
   const known = recall(tiles, url, TILE_TTL_MS);
   if (known) return known;
@@ -193,7 +210,7 @@ async function fetchTile(t: PlannedTile, ctx: ToolContext): Promise<Buffer> {
 }
 
 /** The plan's tiles, TILE_CONCURRENCY at a time. One tile that cannot be fetched fails the map: no holes. */
-async function fetchTiles(plan: MapPlan, ctx: ToolContext): Promise<Map<string, Buffer>> {
+async function fetchTiles(plan: MapPlan, ctx: MapContext): Promise<Map<string, Buffer>> {
   const wanted = [...new Map(plan.tiles.map((t) => [tileKey(t), t])).values()];
   const got = new Map<string, Buffer>();
   let failed = false;

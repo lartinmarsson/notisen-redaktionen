@@ -5,10 +5,10 @@ import type { ReportInput } from "../src/automation/report-input.js";
 import { reportGrant, type ReportMandate } from "../src/automation/report-mandate.js";
 import { processReports } from "../src/automation/reports.js";
 import { routineFacts } from "../src/automation/routine-facts.js";
-import { bots, messages, reportCases, routineRuns, routines, runs } from "../src/db/schema.js";
+import { bots, messages, reportCases, routineRuns, routines, runQueue, runs } from "../src/db/schema.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
 import * as reports from "../src/automation/reports.js";
-import { reportTakedown } from "../src/automation/report-context.js";
+import { reportContext, reportTakedown } from "../src/automation/report-context.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
 
@@ -183,8 +183,6 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   for (const invalid of ["  ", "x".repeat(1501)]) expect((await f.decision(owner, id, "other", invalid)).status).toBe(400);
   expect((await f.decision(owner, id, "unpublish")).status).toBe(400);
   expect((await f.decision(owner, id, "apply", "Gör något annat")).status).toBe(400);
-  // The card must not steer or close an active turn.
-  if (choice !== "leave") expect((await f.decision(owner, id, choice, instruction)).status).toBe(409);
   expect((await f.cases())[0]?.phase).toBe("waiting");
   await db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
   const result = await f.decision(owner, id, choice, instruction);
@@ -209,6 +207,62 @@ it.each(["apply", "leave", "other"])("read-only review gives three choices and h
   }
   expect(f.writes()).toEqual([]);
   expect(f.report.status).toBe("pending");
+});
+
+it("queues independent decisions around ordinary messages, preserves order on recovery and binds Other only to its own report", async () => {
+  const f = await setup({ review: true });
+  const { db, engine } = t.hub.ctx;
+  f.fakeGateway();
+  const queue = () => db.select().from(runQueue).where(eq(runQueue.botId, f.botId)).orderBy(runQueue.createdAt);
+  const ids = [];
+  for (let i = 0; i < 3; i++) {
+    f.report.id = randomUUID();
+    f.article.id = randomUUID();
+    const ts = "1797451254.39794" + i;
+    await f.process({ ...f.input, ts, link: f.input.link.slice(0, -1) + i });
+    const row = (await f.cases()).find(c => c.reportId === f.report.id)!;
+    ids.push({ card: row.messageId!, reportId: f.report.id, articleId: f.article.id });
+  }
+  const first = ids[0]!, last = ids[2]!;
+  const command = "Avvisa felanmälan i HUB.";
+  const one = await f.decision(owner, first.card, "other", command);
+  expect(one.status).toBe(200);
+  expect(one.body.decision.result).toContain("i kö");
+  expect((await f.decision(owner, first.card, "other", command)).body).toEqual(one.body);
+  expect((await f.decision(owner, first.card, "other", "Annat")).status).toBe(400);
+  expect((await owner.get("/inbox")).body.items).not.toContainEqual(expect.objectContaining({ messageId: first.card }));
+  expect((await f.decision(owner, ids[1]!.card, "leave")).status).toBe(200);
+  // Two ordinary chat messages between the cards still belong together.
+  const chat = [];
+  for (const text of ["Ny fråga", "Med ett tillägg"]) {
+    const [msg] = await db.insert(messages).values({ threadId: f.run.threadId, senderType: "user", senderUserId: owner.user.id, text }).returning();
+    chat.push(msg!.id);
+    await db.insert(runQueue).values({ botId: f.botId, threadId: f.run.threadId, trigger: "message", messageId: msg!.id });
+  }
+  expect((await f.decision(owner, last.card, "apply")).body.decision.result).toContain("i kö");
+  const waiting = await queue();
+  expect(waiting.map(m => m.status)).toEqual(Array(4).fill("waiting"));
+  expect(waiting.map(m => m.runId)).toEqual([expect.any(String), null, null, expect.any(String)]);
+  expect(await db.select().from(messages).where(and(eq(messages.runId, f.run.id), eq(messages.senderType, "user")))).toHaveLength(0);
+  await db.update(runs).set({ status: "completed" }).where(eq(runs.id, f.run.id));
+  const start = t.script.requests.length;
+  for (let i = 0; i < 3; i++) t.script.push({ text: "Kontroll " + i + " klar." });
+  await Promise.all([engine.drainAll(), engine.drainAll()]);
+  await engine.idle();
+  const rows = await queue();
+  expect(rows.map(m => m.status)).toEqual(Array(4).fill("started"));
+  const tasks = rows.map(m => m.runId!);
+  expect(new Set(tasks).size).toBe(3);
+  expect(tasks).toEqual([waiting[0]!.runId, tasks[1], tasks[1], waiting[3]!.runId]);
+  expect(rows.slice(1, 3).map(m => m.messageId)).toEqual(chat);
+  expect(await reportContext(db, tasks[0]!)).toMatchObject({ reportId: first.reportId, article: { id: first.articleId } });
+  for (const id of tasks.slice(1)) expect(await reportContext(db, id)).toBeNull();
+  const calls = t.script.requests.slice(start);
+  expect(JSON.stringify(calls[0])).toContain(command);
+  expect(JSON.stringify(calls[0])).not.toContain(last.articleId);
+  expect(JSON.stringify(calls[1])).toContain("Med ett tillägg");
+  expect(JSON.stringify(calls[2])).toContain(last.articleId);
+  expect(f.writes()).toEqual([]);
 });
 
 it("keeps a takedown decision separate from an uncertain factual claim and carries the correct case into the model", async () => {

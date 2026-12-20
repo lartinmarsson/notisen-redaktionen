@@ -8,15 +8,18 @@ import { api, errorMessage } from "@/lib/api";
 import { qk, refresh, storeReportDecision } from "@/lib/queries";
 import { Button } from "../ui/button";
 import { TextArea } from "../ui/field";
+import { useToast } from "../ui/toast";
 import { Markdown } from "./markdown";
 
 /** Options come exclusively from the report record. Never interpret chat text as a command. */
-export function ReportDecisionCard({ botId, messageId, decision }: {
+export function ReportDecisionCard({ botId, messageId, decision, inInbox = false }: {
   botId: string;
   messageId: string;
   decision: ReportDecision;
+  inInbox?: boolean;
 }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -47,6 +50,9 @@ export function ReportDecisionCard({ botId, messageId, decision }: {
       if (!updated.selected && !(choice === "draft" && updated.draft) &&
           !(choice === "check_comment" && updated.options.some(o => o.id === "hide_comment"))) throw new Error("Missing decision");
       storeReportDecision(qc, botId, messageId, updated);
+      // The inbox removes the answered card immediately. Keep its receipt visible.
+      if (inInbox && custom && updated.selected && updated.result && (choice === "apply" || choice === "other"))
+        toast.info(updated.result);
       if (choice === "check_comment") await refresh(qc, { queryKey: qk.messages(botId), exact: true });
     } catch (err) {
       // Another tab may already have decided, or only the response may have been lost.

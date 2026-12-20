@@ -422,7 +422,7 @@ function ItemCard({ item, own, shared }: { item: InboxItem; own: Bot[]; shared: 
         </Link>
         <div className="px-4 py-3 text-[14.5px]">
           <Markdown text={item.text} compactUrls />
-          <ReportDecisionCard botId={item.botId} messageId={item.messageId} decision={item.decision} />
+          <ReportDecisionCard botId={item.botId} messageId={item.messageId} decision={item.decision} inInbox />
         </div>
       </article>
     );
