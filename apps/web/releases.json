@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.1.53",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-20",
+    "title": "Enhetlig byline för Notisens skisser",
+    "changes": [
+      "Nya blyertsskisser får bylinen ”Illustration: Notisens bildrobot” i både Bildnotisen och artikeln."
+    ]
+  },
+  {
     "version": "0.1.52",
     "desktopVersion": "0.1.3",
     "date": "2026-12-20",

@@ -8,11 +8,11 @@ import { bots, events, suggestions, toolCalls } from "../db/schema.js";
 import { stockholmDate } from "../lib/time.js";
 import { botBlockReason } from "../services/bots.js";
 import type { Invocation } from "./gateway.js";
+import { pencilCredit } from "./news-image-rule.js";
 import { renderImage } from "./tools/create-image.js";
 import { renderLocalityMap } from "./tools/create-map.js";
 import { ToolError } from "./types.js";
 
-const pencilCredit = "Illustration: Notisen (AI-genererad)";
 const key = "notisen.illustration.";
 type Args = Record<string, unknown>;
 export const missingPicture = (a: Args) => a.image == null || a.image_ok === false ||

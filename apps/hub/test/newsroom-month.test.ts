@@ -32,7 +32,7 @@ it("checks scheduled newsroom work against connector receipts across simulated d
   const riks = randomUUID(), leif = randomUUID();
   const published = new Set<string>();
   const http: string[] = [];
-  const picture = { src: "images/editorial/demo", caption: "Illustration", alt: "Skiss", credit: "Illustrationsbild: Bildnotisen" };
+  const picture = { src: "images/editorial/demo", caption: "Illustration", alt: "Skiss", credit: "Illustration: Notisens bildrobot" };
   const draw = vi.spyOn(illustration, "preparePicture").mockResolvedValue(picture);
   const active = vi.spyOn(deskAccess, "activeDesk").mockResolvedValue(undefined);
   let attached: unknown;

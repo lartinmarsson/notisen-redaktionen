@@ -57,7 +57,8 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
   const writes: string[] = [];
   const fixtures: string[] = [];
   let sketch: Awaited<ReturnType<typeof illustrator>> | undefined;
-  const art = { src: "images/editorial/first", credit: "Illustration: Notisen (AI-genererad)" };
+  const pencilByline = "Illustration: Notisens bildrobot";
+  const art = { src: "images/editorial/first", credit: pencilByline };
   const cartography = vi.spyOn(maps, "renderLocalityMap").mockResolvedValue(null);
   let id = "", article = "", live = false, done = false;
   const source = vi.spyOn(webFetchTool, "execute").mockImplementation(async (_args, ctx) => ({
@@ -120,7 +121,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       const location = scenario === "map" || scenario === "fallback";
       const illustrate = location || ["sketch", "broken", "repeat", "limit"].includes(scenario);
       cartography.mockClear();
-      art.credit = scenario === "map" ? "© OpenStreetMap contributors" : "Illustration: Notisen (AI-genererad)";
+      art.credit = scenario === "map" ? "© OpenStreetMap contributors" : pencilByline;
       if (scenario === "map") cartography.mockResolvedValueOnce(Buffer.from(TINY_PNG_B64, "base64"));
       if (scenario === "fallback") cartography.mockRejectedValueOnce(new Error("Map unavailable"));
       if (scenario === "sketch") sketch = await illustrator(t, owner, bot.id, fixtures[1]!);
