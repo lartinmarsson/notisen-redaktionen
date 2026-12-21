@@ -58,6 +58,17 @@ afterAll(async () => {
 beforeEach(() => t.script.reset());
 
 describe("ranking (BM25, Swedish and English)", () => {
+  it("finds Bildnotisen upload from the Swedish request even with English tool descriptions", () => {
+    const tools: CatalogEntry[] = [
+      { name: "bildhantering__search_images", connector: "Bild Notisen", toolClass: "read",
+        params: ["query"], description: "Search the image bank." },
+      { name: "bildhantering__upload_image", connector: "Bild Notisen", toolClass: "write",
+        params: ["image_base64", "byline"], description: "Upload one article-exclusive image." },
+    ];
+    for (const q of ["Bildnotisen ladda upp bild arbetsyta public_id", "uppladdning av bild"]) {
+      expect(rankTools(tools, q, { limit: 1 })[0]?.entry.name).toBe("bildhantering__upload_image");
+    }
+  });
   const catalog: CatalogEntry[] = [
     ...EKONOMI_TOOLS.map(
       (x) =>

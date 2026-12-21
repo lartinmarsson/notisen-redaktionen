@@ -13,6 +13,8 @@ import { type Client, startHub, type TestHub } from "./support/harness.js";
 const HUB = "https://hub.notisen.se/api/mcp";
 const BILD = "https://yrzhxuzgfucoyarmxcee.supabase.co/functions/v1/mcp";
 const imageUrl = "https://bild.notisen.se/example.jpg";
+const illustrationId = "images/editorial/test_illustration";
+const illustrationUrl = "https://res.cloudinary.com/notisen/image/upload/v1/" + illustrationId + ".jpg";
 const directive = "publicera och länka mig artikeln";
 const catalog = {
   article_list: [],
@@ -69,6 +71,12 @@ beforeAll(async () => {
     }
     calls.push({ connectorId, name, args });
     if (name === "article_list") await holdRead;
+    if (name === "upload_image" && args.byline === "Illustration: Notisens bildrobot") {
+      return {
+        content: [{ type: "text", text: "Bilden är uppladdad.\nURL: " + illustrationUrl }],
+        structuredContent: { image: { id: randomUUID(), public_id: illustrationId, url: illustrationUrl } },
+      };
+    }
     const result = name === "article_create" ? { article: { id: draftId, status: "draft" } }
       : name === "article_list" ? { total: 1 }
       : name === "upload_image" ? { url: imageUrl }
@@ -221,20 +229,20 @@ it.each(["endpoint", "raw name", "review hash"])("requires a fresh decision afte
   }
 });
 
-async function workspacePhoto() {
-  const path = "bifogat/" + randomUUID() + "/photo.jpg";
-  const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).jpeg().toBuffer();
+async function workspacePhoto(png?: Buffer) {
+  const path = "bifogat/" + randomUUID() + (png ? "/skiss.png" : "/photo.jpg");
+  const bytes = png ?? await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).jpeg().toBuffer();
   const upload = await t.hub.app.inject({
     method: "PUT", url: "/workspace/file?path=" + encodeURIComponent(path),
-    headers: { cookie: owner.cookie, "content-type": "application/octet-stream" }, payload: jpeg,
+    headers: { cookie: owner.cookie, "content-type": "application/octet-stream" }, payload: bytes,
   });
   expect(upload.statusCode).toBe(201);
-  return { path, jpeg };
+  return { path, bytes };
 }
 const uploadPhoto = (path: string) => call("upload_image", { article_id: draftId, image_base64: "workspace:/workspace/" + path });
 
 it("uploads the owner's attached JPEG, uses the returned image URL on that draft and publishes once", async () => {
-  const { path, jpeg } = await workspacePhoto();
+  const { path, bytes: jpeg } = await workspacePhoto();
   const bot = await draft(path);
   const run = await attempt(bot, directive, [
     uploadPhoto(path),
@@ -248,6 +256,31 @@ it("uploads the owner's attached JPEG, uses the returned image URL on that draft
     { connectorId: hubId, name: "article_update", args: { article: draftId, imageUrl } },
     { connectorId: hubId, name: "article_publish", args: { article: draftId, published: true } },
   ]);
+});
+
+it("sends a large PNG as a smaller JPEG only to Bildnotisen and uses its structured URL once", async () => {
+  const png = await sharp({ create: { width: 1920, height: 1080, channels: 3, background: "white" } })
+    .png({ compressionLevel: 0 }).toBuffer();
+  const { path } = await workspacePhoto(png);
+  const bot = await draft(path);
+  const ref = "workspace:/workspace/" + path;
+  const run = await attempt(bot, directive, [
+    call("upload_image", { article_id: draftId, image_base64: ref, byline: "Illustration: Notisens bildrobot" }),
+    call("article_update", { article: draftId, imageUrl: illustrationUrl }),
+    publish(),
+  ]);
+  expect(run.status).toBe("completed");
+  expect(calls.map(c => c.name)).toEqual(["article_list", "upload_image", "article_update", "article_publish"]);
+  const data = String(calls[1]!.args.image_base64);
+  expect(data).toMatch(/^data:image\/jpeg;base64,/);
+  const bytes = Buffer.from(data.split(",")[1]!, "base64");
+  expect(bytes.length).toBeLessThan(png.length);
+  expect(await sharp(bytes).metadata()).toMatchObject({ format: "jpeg", width: 1600, height: 900 });
+  const original = await t.hub.app.inject({
+    method: "GET", url: "/workspace/file?path=" + encodeURIComponent(path), headers: { cookie: owner.cookie },
+  });
+  expect(original.statusCode).toBe(200);
+  expect(original.rawPayload.equals(png)).toBe(true);
 });
 
 it("a Gmail reply can never authorize editorial writes, including on replay in free mode", async () => {

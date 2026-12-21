@@ -73,6 +73,7 @@ import { type CredentialOpts, describeError, isConnectionError, McpPool } from "
 import { cap, formatToolResult } from "./result.js";
 import { compileSchema, type SchemaIssue } from "./validation.js";
 import { expandFileRefs, fileArgHint, hasFileRefs } from "./file-args.js";
+import { bildReceipt } from "./bildnotisen.js";
 import {
   type ConnectionRow,
   type ConnectorRow,
@@ -1822,6 +1823,7 @@ export class ConnectorService {
     const cfg = this.app.config.connectors;
     // A file from the owner's workspace as an argument (file-args.ts): only its reference has been shown and
     // recorded; the content is put in here, for this call alone.
+    const operation = editorialOperation(connector, row);
     let sent = args;
     if (hasFileRefs(args)) {
       if (toolClass !== "write") {
@@ -1829,9 +1831,8 @@ export class ConnectorService {
           `En fil ur arbetsytan kan bara skickas med ett verktyg som skriver, och ${row.name} i ${connector.name} är inställt som läsande.`,
         );
       }
-      sent = await expandFileRefs(args, this.app.config.dataDir, ctx.ownerId);
+      sent = await expandFileRefs(args, this.app.config.dataDir, ctx.ownerId, { bildUpload: operation === "bild.upload" });
     }
-    const operation = editorialOperation(connector, row);
     let result: unknown;
     try {
       const params = [connector.id, ctx.ownerId, row.name, sent, ctx.signal] as const;
@@ -1860,7 +1861,8 @@ export class ConnectorService {
         });
       }
       if (err instanceof McpError && err.code === ErrorCode.RequestTimeout) {
-        throw new ToolError(`${connector.name} svarade inte inom ${Math.round(cfg.toolTimeoutMs / 1000)} sekunder.`, {
+        const check = operation === "bild.upload" ? " Bilden kan ha sparats. Kontrollera Bildnotisen före nytt försök." : "";
+        throw new ToolError(`${connector.name} svarade inte inom ${Math.round(cfg.toolTimeoutMs / 1000)} sekunder.${check}`, {
           code: "connector_timeout",
         });
       }
@@ -1890,6 +1892,14 @@ export class ConnectorService {
     const { isError, empty } = formatted;
     if (isError) throw new ToolError(statusPage ? "Relay kunde inte kontrollera Facebookstatus." :
       `${connector.name} svarade med ett fel: ${text}`, { external: true, code: "connector_error" });
+    if (operation === "bild.upload" && result && typeof result === "object" && "structuredContent" in result) {
+      try {
+        // Expose the actual public_id to the bot, not just the internal UUID in the display text.
+        return cap(JSON.stringify({ image: bildReceipt(result) }), limit);
+      } catch {
+        throw new ToolError("Kunde inte bekräfta bild-ID. Kontrollera Bildnotisen innan du försöker igen.", { code: "connector_error" });
+      }
+    }
     // Gmail can return a genuine empty result as JSON. A missing payload carries no such evidence.
     if (empty && operation === "gmail.read") {
       throw new ToolError(`${connector.name} saknade ett läsbart svar. Antalet träffar är okänt.`, { code: "connector_error" });

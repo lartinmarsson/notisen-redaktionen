@@ -9,7 +9,12 @@ const inventoryLimit = 12;
 function exactConnector(catalog: CatalogEntry[], value: string) {
   const key = fold(value);
   if (!key) return null;
-  const matches = catalog.filter((entry) => fold(entry.connector) === key || entry.name.startsWith(key + "__"));
+  let matches = catalog.filter((entry) => fold(entry.connector) === key || entry.name.startsWith(key + "__"));
+  // A joined spelling ("Bildnotisen") is a fallback for "Bild Notisen".
+  // Never override an actual name/slug or infer a tool outside the filtered catalog.
+  if (!matches.length && !/\s/.test(key)) {
+    matches = catalog.filter(entry => fold(entry.connector).replace(/\s+/g, "") === key);
+  }
   return new Set(matches.map((entry) => entry.connector)).size === 1 ? matches : null;
 }
 

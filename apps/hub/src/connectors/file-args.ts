@@ -47,7 +47,7 @@ export function hasFileRefs(value: unknown): boolean {
   return false;
 }
 
-async function contentOf(root: string, ref: string, bare: boolean): Promise<string> {
+async function contentOf(root: string, ref: string, bare: boolean, editorialImage: boolean): Promise<string> {
   const shown = ref.trim();
   let abs: string;
   try {
@@ -63,7 +63,14 @@ async function contentOf(root: string, ref: string, bare: boolean): Promise<stri
   let data: Buffer = await readFile(abs);
   const image = attachedImageType(data);
   let mime: string;
-  if (image && "mime" in image) {
+  if (editorialImage && image && "mime" in image && image.mime === "image/png") {
+    // Bildnotisen stores article images as JPEG. Avoid sending a multi-MB
+    // lossless sketch through MCP. Never replace the owner's workspace file.
+    const jpeg = await toJpeg(data, { maxSide: 1600, quality: 91 });
+    if (!jpeg) throw new ToolError("Kunde inte skapa en JPEG-kopia för Bildnotisen. Ingen bild skickades.");
+    data = jpeg;
+    mime = "image/jpeg";
+  } else if (image && "mime" in image) {
     mime = image.mime;
   } else if (image) {
     // AVIF (what pictures saved from the web often are, whatever the file is called): few services take it.
@@ -74,21 +81,25 @@ async function contentOf(root: string, ref: string, bare: boolean): Promise<stri
     mime = BY_EXTENSION[path.extname(abs).toLowerCase()] ?? "application/octet-stream";
   }
   const base64 = data.toString("base64");
-  return bare ? base64 : `data:${mime};base64,${base64}`;
+  return bare && !editorialImage ? base64 : `data:${mime};base64,${base64}`;
 }
 
 /** A copy of the arguments with every file reference replaced by the file's content. */
-export async function expandFileRefs(args: Record<string, unknown>, dataDir: string, ownerId: string): Promise<Record<string, unknown>> {
+export async function expandFileRefs(
+  args: Record<string, unknown>, dataDir: string, ownerId: string, options?: { bildUpload: boolean },
+): Promise<Record<string, unknown>> {
   const root = await rootOf(dataDir, ownerId);
-  const walk = async (value: unknown): Promise<unknown> => {
+  const walk = async (value: unknown, editorialImage = false): Promise<unknown> => {
     if (typeof value === "string") {
       const m = FILE_REF.exec(value);
-      return m ? contentOf(root, m[2]!, m[1] !== undefined) : value;
+      return m ? contentOf(root, m[2]!, m[1] !== undefined, editorialImage) : value;
     }
-    if (Array.isArray(value)) return Promise.all(value.map(walk));
+    if (Array.isArray(value)) return Promise.all(value.map(item => walk(item)));
     if (value && typeof value === "object") {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[k] = await walk(v);
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = await walk(v, !!options?.bildUpload && value === args && k === "image_base64");
+      }
       return out;
     }
     return value;

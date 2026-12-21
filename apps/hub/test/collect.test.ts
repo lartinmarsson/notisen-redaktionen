@@ -25,6 +25,30 @@ it("only maps an unambiguous public locality requested for this headline", () =>
   expect(maps.singleLocality([{ ...village, addresstype: "road" }], "Finnerödja")).toBe(false);
 });
 
+function bildResponse(src: string) {
+  const image = { id: randomUUID(), public_id: src, url: `https://res.cloudinary.com/notisen/image/upload/v7/${src}.jpg` };
+  return {
+    content: [{ type: "text" as const, text: `Bilden är uppladdad till images/editorial. Bild-ID: ${image.id}\nURL: ${image.url}` }],
+    structuredContent: { image },
+  };
+}
+
+it("reads the structured Bildnotisen receipt alongside prose and rejects missing or conflicting evidence", () => {
+  const src = "images/editorial/Sample_1";
+  const receipt = bildResponse(src);
+  expect(uploadedId(receipt)).toBe(src);
+  expect(uploadedId({ content: [{ type: "text", text: JSON.stringify({ public_id: src }) }] })).toBe(src);
+  for (const bad of [
+    { ...receipt, isError: true },
+    { content: receipt.content },
+    { ...receipt, structuredContent: { success: false, public_id: src } },
+    { ...receipt, structuredContent: { image: { id: randomUUID() } } },
+    { ...receipt, content: bildResponse(src + "2").content },
+    { ...receipt, content: [{ type: "text", text: JSON.stringify({ public_id: src + "2" }) }] },
+    { ...receipt, content: [{ type: "text", text: JSON.stringify({ error: "failed" }) }] },
+  ]) expect(() => uploadedId(bad)).toThrow();
+});
+
 it("accepts only unambiguous editorial upload receipts", () => {
   const src = "images/editorial/Gaza_1";
   for (const data of [{ public_id: src }, { image: { publicId: src } },
@@ -75,7 +99,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       expect(args.byline).toBe(art.credit);
       expect(args.image_url).toBeUndefined();
       writes.push(name);
-      return reply(id === "sty_broken" ? { ok: false } : { public_id: art.src });
+      return id === "sty_broken" ? reply({ ok: false }) : bildResponse(art.src);
     }
     if (name === "create_article" && writes.includes("upload_image")) expect(args).toMatchObject({ image: art, image_ok: true });
     if (name === "story" && id === "sty_unread") return reply({ error: "unavailable" });

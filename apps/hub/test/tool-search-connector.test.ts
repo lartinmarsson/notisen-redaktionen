@@ -26,6 +26,24 @@ async function search(catalog: CatalogEntry[], input: { query?: string; connecto
 const leif = tools("leif", "Leif Redaktionen", 10);
 const other = tools("archive", "Leif Arkiv", 12);
 
+it("recognizes the joined spelling of a unique app, preserving exact names and catalog boundaries", async () => {
+  const [entry] = tools("bildhantering", "Bild Notisen", 1);
+  const upload = { ...entry!, name: "bildhantering__upload_image", toolClass: "write" as const,
+    description: "Upload one article-exclusive image.", params: ["byline", "image_base64"] };
+  const rest = tools("riks", "Riks Notisen", 12).map(row => ({
+    ...row, description: "Search images by public_id", params: ["image", "public_id"],
+  }));
+  const catalog = [...rest, upload];
+  const query = "Bildnotisen ladda upp bild arbetsyta public_id upload image workspace";
+  expect((await search(catalog, { query })).foundTools?.[0]).toBe(upload.name);
+  expect((await search(catalog, { connector: "Bildnotisen" })).foundTools).toEqual([upload.name]);
+  expect((await search(rest, { connector: "Bildnotisen" })).foundTools).toEqual([]);
+  const exact = tools("other", "Bildnotisen", 1);
+  expect((await search([...catalog, ...exact], { connector: "Bildnotisen" })).foundTools).toEqual([exact[0]!.name]);
+  const conflict = tools("duplicate", "Bild Not isen", 1);
+  expect((await search([...catalog, ...conflict], { connector: "Bildnotisen" })).foundTools).toEqual([]);
+});
+
 it.each([
   { query: " LEIF " }, { query: "Leif Redaktionen" }, { connector: "leif" },
   { connector: "Leif Redaktionen", query: "alla verktyg" }, { connector: "leif", query: "Leif" },

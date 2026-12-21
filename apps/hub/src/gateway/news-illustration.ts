@@ -3,7 +3,7 @@ import { z } from "zod";
 import sharp from "sharp";
 import type { AppContext } from "../context.js";
 import { activeDesk, type DeskGrant } from "../automation/desk-access.js";
-import { formatToolResult } from "../connectors/result.js";
+import { bildReceipt } from "../connectors/bildnotisen.js";
 import { bots, events, suggestions, toolCalls } from "../db/schema.js";
 import { stockholmDate } from "../lib/time.js";
 import { botBlockReason } from "../services/bots.js";
@@ -29,26 +29,7 @@ export function pencilPrompt(title: string) {
 // Only a receipt for a new editorial asset is usable. Never take a URL,
 // a file reference or raw bytes from the model or the article.
 export function uploadedId(raw: unknown) {
-  const f = formatToolResult(raw, 80_000);
-  if (f.isError || f.empty) throw Error("Upload failed");
-  const data = JSON.parse(f.text);
-  const items = [data, data.image, data.data, data.result].filter(Boolean);
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (item.error || item.success === false || item.ok === false) throw Error("Upload failed");
-    for (const id of [item.public_id, item.publicId]) {
-      if (id == null) continue;
-      if (typeof id !== "string" || !/^images\/editorial\/[\w-]{1,160}$/.test(id)) throw Error("Invalid image");
-      ids.add(id);
-    }
-    for (const url of [item.secure_url, item.url, item.image_url, item.secureUrl]) {
-      if (typeof url !== "string") continue;
-      const match = /^https:\/\/res\.cloudinary\.com\/notisen\/image\/upload\/(?:v\d+\/)?(images\/editorial\/[\w-]{1,160})(?:\.jpe?g)?$/.exec(url);
-      if (match) ids.add(match[1]!);
-    }
-  }
-  if (ids.size !== 1) throw Error("Missing or ambiguous image");
-  return [...ids][0]!;
+  return bildReceipt(raw).public_id;
 }
 
 // Only ask for a locality explicitly chosen in the editor's own successful
@@ -127,6 +108,7 @@ export async function preparePicture(app: AppContext, inv: Invocation, g: DeskGr
   });
   if (!acquired) throw new ToolError("Illustrationen har redan påbörjats. Gör inget nytt försök i uppdraget.");
   let stage = "behörighetskontrollen för Ricke och Ralle";
+  let uploadAttempted = false;
   try {
     const place = mapPlace(title, queries);
     // Nothing has been uploaded yet. Unavailable tiles, an ambiguous location
@@ -157,12 +139,17 @@ export async function preparePicture(app: AppContext, inv: Invocation, g: DeskGr
       image_base64: "data:image/jpeg;base64," + bytes.toString("base64") };
     if (!conn.tool.schema.safeParse(payload).success) throw Error("Invalid schema");
     stage = "uppladdningen till Bildnotisen";
-    const src = uploadedId(await app.connectors.pool.callTool(conn.connector.id, g.owner, "upload_image", payload,
-      AbortSignal.any([inv.signal, AbortSignal.timeout(45_000)]), undefined, conn.connector.configVersion));
+    uploadAttempted = true;
+    const receipt = await app.connectors.pool.callTool(conn.connector.id, g.owner, "upload_image", payload,
+      AbortSignal.any([inv.signal, AbortSignal.timeout(45_000)]), undefined, conn.connector.configVersion);
+    stage = "kontrollen av bildkvittot från Bildnotisen";
+    const src = uploadedId(receipt);
+    stage = "registreringen av bildkvittot";
     await app.db.insert(events).values({ ...ref, type: key + "uploaded", payload: { src, uploader: actor.uploader, kind: map ? "map" : "pencil" } });
     return { src, alt, credit, caption };
   } catch (e) {
-    const why = "Bild saknas. Fel vid " + stage + "." +
+    const why = (uploadAttempted ? "Fel vid " + stage + ". Bilden kan ha sparats. Kontrollera Bildnotisen före nytt försök."
+      : "Bild saknas. Fel vid " + stage + ".") +
       (stage === "bildgenereringen" && e instanceof ToolError && e.message.includes("HTTP 429") ? " Bildmodellen har nått sin gräns (HTTP 429)." : "");
     await pictureReview(app, g, inv.runId, title, why);
     throw new ToolError(why + " Inget utkast skickades. Kontroll finns i Väntar på dig.");

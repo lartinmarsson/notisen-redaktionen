@@ -98,6 +98,7 @@ export function tokenize(text: string): string[] {
   const spaced = text
     .replace(/([a-zåäö])([A-ZÅÄÖ])/g, "$1 $2")
     .replace(/\be-?post\b/gi, "epost")
+    .replace(/\bladda\s+upp\b/gi, "uppladdning")
     .replace(/\bta bort\b/gi, "tabort");
   const out: string[] = [];
   for (const raw of fold(spaced).split(/[^a-z0-9]+/)) {
@@ -124,6 +125,8 @@ const SYNONYM_GROUPS: string[][] = [
   ["kund", "customer", "client"],
   ["leverantor", "supplier", "vendor"],
   ["fil", "file"],
+  ["bild", "image"],
+  ["uppladdning", "upload"],
   ["dokument", "document", "doc"],
   ["mapp", "folder", "directory"],
   ["kontakt", "contact"],
@@ -186,6 +189,9 @@ function buildDoc(entry: CatalogEntry): Doc {
   length += addTerms(tf, entry.params.flatMap(tokenize), W_PARAM);
   length += addTerms(tf, tokenize(entry.description), W_DESC);
   length += addTerms(tf, tokenize(entry.connector), W_CONNECTOR);
+  if (/\s/.test(entry.connector)) {
+    length += addTerms(tf, [stem(fold(entry.connector).replace(/\s+/g, ""))], W_CONNECTOR);
+  }
   return { entry, tf, length };
 }
 
