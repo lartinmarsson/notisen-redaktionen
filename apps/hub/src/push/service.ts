@@ -1,5 +1,5 @@
 import type { Notification, PushDevice, PushPayload, PushSubscribeRequest, PushTestResponse } from "@redaktionen/shared";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { AppContext } from "../context.js";
 import { pendingHref } from "@redaktionen/shared";
 import { pushSubscriptions, pushVapid } from "../db/schema.js";
@@ -87,6 +87,15 @@ export class PushService implements NotificationChannel {
 
   // ------------------------------------------------------------------ devices
 
+  /** Startup checks must not re-enable a removed device or claim it from another owner. */
+  async subscriptionId(userId: string, input: PushSubscribeRequest): Promise<string | null> {
+    const [row] = await this.app.db.select({ id: pushSubscriptions.id }).from(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, input.endpoint),
+      eq(pushSubscriptions.p256dh, input.keys.p256dh), eq(pushSubscriptions.auth, input.keys.auth),
+    ));
+    return row?.id ?? null;
+  }
+
   async subscribe(userId: string, input: PushSubscribeRequest, userAgent: string | undefined): Promise<PushDevice> {
     if (!allowedEndpoint(input.endpoint, this.app.config.push.allowAnyEndpoint)) {
       throw badRequest("Adressen för pushnotiser godtas inte.");
@@ -102,8 +111,16 @@ export class PushService implements NotificationChannel {
     const [row] = await this.app.db
       .insert(pushSubscriptions)
       .values({ endpoint: input.endpoint, ...values })
-      // The same browser again (maybe another person signed in there now): it is theirs from now on.
-      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { ...values, failures: 0 } })
+      // Sync is not a successful delivery. Never move the previous owner's
+      // delivery history to a new person signing in on the same device.
+      .onConflictDoUpdate({
+        target: pushSubscriptions.endpoint,
+        set: {
+          ...values,
+          failures: sql`case when ${pushSubscriptions.userId} = excluded.user_id then ${pushSubscriptions.failures} else 0 end`,
+          lastOkAt: sql`case when ${pushSubscriptions.userId} = excluded.user_id then ${pushSubscriptions.lastOkAt} else null end`,
+        },
+      })
       .returning();
     const all = await this.app.db
       .select({ id: pushSubscriptions.id })
@@ -111,7 +128,9 @@ export class PushService implements NotificationChannel {
       .where(eq(pushSubscriptions.userId, userId))
       .orderBy(asc(pushSubscriptions.createdAt));
     const extra = all.filter((r) => r.id !== row!.id).slice(0, Math.max(0, all.length - MAX_DEVICES));
-    if (extra.length) await this.app.db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, extra.map((r) => r.id)));
+    if (extra.length) await this.app.db.delete(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId), inArray(pushSubscriptions.id, extra.map((r) => r.id)),
+    ));
     return toDevice(row!);
   }
 
@@ -161,9 +180,10 @@ export class PushService implements NotificationChannel {
     await this.sendTo(subs, payload, { ttlSeconds: urgent ? 24 * 3600 : 12 * 3600, urgency: urgent ? "high" : "normal" });
   }
 
-  /** "Skicka en testnotis": to all the person's devices, waiting for the answers. */
-  async test(userId: string): Promise<PushTestResponse> {
-    const subs = await this.subscriptions(userId);
+  /** An explicit device is never allowed to fall back to a broadcast. */
+  async test(userId: string, deviceId?: string): Promise<PushTestResponse> {
+    const subs = await this.subscriptions(userId, deviceId);
+    if (deviceId !== undefined && subs.length === 0) throw notFound("Enheten");
     const payload: PushPayload = {
       title: "Stringer",
       body: "Testnotis: pushnotiser fungerar på den här enheten.",
@@ -175,8 +195,10 @@ export class PushService implements NotificationChannel {
   }
 
   /** The person's devices the hub may send to: only the push services' addresses (checked again on every send). */
-  private async subscriptions(userId: string): Promise<SubscriptionRow[]> {
-    const rows = await this.app.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+  private async subscriptions(userId: string, deviceId?: string): Promise<SubscriptionRow[]> {
+    const rows = await this.app.db.select().from(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId), deviceId !== undefined ? eq(pushSubscriptions.id, deviceId) : undefined,
+    ));
     return rows.filter((s) => allowedEndpoint(s.endpoint, this.app.config.push.allowAnyEndpoint));
   }
 
@@ -188,21 +210,25 @@ export class PushService implements NotificationChannel {
     await Promise.all(
       subs.map(async (s) => {
         const res = await sendPush(s, payload, keys, config.push.subject, { ...opts, timeoutMs: config.push.timeoutMs });
+        // The endpoint may have changed owner while the push service answered.
+        const sameDevice = and(eq(pushSubscriptions.id, s.id), eq(pushSubscriptions.userId, s.userId));
         if (res.ok) {
           out.sent += 1;
-          await db.update(pushSubscriptions).set({ lastOkAt: new Date(), failures: 0 }).where(eq(pushSubscriptions.id, s.id));
+          await db.update(pushSubscriptions).set({ lastOkAt: new Date(), failures: 0 }).where(sameDevice);
         } else if (res.gone) {
           out.removed += 1;
-          await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
+          await db.delete(pushSubscriptions).where(sameDevice);
         } else {
           out.failed += 1;
           console.error(`push to ${new URL(s.endpoint).host} failed (status ${res.status})`);
           const [row] = await db
             .update(pushSubscriptions)
             .set({ failures: sql`${pushSubscriptions.failures} + 1` })
-            .where(eq(pushSubscriptions.id, s.id))
+            .where(sameDevice)
             .returning({ failures: pushSubscriptions.failures });
-          if (row && row.failures >= MAX_FAILURES) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
+          if (row && row.failures >= MAX_FAILURES) {
+            await db.delete(pushSubscriptions).where(and(sameDevice, gte(pushSubscriptions.failures, MAX_FAILURES)));
+          }
         }
       }),
     );

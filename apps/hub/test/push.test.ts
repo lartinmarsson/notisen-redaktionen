@@ -235,6 +235,77 @@ describe("push devices (N-01)", () => {
     expect((await fetch(`${t.baseUrl}/push/public-key`)).status).toBe(401);
   });
 
+  it("checks an exact subscription without restoring, changing or transferring it", async () => {
+    const phone = device("/status").json();
+    const alternate = device("/alternate").json();
+    const anon = await fetch(t.baseUrl + "/push/status", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(phone),
+    });
+    expect(anon.status).toBe(401);
+    expect((await martin.post("/push/status", { endpoint: phone.endpoint })).status).toBe(400);
+    expect((await martin.post("/push/status", phone)).body).toEqual({ deviceId: null });
+    const { device: registered } = (await martin.post("/push/subscribe", phone)).body;
+    expect((await martin.post("/push/status", phone)).body).toEqual({ deviceId: registered.id });
+    expect((await kristoffer.post("/push/status", phone)).body).toEqual({ deviceId: null });
+    for (const mismatch of [
+      { ...phone, endpoint: alternate.endpoint },
+      { ...phone, keys: { ...phone.keys, auth: alternate.keys.auth } },
+      { ...phone, keys: { ...phone.keys, p256dh: alternate.keys.p256dh } },
+    ]) {
+      expect((await martin.post("/push/status", mismatch)).body).toEqual({ deviceId: null });
+    }
+    expect((await martin.get("/push/devices")).body.devices).toEqual([registered]);
+    expect((await kristoffer.get("/push/devices")).body.devices).toEqual([]);
+    expect((await martin.del(`/push/devices/${registered.id}`)).status).toBe(200);
+    expect((await martin.post("/push/status", phone)).body).toEqual({ deviceId: null });
+    expect((await martin.get("/push/devices")).body.devices).toEqual([]);
+    expect(received).toHaveLength(0);
+  });
+
+  it("tests only the chosen device and never falls back to another device or another owner", async () => {
+    const phone = device("/iphone");
+    const handset = (await martin.post("/push/subscribe", phone.json())).body.device;
+    const desktop = (await martin.post("/push/subscribe", device("/desktop").json())).body.device;
+    const other = (await kristoffer.post("/push/subscribe", device("/other").json())).body.device;
+    const test = `/push/devices/${handset.id}/test`;
+    expect((await fetch(t.baseUrl + test, { method: "POST" })).status).toBe(401);
+    expect((await kristoffer.post(test)).status).toBe(404);
+    expect((await martin.post(`/push/devices/${other.id}/test`)).status).toBe(404);
+    expect((await martin.post("/push/devices/bad-id/test")).status).toBe(404);
+    expect(received).toHaveLength(0);
+
+    expect((await martin.post(test)).body).toEqual({ sent: 1, failed: 0, removed: 0 });
+    expect(received.map(r => r.path)).toEqual(["/iphone"]);
+    expect(decrypt(phone, received[0]!.body)).toMatchObject({ title: "Stringer", tag: "test" });
+    answer.set("/iphone", 410);
+    expect((await martin.post(test)).body).toEqual({ sent: 0, failed: 0, removed: 1 });
+    expect((await martin.post(test)).status).toBe(404);
+    expect(received.map(r => r.path)).toEqual(["/iphone", "/iphone"]);
+    expect((await martin.get("/push/devices")).body.devices).toEqual([desktop]);
+    expect((await kristoffer.get("/push/devices")).body.devices).toEqual([other]);
+  });
+
+  it("keeps delivery errors across sync but resets the history on a change of owner", async () => {
+    const phone = device("/shared");
+    const { id } = (await martin.post("/push/subscribe", phone.json())).body.device;
+    const test = `/push/devices/${id}/test`;
+    expect((await martin.post(test)).body).toEqual({ sent: 1, failed: 0, removed: 0 });
+    const { lastOkAt } = (await martin.get("/push/devices")).body.devices[0];
+    expect(lastOkAt).toEqual(expect.any(String));
+    answer.set("/shared", 503);
+    for (const failures of [1, 2]) {
+      expect((await martin.post(test)).body).toEqual({ sent: 0, failed: 1, removed: 0 });
+      expect((await martin.post("/push/subscribe", phone.json())).body.device).toMatchObject({ id, failures, lastOkAt });
+    }
+    const moved = await kristoffer.post("/push/subscribe", phone.json());
+    expect(moved.body.device).toMatchObject({ id, failures: 0, lastOkAt: null });
+    expect((await martin.post(test)).status).toBe(404);
+    expect((await martin.get("/push/devices")).body.devices).toEqual([]);
+    answer.delete("/shared");
+    expect((await kristoffer.post(test)).body).toEqual({ sent: 1, failed: 0, removed: 0 });
+    expect(received).toHaveLength(4);
+  });
+
   it("the test notification; 404/410 forget the device, other errors are counted", async () => {
     const ok = device("/ok");
     const gone = device("/gone");

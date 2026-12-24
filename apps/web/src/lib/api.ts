@@ -340,10 +340,12 @@ export const api = {
   // N-01: web push on this device
   pushPublicKey: () => get<PushPublicKeyResponse>("/push/public-key"),
   pushSubscribe: (body: PushSubscribeRequest) => post<PushDeviceResponse>("/push/subscribe", body),
+  pushStatus: (body: PushSubscribeRequest) => post<{ deviceId: string | null }>("/push/status", body),
   pushUnsubscribe: (endpoint: string) => del<OkResponse>("/push/subscribe", { endpoint }),
   pushDevices: () => get<PushDevicesResponse>("/push/devices"),
   removePushDevice: (id: string) => del<OkResponse>(`/push/devices/${id}`),
-  pushTest: () => post<PushTestResponse>("/push/test"),
+  pushTest: (deviceId?: string) =>
+    post<PushTestResponse>(deviceId ? `/push/devices/${deviceId}/test` : "/push/test"),
   // auth & system
   /** Public: how the login page signs people in (dev picker or Google). */
   authConfig: () => get<AuthConfigResponse>("/auth/config"),

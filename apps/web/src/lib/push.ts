@@ -19,6 +19,10 @@ export function isIos(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 }
 
+export function isExpoIos(): boolean {
+  return typeof navigator !== "undefined" && /\bStringer-iOS\//i.test(navigator.userAgent);
+}
+
 export function pushSupported(): boolean {
   return typeof window !== "undefined" && window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
@@ -32,7 +36,7 @@ export type PushState =
   | "on";
 
 export async function pushState(): Promise<PushState> {
-  if (isIos() && !isStandalone()) return "ios-install-first";
+  if (isExpoIos() || (isIos() && !isStandalone())) return "ios-install-first";
   if (!pushSupported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const sub = await currentSubscription();
@@ -76,8 +80,9 @@ function subscriptionBody(sub: PushSubscription) {
  * key and registers the device. Returns this device's id, or the reason it could not.
  */
 export async function enablePush(): Promise<{ deviceId: string } | { error: string }> {
+  if (isExpoIos() || (isIos() && !isStandalone())) return { error: "Öppna Stringer från hemskärmen för att aktivera push." };
   if (!pushSupported()) return { error: "Den här webbläsaren kan inte ta emot pushnotiser." };
-  const permission = await Notification.requestPermission();
+  const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (permission !== "granted") {
     return { error: permission === "denied" ? "Notiser är blockerade för Stringer i webbläsarens inställningar." : "Du gav inte tillstånd till notiser." };
   }
@@ -95,21 +100,14 @@ export async function enablePush(): Promise<{ deviceId: string } | { error: stri
   return { deviceId: device.id };
 }
 
-/**
- * When push is already on here: tells the hub again (it may have forgotten the device, or another person signed in
- * on this browser) and returns this device's id; null when push is off here.
- */
-export async function syncPush(): Promise<string | null> {
+/** Only check. A device removed from another client must stay off until the owner opts in again. */
+export async function registeredPushDevice(): Promise<string | null> {
   if (!pushSupported() || Notification.permission !== "granted") return null;
   const sub = await currentSubscription();
   if (!sub) return null;
   const { publicKey } = await api.pushPublicKey();
-  if (!sameKey(sub.options.applicationServerKey, keyBytes(publicKey))) {
-    await sub.unsubscribe().catch(() => undefined);
-    return null;
-  }
-  const { device } = await api.pushSubscribe(subscriptionBody(sub));
-  return device.id;
+  if (!sameKey(sub.options.applicationServerKey, keyBytes(publicKey))) return null;
+  return (await api.pushStatus(subscriptionBody(sub))).deviceId;
 }
 
 /** "Stäng av" here, and on sign-out: the hub forgets this device and the browser drops the subscription. */

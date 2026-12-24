@@ -25,6 +25,8 @@ async function preview(page: Page) {
   await expect(dialog.getByTestId("settings-nav-app")).toHaveAttribute("aria-current", "page");
   const section = dialog.getByRole("region", { name: "Stringer för iPhone" });
   await expect(section).toBeVisible();
+  await expect(section.getByRole("heading", { name: /Pushnotiser från hemskärmen/ })).toBeVisible();
+  await expect(section.getByText("Testa på den här enheten")).toBeVisible();
   expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   return section;
 }
@@ -118,13 +120,29 @@ test.describe("iPhone browser", () => {
     await signIn(page, "Martin");
     await page.goto("/?installningar=app");
     const section = await preview(page);
+    await expect(section.getByText("Dela → Lägg till på hemskärmen")).toBeVisible();
+    await expect(section.getByText("stringer.notisenmedia.se")).toBeVisible();
+    if (shots) await page.screenshot({ path: shots + "/iphone-app-phone.png" });
     const link = section.getByRole("link", { name: "Öppna i Expo Go" });
+    await expect(link).toBeHidden();
+    await section.getByText("· Testversion utan pushnotiser").click();
     await expect(link).toBeVisible();
     await expect(link).toHaveAttribute("href", manifest);
     await expect(section.getByRole("img")).toHaveCount(0);
     await expect(section.getByRole("button", { name: "Kopiera länken" })).toHaveCount(0);
     expect(starts).toHaveLength(0);
-    if (shots) await page.screenshot({ path: shots + "/iphone-app-phone.png" });
+    if (shots) await page.screenshot({ path: shots + "/iphone-app-preview.png" });
+  });
+
+  test("the home screen app can go straight to notification settings", async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+    await signIn(page, "Martin");
+    await page.goto("/?installningar=app");
+    const section = await preview(page);
+    await expect(section.getByText("Dela → Lägg till på hemskärmen")).toHaveCount(0);
+    await section.getByRole("button", { name: "Öppna Notiser och brief" }).click();
+    await expect(page.getByTestId("settings-nav-notifications")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("push-settings")).toBeVisible();
   });
 });
 
@@ -132,11 +150,27 @@ test.describe("Stringer iOS", () => {
   test.use({ ...PHONE, userAgent: iPhone + " Stringer-iOS/0.1.0" });
 
   test("the app itself never offers to launch Expo recursively", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => {
+          if (sessionStorage.getItem("test-copy")) throw new Error("Denied");
+          sessionStorage.setItem("test-copy", value);
+        },
+      } });
+    });
     await signIn(page, "Martin");
     await page.goto("/?installningar=app");
     const section = await preview(page);
     await expect(section.getByText(/Du använder redan Stringer för iPhone/)).toBeVisible();
+    await expect(section.getByText(/Expo Go saknar pushnotiser/)).toBeVisible();
+    await expect(section.getByText("https://stringer.notisenmedia.se", { exact: true })).toBeVisible();
     await expect(section.getByRole("link")).toHaveCount(0);
     await expect(section.getByRole("img")).toHaveCount(0);
+    if (shots) await page.screenshot({ path: shots + "/iphone-app-expo.png" });
+    await section.getByRole("button", { name: "Kopiera adressen" }).click();
+    await expect(section.getByText("Adressen kopierad")).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("test-copy"))).toBe("https://stringer.notisenmedia.se");
+    await section.getByRole("button", { name: "Adressen kopierad" }).click();
+    await expect(section.getByText(/Håll fingret på adressen/)).toBeVisible();
   });
 });

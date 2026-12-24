@@ -27,6 +27,12 @@ export function registerPushRoutes(app: FastifyInstance, ctx: AppContext): void 
     return { device: await push.subscribe(user.id, body, req.headers["user-agent"]) };
   });
 
+  app.post("/push/status", async (req): Promise<{ deviceId: string | null }> => {
+    const user = requireUser(req);
+    const body = parse(PushSubscribeRequestSchema, req.body);
+    return { deviceId: await push.subscriptionId(user.id, body) };
+  });
+
   app.delete("/push/subscribe", async (req): Promise<OkResponse> => {
     const user = requireUser(req);
     await push.unsubscribe(user.id, parse(PushUnsubscribeRequestSchema, req.body).endpoint);
@@ -42,4 +48,9 @@ export function registerPushRoutes(app: FastifyInstance, ctx: AppContext): void 
   });
 
   app.post("/push/test", async (req): Promise<PushTestResponse> => push.test(requireUser(req).id));
+
+  app.post("/push/devices/:id/test", async (req): Promise<PushTestResponse> => {
+    const user = requireUser(req);
+    return push.test(user.id, paramId(req.params, "Enheten"));
+  });
 }

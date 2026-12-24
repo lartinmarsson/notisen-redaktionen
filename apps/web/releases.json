@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.56",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-24",
+    "title": "Kontrollera pushnotiser på iPhone",
+    "changes": [
+      "Inställningar → App visar hur du installerar Stringer från Safari och slår på pushnotiser.",
+      "Hemskärmsappen kontrollerar registreringen vid start. Du kan testa en enskild enhet och se om pushtjänsten tog emot testet."
+    ]
+  },
+  {
     "version": "0.1.55",
     "desktopVersion": "0.1.3",
     "date": "2026-12-24",

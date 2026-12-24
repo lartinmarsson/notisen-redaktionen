@@ -5,7 +5,7 @@ import { BellRing, Send, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { disablePush, enablePush, type PushState, pushState, syncPush } from "@/lib/push";
+import { disablePush, enablePush, isExpoIos, isIos, type PushState, pushState, registeredPushDevice } from "@/lib/push";
 import { Button, IconButton } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Spinner } from "../ui/spinner";
@@ -22,6 +22,7 @@ export function PushSection() {
   const [thisDevice, setThisDevice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<string | null>(null);
 
   const refreshDevices = () => void qc.invalidateQueries({ queryKey: DEVICES_KEY });
 
@@ -31,12 +32,13 @@ export function PushSection() {
       const s = await pushState().catch((): PushState => "unsupported");
       if (!alive) return;
       if (s === "on") {
-        // Push is on here: make sure the hub knows this device (and which one it is in the list).
-        const id = await syncPush().catch(() => null);
+        const id = await registeredPushDevice().catch(() => {
+          if (alive) setError("Det gick inte att kontrollera enheten. Kontrollera anslutningen och försök igen.");
+          return null;
+        });
         if (!alive) return;
         setThisDevice(id);
         setState(id ? "on" : "off");
-        if (id) void qc.invalidateQueries({ queryKey: DEVICES_KEY });
       } else {
         setState(s);
       }
@@ -44,10 +46,11 @@ export function PushSection() {
     return () => {
       alive = false;
     };
-  }, [qc]);
+  }, []);
 
   const turnOn = async () => {
     setBusy(true);
+    setTestResult(null);
     setError(null);
     try {
       const res = await enablePush();
@@ -68,6 +71,7 @@ export function PushSection() {
 
   const turnOff = async () => {
     setBusy(true);
+    setTestResult(null);
     setError(null);
     try {
       await disablePush();
@@ -79,19 +83,30 @@ export function PushSection() {
     }
   };
 
-  const test = async () => {
+  const test = async (id?: string) => {
     setBusy(true);
+    setError(null);
+    setTestResult(null);
     try {
-      const res = await api.pushTest();
+      const res = await api.pushTest(id);
+      if (id) {
+        if (res.sent > 0) setTestResult("Pushtjänsten tog emot testet. Kontrollera att notisen syns på den här enheten.");
+        else if (res.removed) {
+          setThisDevice(null);
+          setState("off");
+          setError("Registreringen har gått ut. Slå på pushnotiser igen.");
+        } else setError("Testet misslyckades. Försök igen om en stund.");
+        return;
+      }
       toast.info(
         res.sent > 0
           ? `Testnotisen skickades till ${res.sent} ${res.sent === 1 ? "enhet" : "enheter"}.`
           : "Testnotisen kom inte fram till någon enhet.",
       );
-      refreshDevices();
     } catch (err) {
       toast.error(err);
     } finally {
+      refreshDevices();
       setBusy(false);
     }
   };
@@ -99,6 +114,7 @@ export function PushSection() {
   const remove = async (id: string) => {
     try {
       if (id === thisDevice) {
+        setTestResult(null);
         await disablePush();
         setThisDevice(null);
         setState("off");
@@ -123,14 +139,16 @@ export function PushSection() {
         <Spinner className="size-4 text-text-3" label="Kontrollerar pushnotiser" />
       ) : state === "ios-install-first" ? (
         <p className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px]" data-testid="push-ios-hint">
-          Lägg till Stringer på hemskärmen först: Dela → Lägg till på hemskärmen, öppna appen därifrån och slå på här. Kräver iOS 16.4
-          eller senare.
+          {isExpoIos() && "Expo Go saknar push. Öppna stringer.notisenmedia.se i Safari. "}
+          Välj Dela → Lägg till på hemskärmen i Safari. Öppna Stringer från ikonen och slå på push här. Kräver iOS 16.4 eller senare.
         </p>
       ) : state === "unsupported" ? (
         <p className="text-[13.5px] text-text-3">Den här webbläsaren kan inte ta emot pushnotiser.</p>
       ) : state === "denied" ? (
         <p className="text-[13.5px] text-text-3">
-          Notiser är blockerade för Stringer i webbläsarens inställningar. Tillåt dem där och ladda om sidan.
+          {isIos()
+            ? "Öppna Inställningar → Notiser → Stringer på telefonen. Tillåt notiser och öppna appen igen."
+            : "Tillåt notiser för Stringer i webbläsarens inställningar och ladda om sidan."}
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -140,6 +158,10 @@ export function PushSection() {
                 <BellRing className="size-3.5" aria-hidden />
                 På för den här enheten
               </span>
+              <Button size="sm" variant="primary" disabled={busy || !thisDevice} onClick={() => void test(thisDevice!)} data-testid="push-test-here">
+                <Send className="size-3.5" aria-hidden />
+                Testa på den här enheten
+              </Button>
               <Button size="sm" disabled={busy} onClick={() => void turnOff()} data-testid="push-off">
                 Stäng av
               </Button>
@@ -153,15 +175,16 @@ export function PushSection() {
         </div>
       )}
       <ErrorText error={error} />
+      {testResult && <p role="status" className="text-[13.5px] text-text-2">{testResult}</p>}
 
       {list.length > 0 && (
         <div className="mt-1 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-[13.5px] font-medium text-text-2">Dina enheter</h4>
-            <Button size="sm" disabled={busy} onClick={() => void test()} data-testid="push-test">
+            {(!thisDevice || list.length > 1) && <Button size="sm" disabled={busy} onClick={() => void test()} data-testid="push-test">
               <Send className="size-3.5" aria-hidden />
-              Skicka en testnotis
-            </Button>
+              Testa alla
+            </Button>}
           </div>
           <ul className="flex flex-col divide-y divide-line rounded-lg border border-line" data-testid="push-devices">
             {list.map((d) => (
@@ -177,7 +200,7 @@ export function PushSection() {
                       : d.failures > 1
                         ? `Kom inte fram de senaste ${d.failures} gångerna`
                       : d.lastOkAt
-                        ? `Senast levererad ${formatWhen(d.lastOkAt)}`
+                        ? `Senast mottagen av pushtjänsten ${formatWhen(d.lastOkAt)}`
                         : `Tillagd ${formatWhen(d.createdAt)}`}
                   </span>
                 </div>
