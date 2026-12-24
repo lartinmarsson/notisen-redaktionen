@@ -88,9 +88,10 @@ type Props = {
   working: boolean;
   /** The current job can be stopped, but a normal message starts a separate job. */
   queueNext?: boolean;
+  allowIndependent?: boolean;
   replyTo: Message | null;
   onCancelReply: () => void;
-  onSend: (text: string, tier: ModelTier | null, files: string[], important: boolean) => Promise<boolean>;
+  onSend: (text: string, tier: ModelTier | null, files: string[], important: boolean, independent?: boolean) => Promise<boolean>;
   /** A bot's DM: "Viktigt" for the next message (the answer gets the independent review). */
   importantChoice?: boolean;
   /** A bot's DM: the paperclip (files go to your workspace and are attached). Never in groups. */
@@ -104,9 +105,11 @@ type Props = {
 
 /** Enter sends, Shift+Enter is a new line. Only steering shares the current job's tier. */
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, queueNext = false, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
+  { draftKey, targetName, mentions, placeholder, stopLabel = "Stoppa uppdraget", tierChoice = false, importantChoice = false, attachments = false, working, queueNext: queuedByDefault = false, allowIndependent, replyTo, onCancelReply, onSend, onStop, stopping, error, onTyping },
   ref,
 ) {
+  const [independent, setIndependent] = useState(false);
+  const queueNext = working && (queuedByDefault || independent);
   const steering = working && !queueNext;
   const storageKey = DRAFT_PREFIX + draftKey;
   const [text, setText] = useState(() => readDraft(storageKey));
@@ -241,9 +244,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const t = text.trim() || (ready.length ? (ready.length === 1 ? "Här är en fil." : "Här är filerna.") : "");
     if (!t || sending || uploading || dictating) return;
     setSending(true);
-    const ok = await holdUntilSettled("sending", onSend(t, steering ? null : tier, ready, importantChoice && important));
+    const ok = await holdUntilSettled("sending", onSend(t, steering ? null : tier, ready, importantChoice && important, independent));
     setSending(false);
     if (ok) {
+      setIndependent(false);
       // The reply may arrive after navigation, or after the user started a new draft.
       if (readDraft(storageKey) === text) saveDraft(storageKey, "");
       setText((draft) => draft === text ? "" : draft);
@@ -322,6 +326,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                   </p>
                 ))}
               {fileNote && <p>{fileNote}</p>}
+            </div>
+          )}
+          {(allowIndependent || independent) && (
+            <div className="flex items-center gap-1 px-3 pt-2" role="group" aria-label="Skicka meddelandet som">
+              {[false, true].map(separate => (
+                <button key={String(separate)} type="button" aria-pressed={independent === separate}
+                  className="rounded-full px-3 py-1.5 text-xs font-medium text-text-2 hover:bg-surface-2 aria-pressed:bg-accent-soft aria-pressed:text-accent-text"
+                  disabled={sending} onClick={() => { setIndependent(separate); area.current?.focus(); }}>
+                  {separate ? "Eget uppdrag" : !working ? "Meddelande" : queuedByDefault ? "Nästa meddelande" : "Styr pågående"}
+                </button>
+              ))}
             </div>
           )}
           <div className="relative flex flex-wrap items-end gap-x-1 gap-y-1 p-2.5 pl-4 sm:flex-nowrap sm:gap-2">
@@ -421,7 +436,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 if (e.key === "Escape" && replyTo) onCancelReply();
               }}
               aria-label={queueNext ? `Köa ett meddelande till ${targetName}` : steering ? `Styr ${targetName}s pågående uppdrag` : `Meddelande till ${targetName}`}
-              placeholder={queueNext ? "Nästa meddelande köas …" : steering ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
+              placeholder={independent && working ? "Nytt uppdrag i kö …" : queueNext ? "Nästa meddelande köas …" : steering ? "Styr uppdraget …" : (placeholder ?? `Skriv till ${targetName} …`)}
               className="order-first max-h-[min(30dvh,15rem)] min-h-[38px] min-w-0 basis-full resize-none bg-transparent py-2 text-base leading-relaxed placeholder:truncate placeholder:text-text-3 focus:outline-none focus-visible:outline-none sm:order-none sm:flex-1 sm:text-[15px]"
               data-testid="composer-input"
             />
@@ -461,7 +476,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </div>
         {/* At most about 60 characters, and none on a phone; files are explained on the paperclip. */}
         <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:[@media(min-height:521px)]:block" data-testid="composer-hint">
-          {queueNext ? "Enter köar meddelandet tills uppdraget är klart · Shift+Enter ny rad"
+          {independent && working ? "Enter köar ett eget uppdrag · Shift+Enter ny rad"
+            : queueNext ? "Enter köar meddelandet tills uppdraget är klart · Shift+Enter ny rad"
             : steering ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
         </p>
       </div>

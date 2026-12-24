@@ -1082,6 +1082,10 @@ export const runQueue = pgTable(
     /** trigger "suggestion" (with the tier the owner chose), "brief", "board_trigger". */
     suggestionId: uuid("suggestion_id"),
     requestedTier: text("requested_tier").$type<ModelTier>(),
+    /** A private message can pin a model instead of a tier, just like runs.requestedModelId. */
+    requestedModelId: uuid("requested_model_id"),
+    /** A private task explicitly queued as a separate turn. Never combined with adjacent DMs. */
+    independent: boolean("independent"), // NULL for existing rows means ordinary queued work.
     briefId: uuid("brief_id"),
     boardTriggerEventId: uuid("board_trigger_event_id"),
     connectorTriggerEventId: uuid("connector_trigger_event_id"),

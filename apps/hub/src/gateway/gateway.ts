@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { searchUnavailable } from "./tools/web-search.js";
 import {
   APPROVAL_CATEGORIES,
   browsesFreely,
@@ -22,6 +23,7 @@ import type { DbOrTx } from "../db/client.js";
 import { approvals, boardPosts, botConnectors, bots, browserLogins, messages, runs, slackThreads, toolCalls, toolRules } from "../db/schema.js";
 import { redactObject } from "../lib/redact.js";
 import type { ExchangeRunContext, SlackRunContext } from "../engine/state.js";
+import type { LoopFailure } from "../engine/tool-loop.js";
 import type { ModelToolCall, ToolSpec } from "../providers/types.js";
 import { logActivity } from "../services/activity.js";
 import { getSettings } from "../services/settings.js";
@@ -35,6 +37,7 @@ import { type CatalogEntry, paramNames, rankTools, type SearchHit } from "./tool
 import type { SkillSnapshot } from "../skills/service.js";
 import { extractLinks } from "./links.js";
 import { housingSelection } from "./tools/scb-housing.js";
+import { MissingPage } from "./tools/web-fetch.js";
 import { gmailConnections } from "./tools/gmail-attachments.js";
 import { type PollToolInput, type PollToolResult, pollTool } from "./poll.js";
 import { wrapToolResult } from "./wrap.js";
@@ -49,6 +52,8 @@ import { bindRelayChoice } from "./relay-choice.js";
 import { checkedFacebookEdit } from "./relay-edit.js";
 import { removeByOwnerId } from "./relay-direct.js";
 import { newsDecision } from "./news-mandate.js";
+import { NewsFollowups } from "./news-followups.js";
+import { writeCheckpoint } from "./write-checkpoint.js";
 import { collectBlock } from "./collect.js";
 import { activeDesk } from "../automation/desk-access.js";
 import { missingPicture, preparePicture } from "./news-illustration.js";
@@ -69,6 +74,8 @@ export interface Invocation {
   newsReadConnector?: string;
   /** Fail closed if the owner revoked the grant after this job started. Never grants authority. */
   newsScoped?: boolean;
+  /** Recipient of this watch, for diagnostic hints only. */
+  newsEditorId?: string;
   collect?: boolean;
   collectFollowup?: boolean;
   newsSelection?: ReadonlySet<string>;
@@ -131,6 +138,9 @@ export function specOptsOf(inv: Omit<Invocation, "call">): SpecOpts {
 /** The tool specs for one model call and whether connector tools are loaded on demand. */
 export interface RunTools {
   specs: ToolSpec[];
+  /** Local metadata of offered connectors, also when the model must search
+   * for them first. Never send catalog names or schemas in the system prompt. */
+  appHints?: ReadonlySet<string>;
   /** Local lookup only, never included in the prompt or persisted as a tool grant. */
   reviewedNames?: ReadonlySet<string>;
   /** Source readers selected from this run's already filtered catalog. */
@@ -144,6 +154,9 @@ export type GatewayOutcome =
       kind: "result";
       /** Wrapped, untrusted-marked content for the model. */
       content: string;
+      checkpoint?: string;
+      /** Local classification only, never provided by a tool or parsed from model-visible text. */
+      loopFailure?: LoopFailure;
       /** Set when an approval under ask_once_per_run now covers the rest of the run. */
       approvedOnceTool?: string;
       /** The tool returned content from outside: the run is now tainted. */
@@ -299,6 +312,7 @@ export const FORBIDDEN_RESULT =
  * creates approval cards and parks, refuses never-allowed categories, and records every call.
  */
 export class ToolGateway {
+  private readonly followups = new NewsFollowups();
   constructor(private readonly app: AppContext) {}
 
   /** M7 step C (R-08): the hub polls a connector's read tool for a connector trigger, never a model (see poll.ts). */
@@ -364,7 +378,7 @@ export class ToolGateway {
     const forbidden = isForbidden(tool.categories);
     const browserOff = !!tool.browser && !(await this.browserEnabled(botId));
     const imageOff = !!tool.needsImageModel && !(await this.imageModelChosen());
-    const searchOff = !!tool.needsSearch && !this.app.config.searchApiKey;
+    const searchOff = tool.needsSearch && searchUnavailable(this.app.config);
     const slackOff = !!tool.needsSlack && !(await this.app.slack.toolsOn(botId));
     const gmailOff = tool.name === "gmail_get_attachments" && !(await this.gmailAvailable(botId));
     const offered =
@@ -407,7 +421,7 @@ export class ToolGateway {
         : imageOff
           ? "Ingen bildmodell är vald. En admin väljer den under Inställningar → Admin."
           : searchOff
-            ? "Sökning är inte inställd. En admin lägger in en söknyckel på servern."
+            ? searchOff
             : slackOff
               ? "Boten har ingen Slack-koppling som är på. Koppla en Slack-app under botens inställningar → Slack."
               : gmailOff
@@ -569,7 +583,13 @@ export class ToolGateway {
     const offered = await this.offeredTools(botId, ownerId, opts);
     const connectorTools = offered.filter((t) => t.connector);
     const loading = await this.loadingFor(botId, connectorTools.map(specOf));
-    if (loading.effective === "all") return { specs: offered.filter((t) => !t.onlyInToolSearch).map(specOf), search: false };
+    const appHints = new Set<string>();
+    for (const { connector } of connectorTools) {
+      if (connector?.editorial) appHints.add(connector.editorial);
+      if (connector?.relay) appHints.add("relay." + connector.relay);
+      if (connector?.sourceReader) appHints.add("read." + connector.sourceReader);
+    }
+    if (loading.effective === "all") return { specs: offered.filter((t) => !t.onlyInToolSearch).map(specOf), appHints, search: false };
     const found = new Set(opts.foundTools ?? []);
     // Saving a search round changes only discovery. Invoke still checks the current rule and authority.
     const preloaded: string[] = [];
@@ -583,6 +603,7 @@ export class ToolGateway {
     }
     return {
       specs: offered.filter((t) => (t.connector ? found.has(t.name) : true)).map(specOf),
+      appHints,
       ...(opts.research && !opts.researchPart && !opts.memoryBlocked && !opts.exchange
         ? { reviewedNames: new Set(connectorTools.filter(t => t.reviewed).map(t => t.name)) } : {}),
       ...(preloaded.length ? { preloaded } : {}),
@@ -736,7 +757,7 @@ export class ToolGateway {
       if (direction && (!opts.research || opts.researchPart || opts.exchange || opts.scan || opts.reflection)) continue;
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
-      if (tool.needsSearch && !this.app.config.searchApiKey) continue;
+      if (tool.needsSearch && searchUnavailable(this.app.config)) continue;
       if (tool.needsSlack && !slackOn) continue;
       if (tool.name === "gmail_get_attachments" && !bot?.gmail) continue;
       // task_submit / task_verify only while the bot has a task in that role.
@@ -790,7 +811,7 @@ export class ToolGateway {
 
     if (!tool) {
       await this.recordImmediate(inv, null, rawArgs ?? {}, "error", `Verktyget ${call.name} finns inte.`, "unknown_tool");
-      return result(call.name, `Fel: Verktyget ${call.name} finns inte.`);
+      return result(call.name, `Fel: Verktyget ${call.name} finns inte.`, "unknown_tool");
     }
     // G-06 first: nothing — rule, approval or bad arguments — gets past this.
     if (isForbidden(tool.categories)) {
@@ -892,13 +913,13 @@ export class ToolGateway {
     if (rawArgs === null) {
       const msg = "Argumenten var inte giltig JSON.";
       await this.recordImmediate(inv, tool, {}, "error", msg, "invalid_json");
-      return result(tool.name, `Fel: ${msg}`);
+      return result(tool.name, `Fel: ${msg}`, "invalid_json");
     }
     const parsed = validateToolArgs(tool, rawArgs);
     if (!parsed.ok) {
       const msg = `Ogiltiga argument: ${describeFieldErrors(parsed.fields)}`;
       await this.recordImmediate(inv, tool, rawArgs, "error", msg, "invalid_arguments");
-      return result(tool.name, `Fel: ${msg}`);
+      return result(tool.name, `Fel: ${msg}`, "invalid_arguments");
     }
     let args = parsed.data;
 
@@ -1037,7 +1058,7 @@ export class ToolGateway {
         (eff.isDefault && (await this.autonomy(inv.botId)) === "free"))) {
       const request = await ownerRoutine(this.app.db, inv, args);
       if (!request) {
-        const msg = "Ingen rutin skapad eller ändrad. För extra steg behövs bara ägarens egen instruktion, exempelvis ”Lägg till i rutinen: Kontrollera även bilderna.” Använd append utan schema eller leverans. För schemaändring krävs uppgift, schema och leverans.";
+        const msg = "Ingen rutin skapad eller ändrad. Försök inte igen på samma underlag. Namn, tid och leverans räcker inte. Fråga vad boten ska göra vid varje körning om uppgiften saknas. Befintliga rutiner finns under botens Automatik. För ett extra steg, be om ”Lägg till i rutinen [namn]: [nytt steg]” utan schema eller leverans. För schemaändring krävs uppgift, schema och leverans.";
         await this.recordImmediate(inv, tool, {}, "refused", msg, "refused");
         return result(tool.name, "Fel: " + msg);
       }
@@ -1108,6 +1129,7 @@ export class ToolGateway {
     const news = !inv.collect && (inv.newsScoped || inv.memoryBlocked || inv.exchange) ? await newsDecision(this.app.db, inv, tool, args) : null;
     if (news && !news.allow) {
       await this.recordImmediate(inv, tool, {}, "refused", news.reason, "refused");
+      if (tool.connector?.editorial === "riks.update") this.followups.refused(inv, tool.connector.id, args.id, news.reason);
       return result(tool.name, "Fel: " + news.reason);
     }
     if (news?.recipient) args = { ...args, recipient: news.recipient };
@@ -1173,6 +1195,8 @@ export class ToolGateway {
     return {
       kind: "result",
       content: out.content,
+      ...(out.checkpoint ? { checkpoint: out.checkpoint } : {}),
+      ...(out.loopFailure ? { loopFailure: out.loopFailure } : {}),
       ...(out.external ? { externalContent: true } : {}),
       ...(isMailSource(tool) ? { untrustedMail: true } : {}),
       ...(out.ok && tool.endsRun ? { endsRun: true } : {}),
@@ -1296,6 +1320,7 @@ export class ToolGateway {
       return {
         kind: "result",
         content: out.content,
+        ...(out.checkpoint ? { checkpoint: out.checkpoint } : {}),
         ...(approval.reason === "rule" && eff.rule === "ask_once_per_run" ? { approvedOnceTool: tool.name } : {}),
         ...(out.external ? { externalContent: true } : {}),
         ...(isMailSource(tool) ? { untrustedMail: true } : {}),
@@ -1359,7 +1384,11 @@ export class ToolGateway {
     if (resolved?.refusal) return resolved.refusal;
     if (resolved?.needsAuth) return `${resolved.connector.name} kräver att ägaren loggar in igen.`;
     if (inv.toolSearch && tool.connector && !inv.foundTools?.includes(tool.name)) return TOOL_NOT_LOADED_RESULT;
-    if ((tool.needsImageModel && !(await this.imageModelChosen())) || (tool.needsSearch && !this.app.config.searchApiKey)) {
+    if (tool.needsSearch) {
+      const reason = searchUnavailable(this.app.config);
+      if (reason) return reason;
+    }
+    if (tool.needsImageModel && !(await this.imageModelChosen())) {
       return `verktyget ${name} finns inte.`;
     }
     if (tool.needsSlack && !(await this.app.slack.toolsOn(inv.botId))) return SLACK_OFF_RESULT;
@@ -1817,6 +1846,8 @@ export class ToolGateway {
     extra: { approval?: ToolContext["approval"]; siteRuleDomain?: string | null; withinLimits?: ToolLimit[] } = {},
   ): Promise<{
     content: string;
+    loopFailure?: LoopFailure;
+    checkpoint?: string;
     external: boolean;
     ok: boolean;
     imageIds: string[];
@@ -1876,15 +1907,17 @@ export class ToolGateway {
         ? out.articleReceipt : undefined;
       const articleReceipt = tool.reviewed && (inv.collect || operation === "riks.inspect" || operation === "riks.draft" || operation === "hub.inspect")
         ? out.articleReceipt : undefined;
-      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null,
-        sourceReceipt ?? articleReceipt ?? (inv.collect ? undefined : editorialReceipt(operation, args, out.text, inv.ownerId)));
-      const text = scrub(out.text);
+      const receipt = sourceReceipt ?? articleReceipt ?? (inv.collect ? undefined : editorialReceipt(operation, args, out.text, inv.ownerId));
+      await this.finish(row!, "ok", null, Date.now() - started, inv, null, scrubCode(out.codeResult), out.search ?? null, receipt);
+      const hint = tool.connector && receipt && this.followups.onReceipt(inv, tool.connector.id, receipt);
+      const text = hint ? hint + "\n" + scrub(out.text) : scrub(out.text);
       // M7 step C, loop guard: ids a connector write returned in a connector trigger's run never fire that trigger.
       if (tool.connector && tool.toolClass === "write") {
         await this.app.connectorTriggers.rememberWritten(inv.runId, out.text).catch((err) => console.error("loop guard failed", err));
       }
       return {
         content: wrapToolResult(tool.name, text),
+        ...(tool.toolClass === "write" && tool.connector ? { checkpoint: writeCheckpoint(receipt, inv.ownerId, text) } : {}),
         external: tool.returnsExternalContent || out.external === true,
         ...(out.skill ? { skill: out.skill } : {}),
         ...(out.foundTools ? { foundTools: out.foundTools } : {}),
@@ -1918,6 +1951,9 @@ export class ToolGateway {
       // An error text written by an outside server is outside content too.
       return {
         content: wrapToolResult(tool.name, `Fel: ${message}`),
+        ...(tool.name === "web_fetch" && inv.newsSelection && !inv.humanSourceMessageId && !inv.collect &&
+          args.uppdatera !== true && err instanceof MissingPage && err.reuse && err.expires !== undefined
+          ? { loopFailure: { status: err.status, expires: err.expires } } : {}),
         external: err instanceof ToolError && err.external,
         ok: false,
         imageIds: [],
@@ -2012,8 +2048,8 @@ export function ruleAllowed(tool: RegisteredTool, rule: ToolRule): boolean {
   return (tool.allowedRules ?? ALL_RULES).includes(rule);
 }
 
-function result(tool: string, text: string): GatewayOutcome {
-  return { kind: "result", content: wrapToolResult(tool, text) };
+function result(tool: string, text: string, loopFailure?: LoopFailure): GatewayOutcome {
+  return { kind: "result", content: wrapToolResult(tool, text), ...(loopFailure ? { loopFailure } : {}) };
 }
 
 function safeJson(raw: string): Record<string, unknown> | null {

@@ -4,7 +4,7 @@ import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import { connectorsNeedingAuth } from "../connectors/queries.js";
 import type { AppContext } from "../context.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, botSections, events, messages, models, providers, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
+import { bots, botSections, events, messages, models, providers, runQueue, runs, threadParticipants, threadReads, threads, users } from "../db/schema.js";
 import { AppError, conflict, forbidden, notFound } from "../lib/errors.js";
 import { recordCreatedInstructions, setInstructions } from "../improvement/instructions.js";
 import { logActivity } from "./activity.js";
@@ -84,8 +84,19 @@ export async function privateThreadId(db: DbOrTx, botId: string): Promise<string
 
 /** Bot and system messages after the user's read marker (all of them if never read). */
 export async function unreadCount(db: DbOrTx, threadId: string, userId: string): Promise<number> {
+  return (await threadCounts(db, threadId, userId, false)).n;
+}
+
+async function threadCounts(db: DbOrTx, threadId: string, userId: string, privateChat: boolean) {
   const [row] = await db
-    .select({ n: count() })
+    .select({
+      n: count(),
+      // Only count committed owner DMs. A decision already has its own reserved
+      // run id and status. A null run id on a message alone can also mean blocked.
+      queued: privateChat ? sql<number>`(select count(*)::int from ${runQueue} q
+        where q.thread_id = ${threadId} and q.status = 'waiting' and q.trigger = 'message' and q.run_id is null)`
+        : sql<number>`0`,
+    })
     .from(messages)
     .where(
       and(
@@ -96,7 +107,7 @@ export async function unreadCount(db: DbOrTx, threadId: string, userId: string):
           where ${threadReads.threadId} = ${threadId} and ${threadReads.userId} = ${userId}), '-infinity')`,
       ),
     );
-  return row?.n ?? 0;
+  return row ?? { n: 0, queued: 0 };
 }
 
 /** Marks everything in the thread up to now as read by the user. */
@@ -113,12 +124,15 @@ export async function markThreadRead(db: DbOrTx, threadId: string, userId: strin
 /** The owner's view of a bot (unreadCount is the owner's). */
 export async function toBotView(db: DbOrTx, bot: BotRow): Promise<Bot> {
   const threadId = await privateThreadId(db, bot.id);
-  const [spent, unread, needingAuth] = await Promise.all([
+  const [spent, counts, needingAuth] = await Promise.all([
     spentTodayUsd(db, bot.id),
-    unreadCount(db, threadId, bot.ownerId),
+    threadCounts(db, threadId, bot.ownerId, true),
     connectorsNeedingAuth(db, bot.id, bot.ownerId),
   ]);
-  return toBot(bot, { threadId, spentTodayUsd: spent, unreadCount: unread, connectorsNeedingAuth: needingAuth });
+  return {
+    ...toBot(bot, { threadId, spentTodayUsd: spent, unreadCount: counts.n, connectorsNeedingAuth: needingAuth }),
+    queuedMessages: counts.queued,
+  };
 }
 
 export async function findBot(db: DbOrTx, botId: string): Promise<BotRow | undefined> {

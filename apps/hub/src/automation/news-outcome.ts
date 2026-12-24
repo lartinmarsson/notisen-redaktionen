@@ -7,6 +7,7 @@ import { insertMessageRow } from "../services/messages.js";
 import { followupReason } from "../gateway/news-reasons.js";
 import { matchesHandoffSources, type NewsMandate } from "../gateway/news-mandate.js";
 import { directContacts, newsSourceHash } from "../gateway/tools/web-fetch.js";
+import { newsOriginal } from "../gateway/news-original.js";
 import type { Exchange } from "@redaktionen/shared";
 import type { ExchangeRow, RunRow } from "../services/serialize.js";
 
@@ -136,7 +137,8 @@ async function deliveredFromSource(tx: DbOrTx, run: RunRow, grant: NewsMandate) 
       eq(exchanges.crossOwner, false), inArray(exchanges.status, ["running", "accepted", "completed"])));
   return reads.some(({ args, ref, ...link }) => ref?.site === "web" && ref.action === "inspect" &&
     ref.ownerId === grant.ownerId && !args.orgnr && !directContacts(typeof args.fraga === "string" ? args.fraga : undefined) &&
-    ref.article === newsSourceHash(args.url) && matchesHandoffSources([{ url: args.url }], link));
+    typeof args.url === "string" && ref.article === newsSourceHash(newsOriginal(args.url)) &&
+    matchesHandoffSources([{ url: newsOriginal(args.url) }], link));
 }
 
 // Never copy a connector error, model text or article body into the other bot's history.

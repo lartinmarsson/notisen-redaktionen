@@ -48,8 +48,13 @@ interface Session {
 
 const CLIENT_INFO = { name: "redaktionen-hub", version: "0.1.0" };
 
-type LeifSearch = { configVersion: number; canRetry: () => Promise<boolean> };
+// The service, never a tool name supplied by the model, identifies a reviewed read.
+type RecoverableRead = { configVersion: number; canRetry: () => Promise<boolean> };
 class TransientOpenError extends ConnectorUnavailableError {}
+
+async function assertCanRetry(read: RecoverableRead): Promise<void> {
+  if (!await read.canRetry()) throw new ConnectorUnavailableError("Kopplingen eller läsbehörigheten har ändrats.");
+}
 
 function transientReadError(err: unknown, closed: boolean): boolean {
   if (err instanceof StreamableHTTPError) return err.code === 502 || err.code === 503 || err.code === 504;
@@ -86,7 +91,7 @@ export class McpPool {
   }
 
   async listTools(connectorId: string, userId: string, opts: CredentialOpts = {}): Promise<Tool[]> {
-    if (!opts.passive) return this.use(connectorId, userId, (client) => this.readTools(client));
+    if (!opts.passive) return this.use(connectorId, userId, (client) => this.readTools(client), "discovery");
     const connector = await this.deps.loadConnector(connectorId);
     if (!connector.enabled || connector.kind !== "remote" || connector.authMode !== "user_secret") {
       throw new ConnectorUnavailableError("Bakgrundskontrollen kräver en aktiv fjärrkoppling med personlig nyckel.");
@@ -147,7 +152,7 @@ export class McpPool {
     name: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
-    leifSearch?: LeifSearch,
+    read?: RecoverableRead,
     requiredVersion?: number,
   ): Promise<unknown> {
     return this.use(
@@ -159,7 +164,7 @@ export class McpPool {
           timeout: this.cfg.toolTimeoutMs,
           maxTotalTimeout: this.cfg.toolTimeoutMs,
         }),
-      name === "search" && leifSearch ? { ...leifSearch, signal } : undefined,
+      read ? { ...read, signal } : undefined,
       requiredVersion,
     );
   }
@@ -194,25 +199,29 @@ export class McpPool {
     connectorId: string,
     userId: string,
     fn: (client: Client) => Promise<T>,
-    search?: LeifSearch & { signal: AbortSignal },
+    recovery: "discovery" | (RecoverableRead & { signal: AbortSignal }) | undefined,
     requiredVersion?: number,
   ): Promise<T> {
+    const read = recovery === "discovery" ? undefined : recovery;
     for (let attempt = 0; ; attempt++) {
-      if (attempt && search) {
-        await sleep(250, search.signal);
-        if (!await search.canRetry()) throw new ConnectorUnavailableError("Leifs sökbehörighet har ändrats.");
+      if (attempt && read) {
+        await sleep(250, read.signal);
+        // Avoid opening a new authenticated session for a revoked grant.
+        if (!this.has(connectorId, userId)) await assertCanRetry(read);
       }
-      search?.signal.throwIfAborted();
+      read?.signal.throwIfAborted();
       const session = await this.session(connectorId, userId).catch(err => {
-        if (search && !attempt && err instanceof TransientOpenError) return null;
+        if (read && !attempt && err instanceof TransientOpenError) return null;
         throw err;
       });
       if (!session) continue;
       if (requiredVersion !== undefined && session.configVersion !== requiredVersion)
         throw new ConnectorUnavailableError("Kopplingen har ändrats.");
-      if (search && session.configVersion !== search.configVersion)
-        throw new ConnectorUnavailableError("Leifs koppling har ändrats.");
-      search?.signal.throwIfAborted();
+      if (read && session.configVersion !== read.configVersion)
+        throw new ConnectorUnavailableError("Kopplingen har ändrats.");
+      // Initializing a new session can take seconds. Access can change while we wait.
+      if (attempt && read) await assertCanRetry(read);
+      read?.signal.throwIfAborted();
       session.inFlight++;
       session.lastUsed = Date.now();
       try {
@@ -223,11 +232,15 @@ export class McpPool {
           throw err;
         }
         const stale = err instanceof StreamableHTTPError && err.code === 404;
-        const transient = search && transientReadError(err, session.closed);
+        const transient = read && transientReadError(err, session.closed);
         if (stale || isConnectionError(err)) await this.drop(session);
-        // Share one retry budget with stale-session recovery. All other calls
-        // still retry only if the server did not recognize the session.
-        if (attempt === 0 && (stale || transient)) continue;
+        // A 404 can also come from a proxy after delivery. Only discovery
+        // and reviewed reads can safely replay, and only once in total.
+        if (stale && !recovery) throw new ConnectorUnavailableError(
+          "Tjänsten svarade med HTTP 404. Kontrollera om åtgärden utfördes innan du försöker igen.",
+          "connector_connection_lost",
+        );
+        if (attempt === 0 && ((stale && recovery) || transient)) continue;
         throw err;
       } finally {
         session.inFlight--;

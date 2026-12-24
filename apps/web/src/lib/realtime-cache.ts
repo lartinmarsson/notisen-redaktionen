@@ -1,8 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { BotToolsResponse, ConnectorsResponse, InboxResponse, Message, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
+import type { BotToolsResponse, ConnectorsResponse, InboxResponse, Message, QueuedMessagesResponse, RealtimeEvent, SettingsResponse } from "@redaktionen/shared";
 import {
   addBoardComment,
+  isActiveRun,
   keepReportDecision,
+  messageAhead,
   type MessagesData,
   qk,
   refreshColleagues,
@@ -58,6 +60,32 @@ import { setSlackConnection, setSlackUnread, upsertSlackRequest, upsertSlackThre
  */
 export function upsertMessage(qc: QueryClient, botId: string, message: Message): void {
   upsertMessageIn(qc, qk.messages(botId), message);
+  if (message.senderType !== "user" || message.kind !== "chat") return;
+  // Only GET can establish queue membership. Socket and mutation answers
+  // may update or remove an existing row, never add a draft or a decision.
+  const queue = qc.getQueryCache().find<QueuedMessagesResponse>({
+    queryKey: qk.queuedMessages(botId), exact: false, type: "active",
+  });
+  if (!queue) return;
+  const held = queue.state.data?.messages.find(m => m.id === message.id);
+  if (!held) {
+    // A can leave as B arrives, with both bot.updated events reporting the
+    // same final count. The count-based query key alone won't reload B.
+    if (queue.state.data === undefined && queue.state.fetchStatus === "fetching") {
+      refetchIfFirstLoad(qc, queue.queryKey);
+    } else if (message.runId === null && message.status === "complete") {
+      void refresh(qc, { queryKey: queue.queryKey, exact: true });
+    }
+    return;
+  }
+  if (messageAhead(held, message)) return;
+  // A read begun before this edit must not bring back the previous version.
+  if (queue.state.fetchStatus === "fetching") void refresh(qc, { queryKey: queue.queryKey, exact: true });
+  qc.setQueryData<QueuedMessagesResponse>(queue.queryKey, data => data && ({
+    messages: message.runId || message.status === "stopped"
+      ? data.messages.filter(m => m.id !== message.id)
+      : data.messages.map(m => m.id === message.id ? message : m),
+  }));
 }
 
 export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Message): void {
@@ -71,6 +99,7 @@ export function upsertMessageIn(qc: QueryClient, key: ThreadKey, message: Messag
       found = true;
       // A late "created" must neither truncate the draft nor turn a finished reply back into dots.
       const prev = p.messages[i]!;
+      if (message.senderType === "user" && messageAhead(prev, message)) return p;
       if (message.status === "streaming" && (prev.status !== "streaming" || prev.text.length > message.text.length)) return p;
       const messages = p.messages.slice();
       messages[i] = keepReportDecision(prev, message);
@@ -137,6 +166,26 @@ function flushDeltas(): void {
   }
 }
 
+/** A missed message.completed must not leave the typing bubble after its run ends.
+ * The server owns the final text and status, including failed and stopped replies.
+ * Wait out an older snapshot without cancelling paging. First loads are already
+ * covered by upsertRun's refetchIfFirstLoad. */
+function recoverStreamingReply(qc: QueryClient, key: ThreadKey, runId: string): void {
+  const filters = { queryKey: key, exact: true };
+  const cache = qc.getQueryCache();
+  const query = cache.find(filters);
+  if (!query?.state.data) return;
+  const reconcile = () => {
+    if (cache.find(filters) !== query) return;
+    const data = qc.getQueryData<MessagesData>(key);
+    if (data?.pages.some(p => p.messages.some(m => m.runId === runId && m.status === "streaming"))) {
+      void qc.invalidateQueries(filters, { cancelRefetch: false });
+    }
+  };
+  if (query.state.fetchStatus === "fetching" && query.promise) void query.promise.then(reconcile, reconcile);
+  else reconcile();
+}
+
 /** Applies one realtime event to the query cache. */
 export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void {
   if (pendingDeltas.size > 0 && event.type !== "message.delta" && event.type !== "group.message.delta") flushDeltas();
@@ -154,14 +203,15 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
     case "run.updated":
       // A scan's run (M5 step C) has its own hidden thread: never into the DM's caches.
       if (event.run.trigger === "scan") {
-        if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+        if (!isActiveRun(event.run)) {
           void refresh(qc, { queryKey: qk.scans(event.botId) });
           refreshAutomations(qc);
         }
         return;
       }
       upsertRun(qc, event.run);
-      if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+      if (!isActiveRun(event.run)) {
+        recoverStreamingReply(qc, event.run.slackThreadId ? qk.slackThread(event.run.slackThreadId) : qk.messages(event.botId), event.run.id);
         // Its last-run outcome, and files it may have written.
         if (["routine", "webhook", "board_trigger", "connector_trigger", "brief"].includes(event.run.trigger)) refreshAutomations(qc);
         refreshWorkspace(qc);
@@ -278,7 +328,8 @@ export function applyRealtimeEvent(qc: QueryClient, event: RealtimeEvent): void 
       return;
     case "group.run.updated":
       upsertRun(qc, event.run.groupId ? event.run : { ...event.run, groupId: event.groupId });
-      if (!["queued", "running", "waiting_approval"].includes(event.run.status)) {
+      if (!isActiveRun(event.run)) {
+        recoverStreamingReply(qc, qk.groupMessages(event.groupId), event.run.id);
         void refresh(qc, { queryKey: qk.run(event.run.id) });
         void refresh(qc, { queryKey: qk.events(event.botId) });
       }

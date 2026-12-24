@@ -98,9 +98,187 @@ test("owner can queue an independent question with a tier and stop the handoff, 
   expect(stopped).toEqual([`/api/runs/${run.id}/stop`]);
 
   // An ordinary private job still supports steering and retains its current tier.
-  emit({ type: "run.updated", run: { ...run, id: crypto.randomUUID(), trigger: "message" } });
+  const privateRun = { ...run, id: crypto.randomUUID(), trigger: "message" };
+  // The composer also refetches the active runs after sending. Serve the
+  // same state as the socket, including the still-running private task.
+  history.runs.push(privateRun);
+  emit({ type: "run.updated", run: privateRun });
   await expect(input).toHaveAttribute("placeholder", /Styr uppdraget/);
   await expect(page.getByTestId("tier-choice")).toHaveCount(0);
+  await input.fill("Gör en separat analys");
+  await page.getByRole("button", { name: "Eget uppdrag", exact: true }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Gör en separat analys");
+  await expect(input).toHaveAttribute("placeholder", /Nytt uppdrag/);
+  await page.getByTestId("tier-choice").click();
+  await page.locator('[data-testid="tier-option"][data-tier="heavy"]').click();
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(sent[1]).toEqual({ text: "Gör en separat analys", tier: "heavy", independent: true });
+  await expect(input).toHaveAttribute("placeholder", /Styr uppdraget/);
+  await expect(page.getByTestId("tier-choice")).toHaveCount(0);
+});
+
+test("the queue and long-running task stay separate and the progress row opens the correct task", async ({ page }) => {
+  const { run, history, open, emit, path, message } = await fixture(page);
+  await page.route(path + "/queued-messages", route => route.fulfill({ json: {
+    messages: ["Första frågan", "Andra frågan"].map(text => ({ ...message, id: crypto.randomUUID(), senderType: "user", text })),
+  } }));
+  const startedAt = new Date(Date.now() - 46_000).toISOString();
+  const active = {
+    ...run, createdAt: startedAt, startedAt, endedAt: null, statusLine: "Tänker …",
+    modelName: "Demo", tier: "standard", tokensIn: 100, tokensOut: 0, costUsd: 0, timings: [],
+  };
+  history.runs.push(active);
+  await page.route("**/api/runs/" + run.id, route => route.fulfill({ json: {
+    run: active, toolCalls: [], approvalTimes: [],
+  } }));
+  await open();
+  const progress = page.getByTestId("run-progress");
+  await expect(progress).toBeVisible();
+  await expect(progress).toContainText("Väntar på modellen");
+  const bots = (await (await page.request.get("/api/bots")).json()).bots;
+  const bot = bots.find((b: { id: string }) => b.id === run.botId);
+  const queue = page.getByText("2 meddelanden i kö", { exact: true });
+  const pending = (queuedMessages: number) => emit({ type: "bot.updated", bot: { ...bot, queuedMessages } });
+  pending(2);
+  await expect(queue).toBeVisible();
+  await expect(page.getByTestId("queued-messages")).toContainText("Andra frågan");
+  await progress.click();
+  await expect(page.getByTestId("run-info")).toHaveAttribute("data-run-id", run.id);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("run-info")).toBeHidden();
+  await expect(page.getByTestId("queued-messages")).toHaveCount(1);
+  pending(0);
+  await expect(queue).toHaveCount(0);
+  await expect(page.getByTestId("queued-messages")).toHaveCount(0);
+  await expect(progress).toBeVisible();
+  history.runs.length = 0;
+  emit({ type: "run.updated", run: { ...active, status: "completed", endedAt: new Date().toISOString() } });
+  await expect(progress).toHaveCount(0);
+});
+
+test("a delayed queue read cannot restore a drained queue or overwrite the next question", async ({ page }) => {
+  const { queue, path, messages, pending, second } = await openQueue(page);
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  await page.route(path + "/queued-messages", async route => {
+    const snapshot = [...messages];
+    if (++reads === 1) await hold;
+    await route.fulfill({ json: { messages: snapshot } });
+  });
+  messages.shift();
+  pending();
+  await expect.poll(() => reads).toBe(1);
+  messages.length = 0;
+  pending();
+  await expect(queue).toHaveCount(0);
+  const latest = { ...second, id: crypto.randomUUID(), text: "Ny fråga efter tömd kö." };
+  messages.push(latest);
+  pending();
+  try {
+    await expect.poll(() => reads).toBe(2);
+    await expect(queue).toContainText(latest.text);
+  } finally {
+    release();
+  }
+  await expect(queue).toContainText(latest.text);
+  await expect(queue).not.toContainText(second.text);
+});
+
+async function openQueue(page: Page) {
+  const { run, history, open, emit, path, user, message } = await fixture(page);
+  const bots = (await (await page.request.get("/api/bots")).json()).bots;
+  const bot = bots.find((b: { id: string }) => b.id === run.botId);
+  const first = { ...message, id: crypto.randomUUID(), senderType: "user", senderBotId: null, senderUserId: user.id,
+    text: "Granska siffrorna.", files: [{ path: "/workspace/siffror.pdf", name: "siffror.pdf", size: 189 }] };
+  const second = { ...first, id: crypto.randomUUID(), text: "Skriv sedan ett förslag.", files: [] };
+  const messages = [first, second];
+  const pending = () => emit({ type: "bot.updated", bot: { ...bot, queuedMessages: messages.length } });
+  history.runs.push(run);
+  history.messages.push(...messages);
+  await page.route(path + "/queued-messages", route => route.fulfill({ json: { messages } }));
+  await open();
+  pending();
+  const queue = page.getByTestId("queued-messages");
+  await expect(queue).toContainText(first.text);
+  return { queue, path, messages, first, second, emit, pending };
+}
+
+test("fold, edit and undo a queued message without extra sends or changing a separate draft", async ({ page }) => {
+  const { queue, messages, path, first, second, emit, pending } = await openQueue(page);
+  const changedAt = new Date(Date.parse(first.updatedAt) + 10_000).toISOString();
+  const writes: unknown[] = [];
+  await page.route(path + "/messages", route => { writes.push("new send"); return route.abort(); });
+  await page.route(path + "/queued-messages/" + first.id + "**", async route => {
+    const request = route.request();
+    if (request.method() === "PATCH") {
+      writes.push(request.postDataJSON());
+      const edited = { ...first, text: request.postDataJSON().text, updatedAt: changedAt };
+      messages[0] = edited;
+      return route.fulfill({ json: { message: edited } });
+    }
+    writes.push([request.method(), new URL(request.url()).searchParams.get("expectedUpdatedAt")]);
+    const stopped = { ...messages.shift()!, status: "stopped", updatedAt: new Date(Date.parse(changedAt) + 1).toISOString() };
+    emit({ type: "message.completed", message: stopped });
+    pending();
+    return route.fulfill({ json: { message: stopped } });
+  });
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Utkast till nästa fråga");
+  const toggle = queue.getByRole("button", { name: /2 meddelanden i kö/ });
+  await toggle.click();
+  await expect(queue.getByRole("list")).toBeHidden();
+  await toggle.click();
+  await expect(queue.getByText("siffror.pdf")).toBeVisible();
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: process.env.SHOTS_DIR + "/queue-desktop.png", animations: "disabled" });
+  const edit = queue.getByRole("button", { name: "Redigera meddelande 1" });
+  const input = queue.getByRole("textbox");
+  await edit.click();
+  await expect(input).toHaveValue(first.text);
+  await input.press("Escape");
+  await expect(composer).toHaveValue("Utkast till nästa fråga");
+  await edit.click();
+  const text = "Kontrollera även totalsumman.";
+  await input.fill(text);
+  await queue.getByRole("button", { name: "Spara" }).click();
+  await expect(queue).toContainText(text);
+  await expect(page.getByTestId("transcript")).toContainText(text);
+  await expect(queue.getByText("siffror.pdf")).toBeVisible();
+  emit({ type: "message.created", message: first });
+  await queue.getByRole("button", { name: "Ångra meddelande 1" }).click();
+  await expect(queue).toContainText("1 meddelande i kö");
+  await expect(queue).toContainText(second.text);
+  await expect(queue).not.toContainText(text);
+  await expect(page.getByTestId("queue-cancelled")).toBeVisible();
+  await expect(composer).toHaveValue("Utkast till nästa fråga");
+  expect(writes).toEqual([{ text, expectedUpdatedAt: first.updatedAt }, ["DELETE", changedAt]]);
+});
+
+test("narrow queue keeps edited text available when the bot starts before save", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const { queue, path, messages, first, pending } = await openQueue(page);
+  let attempts = 0;
+  await page.route(path + "/queued-messages/" + first.id, route => {
+    attempts++;
+    messages.length = 0;
+    pending();
+    return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "Kön har ändrats." } } });
+  });
+  expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await queue.getByRole("button", { name: "Redigera meddelande 1" }).click();
+  const input = queue.getByRole("textbox");
+  await input.fill("Behåll min redigering");
+  await expect(page.locator("html")).toHaveAttribute("data-stringer-update-blocked", "true");
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: process.env.SHOTS_DIR + "/queue-mobile.png", animations: "disabled" });
+  await input.press("Control+Enter");
+  await expect(queue.getByRole("alert")).toContainText("lämnat kön");
+  await expect(input).toHaveValue("Behåll min redigering");
+  await queue.getByRole("button", { name: "Stäng", exact: true }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-stringer-update-blocked", "true");
+  await expect(queue).toHaveCount(0);
+  expect(attempts).toBe(1);
 });
 
 test("a stale reconnect snapshot cannot lose a new decision or leave a deleted card behind", async ({ page }) => {

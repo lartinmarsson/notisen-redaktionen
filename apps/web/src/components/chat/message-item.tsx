@@ -341,6 +341,21 @@ export const MessageItem = memo(function MessageItem({
   if (message.superseded) return <SupersededDraft message={message} anchor={anchor} ring={ring} />;
 
   if (message.senderType === "system") {
+    // Keep an actual interruption visible. Show the technical explanation
+    // on demand, leaving approvals and uncertain write results untouched.
+    const temporary = message.kind === "chat" && message.runId && /^Uppdraget misslyckades: (?:Modellen är tillfälligt spärrad hos leverantören \(HTTP 429\)\.|(?:Modelleverantören begränsar anropen just nu \(HTTP 429\)|Modellen gick inte att nå just nu \(HTTP 5\d\d\))\. Försök igen om en stund\.(?: Svar: [^\n]+)?)$/u.test(message.text);
+    if (temporary) return (
+      <div {...anchor} className={`flex justify-center px-2 ${ring}`} data-testid="system-message">
+        <details className="min-w-0 max-w-xl rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-text-2">
+          <summary className="cursor-pointer text-attention">
+            {message.text.includes("(HTTP 429)") ? "Uppdraget avbröts. Modellen är tillfälligt upptagen." :
+              "Uppdraget avbröts. Modellen svarade inte."}
+            <span className="ml-2 text-text-2">Detaljer</span>
+          </summary>
+          <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+        </details>
+      </div>
+    );
     return (
       <div {...anchor} className={`flex justify-center px-2 ${ring}`} data-testid="system-message">
         <p className="flex max-w-xl items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13.5px] text-text-2">
@@ -358,7 +373,8 @@ export const MessageItem = memo(function MessageItem({
 
   if (message.senderType === "user") {
     const addressed = !!groupNames && (message.addressing?.botIds.length ?? 0) > 0;
-    const meta = addressed || slackFrom === "owner" || important || steered;
+    const cancelled = !message.runId && message.status === "stopped" && !groupNames && !slackFrom;
+    const meta = addressed || slackFrom === "owner" || important || steered || cancelled;
     const time = (className: string) => (
       <time className={`tabular text-[12px] text-text-3 ${className}`} dateTime={message.createdAt} title={formatFull(message.createdAt)}>
         {formatTime(message.createdAt)}
@@ -380,6 +396,7 @@ export const MessageItem = memo(function MessageItem({
         <div className={`mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 pr-1 text-[12px] text-text-3 ${meta ? "" : "md:hidden"}`}>
           {groupNames && <Addressing message={message} names={groupNames} />}
           {slackFrom === "owner" && <span data-testid="slack-from">Du i Slack</span>}
+          {cancelled && <span data-testid="queue-cancelled">Togs bort ur kön</span>}
           {important && <ImportantMark />}
           {steered && (
             <span className="flex items-center gap-1 text-text-3" data-testid="steered-marker">

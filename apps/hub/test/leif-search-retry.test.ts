@@ -13,12 +13,14 @@ afterEach(async () => {
 });
 
 // Exercise service eligibility, the real SDK and its HTTP transport in memory.
-function setup(options: { name?: string; url?: string; changed?: boolean } = {}) {
+function setup(options: { name?: string; url?: string; changed?: boolean; read?: boolean; unsafe?: boolean;
+  unreviewed?: boolean; idempotent?: boolean; noHint?: boolean } = {}) {
   const name = options.name ?? "search";
   const connector = { id: "connector", kind: "remote", name: "Leif", slug: "leif", url: options.url ?? endpoint,
     authMode: "user_secret", enabled: true, transport: "auto", detectedTransport: "streamable_http", configVersion: 1 } as ConnectorRow;
-  const row = { name, modelName: "leif__" + name, description: "Test", inputSchema: { type: "object" }, annotations: {},
-    toolClass: "write", categories: ["send_external"], reviewed: true, contentHash: "v1",
+  const row = { name, modelName: "leif__" + name, description: "Test", inputSchema: { type: "object" },
+    annotations: { readOnlyHint: options.noHint ? undefined : options.read, destructiveHint: options.unsafe, idempotentHint: options.idempotent },
+    toolClass: options.read ? "read" : "write", categories: options.read ? [] : ["send_external"], reviewed: !options.unreviewed, contentHash: "v1",
     reviewedHash: options.changed ? "v0" : "v1" } as unknown as ConnectorToolRow;
   const rule = vi.fn(async () => ({ enabled: true, rule: "allow" }));
   service = new ConnectorService({ config: { connectors: { connectTimeoutMs: 2000, sessionIdleMs: 60_000,
@@ -102,11 +104,20 @@ it("shares the retry limit with stale-session recovery", async () => {
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("drops a stale session without replaying a write that may already have reached the server", async () => {
+  const { call, send, opening } = setup({ name: "upload_image", url: "https://yrzhxuzgfucoyarmxcee.supabase.co/functions/v1/mcp" });
+  send.mockReturnValueOnce(new Response(null, { status: 404 }));
+  await expect(call()).rejects.toThrow("Kontrollera om åtgärden utfördes");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(opening).toHaveBeenCalledTimes(1);
+  expect(service.pool.size).toBe(0);
+});
+
 it("does not repeat a search after a permission change", async () => {
   const { call, send, rule } = setup();
   send.mockReturnValueOnce(new Response(null, { status: 502 }));
   rule.mockResolvedValue({ enabled: false, rule: "block" });
-  await expect(call()).rejects.toThrow("sökbehörighet");
+  await expect(call()).rejects.toThrow("läsbehörighet");
   expect(send).toHaveBeenCalledTimes(1);
 });
 
@@ -119,4 +130,60 @@ it("honors a stop before a second attempt", async () => {
   await expect(call()).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(1);
   expect(resolve).not.toHaveBeenCalled();
+});
+
+const generic = { name: "lookup", url: "https://example.test/mcp", read: true };
+
+it("checks access again after reconnecting if permissions changed during initialization", async () => {
+  const { call, send, opening, rule } = setup(generic);
+  send.mockReturnValueOnce(new Response(null, { status: 404 }));
+  opening.mockReturnValueOnce(undefined).mockImplementationOnce(() => {
+    rule.mockResolvedValue({ enabled: false, rule: "block" });
+    return undefined;
+  });
+  await expect(call()).rejects.toThrow("läsbehörighet");
+  expect(opening).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("does not reconnect if access was withdrawn before the retry", async () => {
+  const { call, send, opening, rule } = setup(generic);
+  send.mockReturnValueOnce(new Response(null, { status: 404 }));
+  rule.mockResolvedValue({ enabled: false, rule: "block" });
+  await expect(call()).rejects.toThrow("läsbehörighet");
+  expect(opening).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("recovers a verified read on an unrelated MCP server without a second model turn", async () => {
+  const { call, send, resolve, rule } = setup(generic);
+  send.mockReturnValueOnce(new Response(null, { status: 503 }));
+  expect(await call()).toBe("OK");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(rule).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ changed: true }, { unsafe: true }, { read: false }, { idempotent: false }, { unreviewed: true }, { noHint: true },
+  { name: "slack_read_thread", noHint: true }, { name: "slack_send_message" },
+  { name: "unpublish_post", url: "https://relay.notisen.se/mcp" },
+  { name: "replace_post_image", url: "https://relay.notisen.se/mcp" },
+  { name: "edit_published_post", url: "https://relay.notisen.se/mcp" },
+  { name: "search", url: endpoint, idempotent: false }, { name: "search", url: endpoint, read: false },
+  { name: "add_source", url: endpoint }, { name: "update_article", url: "https://notisen.se/api/mcp" }])(
+  "never repeats a tool without a matching, safe read contract (%o)", async change => {
+    const { call, send } = setup({ ...generic, ...change });
+    send.mockReturnValueOnce(new Response(null, { status: 503 }));
+    await expect(call()).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("does not repeat a read when the reviewed classification changed during the delay", async () => {
+  const { call, send, resolve } = setup(generic);
+  send.mockReturnValueOnce(new Response(null, { status: 502 }));
+  const previous = await resolve("bot", "owner", "leif__lookup");
+  resolve.mockResolvedValueOnce({ ...previous!, tool: { ...previous!.tool, toolClass: "write" } });
+  await expect(call()).rejects.toThrow("läsbehörighet");
+  expect(send).toHaveBeenCalledTimes(1);
 });

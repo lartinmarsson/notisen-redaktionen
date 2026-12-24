@@ -10,6 +10,7 @@ import { sha256 } from "../lib/crypto.js";
 import { isPublicAddress } from "../lib/ssrf.js";
 import { editorialOperation, publicationKey, riksLinkHash } from "./editorial.js";
 import { followupReasons } from "./news-reasons.js";
+import { newsOriginal } from "./news-original.js";
 import { handoffParent } from "./editorial-origin.js";
 import type { Invocation } from "./gateway.js";
 import type { RegisteredTool } from "./types.js";
@@ -119,7 +120,7 @@ function handoffLinks(link: HandoffText) {
     const excess = (raw.match(/\)/g)?.length ?? 0) - (raw.match(/\(/g)?.length ?? 0);
     if (excess > 0) raw = raw.slice(0, raw.length - Math.min(excess, raw.match(/\)+$/)?.[0].length ?? 0));
     const url = citation(raw);
-    if (url) urls.add(url.href);
+    if (url) urls.add(newsOriginal(url.href));
   }
   return urls;
 }
@@ -132,7 +133,7 @@ export function matchesHandoffSources(sources: unknown, link: HandoffText) {
     const url = citation(source?.url);
     if (!url) return false;
     // Our own article may be a useful second reference, never its own corroboration.
-    if (!/^(?:www\.)?notisen\.se\.?$/i.test(url.hostname) && urls.has(url.href)) matched = true;
+    if (!/^(?:www\.)?notisen\.se\.?$/i.test(url.hostname) && urls.has(newsOriginal(url.href))) matched = true;
   }
   return matched;
 }

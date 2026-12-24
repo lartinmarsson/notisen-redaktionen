@@ -78,6 +78,21 @@ export function useTimeline(botId: string) {
   return { ...visible, messages, messagesQuery };
 }
 
+/** Only the old hub's exact automatic fallback notice. The last visible chat
+ * message can still be a draft, even when run.updated already says completed. */
+function recoveredFallback(notice: Message, run: Run | undefined, answer: Message | undefined): boolean {
+  if (!run?.fallbackFromModelName || !run.modelName || run.status !== "completed" || run.error ||
+      notice.kind !== "chat" || notice.status !== "complete" || notice.threadId !== run.threadId ||
+      notice.files?.length || notice.reportDecision || notice.replyToId ||
+      answer?.status !== "complete" || answer.threadId !== run.threadId || answer.senderBotId !== run.botId ||
+      answer.systemKind || !answer.text.trim()) return false;
+  const from = run.fallbackFromModelName + " ";
+  const to = " med reservmodellen " + run.modelName + ".";
+  return notice.text.startsWith(from) && notice.text.endsWith(to) &&
+    /^(?:är tillfälligt spärrad\. Jag fortsätter|svarade inte \((?:HTTP \d{3}|kunde inte nås)\), så jag fortsätter)$/
+      .test(notice.text.slice(from.length, -to.length));
+}
+
 /** The same for any thread loaded as pages of MessagesResponse (a DM or a group). */
 export function useThreadTimeline(messagesQuery: ThreadQuery) {
   const { data, hasPreviousPage, hasNextPage } = messagesQuery;
@@ -141,15 +156,16 @@ export function useThreadTimeline(messagesQuery: ThreadQuery) {
       }
     }
     // Each run's final answer: its last bot message that was not replaced by a corrected one.
-    const finalOf = new Map<string, string>();
+    const finalOf = new Map<string, Message>();
     for (const m of messages) {
-      if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m.id);
+      if (m.senderType === "bot" && m.runId && !m.superseded && m.kind === "chat") finalOf.set(m.runId, m);
     }
     for (const m of messages) {
       // The hub's rows about the review and the self-check are not shown: what they say is in the
       // answer's review line and its run facts (opened).
       if (m.systemKind) continue;
-      const run = m.runId && finalOf.get(m.runId) === m.id ? runs.get(m.runId) : undefined;
+      if (m.senderType === "system" && m.runId && recoveredFallback(m, runs.get(m.runId), finalOf.get(m.runId))) continue;
+      const run = m.runId && finalOf.get(m.runId)?.id === m.id ? runs.get(m.runId) : undefined;
       out.push({
         kind: "message",
         id: `m-${m.id}`,

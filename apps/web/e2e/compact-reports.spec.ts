@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { RunReview } from "@redaktionen/shared";
+import type { RunReview, ToolCall } from "@redaktionen/shared";
 import { signIn } from "./helpers";
 
 const link = "https://notisen.example/ekonomi/arbetsmarknaden-vantas-starkas-under-nasta-ar";
@@ -15,6 +15,7 @@ const handoff = {
 async function show(page: Page, entries: {
   trigger: string; text?: string; decision?: boolean; manual?: boolean; incoming?: boolean; steered?: boolean;
   review?: RunReview; steps?: number; failure?: string; runError?: string; createdAt?: string; toolsAt?: string;
+  calls?: Partial<ToolCall>[]; fallbackNotice?: string; answer?: "missing" | "streaming" | "stopped" | "failed" | "superseded";
 }[]) {
   const threadId = crypto.randomUUID();
   const messages = entries.map((entry, index) => ({
@@ -33,6 +34,7 @@ async function show(page: Page, entries: {
     triggerMessageId: message.exchangeId ? message.id : undefined, error: entries[index]!.runError ?? null,
     trigger: entries[index]!.trigger, manual: !!entries[index]!.manual,
     review: entries[index]!.review ?? null,
+    ...(entries[index]!.fallbackNotice ? { fallbackFromModelName: "Modell A", modelName: "Modell B" } : {}),
   }));
   await page.routeWebSocket("**/ws", () => {});
   for (const [index, run] of runs.entries()) {
@@ -43,8 +45,16 @@ async function show(page: Page, entries: {
   await page.route("**/api/bots/*/messages?*", route => {
     const botId = new URL(route.request().url()).pathname.split("/")[3]!;
     return route.fulfill({ json: {
-      messages: messages.flatMap((message, index) => {
+      messages: messages.flatMap<object>((message, index) => {
         const answer = { ...message, senderBotId: botId };
+        const entry = entries[index]!;
+        if (entry.fallbackNotice) {
+          const notice = { ...message, id: crypto.randomUUID(), senderType: "system", senderBotId: null,
+            text: entry.fallbackNotice, createdAt: new Date(Date.parse(message.createdAt) - 100).toISOString() };
+          if (entry.answer === "missing") return [notice];
+          return [notice, { ...answer, status: entry.answer === "superseded" ? "complete" : entry.answer ?? "complete",
+            superseded: entry.answer === "superseded" }];
+        }
         if (!entries[index]?.steered) return [answer];
         const request = {
           ...message, id: crypto.randomUUID(), senderType: "user", steered: true, text: "Visa hela rapporten.",
@@ -54,19 +64,77 @@ async function show(page: Page, entries: {
       }),
       runs: runs.map(run => ({ ...run, botId })), approvals: [], nextBefore: null, nextAfter: null,
       toolCalls: messages.flatMap((message, index) => {
-        const { steps: count = 0, failure, toolsAt } = entries[index]!;
+        const { calls, steps: count = calls?.length ?? 0, failure, toolsAt } = entries[index]!;
         return Array.from({ length: count }, (_, i) => ({
           id: crypto.randomUUID(), botId, runId: message.runId, tool: "web_search", toolClass: "read",
           categories: [], arguments: {}, outcome: failure && i === count - 1 ? "error" : "ok",
           error: i === count - 1 ? failure ?? null : null, errorCode: null, durationMs: 50,
           approvalId: null, connectorId: null, connectorName: null, exchangeId: null, code: null,
           createdAt: new Date(Date.parse(toolsAt ?? message.createdAt) + (i + 1) * 100).toISOString(),
+          finishedAt: new Date(Date.parse(toolsAt ?? message.createdAt) + (i + 1) * 100 + 50).toISOString(),
+          ...calls?.[i],
         }));
       }).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     } });
   });
   await signIn(page, "Martin");
 }
+
+test("folds only exact fallback notices with their own completed answer present", async ({ page }) => {
+  const cooldown = "Modell A är tillfälligt spärrad. Jag fortsätter med reservmodellen Modell B.";
+  const http = "Modell A svarade inte (HTTP 503), så jag fortsätter med reservmodellen Modell B.";
+  const offline = "Modell A svarade inte (kunde inte nås), så jag fortsätter med reservmodellen Modell B.";
+  const ok = { trigger: "message", text: "Här är svaret.", fallbackNotice: cooldown };
+  await show(page, [
+    ok, { ...ok, fallbackNotice: http }, { ...ok, fallbackNotice: offline },
+    { ...ok, answer: "missing" }, { ...ok, answer: "streaming" }, { ...ok, answer: "stopped" },
+    { ...ok, answer: "failed" }, { ...ok, answer: "superseded" }, { ...ok, text: "" },
+    { ...ok, fallbackNotice: http, failure: "Misslyckades" },
+    { ...ok, fallbackNotice: http + " Kontrollera svaret." },
+    { ...ok, fallbackNotice: offline.replace("Modell B", "Modell C") },
+  ]);
+  await expect(page.getByTestId("system-message")).toHaveText([
+    cooldown, cooldown, cooldown, cooldown, cooldown, cooldown, http,
+    http + " Kontrollera svaret.", offline.replace("Modell B", "Modell C"),
+  ]);
+});
+
+test("only successful exact retries of finished reads clear the collapsed counter, keeping every row", async ({ page }) => {
+  const fail: Partial<ToolCall> = { outcome: "error", errorCode: "tool_failed", error: "Läsningen misslyckades." };
+  const search = { arguments: { query: "prognos", sida: 1 } };
+  const fetch = { tool: "web_fetch", arguments: { url: link } };
+  const write: Partial<ToolCall> = { tool: "hub__update_article", toolClass: "write", arguments: { id: "227193" } };
+  const hidden = { tool: "web_fetch", arguments: { url: link + "?id=[dold]" } };
+  const claimedRead: Partial<ToolCall> = { ...write, toolClass: "read", connectorId: crypto.randomUUID() };
+  const base = { trigger: "handoff", incoming: true, text: "Granska källan." };
+  const recovered = [
+    { ...search, ...fail }, { arguments: { sida: 1, query: "prognos" } },
+    { ...fetch, ...fail }, fetch,
+  ];
+  await show(page, [
+    { ...base, calls: recovered, createdAt: "2026-12-17T11:50:00.000Z" },
+    { ...base, createdAt: "2026-12-17T11:51:00.000Z", calls: [
+      { ...search, ...fail }, { arguments: { query: "prognos", sida: 2 } },
+      { ...fetch, ...fail, outcome: "refused", errorCode: "tool_blocked" }, fetch,
+      { ...hidden, ...fail }, hidden,
+      { ...write, ...fail }, write,
+      { ...claimedRead, ...fail }, claimedRead,
+      { ...fetch, ...fail, finishedAt: "2026-12-17T11:51:02.000Z" }, fetch,
+      { ...fetch, ...fail },
+    ] },
+    { ...base, calls: [...recovered, search], failure: "Avbrutet", createdAt: "2026-12-17T11:52:00.000Z" },
+  ]);
+  const groups = page.getByTestId("tool-group");
+  await expect(groups).toHaveCount(3);
+  const first = groups.first();
+  await expect(first).toContainText("4 steg");
+  await expect(first).not.toContainText("fel");
+  await expect(groups.nth(1)).toContainText("13 steg · 7 fel");
+  await expect(groups.last()).toContainText("5 steg · 3 fel");
+  await first.getByRole("button").click();
+  await expect(first).toContainText("4 steg · 2 fel");
+  await expect(first.getByTestId("tool-row")).toHaveCount(4);
+});
 
 test("a failed handoff without a final answer shows failed steps instead of perpetual activity", async ({ page }) => {
   await show(page, [{ trigger: "handoff", incoming: true, text: handoff.question, steps: 6, failure: "Sökningen misslyckades" }]);
@@ -141,6 +209,18 @@ test("the handoff and result open independently, with the original link and file
   await expect(card.getByTestId("handoff-message-remaining")).toHaveText(handoff.remaining);
   await expect(card.getByTestId("handoff-files")).toContainText("prognos.pdf");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("keeps a model interruption visible and the technical diagnosis available without folding write warnings", async ({ page }) => {
+  const reason = "Uppdraget misslyckades: Modellen är tillfälligt spärrad hos leverantören (HTTP 429).";
+  const uncertain = "Uppdraget misslyckades: Ändringen skickades men kunde inte bekräftas.";
+  await show(page, [reason, uncertain].map(fallbackNotice => ({ trigger: "message", fallbackNotice, answer: "missing" as const })));
+  const notice = page.getByText("Uppdraget avbröts.", { exact: false });
+  await expect(notice).toBeVisible();
+  await expect(page.getByText(reason)).toBeHidden();
+  await expect(page.getByText(uncertain)).toBeVisible();
+  await notice.click();
+  await expect(page.getByText(reason)).toBeVisible();
 });
 
 test("only long automatic answers are folded, leaving manual answers and owner decisions visible", async ({ page }) => {

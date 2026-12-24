@@ -18,12 +18,14 @@ export interface OpenAICompatibleOptions {
    * (Cached tokens, OpenAI's standard prompt_tokens_details.cached_tokens, are read for every provider.)
    */
   openRouter?: boolean;
-  /** Longest wait for the answer to start or for its next chunk (default STREAM_IDLE_TIMEOUT_MS). */
+  /** Longest wait for the answer to start or make progress (default STREAM_IDLE_TIMEOUT_MS). */
   idleTimeoutMs?: number;
 }
 
-/** A model call ends when nothing has arrived for this long (before the answer starts, or between chunks). */
+/** Keep-alive comments and empty deltas do not count as model progress. */
 export const STREAM_IDLE_TIMEOUT_MS = 120_000;
+/** Some proxies keep the socket open after finish_reason. Give the final usage frame time to arrive. */
+const STREAM_USAGE_GRACE_MS = 2_000;
 
 /** OpenRouter's API host (openrouter.ai or a subdomain). */
 export function isOpenRouter(baseUrl: string): boolean {
@@ -45,6 +47,9 @@ interface StreamChunk {
   choices?: Array<{
     delta?: {
       content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+      reasoning_details?: Array<{ text?: string; data?: string; summary?: string }>;
       tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -250,14 +255,13 @@ export class OpenAICompatibleProvider implements ModelProvider {
         : {}),
     };
 
-    // A call that has gone quiet (no answer, or no chunk for idleMs) ends as a transient failure instead of
-    // hanging until Node's own limit. Any bytes, keep-alive comments included, count as life.
+    // Measure model progress, not transport activity. A proxy may keep sending pings indefinitely.
     const idleMs = this.opts.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
     const idle = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const touch = () => {
+    const touch = (finishing = false) => {
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(), idleMs);
+      timer = setTimeout(() => idle.abort(), finishing ? Math.min(idleMs, STREAM_USAGE_GRACE_MS) : idleMs);
     };
     const signal = AbortSignal.any([req.signal, idle.signal]);
     const quiet = `Modellen svarade inte på ${Math.round(idleMs / 1000)} sekunder.`;
@@ -274,7 +278,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     body: Record<string, unknown>,
     signal: AbortSignal,
     idle: AbortSignal,
-    touch: () => void,
+    touch: (finishing?: boolean) => void,
     quiet: string,
     started: number,
   ): Promise<ModelTurn> {
@@ -297,18 +301,20 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const calls = new Map<number, PartialToolCall>();
     let lastIndex = -1;
     let usage: ModelUsage | null = null;
-    let finished = false;
+    let doneSeen = false;
     let finishReason: string | null = null;
     let ttftMs: number | null = null;
 
     const handle = (payload: string) => {
-      if (payload === "[DONE]") {
-        finished = true;
+      if (payload.trimEnd() === "[DONE]") {
+        doneSeen = true;
         return;
       }
       let chunk: StreamChunk;
       try {
         chunk = JSON.parse(payload) as StreamChunk;
+        if (!chunk || typeof chunk !== "object" || Array.isArray(chunk) ||
+            (chunk.choices != null && !Array.isArray(chunk.choices))) throw Error("Invalid stream chunk");
       } catch {
         throw new ProviderError("bad_response", "Modelleverantören skickade data som inte gick att tolka.", text);
       }
@@ -332,8 +338,17 @@ export class OpenAICompatibleProvider implements ModelProvider {
         }
         usage = u;
       }
+      // Only trailing usage or a provider error is relevant after completion.
+      if (finishReason) return;
+      let progress = false;
       for (const choice of chunk.choices ?? []) {
+        if (!choice || typeof choice !== "object" || (choice.finish_reason != null && typeof choice.finish_reason !== "string")) {
+          throw new ProviderError("bad_response", "Modelleverantören skickade data som inte gick att tolka.", text);
+        }
         const delta = choice.delta;
+        // Thinking counts towards liveness, never towards visible text or time to first answer.
+        if (delta?.content || delta?.reasoning || delta?.reasoning_content ||
+            (Array.isArray(delta?.reasoning_details) && delta.reasoning_details.some(d => d?.text || d?.data || d?.summary))) progress = true;
         // Speed: the first chunk of the answer, text or tool call.
         if (ttftMs === null && (delta?.content || delta?.tool_calls?.length)) ttftMs = Date.now() - started;
         if (delta?.content) {
@@ -348,29 +363,34 @@ export class OpenAICompatibleProvider implements ModelProvider {
           }
           lastIndex = Math.max(lastIndex, index);
           const current = calls.get(index) ?? { id: "", name: "", arguments: "" };
+          if ((tc.id && !current.id) || tc.function?.name || tc.function?.arguments) progress = true;
           if (tc.id) current.id = tc.id;
           if (tc.function?.name) current.name += tc.function.name;
           if (tc.function?.arguments) current.arguments += tc.function.arguments;
           calls.set(index, current);
         }
-        if (choice.finish_reason) {
-          finished = true;
+        if (choice.finish_reason && !finishReason) {
           finishReason = choice.finish_reason;
+          touch(true);
         }
       }
+      if (progress && !finishReason) touch();
     };
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    const cancel = () => { void reader.cancel().catch(() => undefined); };
+    signal.addEventListener("abort", cancel, { once: true });
     try {
-      for (;;) {
+      signal.throwIfAborted();
+      while (!doneSeen) {
         const { done, value } = await reader.read();
+        signal.throwIfAborted();
         if (done) break;
-        touch();
         buffer += decoder.decode(value, { stream: true });
         let sep: number;
-        while ((sep = buffer.search(/\r?\n\r?\n/)) >= 0) {
+        while (!doneSeen && (sep = buffer.search(/\r?\n\r?\n/)) >= 0) {
           const block = buffer.slice(0, sep);
           buffer = buffer.slice(sep).replace(/^\r?\n\r?\n/, "");
           const data = block
@@ -381,19 +401,25 @@ export class OpenAICompatibleProvider implements ModelProvider {
           if (data) handle(data);
         }
       }
-      const rest = buffer
-        .split(/\r?\n/)
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).trimStart())
-        .join("\n");
-      if (rest) handle(rest);
+      if (!doneSeen) {
+        const rest = buffer
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).trimStart())
+          .join("\n");
+        if (rest) handle(rest);
+      }
+      if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.", text);
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (req.signal.aborted) throw new ProviderError("aborted", "Anropet avbröts.", text);
-      if (idle.aborted) throw new ProviderError("stream_cut", quiet, text);
-      throw new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.", text);
+      // Replaying a completed turn because the trailing usage frame was missing risks duplicate tool calls.
+      if (!finishReason) throw new ProviderError("stream_cut", idle.aborted ? quiet : "Anslutningen till modellen bröts mitt i svaret.", text);
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      cancel();
     }
-    if (!finished) {
+    if (!doneSeen && !finishReason) {
       throw new ProviderError("stream_cut", "Anslutningen till modellen bröts mitt i svaret.", text);
     }
 

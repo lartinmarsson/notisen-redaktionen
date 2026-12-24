@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { type ToolContext, ToolError } from "../src/gateway/types.js";
 import { WebReads } from "../src/gateway/web-reads.js";
 import { MissingPage, readSource } from "../src/gateway/tools/web-fetch.js";
-import { formatNews, formatWebHits, webSearchTool } from "../src/gateway/tools/web-search.js";
+import { formatNews, formatWebHits, searchPause, webSearchTool } from "../src/gateway/tools/web-search.js";
 import { estimateTokens } from "../src/providers/types.js";
 
 const source = "https://news.example.test/releases/one";
@@ -53,6 +53,42 @@ it("never substitutes a 300-character path for a longer source URL", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]).toContain(long);
   }
+});
+
+it("backs off for the shared search balance, checks recovery with one real request, and keeps other Hubs independent", async () => {
+  const config = { searchApiUrl: "https://search.example.test", searchApiKey: "test" };
+  const ctx = { signal: new AbortController().signal, app: { config } } as ToolContext;
+  const run = (context = ctx, typ = "webb") => webSearchTool.execute({ query: "Test", sida: 1, typ, uppdatera: true }, context);
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ organic: [] }));
+  const clock = vi.spyOn(Date, "now");
+  let now = Date.now();
+  clock.mockImplementation(() => now);
+  try {
+    const exhausted = () => Response.json({ message: "Not enough credits" }, { status: 400 });
+    request.mockResolvedValueOnce(exhausted());
+    await expect(run()).rejects.toThrow("krediter är slut");
+    expect(searchPause(ctx.app.config)).toEqual({ until: new Date(now + 1_800_000).toISOString(), checking: false });
+    now += 1_799_999;
+    for (const typ of ["webb", "nyheter", "företag"]) await expect(run(ctx, typ)).rejects.toThrow("krediter är slut");
+    expect(request).toHaveBeenCalledTimes(1);
+    const other = { ...ctx, app: { config: { ...config } } } as ToolContext;
+    expect(await run(other)).toContain("Inga träffar");
+    now++;
+    request.mockResolvedValueOnce(exhausted());
+    await expect(run()).rejects.toThrow("krediter är slut");
+    await expect(run()).rejects.toThrow("krediter är slut");
+    now += 1_800_000;
+    request.mockRejectedValueOnce(new Error("offline"));
+    await expect(run()).rejects.toThrow("inte att nå");
+    expect(searchPause(ctx.app.config)?.checking).toBe(false);
+    const recovery = run();
+    expect(searchPause(ctx.app.config)?.checking).toBe(true);
+    await expect(run(ctx, "nyheter")).rejects.toThrow("saldo kontrolleras");
+    expect(await recovery).toContain("Inga träffar");
+    expect(await run()).toContain("Inga träffar");
+    expect(searchPause(ctx.app.config)).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(6);
+  } finally { clock.mockRestore(); request.mockRestore(); }
 });
 
 it("sends three results initially, keeps the full local list for a wider read and preserves normal chat", async () => {

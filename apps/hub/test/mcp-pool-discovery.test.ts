@@ -44,6 +44,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("still reconnects once to list tools when a session has expired", async () => {
+  let expired = true;
+  const fake = server(() => {
+    if (!expired) return { tools: [tool("search")] };
+    expired = false;
+    return new Response(null, { status: 404 });
+  });
+  expect(await pool.listTools(row.id, "owner")).toEqual([tool("search")]);
+  expect(fake.methods.filter(method => method === "initialize")).toHaveLength(2);
+  expect(fake.methods.filter(method => method === "tools/list")).toHaveLength(2);
+});
+
 it("discovers all ten tools across pages without issuing an action or retaining a live session", async () => {
   const tools = Array.from({ length: 10 }, (_, i) => tool("item_" + i));
   const fake = server(cursor => cursor ? { tools: tools.slice(7) } : { tools: tools.slice(0, 7), nextCursor: "next" }, true);

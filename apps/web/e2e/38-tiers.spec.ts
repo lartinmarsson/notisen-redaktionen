@@ -84,7 +84,52 @@ async function addFakeModels(request: APIRequestContext, baseUrl: string): Promi
   return Object.fromEntries(models.map((m) => [m.name, m.id]));
 }
 
-test("fallback model: the Standard model does not answer, the fallback takes over with a system row", async ({ page }) => {
+test("a real DM queue keeps edits, cancellation and separate tasks across a reload", async ({ page }) => {
+  let release!: () => void;
+  const fake = await startFakeOpenAI(new Promise<void>(resolve => { release = resolve; }));
+  try {
+    await signIn(page, "Martin");
+    const models = await addFakeModels(page.request, fake.baseUrl);
+    const name = unique("Analytikern");
+    const botId = await createBotOnModel(page.request, name, models["fejk-snabb"]!);
+    await page.reload();
+    await openBot(page, name);
+    await send(page, "Granska sammanställningen för november.");
+    await expect.poll(() => fake.calls.some(c => c.model === "fejk-snabb")).toBe(true);
+    const panel = page.getByTestId("queued-messages");
+    const ownTask = page.getByRole("button", { name: "Eget uppdrag", exact: true });
+    await ownTask.click();
+    await send(page, "Jämför med oktober.");
+    await expect(panel).toContainText("Jämför med oktober.");
+    await ownTask.click();
+    await send(page, "Lista de största avvikelserna.");
+    await expect(panel).toContainText("2 meddelanden i kö");
+    await page.reload();
+    await expect(panel).toContainText("Jämför med oktober.");
+    await panel.getByRole("button", { name: "Redigera meddelande 1" }).click();
+    await panel.getByRole("textbox").fill("Jämför med hela hösten.");
+    await panel.getByRole("button", { name: "Spara" }).click();
+    await expect(panel).toContainText("Jämför med hela hösten.");
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: process.env.SHOTS_DIR + "/stringer-queue.png", animations: "disabled" });
+    await panel.getByRole("button", { name: "Ångra meddelande 2" }).click();
+    await expect(panel).toContainText("1 meddelande i kö");
+    release();
+    await expect(panel).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByText("Hej från fejkservern i e2e-testet.", { exact: true })).toHaveCount(2);
+    const { messages } = await (await page.request.get(`/api/bots/${botId}/messages`)).json();
+    const mine = messages.filter((m: { senderType: string }) => m.senderType === "user");
+    expect(mine).toHaveLength(3);
+    expect(mine[1].text).toBe("Jämför med hela hösten.");
+    expect(mine[1].runId).toBeTruthy();
+    expect(mine[1].runId).not.toBe(mine[0].runId);
+    expect(mine[2]).toMatchObject({ status: "stopped", runId: null });
+  } finally {
+    release();
+    await fake.close();
+  }
+});
+
+test("fallback model: the switch stays visible in run info without interrupting the conversation", async ({ page }) => {
   const fake = await startFakeOpenAI();
   try {
     await signIn(page, "Martin");
@@ -105,14 +150,16 @@ test("fallback model: the Standard model does not answer, the fallback takes ove
     await expect(lastBotMessage(page)).toContainText("Hej från fejkservern i e2e-testet.", { timeout: 20_000 });
     await idle(page);
     const row = page.getByTestId("system-message").filter({ hasText: "reservmodellen" });
-    await expect(row).toContainText(`${BROKEN_MODEL} svarade inte`);
+    await expect(row).toHaveCount(0);
     const info = await lastRunFacts(page);
     await expect(info.getByTestId("run-info-marks")).toContainText("reserv");
     await expect(info.getByTestId("run-model")).toHaveText("fejk-snabb");
     await expect(info.getByTestId("run-fallback")).toContainText(`${BROKEN_MODEL} svarade inte, så reservmodellen fejk-snabb tog över.`);
     // The log has the switch too, in order after the start.
     await expect(info.locator('[data-testid="run-log-row"][data-kind="fallback"]')).toContainText(`${BROKEN_MODEL} svarade inte`);
-    expect(fake.calls.filter((c) => c.model === BROKEN_MODEL).length).toBeGreaterThanOrEqual(2);
+    // The test provider explicitly says "overloaded" (503). Switch immediately
+    // instead of calling the same overloaded model a second time.
+    expect(fake.calls.filter((c) => c.model === BROKEN_MODEL)).toHaveLength(1);
   } finally {
     await fake.close();
   }

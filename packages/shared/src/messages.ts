@@ -10,7 +10,8 @@ export type SenderType = z.infer<typeof SenderTypeSchema>;
 
 /**
  * streaming: the bot is still writing it; complete: done; stopped: the run was stopped
- * while writing (text is the partial text); failed: the model call failed mid-message.
+ * while writing (text is the partial text), or a queued user message was cancelled before it
+ * started (its original text and attachments remain); failed: the model call failed mid-message.
  */
 export const MessageStatusSchema = z.enum(["streaming", "complete", "stopped", "failed"]);
 export type MessageStatus = z.infer<typeof MessageStatusSchema>;
@@ -182,6 +183,8 @@ export type Message = z.infer<typeof MessageSchema>;
 /** POST /bots/:id/messages */
 export const SendMessageRequestSchema = z.object({
   text: z.string().trim().min(1, "Meddelandet är tomt").max(20000),
+  /** Private owner DM. Start a separate task, queuing behind active work instead of steering it. */
+  independent: z.boolean().optional(),
   replyToId: IdSchema.optional(),
   /**
    * Lock this message's task to a tier or a model (B-08); beats the bot's lock and the automatic
@@ -206,8 +209,8 @@ export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
 /**
  * runId is the run that will handle the message: a new run, or the already active run
- * when the message steers it. null when no run started (paused bot, budget, emergency stop);
- * in that case a system message explaining why is also posted to the thread.
+ * when the message steers it. null while queued or when blocked (paused bot, budget, emergency stop).
+ * A system message explains a block. Use the queue endpoint to identify waiting private messages.
  */
 export const SendMessageResponseSchema = z.object({
   message: MessageSchema,
@@ -215,6 +218,17 @@ export const SendMessageResponseSchema = z.object({
   steered: z.boolean(),
 });
 export type SendMessageResponse = z.infer<typeof SendMessageResponseSchema>;
+
+/** GET /bots/:id/queued-messages — the owner's ordinary, unassigned DMs in queue order. */
+export const QueuedMessagesResponseSchema = z.object({ messages: z.array(MessageSchema) });
+export type QueuedMessagesResponse = z.infer<typeof QueuedMessagesResponseSchema>;
+/** PATCH body or DELETE query. A stale message version, including assignment to a run, returns 409. */
+export const CancelQueuedMessageQuerySchema = z.object({ expectedUpdatedAt: TimestampSchema }).strict();
+export type CancelQueuedMessageQuery = z.infer<typeof CancelQueuedMessageQuerySchema>;
+export const EditQueuedMessageRequestSchema = CancelQueuedMessageQuerySchema.extend({ text: SendMessageRequestSchema.shape.text });
+export type EditQueuedMessageRequest = z.infer<typeof EditQueuedMessageRequestSchema>;
+export const QueuedMessageResponseSchema = z.object({ message: MessageSchema });
+export type QueuedMessageResponse = z.infer<typeof QueuedMessageResponseSchema>;
 
 /**
  * GET /bots/:id/messages — a page of the thread, always oldest first. At most one of:

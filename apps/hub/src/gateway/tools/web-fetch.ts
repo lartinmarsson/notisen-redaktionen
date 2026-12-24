@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import { newsOriginal } from "../news-original.js";
 import type { LookupFunction } from "node:net";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -172,8 +173,8 @@ export interface FetchedPage {
 }
 
 export class MissingPage extends ToolError {
-  constructor(status: 404 | 410, readonly reuse: boolean) {
-    super(`Sidan svarade med HTTP ${status}.`);
+  constructor(readonly status: 404 | 410, readonly reuse: boolean, hint = "", readonly expires?: number) {
+    super(`Sidan svarade med HTTP ${status}.` + hint);
   }
 }
 
@@ -455,12 +456,15 @@ export function directContacts(question?: string): boolean {
 export async function readSource(ctx: Pick<ToolContext, "webReads" | "newsDiscovery">, source: string,
   refresh: boolean, read: () => Promise<FetchedPage>) {
   if (!ctx.newsDiscovery) return ctx.webReads?.pages.get(source, refresh, read) ?? read();
+  const key = "news:" + source;
+  let pending: Promise<FetchedPage> | undefined;
   try {
-    return await (ctx.webReads?.pages.get("news:" + source, refresh, read,
-      error => error instanceof MissingPage && error.reuse) ?? read());
+    pending = ctx.webReads?.pages.get(key, refresh, read, error => error instanceof MissingPage && error.reuse);
+    return await (pending ?? read());
   } catch (error) {
     if (!(error instanceof MissingPage)) throw error;
-    throw new ToolError(error.message + " Sök en gång på rubriken hos originalkällan. Följ en exakt träff, gissa inga adresser.");
+    throw new MissingPage(error.status, error.reuse, " Sök en gång på rubriken hos originalkällan. Följ en exakt träff, gissa inga adresser.",
+      pending && ctx.webReads?.pages.expiresAt(key, pending));
   }
 }
 
@@ -473,9 +477,11 @@ export function newsSourceHash(raw: unknown) {
 }
 
 export function newsIndex(url: string) {
+  if (/^https:\/\/www\.smhi\.se\/vader\/(?:varningar-och-brandrisk\/varningar(?:-och-meddelanden)?|varningar-och-meddelanden\/varningar)\/?$/.test(url))
+    return "https://www.smhi.se/vader/prognoser-och-varningar/varningar-och-meddelanden";
   // The two old landing pages are gone. Never rewrite an individual event.
   return /^https:\/\/polisen\.se\/aktuellt\/(?:handelser|nyheter)\/?$/i.test(url)
-    ? "https://polisen.se/aktuellt/polisens-nyheter/" : url;
+    ? "https://polisen.se/aktuellt/polisens-nyheter/" : newsOriginal(url);
 }
 
 export const webFetchTool = defineTool({
@@ -508,7 +514,8 @@ export const webFetchTool = defineTool({
   execute: async (args, ctx) => {
     const housing = housingSelection(args.url);
     const source = housing ? HOUSING_SOURCE : ctx.newsDiscovery ? newsIndex(args.url) : args.url;
-    const read = () => fetchPage(source, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
+    const fetch = () => fetchPage(source, { allowLoopback: ctx.app.config.webFetchAllowLoopback }, ctx.signal);
+    const read = () => ctx.webReads?.fetch(ctx.signal, fetch) ?? fetch();
     const page = await readSource(ctx, source, !!args.uppdatera, read);
     if (housing) {
       if (page.truncated || page.url !== HOUSING_SOURCE) throw new ToolError("Kunde inte läsa hela SCB-tabellen.");

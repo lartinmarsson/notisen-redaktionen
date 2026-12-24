@@ -12,6 +12,8 @@ import { type DetailsTabId, useShell } from "../shell/shell-context";
 import { useToast } from "../ui/toast";
 import { ChatHeader } from "./chat-header";
 import { RunInfoSheet } from "./run-info-sheet";
+import { RunProgress } from "./run-progress";
+import { QueuedMessages } from "./queued-messages";
 import { Composer, type ComposerHandle } from "./composer";
 import { EmptyThreadHint } from "./empty-thread-hint";
 import { SlackConversation } from "../slack/slack-conversation";
@@ -19,33 +21,29 @@ import { ThreadSearch } from "./thread-search";
 import { Transcript, type TranscriptHandle } from "./transcript";
 import { useTimeline } from "./use-timeline";
 
-/** Opening the thread (and seeing new messages while it is open) marks it read. */
-function useMarkRead(bot: Bot) {
+/** Switching bots should not write to the hub for a read conversation, or
+ * acknowledge a thread that is still loading or failed to open. */
+function useMarkRead({ id, unreadCount }: Bot, ready: boolean) {
   const qc = useQueryClient();
-  const unread = bot.unreadCount ?? 0;
-  const botRef = useRef(bot);
-  botRef.current = bot;
-
-  const mark = useCallback(() => {
-    if (document.visibilityState !== "visible") return;
-    const id = botRef.current.id;
-    api
-      .markRead(id)
-      .then(() => markBotRead(qc, id))
-      .catch(() => {
-        // Marking read is best effort; the count is corrected by the next bot.updated.
-      });
-  }, [qc]);
-
   useEffect(() => {
+    if (!ready || !unreadCount) return;
+    let frame = 0;
+    const mark = () => {
+      cancelAnimationFrame(frame);
+      if (document.visibilityState !== "visible") return;
+      frame = requestAnimationFrame(() => {
+        void api.markRead(id).then(() => markBotRead(qc, id)).catch(() => {
+          // Best effort; the count is corrected by the next bot.updated.
+        });
+      });
+    };
     mark();
     document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
-  }, [bot.id, mark]);
-
-  useEffect(() => {
-    if (unread > 0) mark();
-  }, [unread, mark]);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", mark);
+    };
+  }, [qc, id, unreadCount, ready]);
 }
 
 /** Speed: when each bot was last asked to warm its connectors (the hub throttles too). */
@@ -139,8 +137,7 @@ function DmView({ bot }: { bot: Bot }) {
   const activeRunId = activeRun?.id;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
   const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
-  // The hub sends a short, permanent message for longer requests. Until then
-  // only show typing dots. Live activity belongs in the info sheet.
+  // Keep the transcript quiet. Longer tasks can show a transient status by the composer.
   // Keep the open sheet mounted when the typing bubble becomes a real answer.
   const [inspecting, setInspecting] = useState<Run | null>(null);
   useEffect(() => setInspecting(null), [bot.id]);
@@ -165,7 +162,7 @@ function DmView({ bot }: { bot: Bot }) {
   }, [bot.id, focusComposerFor]);
   const [dragging, setDragging] = useState(false);
 
-  useMarkRead(bot);
+  useMarkRead(bot, messages.length > 0 && messagesQuery.isSuccess && !messagesQuery.hasNextPage && !messagesQuery.isRefetching);
   useEffect(() => warmBot(bot.id), [bot.id]);
 
   const {
@@ -178,11 +175,12 @@ function DmView({ bot }: { bot: Bot }) {
   } = messagesQuery;
 
   const onSend = useCallback(
-    async (text: string, tier: ModelTier | null, files: string[], important: boolean) => {
+    async (text: string, tier: ModelTier | null, files: string[], important: boolean, independent?: boolean) => {
       setSendError(null);
       try {
         const res = await api.sendMessage(bot.id, {
           text,
+          ...(independent ? { independent: true } : {}),
           ...(files.length ? { files } : {}),
           ...(replyTo ? { replyToId: replyTo.id } : {}),
           ...(tier ? { tier } : {}),
@@ -321,8 +319,10 @@ function DmView({ bot }: { bot: Bot }) {
           />
         )}
         <Transcript
+          key={messagesQuery.isPending ? "loading" : "loaded"}
           ref={transcript}
           label={`Samtal med ${bot.name}`}
+          limitInitialHistory={!bot.unreadCount && !linkedMessage}
           speakerFor={() => bot}
           empty={!activeRun && <EmptyThreadHint bot={bot} onPick={(prompt) => composer.current?.insertPrompt(prompt)} />}
           items={items}
@@ -347,6 +347,9 @@ function DmView({ bot }: { bot: Bot }) {
           <RunInfoSheet run={activeRun?.id === inspecting.id ? activeRun : inspecting} botName={bot.name}
             open onOpenChange={(open) => { if (!open) setInspecting(null); }} />
         )}
+        {typing && activeRun && <RunProgress run={activeRun} items={items} onInfo={typing.onInfo} />}
+        <QueuedMessages key={`queue-${bot.id}`} botId={bot.id} count={bot.queuedMessages ?? 0}
+          focusComposer={() => composer.current?.focus()} />
         <Composer
           key={bot.id}
           ref={composer}
@@ -357,6 +360,7 @@ function DmView({ bot }: { bot: Bot }) {
           attachments
           working={activeRun !== undefined}
           queueNext={bot.ownerId === me.id && !!activeRun && queuesOwnerMessage(activeRun)}
+          allowIndependent={bot.ownerId === me.id && bot.queuedMessages !== undefined && !!activeRun && activeRun.status !== "waiting_approval"}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           onSend={onSend}

@@ -1,8 +1,12 @@
 import {
+  CancelQueuedMessageQuerySchema,
+  EditQueuedMessageRequestSchema,
   type FeedbackResponse,
   FeedbackRequestSchema,
   MessagesQuerySchema,
   type MessagesResponse,
+  type QueuedMessageResponse,
+  type QueuedMessagesResponse,
   SearchMessagesQuerySchema,
   type SearchMessagesResponse,
   SendMessageRequestSchema,
@@ -28,6 +32,7 @@ import {
   withFeedback,
 } from "../services/messages.js";
 import { toMessage } from "../services/serialize.js";
+import { changeQueuedMessage, listQueuedMessages } from "../services/queued-messages.js";
 import { attachments } from "../files/workspace.js";
 
 export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -46,6 +51,24 @@ export function registerMessageRoutes(app: FastifyInstance, ctx: AppContext): vo
     const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), user);
     const q = parse(MessagesQuerySchema, req.query);
     return listMessages(db, await privateThreadId(db, bot.id), user.id, q);
+  });
+
+  app.get("/bots/:id/queued-messages", async (req, reply): Promise<QueuedMessagesResponse> => {
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
+    reply.header("Cache-Control", "private, no-store");
+    return { messages: await listQueuedMessages(db, bot) };
+  });
+
+  app.patch("/bots/:id/queued-messages/:messageId", async (req): Promise<QueuedMessageResponse> => {
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
+    const id = paramId(req.params, "Meddelandet", "messageId");
+    return { message: await changeQueuedMessage(ctx, bot, id, parse(EditQueuedMessageRequestSchema, req.body)) };
+  });
+
+  app.delete("/bots/:id/queued-messages/:messageId", async (req): Promise<QueuedMessageResponse> => {
+    const bot = await loadOwnedBot(db, paramId(req.params, "Boten"), requireUser(req));
+    const id = paramId(req.params, "Meddelandet", "messageId");
+    return { message: await changeQueuedMessage(ctx, bot, id, parse(CancelQueuedMessageQuerySchema, req.query)) };
   });
 
   app.get("/bots/:id/messages/search", async (req): Promise<SearchMessagesResponse> => {

@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Inbox, Plus, StickyNote } from "lucide-react
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
+import { botIdInPath } from "@/lib/bot-path";
 import { useBots, useColleagueBots, useGroups, useInbox, useSections } from "@/lib/queries";
 import { useShell } from "../shell/shell-context";
 import { Button, IconButton } from "../ui/button";
@@ -73,7 +74,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const inbox = useInbox();
   // /bot/[id] and /grupp/[id] share the param name.
   const inGroup = pathname.startsWith("/grupp/");
-  const activeId = inGroup ? null : (params.id ?? null);
+  const activeId = botIdInPath(pathname);
   const groupId = inGroup ? (params.id ?? null) : null;
   const groups = useGroups();
   const activeGroups = (groups.data ?? []).filter((g) => !g.archived);

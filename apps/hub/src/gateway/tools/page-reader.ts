@@ -317,7 +317,10 @@ function tidy(md: string): string {
 
 // --- contact details ---------------------------------------------------------------------------------
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// Scan only at token boundaries. Trying every suffix of a long identifier on
+// the hub's event loop delays all bots, even on pages with no email address.
+const EMAIL = /(?<![\p{L}\p{M}\p{N}._%+@-])[\p{L}\p{M}\p{N}._%+-]{1,64}@[\p{L}\p{M}\p{N}.-]{1,253}(?![\p{L}\p{M}\p{N}._@-])/gu;
+const DOMAIN_LABEL = /^(?!-)[\p{L}\p{M}\p{N}-]{1,63}(?<!-)$/u;
 const NOT_EMAIL_TLD = /\.(png|jpe?g|gif|webp|svg|css|js)$/i;
 const PHONE = /(?<![\d+\w])(?:(?:\+46|0046)[\s -]*(?:\(0\)[\s -]*)?[1-9]|0[1-9])(?:[\s /-]?\d){5,9}(?!\d)/g;
 const ORG_NR = /(?<![\d-])(\d{2}[2-9]\d{3}-\d{4})(?![\d-])/g;
@@ -346,7 +349,11 @@ export function findContacts(text: string, hrefs: string[] = []): Contacts {
   };
   const addEmail = (raw: string) => {
     const e = raw.trim().replace(/^mailto:/i, "").split("?")[0]!;
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) || NOT_EMAIL_TLD.test(e)) return;
+    if (e.length > 254 || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) || NOT_EMAIL_TLD.test(e)) return;
+    const at = e.indexOf("@");
+    const local = e.slice(0, at);
+    if (Buffer.byteLength(local) > 64 || local.startsWith(".") || local.endsWith(".") || local.includes("..")) return;
+    if (!e.slice(at + 1).split(".").every(label => DOMAIN_LABEL.test(label))) return;
     if (!emails.has(e.toLowerCase())) emails.set(e.toLowerCase(), e);
   };
   for (const h of hrefs) {
@@ -360,7 +367,12 @@ export function findContacts(text: string, hrefs: string[] = []): Contacts {
       // A malformed percent escape in one link must not discard the other contact details.
     }
   }
-  for (const m of text.matchAll(EMAIL)) addEmail(m[0]);
+  if (text.includes("@")) {
+    for (const m of text.matchAll(EMAIL)) {
+      if (emails.size >= 4) break;
+      addEmail(m[0].replace(/\.+$/, ""));
+    }
+  }
   for (const m of text.matchAll(PHONE)) addPhone(m[0]);
   for (const m of text.matchAll(ORG_NR)) orgNrs.add(m[1]!);
   for (const m of text.matchAll(ORG_NR_LABELLED)) orgNrs.add(`${m[1]}-${m[2]}`);

@@ -5,7 +5,8 @@ import { signWebhook } from "../src/automation/webhooks.js";
 import { reconcileCollect } from "../src/automation/collect-sync.js";
 import { bots, botConnectors, connectorConnections, connectors, connectorTools, notifications, suggestions, toolCalls, webhookEvents, webhooks } from "../src/db/schema.js";
 import { collectNames, grantCollect, parseCollect } from "../src/gateway/collect.js";
-import { webFetchTool, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
+import { webFetchTool, newsIndex, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
+import { newsOriginal } from "../src/gateway/news-original.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { startHub } from "./support/harness.js";
 import { illustrator } from "./support/illustrator.js";
@@ -60,6 +61,8 @@ it("accepts only unambiguous editorial upload receipts", () => {
 });
 
 const url = "https://news.example.test/1";
+const feed = "https://news.un.org/feed/view/en/story/2026/12/1169066";
+const original = "https://news.un.org/en/story/2026/12/1169066";
 const sample = { event: "story.collected", story_id: "sty_riks", verification: "passed", site: "notisen.se",
   stage: "collect", score: 70, needs_human: false, sources: [{ url, primary: true }] };
 
@@ -72,6 +75,22 @@ it("recognizes compact Leif deliveries that require the live risk check", () => 
   const compact = { ...sample, needs_human: undefined, requires_full_read: true };
   expect(parseCollect(JSON.stringify(compact))?.id).toBe(sample.story_id);
   expect(parseCollect(JSON.stringify({ ...compact, needs_human: true }))).toBeUndefined();
+});
+
+it("recognizes the UN's English article route without equating unrelated sources", () => {
+  expect(newsIndex(feed)).toBe(original);
+  expect(newsIndex(original)).toBe(original);
+  for (const other of [feed + "?q=1", feed + "1", feed + "/other", feed.replace("/12/", "/13/"),
+    feed.replace("/en/", "/ar/"), feed.replace("news.un.org", "news.un.org.test"), feed.replace("https:", "http:")]) {
+    expect(newsOriginal(other)).toBe(other);
+  }
+  // Historical matching against a different delivery still uses the original URL.
+  const signed = JSON.stringify({ ...sample, sources: [{ url: feed, primary: true }] });
+  expect(parseCollect(signed)?.sources).toEqual([newsSourceHash(feed)]);
+  expect(newsIndex("https://www.smhi.se/vader/varningar-och-brandrisk/varningar-och-meddelanden"))
+    .toBe("https://www.smhi.se/vader/prognoser-och-varningar/varningar-och-meddelanden");
+  const local = "https://www.smhi.se/vader/varningar-och-brandrisk/varningar?place=123";
+  expect(newsIndex(local)).toBe(local);
 });
 
 it("checks actual signed events, duplicate deliveries, failures and post-publication receipts", async () => {
@@ -87,7 +106,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
   let id = "", article = "", live = false, done = false;
   const source = vi.spyOn(webFetchTool, "execute").mockImplementation(async (_args, ctx) => ({
     text: "Kontrollerade uppgifter.", imageIds: [],
-    articleReceipt: { site: "web", action: "inspect", ownerId: ctx.ownerId, article: newsSourceHash(url)! },
+    articleReceipt: { site: "web", action: "inspect", ownerId: ctx.ownerId, article: newsSourceHash(newsIndex(String(_args.url)))! },
   }));
   vi.spyOn(apps.pool, "warm").mockResolvedValue(undefined);
   vi.spyOn(apps.pool, "listTools").mockResolvedValue([]);
@@ -105,7 +124,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
     if (name === "story" && id === "sty_unread") return reply({ error: "unavailable" });
     if (name === "story") return reply({ id, status: done ? "published" : "collect", newsvalue: 70,
       risk: { needs_human: ["sty_manual", "sty_compact"].includes(id) || (id === "sty_late" && writes.includes("create_article")) },
-      sources: [{ url }], grok: { status: done ? "published" : null, nextgen_id: done ? article : null } });
+      sources: [{ url: id.startsWith("sty_un_") ? feed : url }], grok: { status: done ? "published" : null, nextgen_id: done ? article : null } });
     if (name === "search_images") return reply({ images: [{ public_id: image.src, credit: image.credit }] });
     if (name === "search_articles") return reply({ articles: id === "sty_existing" ? [{ event_id: id }] : [] });
     if (name === "get_article") return reply({ article: { id: article, title: "Test", sources: [{ url }], status: live ? "published" : "draft", event_id: id,
@@ -141,7 +160,7 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
     }
     const task = "Läs verifierade händelser för Notisen";
     const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ name, args }] });
-    for (const scenario of ["success", "missing", "lost", "invisible", "nosync", "existing", "wrong", "stalled", "sketch", "map", "fallback", "broken", "repeat", "limit"]) {
+    for (const scenario of ["success", "un_same", "un_other", "missing", "lost", "invisible", "nosync", "existing", "wrong", "stalled", "sketch", "map", "fallback", "broken", "repeat", "limit"]) {
       const location = scenario === "map" || scenario === "fallback";
       const illustrate = location || ["sketch", "broken", "repeat", "limit"].includes(scenario);
       cartography.mockClear();
@@ -157,14 +176,16 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
       writes.length = 0;
       const { webhook, secret } = (await owner.post("/bots/" + bot.id + "/webhooks", { name: id, task })).body;
       await grantCollect(db, { ownerId: owner.user.id, botId: bot.id, hookId: webhook.id, automatic: true, taskHash: sha256(task) });
-      const publish = () => t.script.push(call("leif__story", { id }), call("web_fetch", { url }), call("riks__search_articles", { query: "bank" }),
+      const readUrl = scenario === "un_same" ? original : scenario === "un_other" ? original.slice(0, -1) + "7" : url;
+      const publish = () => t.script.push(call("leif__story", { id }), call("web_fetch", { url: readUrl }), call("riks__search_articles", { query: "bank" }),
         call("riks__search_images", { query: "bank" }), ...(illustrate ? [call("riks__search_images", { query: location ? "karta Växjö" : scenario === "repeat" ? " Bank " : "sedlar" })] : []),
         call("riks__create_article", { event_id: scenario === "wrong" ? "sty_fake" : id,
           title: location ? "Test i Växjö" : "Test", lede: "En nyhet", content_html: "<p>Artikel</p>", status: "draft", image_ok: !illustrate,
           author_slug: "martin-larsson", image: illustrate || scenario === "missing" ? null : image }), { text: "Klar" });
       if (scenario === "stalled") t.script.push(call("leif__story", { id }), { text: "Signaturen kunde inte verifieras." });
       else publish();
-      const body = JSON.stringify({ ...sample, story_id: id });
+      const body = JSON.stringify({ ...sample, story_id: id,
+        sources: [{ url: scenario.startsWith("un_") ? feed : url, primary: true }] });
       let ts = String(Math.floor(Date.now() / 1000));
       const send = (suffix = "") => fetch(t.baseUrl + "/hooks/" + webhook.id, { method: "POST", body, headers: { "content-type": "application/json",
         "x-redaktionen-timestamp": ts, "x-redaktionen-signature": signWebhook(secret, ts, body),
@@ -188,10 +209,15 @@ it("checks actual signed events, duplicate deliveries, failures and post-publica
         expect(JSON.stringify(calls)).not.toContain("base64,");
         continue;
       }
-      expect(writes, id + debug).toEqual(["success", "nosync"].includes(scenario) ? ["create_article", "publish_article", "set_status"]
+      if (scenario === "un_other") {
+        expect(rows[0]!.error).toContain("Primärkällan");
+        expect(rows[0]!.error).not.toContain("bild");
+      }
+      expect(writes, id + debug).toEqual(["success", "un_same", "nosync"].includes(scenario) ? ["create_article", "publish_article", "set_status"]
         : scenario === "invisible" ? ["create_article", "publish_article"] : scenario === "lost" ? ["create_article"] : []);
-      expect(rows[0]!.status, id + debug).toBe(scenario === "success" ? "completed" : "failed");
-      expect(done).toBe(scenario === "success");
+      const confirmed = scenario === "success" || scenario === "un_same";
+      expect(rows[0]!.status, id + debug).toBe(confirmed ? "completed" : "failed");
+      expect(done).toBe(confirmed);
       if (scenario === "success" || scenario === "nosync") {
         writes.length = 0;
         await reconcileCollect(t.hub.ctx);

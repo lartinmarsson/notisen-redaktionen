@@ -46,6 +46,15 @@ const ANCHOR_REFILL = 0.6;
 
 type TranscriptRow = typeof runTranscripts.$inferSelect;
 
+/** Pending and cancelled DMs cannot become instructions via history or a quoted reply. */
+export function availableToConversation(db: DbOrTx, threadId: string) {
+  return and(eq(messages.threadId, threadId),
+    or(ne(messages.senderType, "user"), isNotNull(messages.runId), isNotNull(messages.addressedBotIds),
+      notExists(db.select({ id: runQueue.id }).from(runQueue).where(and(
+        eq(runQueue.threadId, threadId), eq(runQueue.messageId, messages.id),
+        eq(runQueue.trigger, "message"), inArray(runQueue.status, ["waiting", "cancelled"]))))));
+}
+
 /** At most this many calls per run are shown in a trace; the rest are summed up in the last stub. */
 const MAX_TRACE_CALLS = 12;
 /**
@@ -89,14 +98,8 @@ export async function buildHistory(
     .leftJoin(runs, eq(runs.id, messages.runId))
     .where(
       and(
-        eq(messages.threadId, threadId),
+        availableToConversation(db, threadId),
         lt(messages.createdAt, before),
-        // A pending (or cancelled) private instruction is not context for
-        // unrelated work. Only its eventual owner run should consume it.
-        or(ne(messages.senderType, "user"), isNotNull(messages.runId), isNotNull(messages.addressedBotIds),
-          notExists(db.select({ id: runQueue.id }).from(runQueue).where(and(
-            eq(runQueue.threadId, threadId), eq(runQueue.messageId, messages.id),
-            eq(runQueue.trigger, "message"), inArray(runQueue.status, ["waiting", "cancelled"]))))),
         anchorAt ? gte(messages.createdAt, anchorAt) : undefined,
         or(ne(messages.senderType, "system"), ne(messages.kind, "chat")),
         ne(messages.kind, "ack"),

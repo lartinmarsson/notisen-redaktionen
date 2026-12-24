@@ -561,6 +561,26 @@ describe("routines (R-01–R-05)", () => {
       nextRunAt: "2026-03-23T08:01:00.000Z" });
   });
 
+  it("asks for the missing task on a named routine, then saves only the owner's complete instruction", async () => {
+    const bot = await martin.createBot(t, { selfCheck: "off" });
+    await martin.patch("/bots/" + bot.id, { autonomy: "free" });
+    const command = async (source: string) => {
+      t.script.push({ toolCalls: [{ name: "propose_routine", args: {
+        text: "varje dag kl 8: gör något annat", name: "Påhittat namn", action: "create", delivery: "thread",
+      } }] }, { text: "Ok." });
+      const { runId } = await martin.send(bot.id, source);
+      expect((await martin.waitForRun(runId!, ["completed", "waiting_approval", "failed"])).status).toBe("completed");
+      return (await martin.get("/bots/" + bot.id + "/routines")).body.routines;
+    };
+    const prefix = "Skapa rutinen Sport morgon, varje dag kl. 08.00, ";
+    expect(await command(prefix + "leverans i tråden")).toEqual([]);
+    expect(t.script.requests.at(-1)?.some(m => m.role === "tool" && m.content.includes("Fråga vad boten ska göra"))).toBe(true);
+    expect(await command(prefix + "sammanställ gårdagens resultat, leverans i tråden")).toMatchObject([{
+      name: "Sport morgon", task: "sammanställ gårdagens resultat", delivery: "thread", status: "active",
+      schedule: { kind: "weekly", days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00"] },
+    }]);
+  });
+
   it("binds a private Slack watch to the owner's source and quiet delivery, including a change without resetting the clock", async () => {
     const bot = await martin.createBot(t, { selfCheck: "off" });
     await martin.patch("/bots/" + bot.id, { autonomy: "free" });

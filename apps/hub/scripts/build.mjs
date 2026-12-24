@@ -2,7 +2,7 @@
 // in the image it runs as plain JavaScript from dist/, without tsx or any other dev dependency.
 // Everything from node_modules stays external (installed with `pnpm deploy --prod`); the workspace
 // package @redaktionen/shared (TypeScript source) is bundled in.
-import { readFileSync, rmSync } from "node:fs";
+import { copyFileSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -33,3 +33,4 @@ await build({
   external: [...external, ...external.map((d) => `${d}/*`)],
   logLevel: "info",
 });
+copyFileSync(path.join(root, "src/lib/stall-probe.mjs"), path.join(root, "dist/stall-probe.mjs"));

@@ -1,9 +1,13 @@
 import { buildApp } from "./app.js";
 import { configFromEnv, loadDotEnv } from "./config.js";
+import { watchBlockedLoop, watchHubDelays } from "./lib/hub-delays.js";
 
 loadDotEnv();
 const config = configFromEnv();
-const { app } = await buildApp({ config, logger: true });
+const { app, database } = await buildApp({ config, logger: true });
+const stopWatching = watchHubDelays(database.pool, sample => app.log.warn(sample, "Hubben är fördröjd"));
+const stopProbe = watchBlockedLoop(database.pool, () => app.log.warn("Separat övervakning av svarstid är inte tillgänglig"));
+app.addHook("onClose", async () => { stopWatching(); await stopProbe(); });
 
 /** Hard limit for a shutdown; app.close() is bounded step by step, this is the last resort. */
 const SHUTDOWN_DEADLINE_MS = 10_000;

@@ -13,6 +13,38 @@ import { ToolRow } from "./tool-row";
 /** From this many tool rows in a row they are gathered under one line (fewer are shown as they are). */
 export const TOOL_GROUP_MIN = 4;
 
+// Only known, side-effect-free built-ins with a concrete target. Connector
+// annotations and masked arguments are not proof that two calls were identical.
+function readKey(t: ToolCall, run: Run) {
+  if (t.toolClass !== "read" || t.runId !== run.id || t.botId !== run.botId || t.connectorId ||
+      t.categories?.length !== 0 || !t.arguments || t.approvalId || t.exchangeId || !t.finishedAt) return null;
+  const target = t.tool === "web_search" ? t.arguments.query : t.tool === "web_fetch" ? t.arguments.url
+    : t.tool === "read_file" || t.tool === "list_files" ? t.arguments.path : null;
+  if (typeof target !== "string" || !target.trim()) return null;
+  const args = Object.keys(t.arguments).sort().map(key => [key, t.arguments[key]]);
+  const signature = JSON.stringify([t.tool, args]);
+  return signature.includes("[dold]") ? null : signature;
+}
+
+/** Match only distinct retries started after the failed call finished. A
+ * concurrent success or an earlier success cannot resolve a later failure. */
+function recoveredReads(calls: ToolCall[], run: Run) {
+  const successes = new Map<string, number>();
+  let recovered = 0;
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const t = calls[i]!;
+    if (t.outcome !== "ok" && !(t.outcome === "error" && t.errorCode === "tool_failed")) continue;
+    const key = readKey(t, run);
+    if (!key) continue;
+    const start = Date.parse(t.createdAt);
+    const end = Date.parse(t.finishedAt!);
+    if (!(end >= start)) continue;
+    if (t.outcome === "ok" && !t.error && !t.errorCode) successes.set(key, Math.max(start, successes.get(key) ?? 0));
+    if (t.outcome === "error" && (successes.get(key) ?? 0) > end) recovered++;
+  }
+  return recovered;
+}
+
 function HandoffOrigin({ message, ex }: { message?: Message; ex?: Exchange }) {
   const time = message?.createdAt ?? ex?.createdAt;
   const summary = ex?.question ?? message?.text.replace(/^Överlämning från [^\n]+\nSammanfattning:\s*/i, "") ?? "";
@@ -54,6 +86,9 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
   const latest = toolCalls.at(-1)!;
   const failures = toolCalls.filter((t) => t.outcome === "error" || t.outcome === "refused");
   const state = status ?? (toolCalls.some((t) => t.outcome === "running") ? "running" : "completed");
+  const recovered = !open && failures.length && state === "completed" && run?.status === "completed" && !run.error
+    ? recoveredReads(toolCalls, run) : 0;
+  const errorCount = failures.length - recovered;
   const busy = state === "running";
   // Share the card's query even if the handoff arrived on an earlier page.
   const ex = useExchange(handoff?.exchangeId ?? (run?.trigger === "handoff" ? run.exchangeId : null)).data?.exchange;
@@ -80,7 +115,7 @@ export function ToolGroup({ toolCalls, status, run, handoff }: {
           <span className="font-medium text-text">{partial === "blocked" ? "Ändring stoppad" : partial === "unconfirmed" ? "Ändring obekräftad" : delivery?.split(" · ")[0] || RUN_STATUS_LABELS[state]}</span>
           <span className="text-text-3">
             {" "}
-            · {toolCalls.length} steg{failures.length > 0 ? ` · ${failures.length} fel` : ""}
+            · {toolCalls.length} steg{errorCount > 0 ? ` · ${errorCount} fel` : ""}
             {busy ? ` · ${what}` : ""}
           </span>
         </span>

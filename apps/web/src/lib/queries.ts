@@ -110,6 +110,7 @@ export const qk = {
   colleagues: ["colleagues"] as const,
   publicBot: (id: string) => ["publicBot", id] as const,
   messages: (botId: string) => ["messages", botId] as const,
+  queuedMessages: (botId: string) => ["queuedMessages", botId] as const,
   /** A group's thread: never under ["messages"], so no group message can land in a DM. */
   groupMessages: (groupId: string) => ["groupMessages", groupId] as const,
   groups: ["groups"] as const,
@@ -634,7 +635,12 @@ function keepNewerRunsInList(old: RunsResponse | undefined, next: RunsResponse):
 }
 
 /** True when the held copy of a message is further along than the fetched one. */
-function messageAhead(held: Message, fetched: Message): boolean {
+export function messageAhead(held: Message, fetched: Message): boolean {
+  // A queued DM can be edited, cancelled or claimed while an older read is in flight.
+  if (held.senderType === "user" && fetched.senderType === "user") {
+    return Date.parse(held.updatedAt) > Date.parse(fetched.updatedAt) ||
+      (!!held.runId && !fetched.runId) || (held.status === "stopped" && fetched.status !== "stopped");
+  }
   if (fetched.status !== "streaming") return false;
   // Finished (message.completed) beats still streaming; while both stream, the copy with more
   // of the text (deltas already appended) wins.

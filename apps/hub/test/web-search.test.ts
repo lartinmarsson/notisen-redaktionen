@@ -185,16 +185,16 @@ describe("web_search", () => {
     expect(calls.map((c: { tool: string; outcome: string }) => `${c.tool}:${c.outcome}`)).toEqual(["web_search:ok", "web_fetch:ok"]);
   });
 
-  it("the service's refusals come back as plain errors: a bad key, no credits, no hits", async () => {
+  it("distinguishes bad keys and ordinary bad requests from exhausted credit and empty results", async () => {
     const bot = await martin.createBot(t);
     answer = { status: 403, body: { message: "Unauthorized.", statusCode: 403 } };
     let r = await searchOnce(bot.id, { query: "frisör" });
     expect(r.detail.toolCalls[0].outcome).toBe("error");
     expect(r.result).toContain("Söktjänsten godtog inte nyckeln");
 
-    answer = { status: 400, body: { message: "Not enough credits", statusCode: 400 } };
+    answer = { status: 400, body: { message: "Invalid query", statusCode: 400 } };
     r = await searchOnce(bot.id, { query: "frisör" });
-    expect(r.result).toContain("Söktjänsten svarade med HTTP 400: Not enough credits.");
+    expect(r.result).toContain("Söktjänsten svarade med HTTP 400: Invalid query.");
 
     answer = { status: 200, body: { organic: [] } };
     r = await searchOnce(bot.id, { query: "frisör", sida: 3 });
@@ -218,6 +218,24 @@ describe("web_search", () => {
     t.script.push({ text: "Hej." });
     await martin.waitForRun((await martin.send(bot.id, "Hej igen")).runId!);
     expect(t.script.lastTools()).toContain("web_search");
+  });
+
+  it("hides only the exhausted search tool across bots and leaves direct source reads available", async () => {
+    const bot = await martin.createBot(t);
+    const other = await martin.createBot(t);
+    answer = { status: 400, body: { message: "Not enough credits", statusCode: 400 } };
+    const r = await searchOnce(bot.id, { query: "nyheter" });
+    expect(r.result).toContain("krediter är slut");
+    expect(r.detail.toolCalls[0].outcome).toBe("error");
+    expect(t.script.lastTools()).not.toContain("web_search");
+    const tools = (await martin.get(`/bots/${other.id}/tools`)).body.tools;
+    expect(tools).toContainEqual(expect.objectContaining({
+      name: "web_search", offered: false, unavailableReason: expect.stringContaining("krediter är slut"),
+    }));
+    t.script.push({ toolCalls: [{ name: "web_fetch", args: { url: base + "/lista" } }] }, { text: "Läst." });
+    await martin.waitForRun((await martin.send(other.id, "Läs sidan")).runId!, ["completed"]);
+    expect(pages).toBe(1);
+    expect(seen).toHaveLength(1);
   });
 });
 

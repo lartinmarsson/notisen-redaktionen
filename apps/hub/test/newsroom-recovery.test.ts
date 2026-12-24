@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { matchesCard, syncCard } from "../src/automation/collect-sync.js";
 import { newsSkipReason } from "../src/automation/news-outcome.js";
-import { alternateNewsSearch } from "../src/engine/news-search.js";
+import { alternateNewsSearch, CouncilReadHints } from "../src/engine/news-search.js";
+import { matchesHandoffSources } from "../src/gateway/news-mandate.js";
 import { newsIndex, newsSourceHash } from "../src/gateway/tools/web-fetch.js";
 import { contextForComment } from "../src/automation/social-decision.js";
 import { wrapToolResult } from "../src/gateway/wrap.js";
@@ -15,6 +16,35 @@ const story = { id: card.id, status: "collect", newsvalue: 70, risk: { needs_hum
 const done = { ...story, status: "published", grok: { status: "published", nextgen_id: article } };
 
 describe("cross-channel reconciliation", () => {
+  it("only hints about a recent Council denial to the same watcher and forgets on success or expiry", () => {
+    const cache = new CouncilReadHints();
+    const denied = wrapToolResult("web_fetch", "Fel: Sidan svarade med HTTP 403.");
+    const host = "https://www.consilium.europa.eu";
+    const input = JSON.stringify({ url: host + "/private?secret=1234" });
+    for (const raw of ["{}", "bad", input.replace(host, host + ".example.org"), input.replace("https:", "http:")]) {
+      cache.observe("a", raw, denied, false, 1);
+    }
+    cache.observe("a", input, denied.replace("403", "404"), false, 1);
+    cache.observe("a", input, denied, true, 1);
+    expect(cache.note("a", true, 2)).toBe("");
+    cache.observe("a", input, denied, false, 3);
+    expect(cache.note("b", true, 4)).toBe("");
+    expect(cache.note("a", true, 4)).toContain("Leif");
+    expect(cache.note("a", false, 4)).not.toMatch(/Leif|private|secret/);
+    cache.observe("a", input, "ok", true, 5);
+    expect(cache.note("a", true, 6)).toBe("");
+    cache.observe("a", input, denied, false, 7);
+    expect(cache.note("a", true, 3_600_007)).toBe("");
+  });
+  it("recognises the same UN story in either direction of a handoff", () => {
+    const direct = "https://news.un.org/en/story/2026/12/1169066";
+    const feed = direct.replace("/en/", "/feed/view/en/");
+    const match = (url: string, from: string) => matchesHandoffSources([{ url }], { question: "Läs " + from, remaining: null });
+    expect(match(direct, feed)).toBe(true);
+    expect(match(feed, direct)).toBe(true);
+    for (const other of [direct + "?ref=x", direct.replace("1169066","1169067"), direct.replace("/12/","/11/"),
+      direct.replace("/en/","/fr/"), direct.replace(".org/",".org.invalid/")]) expect(match(other, feed)).toBe(false);
+  });
   it("recognises the same Commission release on two official sites without mixing up other fines", async () => {
     const title = "Commission fines TikTok €1.91 billion for breaching the Digital Services Act";
     const url = "https://ec.europa.eu/commission/presscorner/detail/en/ip_26_2854";

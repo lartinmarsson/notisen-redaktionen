@@ -161,6 +161,8 @@ export const BotSchema = z.object({
   threadId: IdSchema,
   /** Bot and system messages in the thread after the owner's read marker. */
   unreadCount: z.number().int().min(0),
+  /** Private messages still waiting to start, excluding separately tracked decisions. */
+  queuedMessages: z.number().int().min(0).optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });

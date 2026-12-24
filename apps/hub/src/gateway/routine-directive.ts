@@ -8,19 +8,31 @@ import type { Invocation } from "./gateway.js";
 
 // A model may select a schedule the owner requested. It must never supply
 // the instructions, destination or name of a recurring unattended job.
-const request = /^(?:(?:jag (?:vill|skulle vilja|hade velat) att du (?:kan )?|(?:kan|skulle) du (?:kunna )?|vänligen ))?(?:sätt(?: upp|a(?: upp)?)?|skapa|lägg(?:a)? (?:upp|in|till)|starta|schemalägg)\s+(?:(?:en|ett|två|följande|dessa)\s+)?(?:återkommande\s+)?(?:rutin(?:er)?|schema|bevakning)(?:\s+(?:för att|som ska|som|att|för))?\s*[:–-]?\s*/iu;
+const request = /^(?:(?:jag (?:vill|skulle vilja|hade velat) att du (?:kan )?|(?:kan|skulle) du (?:kunna )?|vänligen ))?(?:sätt(?: upp|a(?: upp)?)?|skapa|lägg(?:a)? (?:upp|in|till)|starta|schemalägg)\s+(?:(?:en|ett|två|följande|dessa)\s+)?(?:återkommande\s+)?(?:rutin(?:er)?|schema|bevakning)(?![\p{L}\d_])(?:\s+(?:för att|som ska|som|att|för))?\s*[:–-]?\s*/iu;
+// Keep the name out of the schedule scanner and the unattended task.
+// Only an explicit creation with one fixed time can supply a name here.
+const named = /^(?:(?:kan du|vänligen) )?skapa rutinen ([\p{L}\d][\p{L}\d ._–-]{0,39}), ((?:varje (?:dag|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)|vardagar|helger|dagligen) (?:(?:kl\.?|klockan) ?\d{1,2}(?:[.:]\d{2})?|\d{1,2}[.:]\d{2}))[,:] (.+)$/iu;
+const threadDelivery = /, leverans i tråden[.!]?$/iu;
 const verb = /^(?:kolla|kontrollera|läs|bevaka|granska|sök|sammanfatta|sammanställ|jämför|rapportera|följ upp|påminn|hämta|gå igenom|övervaka|leta|tipsa)\s+\S/iu;
 const frequency = /(?:^|\s)(?:varje|var|varannan|en gång (?:i|per)|vardagar|[a-zåäö]+dagar)\s+/giu;
 const stop = /(?:^|\s)(?:inte (?:skapa|sätta|lägga|starta|schemalägg|än)|avbryt|stoppa|vänta|pausa|ångra\w*|kanske|eventuellt|möjligen|exempelvis|istället för|eller)\b/iu;
 
-export function requestedRoutine(source: string, proposal: string): string | null {
+function readRequest(source: string, proposal: string) {
   const selected = parseRoutineText(proposal);
   if (!selected.ok || source.length > 4000 || /[<>“”"»\x60]|^(?:från|ämne|from|subject):/imu.test(source)) return null;
   const raw = source.trim().replace(/\s+/g, " ");
   if (/^(?:kolla|kontrollera|läs|bevaka|granska|sök|följ upp|påminn|hämta|övervaka|leta|tipsa) (?:inte|aldrig|ej|om (?:vi|du|jag) kan)\b/iu.test(raw.replace(/^kan du /iu, ""))) return null;
   if (/\?$/u.test(raw) && !/^(?:kan du|skulle du) /iu.test(raw)) return null;
-  const explicit = request.test(raw);
-  const body = raw.replace(request, "").replace(/^kan du /iu, "").replace(/\?$/, "");
+  const fixed = named.exec(raw);
+  if (fixed) {
+    const task = fixed[3]!.replace(threadDelivery, "");
+    if (stop.test(fixed[1]!) || /^(?:inte|aldrig|ej)\b/iu.test(fixed[1]!) ||
+        (!verb.test(task) && !/^skriv \S/iu.test(task)) ||
+        /^(?:\S+ (?:inte|aldrig|ej|om (?:vi|du|jag) kan)\b|(?:skriv|rapportera) (?:alltid )?i (?:den här )?tråden[.!]?$)/iu.test(task) ||
+        /\bleverans\b|\bkl(?:\.|ockan)? ?\d|\d[.:]\d\d\b|[?]/iu.test(task)) return null;
+  }
+  const explicit = !!fixed || request.test(raw);
+  const body = fixed ? fixed[2] + ": " + fixed[3] : raw.replace(request, "").replace(/^kan du /iu, "").replace(/\?$/, "");
   if (/^(?:inte|aldrig|ej|ingen|inget)\b/iu.test(body)) return null;
   if (!explicit && !verb.test(body) && !/^(?:varje|var|varannan|vardagar)\s+[^:]{1,60}:\s*/iu.test(body)) return null;
   // Split distinct recurring tasks, retaining subsequent instructions and
@@ -43,7 +55,12 @@ export function requestedRoutine(source: string, proposal: string): string | nul
     if (!explicit && !text.match(frequency)) continue;
     if (JSON.stringify(parsed.schedule) === JSON.stringify(selected.schedule)) options.push(text);
   }
-  return options.length === 1 ? options[0]! : null;
+  if (options.length !== 1 || (fixed && options[0] !== body)) return null;
+  return { text: options[0]!, ...(fixed ? { name: fixed[1]!.trim() } : {}) };
+}
+
+export function requestedRoutine(source: string, proposal: string): string | null {
+  return readRequest(source, proposal)?.text ?? null;
 }
 
 // An existing watch is changed only on an explicit order, never by a
@@ -80,9 +97,11 @@ export function routineInstruction(source: string, proposal: string, delivery: u
   const change = routineChange(source);
   if (!change && (action === "update" || routineChange(proposal))) return null;
   if (delivery !== undefined && delivery !== "thread" && delivery !== "decision" && delivery !== "updates") return null;
-  const text = requestedRoutine(routineBody(source), routineBody(proposal));
-  if (!text) return null;
-  const report = formats.find(({ pattern }) => pattern.test(text));
+  const order = readRequest(routineBody(source), routineBody(proposal));
+  if (!order || (order.name && change)) return null;
+  const { text } = order;
+  const report = order.name && threadDelivery.test(text) ? { pattern: threadDelivery, mode: "thread" }
+    : formats.find(({ pattern }) => pattern.test(text));
   const task = report ? text.replace(report.pattern, "").trim() : text;
   if (formats.some(({ pattern }) => pattern.test(task))) return null;
   if (/(?:meddela|rapportera|sammanfatta|skriv|säg till|hör av dig)(?: mig| till mig)? (?:bara|endast|enbart)\b/iu.test(task)) return null;
@@ -94,7 +113,7 @@ export function routineInstruction(source: string, proposal: string, delivery: u
   if ((change && !report) || (report?.pattern === slackSummary && !watch)) return null;
   const mode = report?.mode ?? (watch ? "updates" : "thread");
   if (delivery && delivery !== "thread" && delivery !== mode) return null;
-  return { text: task, delivery: mode, ...(change ? { action: "update" } : {}) };
+  return { text: task, delivery: mode, ...(change ? { action: "update" } : {}), ...(order.name ? { name: order.name } : {}) };
 }
 
 export async function ownerRoutine(db: DbOrTx, inv: Invocation, args: Record<string, unknown>) {

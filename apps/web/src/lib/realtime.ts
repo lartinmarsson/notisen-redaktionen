@@ -5,6 +5,7 @@ import type { RealtimeEvent } from "@redaktionen/shared";
 import { useEffect, useState } from "react";
 import { qk, refresh } from "./queries";
 import { applyRealtimeEvent } from "./realtime-cache";
+import { recoverQuietThreads } from "./quiet-threads";
 
 export type ConnectionState = "connecting" | "open" | "reconnecting";
 
@@ -117,6 +118,7 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
     };
     const watchdog = setInterval(() => {
       if (silent()) replaceDead();
+      else if (!document.hidden && navigator.onLine) void recoverQuietThreads(qc);
     }, 10_000);
 
     const onVisible = () => {
@@ -125,17 +127,22 @@ export function useRealtime(enabled: boolean, onUnauthorized: () => void): Conne
       // whatever state the socket is in.
       if (Date.now() - lastHeard > SILENT_MS) void refresh(qc, { queryKey: qk.inbox });
       if (silent()) replaceDead();
-      else kick();
+      else {
+        kick();
+        if (navigator.onLine) void recoverQuietThreads(qc, true);
+      }
     };
 
     connect();
     window.addEventListener("online", kick);
+    window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
       clearInterval(watchdog);
       window.removeEventListener("online", kick);
+      window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
       socket?.close();
     };

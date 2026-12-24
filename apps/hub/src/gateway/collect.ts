@@ -10,6 +10,7 @@ import type { Invocation } from "./gateway.js";
 import type { RegisteredTool } from "./types.js";
 import { editorialReceipt, riksLinkHash } from "./editorial.js";
 import { newsSourceHash } from "./tools/web-fetch.js";
+import { newsOriginal } from "./news-original.js";
 import { sourceLink } from "../automation/report-links.js";
 
 const cardId = z.string().regex(/^sty_[A-Za-z0-9_-]{1,120}$/);
@@ -19,12 +20,14 @@ const delivery = z.object({
   needs_human: z.boolean().optional(), requires_full_read: z.boolean().optional(), test: z.literal(false).optional(),
   sources: z.array(z.object({ url: z.string(), primary: z.boolean().optional() })),
 });
-function collectDelivery(body: string) {
+// Compare the URL we actually ask the source reader to load for signed cards.
+// Keep raw event identities unchanged for cross-run reconciliation.
+function collectDelivery(body: string, forReading = false) {
   try {
     const data = delivery.parse(JSON.parse(body));
     // Compact events omit needs_human. Always check the full card's current risk before writing.
     if (data.needs_human === undefined && !data.requires_full_read) return;
-    const sources = data.sources.filter(s => s.primary).map(s => newsSourceHash(s.url)).filter(s => !!s);
+    const sources = data.sources.filter(s => s.primary).map(s => newsSourceHash(forReading ? newsOriginal(s.url) : s.url)).filter(s => !!s);
     if (sources.length || data.needs_human) return { id: data.story_id, sources, reviewOnly: data.needs_human === true };
   } catch { /* An unrelated event cannot activate this workflow. */ }
 }
@@ -123,7 +126,7 @@ export async function collectContext(db: DbOrTx, run: Run, ownerId: string): Pro
   if (grant.hookId !== h.id || grant.botId !== run.botId || grant.ownerId !== ownerId || h.task !== task || h.paused ||
       h.relayInbox || h.skillId || h.slackChannelId || grant.keyDate !== h.secretCreatedAt.valueOf() ||
       e.receivedAt.valueOf() < grant.since) return;
-  const card = collectDelivery(e.body);
+  const card = collectDelivery(e.body, true);
   if (!card || !(grant.automatic && e.eventId === eventName(card.id) ||
       grant.retry?.event === e.eventId && grant.retry.hash === sha256(e.body))) return;
   return { ...card, grant };
@@ -152,7 +155,7 @@ export function collectReceipt(name: string, args: Args, text: string, ownerId: 
         return { ownerId, site: "leif", action: "inspect", article: c.id, collect: { story: c.id, phase: "review" } };
       if (c.status === "collect" && !c.grok.status && !c.grok.nextgen_id && c.newsvalue >= 70 && !c.risk.needs_human)
         return { ownerId, site: "leif", action: "inspect", article: c.id, collect: { story: c.id, phase: "card",
-          hashes: c.sources.map(s => newsSourceHash(s.url)).filter((s): s is string => !!s) } };
+          hashes: c.sources.map(s => s.url && newsSourceHash(newsOriginal(s.url))).filter((s): s is string => !!s) } };
     }
     if (name === "riks__search_images" && Array.isArray(data.images)) {
       const hashes = data.images.flatMap((i: Args) => i.usable !== false && typeof i.public_id === "string" && typeof i.credit === "string" &&
@@ -186,7 +189,7 @@ export function collectReceipt(name: string, args: Args, text: string, ownerId: 
 }
 
 async function evidence(db: DbOrTx, runId: string, id: string) {
-  const calls = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, ref: toolCalls.editorial })
+  const calls = await db.select({ tool: toolCalls.tool, outcome: toolCalls.outcome, ref: toolCalls.editorial, error: toolCalls.error })
     .from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.createdAt));
   const ok = calls.flatMap(c => c.outcome === "ok" && c.ref ? [c.ref] : []);
   const card = calls.filter(c => c.tool === "leif__story").at(-1)?.ref;
@@ -262,7 +265,7 @@ export async function collectBlock(db: DbOrTx, inv: Invocation, tool: Registered
     e.verified === "ready" && !e.sent(tool.name) ? undefined : "Bara det kontrollerade utkastet får publiceras en gång.";
   if (e.sent(tool.name)) return "Ett utkast kan redan finnas. Skapa inget till.";
   if (!e.ok.some(r => r.site === "web" && ctx.sources.includes(r.article) && e.card?.collect?.hashes?.includes(r.article)))
-    return "Läs kortets primära källa med web_fetch före publicering.";
+    return missingSource;
   const searches = e.ok.filter(r => r.collect?.phase === "search");
   if (!searches.length) return "Sök efter dubbletter med riks__search_articles och query.";
   if (searches.some(r => r.collect?.hashes?.includes(sha256(id)))) return "Kortet finns redan i Notisen.";
@@ -306,6 +309,8 @@ export async function finishCollect(db: DbOrTx, runId: string, id: string, invok
     : "Artikeln är synlig med bild. Leifs status är inte bekräftad. Publicera inte igen.";
 }
 
+const missingSource = "Läs kortets primära källa med web_fetch före publicering.";
+
 export async function collectFailure(db: DbOrTx, run: typeof runs.$inferSelect, answer?: string | null) {
   if (run.trigger !== "webhook" || !run.webhookEventId) return;
   const [event] = await db.select({ body: webhookEvents.body, grant: webhooks.collectGrant })
@@ -316,7 +321,16 @@ export async function collectFailure(db: DbOrTx, run: typeof runs.$inferSelect, 
   const e = await evidence(db, run.id, card.id);
   if (e.confirmed) return;
   if (e.live) return "Artikeln är publicerad med bild men Leifs kvittens saknas för " + card.id + ". Publicera inte igen.";
-  if (e.calls.some(c => c.tool === "riks__create_article")) return "Publicering med bild kunde inte bekräftas för " + card.id + ". Kontrollera utkastet.";
+  if (e.sent("riks__create_article")) {
+    if (!e.draft) return "Kvittot på utkastet saknas för " + card.id + ". Kontrollera i Notisen innan du försöker igen.";
+    if (!e.sent("riks__publish_article")) return "Utkastet för " + card.id + " kunde inte verifieras inför publicering. Kontrollera innehåll och bild i Notisen.";
+    return "Publicering med bild kunde inte bekräftas för " + card.id + ". Kontrollera artikeln i Notisen innan du försöker igen.";
+  }
+  // Only surface known, local reasons, never connector text in a notification.
+  const stopped = e.calls.findLast(c => c.tool === "riks__create_article" && c.outcome === "refused");
+  if (stopped?.error === missingSource) return "Primärkällan på Leif-kortet " + card.id + " kunde inte verifieras. Inget utkast skickades till Notisen.";
+  if (stopped?.error === "Kortet finns redan i Notisen.") return "Leif-kortet " + card.id + " finns redan i Notisen. Inget nytt utkast skickades.";
+  if (stopped) return "Utkastet för " + card.id + " stoppades före överföring till Notisen. Se orsaken i Aktivitet.";
   if (!e.card) return "Hela Leif-kortet kunde inte bekräftas för " + card.id + ".";
   if (!/^(?:dubblett|inaktuell|källstöd saknas|bild saknas)\b/iu.test(answer?.replace(/^\s*\**/u, "") ?? ""))
     return "Ricke läste kortet men lämnade inget publiceringskvitto eller redaktionellt skäl att avstå. " + card.id;

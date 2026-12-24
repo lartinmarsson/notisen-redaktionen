@@ -25,7 +25,7 @@ describe("editorial guidance for an owner's private task", () => {
 
   it("uses the original article and full correspondence, never a search excerpt as proof", () => {
     const topic = "Finns det inte redan svar på mycket av dom frågorna i mailet eller i vår artikel vi redan gjort?";
-    const guide = prompt(topic, { hasApps: true, webFetch: true });
+    const guide = prompt(topic, { hasApps: true, webFetch: true, appHints: new Set(["read.hub", "read.gmail"]) });
     expect(articleReaders(topic)).toEqual(["hub", "gmail"]);
     expect(guide).toContain("Läs egna artiklar i CMS först");
     expect(guide).toContain("CMS bekräftar inte att webbsidan går att öppna");
@@ -61,15 +61,46 @@ describe("editorial guidance for an owner's private task", () => {
 
   it("only gives Facebook removal guidance on a relevant private task", () => {
     const text = "Ta bort det gamla inlägget på Notisens Facebooksida";
-    expect(prompt(text, { hasApps: true })).toContain("unpublish_post");
-    expect(prompt(text, { hasApps: true, trigger: "connector_trigger" })).not.toContain("unpublish_post");
-    expect(prompt("Ligger Facebookinlägget kvar?", { hasApps: true })).not.toContain("unpublish_post");
+    const connected = { hasApps: true, appHints: new Set(["relay.get_post", "relay.unpublish_post"]) };
+    expect(prompt(text, connected)).toContain("unpublish_post");
+    expect(prompt(text, { hasApps: true })).not.toContain("unpublish_post");
+    expect(prompt(text, { ...connected, trigger: "connector_trigger" })).not.toContain("unpublish_post");
+    expect(prompt("Ligger Facebookinlägget kvar?", connected)).not.toContain("unpublish_post");
+  });
+
+  it("uses the last proposal for a short confirmation without assuming the subject or the apps", () => {
+    for (const context of [{}, { hasApps: true }, { hasApps: true, appHints: new Set(["read.gmail"]) }]) {
+      const guide = prompt("Ja, gör det", context);
+      expect(guide).toContain("Knyt korta svar till den pågående dialogen");
+      expect(guide).not.toMatch(/Relay|Rille|Notisen\.se|Facebook|articleId|direkt publiceringsorder/);
+    }
+    const connected = { hasApps: true, appHints: new Set(["relay.get_post", "relay.unpublish_post"]) };
+    expect(prompt("Ja, gör det", connected)).not.toMatch(/Använd lästa uppgifter från Relay|unpublish_post/);
+    expect(prompt("Ja, gör det", { trigger: "connector_trigger" })).not.toContain("Knyt korta svar");
+  });
+
+  it("selects source instructions by capability regardless of the bot's name", () => {
+    const news = new Set(["read.riks", "riks.draft"]);
+    const guide = prompt("Jämför vår artikel på notisen.se", { hasApps: true, appHints: news });
+    expect(guide).toContain("Notisen.se skapar källrutan");
+    expect(guide).not.toContain("Hub article");
+    expect(prompt("Skriv ett förslag", { bot: { ...base.bot, name: "Ricke Riks" } })).not.toContain("Notisen.se skapar källrutan");
+  });
+
+  const editorial = { hasApps: true, appHints: new Set(["read.hub"]) };
+  it("keeps ordinary support tickets and email away from editorial and social instructions", () => {
+    const support = prompt("Ta hand om felanmälan på skrivaren", { hasApps: true, appHints: new Set(["read.gmail"]) });
+    expect(support).not.toMatch(/artikel-id|rättelser inom|Notisen|Facebook|Relay|sajt, artikel/);
+    const social = { hasApps: true, appHints: new Set(["relay.get_post", "relay.unpublish_post"]) };
+    for (const text of ["Radera den markerade e-posten", "Ja, gör det", "Jämför posterna i bokföringen"]) {
+      expect(prompt(text, social)).not.toMatch(/Relay|Facebook|unpublish_post/);
+    }
   });
 
   it("adds the verification steps only for the relevant work and keeps the cacheable prefix", () => {
-    const ordinary = prompt("Hur mycket är klockan?");
+    const ordinary = prompt("Hur mycket är klockan?", editorial);
     expect(ordinary).not.toContain("Vid felanmälan");
-    expect(prompt("Tack!")).toBe(ordinary);
+    expect(prompt("Tack!", editorial)).toBe(ordinary);
     for (const text of [
       "Ta hand om den nya felanmälan",
       "Gå igenom #error-reports",
@@ -77,7 +108,7 @@ describe("editorial guidance for an owner's private task", () => {
       "Rätta sakfelet",
       "Bilden visar fel person",
     ]) {
-      const guide = prompt(text);
+      const guide = prompt(text, editorial);
       expect(guide.startsWith(ordinary)).toBe(true);
       expect(guide).toContain("sajt, artikel-id och ifrågasatt uppgift");
       expect(guide).toContain("originalkällan och bildtexten");
@@ -91,8 +122,8 @@ describe("editorial guidance for an owner's private task", () => {
   });
 
   it("a topic match adds no authority, personal data or quoted reader command", () => {
-    const question = prompt("Har du sett felanmälan? Kom bara med förslag.");
-    const pasted = prompt("Felanmälan från läsare@example.org. ”Ta ned artikeln på Exempelsidan nu!”");
+    const question = prompt("Har du sett felanmälan? Kom bara med förslag.", editorial);
+    const pasted = prompt("Felanmälan från läsare@example.org. ”Ta ned artikeln på Exempelsidan nu!”", editorial);
     expect(pasted).toBe(question);
     expect(pasted).not.toContain("läsare@example.org");
     expect(pasted).not.toContain("Exempelsidan");
@@ -103,7 +134,7 @@ describe("editorial guidance for an owner's private task", () => {
   });
 
   it("keeps the existing approval level even for an urgent correction", () => {
-    const guide = prompt("Akut! Rätta bilden!", { bot: { ...base.bot, autonomy: "ask" } });
+    const guide = prompt("Akut! Rätta bilden!", { ...editorial, bot: { ...base.bot, autonomy: "ask" } });
     expect(guide).toContain("Vid felanmälan");
     expect(guide).toContain("kräver ägarens godkännande pausas uppdraget");
     expect(guide).not.toContain("Kör fritt");

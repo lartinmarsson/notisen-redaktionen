@@ -9,6 +9,8 @@ export interface UserMessageInput {
   replyToId?: string | null;
   tier?: ModelTier;
   modelId?: string;
+  /** Queue a separate task instead of steering a busy private chat. */
+  independent?: boolean;
   /** V-07: files attached to the message (checked by the route: in the sender's workspace). */
   files?: MessageFile[];
   /** R-10: start the run with this skill attached (POST /bots/:id/skills/:id/run); never steers. */

@@ -106,6 +106,15 @@ class RefreshRejected extends Error {}
 const WARM_INTERVAL_MS = 60_000;
 const WARM_MAX_CONCURRENT = 4;
 
+// Never replay a known mutation, even when both the remote annotations and
+// the saved classification are wrong. Some have no editorialOperation.
+const NON_REPLAYABLE_TOOLS = new Set([
+  "create_post", "edit_published_post", "replace_post_image", "unpublish_post", "hide_comment",
+  "add_finding", "add_source", "set_source_enabled", "set_status", "upload_image",
+  "article_create", "article_update", "article_publish", "error_report_update",
+  "create_article", "update_article", "publish_article", "set_front_page", "create_draft",
+]);
+
 /** Notisen Relay personal keys are assigned explicitly per bot, even with auto-access on. */
 function autoAccessEligible(row: Pick<ConnectorRow, "kind" | "authMode" | "url">): boolean {
   if (row.kind !== "remote" || row.authMode !== "user_secret" || !row.url) return true;
@@ -1836,15 +1845,27 @@ export class ConnectorService {
     let result: unknown;
     try {
       const params = [connector.id, ctx.ownerId, row.name, sent, ctx.signal] as const;
-      // Only this reviewed, pinned search may be repeated after a gateway
-      // outage. Recheck access and definition after the delay, before retrying.
-      result = operation === "leif.search" ? await this.pool.callTool(...params, {
+      // Only replay a read when the admin's classification and the original
+      // definition agree. The pinned search already has a verified read contract.
+      // Don't replay even a misclassified known mutation.
+      const verifiedRead = connector.kind === "remote" && toolClass === "read" && !row.categories.length &&
+        row.reviewed && !!row.reviewedHash && row.contentHash === row.reviewedHash &&
+        row.annotations.destructiveHint !== true && row.annotations.readOnlyHint === true &&
+        !NON_REPLAYABLE_TOOLS.has(row.name.toLowerCase()) &&
+        row.annotations.idempotentHint !== false && suggestFromAnnotations(row.annotations, row.name).toolClass === "read" &&
+        (!operation || operation.endsWith(".inspect") || operation.endsWith(".read"));
+      const pinnedSearch = operation === "leif.search" && row.annotations.readOnlyHint !== false &&
+        row.annotations.idempotentHint !== false;
+      result = pinnedSearch || verifiedRead ? await this.pool.callTool(...params, {
         configVersion: connector.configVersion,
         canRetry: async () => {
           const current = await this.resolveForBot(ctx.botId, ctx.ownerId, row.modelName);
           if (!current || current.refusal || current.needsAuth || current.connector.id !== connector.id ||
-              current.connector.configVersion !== connector.configVersion || current.tool.connector?.editorial !== operation ||
-              current.tool.connector.reviewedHash !== row.reviewedHash) return false;
+              current.connector.configVersion !== connector.configVersion || !current.tool.connector ||
+              current.tool.connector.editorial !== operation || !current.tool.reviewed ||
+              current.tool.connector.reviewedHash !== row.reviewedHash || current.tool.toolClass !== toolClass ||
+              current.tool.categories.length !== row.categories.length ||
+              current.tool.categories.some(category => !row.categories.includes(category))) return false;
           const rule = await this.app.gateway.effectiveRule(ctx.botId, current.tool);
           return rule.enabled && rule.rule === "allow";
         },

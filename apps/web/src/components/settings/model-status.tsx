@@ -110,6 +110,9 @@ export function ModelStatus({ models, showQuota = false }: { models: Model[]; sh
   const quota = now !== null && data?.quota?.accounts.length && measured <= time + 60_000 ? data.quota : null;
   // Hide expired windows and stale measurements locally, even between polls.
   let next = active[0]?.end ?? Infinity;
+  const search = now !== null && data?.search ? data.search : undefined;
+  const retrySearch = search && Date.parse(search.until) > time ? Date.parse(search.until) : null;
+  if (retrySearch) next = Math.min(next, retrySearch);
   if (quota && measured + QUOTA_MAX_AGE > time) {
     next = Math.min(next, measured + QUOTA_MAX_AGE);
     for (const account of quota.accounts) {
@@ -126,6 +129,18 @@ export function ModelStatus({ models, showQuota = false }: { models: Model[]; sh
   }, [next, now]);
   return (
     <>
+      {search && (
+        <div role="status" data-testid="search-credits" className="mt-2 flex gap-2 rounded-lg bg-surface-2 p-3 text-xs leading-5 text-text-2">
+          <Clock3 className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0">
+            <p className="font-medium text-text">Webbsökningen fick slut på krediter</p>
+            <p>Kontrollera sökkontots saldo. Botarna kan fortfarande läsa kända länkar.</p>
+            <p>{search.checking ? "En sökning pågår för att kontrollera tillgången."
+              : retrySearch ? <>Nästa sökning kan göras tidigast <time dateTime={search.until}>{cooldownTime.format(retrySearch)}</time> svensk tid.</>
+              : "Pausen är över. Nästa sökning visar om tjänsten fungerar igen."}</p>
+          </div>
+        </div>
+      )}
       {active.length > 0 && (
         <div role="status" data-testid="model-cooldowns" className="mt-2 flex gap-2 rounded-lg bg-surface-2 p-3 text-xs leading-5 text-text-2">
           <Clock3 className="mt-0.5 size-4 shrink-0" aria-hidden />

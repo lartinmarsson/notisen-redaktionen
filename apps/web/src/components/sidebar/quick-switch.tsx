@@ -4,6 +4,7 @@ import { Hash, Search, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { Popover } from "radix-ui";
 import { useEffect, useId, useRef, useState } from "react";
+import { botIdInPath, switchBotChat } from "@/lib/bot-path";
 import { useBots, useColleagueBots, useGroups } from "@/lib/queries";
 import { BotAvatar } from "../ui/avatar";
 import { IconButton } from "../ui/button";
@@ -101,8 +102,9 @@ function SwitchResults({ close, search, inline }: { close: () => void; search: R
     intent.onFocus();
     return intent.onBlur;
   }, [active, listId, intent.onFocus, intent.onBlur]);
-  const go = (href: string) => {
+  const go = ({ href, own }: (typeof results)[number]) => {
     close();
+    if (own && botIdInPath(href) === own && switchBotChat(own)) return;
     router.push(href);
   };
   return (
@@ -120,7 +122,7 @@ function SwitchResults({ close, search, inline }: { close: () => void; search: R
             if (e.nativeEvent.isComposing || !current) return;
             if (e.key === "Enter") {
               e.preventDefault();
-              go(current.href);
+              go(current);
               return;
             }
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -137,7 +139,7 @@ function SwitchResults({ close, search, inline }: { close: () => void; search: R
       <ul role="listbox" id={listId} aria-label="Samtal" className="scroll-thin mt-1 max-h-[50dvh] overflow-y-auto overscroll-contain">
         {results.map((r, i) => (
           <li key={r.href} role="option" aria-selected={i === active} id={`${listId}-${i}`}
-            onMouseMove={() => setIndex(i)} onClick={() => go(r.href)}
+            onMouseMove={() => setIndex(i)} onClick={() => go(r)}
             className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 aria-selected:bg-accent-soft">
             {r.avatar ? <BotAvatar avatar={r.avatar} size={28} /> : <Hash className="mx-1 size-5" aria-hidden />}
             <span className="min-w-0 flex-1">

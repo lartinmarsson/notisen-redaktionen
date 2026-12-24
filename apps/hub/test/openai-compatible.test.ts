@@ -207,8 +207,8 @@ describe("openai-compatible provider through the hub", () => {
     const run = await martin.waitForRun((await martin.send(bot.id, "Hej")).runId!);
     expect(run).toMatchObject({ status: "completed", modelId: modelIds["fake-plain"], fallbackFromModelName: "fake-500" });
     const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
-    expect(messages.map((m: { senderType: string; text: string }) => `${m.senderType}: ${m.text}`).slice(-2)).toEqual([
-      expect.stringMatching(/^system: fake-500 svarade inte \(HTTP 500\)/),
+    expect(messages.map((m: { senderType: string; text: string }) => `${m.senderType}: ${m.text}`)).toEqual([
+      "user: Hej",
       "bot: Hej från fejkservern.",
     ]);
   });

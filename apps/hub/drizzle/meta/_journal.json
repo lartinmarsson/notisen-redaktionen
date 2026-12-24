@@ -435,6 +435,13 @@
       "when": 1798560000000,
       "tag": "0062_leif_collect",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798646400000,
+      "tag": "0063_komodell",
+      "breakpoints": true
     }
   ]
 }

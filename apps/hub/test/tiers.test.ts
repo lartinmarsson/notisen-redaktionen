@@ -110,7 +110,7 @@ describe("model tiers (B-04, B-05, B-08)", () => {
 describe("fallback model (B-07)", () => {
   const down = () => ({ error: new ProviderError("http", "Modelleverantören svarade med ett fel (HTTP 503).", "", 503) });
 
-  it("retries once, then continues on the tier's fallback with a system row", async () => {
+  it("retries once, then continues on the tier's fallback without a chat interruption", async () => {
     const bot = await martin.createBot(t, { standardFallbackModelId: backup });
     t.script.push(down(), down(), { text: "Svar från reserven." }, { text: "Nästa svar." });
     const r = await run(bot.id, "Hej");
@@ -123,8 +123,7 @@ describe("fallback model (B-07)", () => {
     });
     expect(t.script.models).toEqual(["scripted", "scripted", "scripted-backup"]);
     const { messages } = (await martin.get(`/bots/${bot.id}/messages`)).body;
-    const system = messages.find((m: { senderType: string }) => m.senderType === "system");
-    expect(system.text).toMatch(/Skriptad testmodell svarade inte \(HTTP 503\).*reservmodellen Reservmodell/);
+    expect(messages.some((m: { senderType: string }) => m.senderType === "system")).toBe(false);
     expect(messages.at(-1).text).toBe("Svar från reserven.");
     // The next task starts on its tier again.
     expect(await run(bot.id, "Igen")).toMatchObject({ modelId: t.scriptedModelId, fallbackFromModelName: null });

@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { FetchedPage } from "./tools/web-fetch.js";
 
 const PAGE_TTL_MS = 60_000;
+const MAX_ACTIVE_PAGES = 4;
 
 /** Skip private, immediately stale and short-lived responses, including any redirect in the chain. */
 export function reusableResponse(headers: IncomingHttpHeaders, now = Date.now()): boolean {
@@ -30,6 +31,43 @@ export class WebReads {
 
   readonly pages = new RecentReads<FetchedPage>(12, PAGE_TTL_MS, reusablePage);
   readonly searches = new RecentReads<string>(32, 30_000, (s) => s.length <= 24_000);
+  private activePages = 0;
+  private readonly waiting = new Set<() => void>();
+
+  /** Bound a single run's concurrent downloads and parsing, including its
+   * research parts. Other bots and private chats have independent slots.
+   * Called only on cache misses, before starting the HTTP timeout. */
+  async fetch<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    if (this.activePages < MAX_ACTIVE_PAGES) {
+      this.activePages++;
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        const cancel = () => {
+          this.waiting.delete(start);
+          reject(signal.reason);
+        };
+        this.waiting.add(start);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    }
+    try {
+      signal.throwIfAborted();
+      return await read();
+    } finally {
+      const next = this.waiting.values().next().value;
+      if (next) {
+        this.waiting.delete(next);
+        next(); // Hand off the same slot, including on failure or cancellation.
+      } else {
+        this.activePages--;
+      }
+    }
+  }
   // Evidence belongs to this run alone. Retain only final public addresses,
   // including when the page itself must not be cached.
   private readonly watchable = new Set<string>();
@@ -64,6 +102,12 @@ export class RecentReads<T> {
     private readonly ttlMs: number,
     private readonly keep: (value: T) => boolean,
   ) {}
+
+  /** Never give an old miss a fresh lifetime when the key was refreshed. */
+  expiresAt(key: string, pending: Promise<T>): number | undefined {
+    const entry = this.entries.get(key);
+    return entry?.pending === pending ? entry.expires : undefined;
+  }
 
   get(key: string, refresh: boolean, read: () => Promise<T>, keepMiss?: (error: unknown) => boolean): Promise<T> {
     const prev = this.entries.get(key);

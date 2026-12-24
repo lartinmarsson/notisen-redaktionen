@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Config } from "../../config.js";
 import { defineTool, ToolError } from "../types.js";
 
 /**
@@ -9,6 +10,27 @@ import { defineTool, ToolError } from "../types.js";
 
 const TIMEOUT_MS = 12_000;
 const MAX_FIELD = 300;
+
+// All three searches use the same balance. Scope the pause to this Hub
+// configuration. Do not retain queries, results, or the API key here.
+const BALANCE_PAUSE = 30 * 60_000;
+const pauses = new WeakMap<Config, { until: number; checking: boolean }>();
+/** Show last observed credit exhaustion until a real search successfully probes
+ * the account. The end of a pause alone is not proof of available credits. */
+export function searchPause(config: Config) {
+  const state = pauses.get(config);
+  return state && { until: new Date(state.until).toISOString(), checking: state.checking };
+}
+const noCredits = "Söktjänstens krediter är slut. Sökningen pausas i 30 minuter. Använd tillgängliga källor och verifierade länkar under tiden.";
+export function searchUnavailable(config: Config): string | undefined {
+  if (!config.searchApiKey) return "Sökning är inte inställd. En admin lägger in en söknyckel på servern.";
+  const state = pauses.get(config);
+  if (state?.checking) return "Söktjänstens saldo kontrolleras. Fortsätt med tillgängliga källor.";
+  if (state && state.until > Date.now()) {
+    const time = new Date(state.until).toLocaleTimeString("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return `Söktjänstens krediter är slut. Nästa sökning kan göras tidigast kl. ${time} svensk tid. Använd tillgängliga källor under tiden.`;
+  }
+}
 
 type Json = Record<string, unknown>;
 
@@ -59,7 +81,28 @@ export function formatPlaces(body: Json): string[] {
   });
 }
 
-async function search(baseUrl: string, key: string, path: "search" | "places" | "news", body: Json, outer: AbortSignal): Promise<Json> {
+class NoSearchCredits extends ToolError {}
+
+async function search(config: Config, path: "search" | "places" | "news", body: Json, outer: AbortSignal): Promise<Json> {
+  const unavailable = searchUnavailable(config);
+  if (unavailable) throw new ToolError(unavailable);
+  // Only the first real query after the pause checks recovery. Do not retry
+  // old jobs or generate an extra billable request for the check.
+  const probe = pauses.get(config);
+  if (probe) probe.checking = true;
+  try {
+    const response = await requestSearch(config.searchApiUrl, config.searchApiKey!, path, body, outer);
+    if (probe && pauses.get(config) === probe) pauses.delete(config);
+    return response;
+  } catch (error) {
+    if (error instanceof NoSearchCredits) pauses.set(config, { until: Date.now() + BALANCE_PAUSE, checking: false });
+    throw error;
+  } finally {
+    if (probe) probe.checking = false;
+  }
+}
+
+async function requestSearch(baseUrl: string, key: string, path: "search" | "places" | "news", body: Json, outer: AbortSignal): Promise<Json> {
   const signal = AbortSignal.any([outer, AbortSignal.timeout(TIMEOUT_MS)]);
   let res: Response;
   try {
@@ -86,6 +129,7 @@ async function search(baseUrl: string, key: string, path: "search" | "places" | 
   if (!res.ok) {
     // The service's own reason (e.g. no credits left), never the request.
     const why = str(json?.message);
+    if (res.status === 400 && /^not enough credits\.?$/i.test(why ?? "")) throw new NoSearchCredits(noCredits);
     throw new ToolError(`Söktjänsten svarade med HTTP ${res.status}${why ? `: ${why}` : ""}.`);
   }
   if (!json) throw new ToolError("Söktjänsten gav ett svar som inte gick att läsa.");
@@ -113,8 +157,7 @@ export const webSearchTool = defineTool({
   statusLine: (a) => `Söker: ${a.query.slice(0, 60)} …`,
   summarize: (a) => `Sök på webben efter "${a.query}"`,
   execute: async (args, ctx) => {
-    const { searchApiKey, searchApiUrl } = ctx.app.config;
-    if (!searchApiKey) throw new ToolError("Sökning är inte inställd. En admin lägger in en söknyckel.");
+    if (!ctx.app.config.searchApiKey) throw new ToolError("Sökning är inte inställd. En admin lägger in en söknyckel.");
     const places = args.typ === "företag";
     const req: Json = { q: args.sajt ? `site:${args.sajt} ${args.query}` : args.query, gl: "se", hl: "sv", page: args.sida };
     const recent = args.tid && !places ? args.tid : null;
@@ -123,7 +166,7 @@ export const webSearchTool = defineTool({
     const scope = [args.typ, recent ? `senaste ${recent}` : null, args.sajt ? `bara ${args.sajt}` : null, `sida ${args.sida}`];
     const head = `Sökning: ${args.query} (${scope.filter((x) => x !== null).join(", ")})`;
     const read = async () => {
-      const body = await search(searchApiUrl, searchApiKey, path, req, ctx.signal);
+      const body = await search(ctx.app.config, path, req, ctx.signal);
       const hits = places ? formatPlaces(body) : path === "news" ? formatNews(body) : formatWebHits(body);
       return hits.length ? hits.join("\n\n") : `Inga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
     };

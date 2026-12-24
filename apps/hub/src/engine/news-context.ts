@@ -141,7 +141,8 @@ export function newsInstructions(ctx: NewsContext): string {
       "Ingen överlämning vid tomt resultat. Rapportera enligt rutinens villkor."
     );
     if (ctx.followups) common.push(
-      "Före hand_off ska du söka i Riks Notisen på händelsen. Finns en möjlig träff, läs den med riks__get_article innan du lämnar över. Vid en bekräftad uppföljning ska du skicka artikelns id och fullständiga länk från läsningen tillsammans med originalkällan och exakt vad som är nytt. Avstå vid ren dubblett."
+      "Före hand_off ska du söka i Riks Notisen på händelsen. Finns en möjlig träff, läs den med riks__get_article innan du lämnar över. Vid en bekräftad uppföljning ska du skicka artikelns id och fullständiga länk från läsningen tillsammans med originalkällan och exakt vad som är nytt. Avstå vid ren dubblett.",
+      "Om artikelkontrollen visar att uppföljningen redan stoppats för saknat publiceringskvitto, upprepa inte samma överlämning. Rapportera en verifierad ny uppgift för redaktionellt beslut med artikellänk och originalkälla. Skapa ingen dubblett."
     );
   } else {
     common.push(

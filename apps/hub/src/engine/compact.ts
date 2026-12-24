@@ -22,9 +22,9 @@ export const KEEP_CHARS = 600;
 export const ARGS_KEEP_CHARS = 1000;
 const ARGS_START_CHARS = 300;
 
-export const CUT_NOTE = "[Hubbens anteckning] Resten av resultatet är bortklippt för att spara plats. Behöver du det igen: anropa verktyget på nytt.";
+export const CUT_NOTE = "[Hubbens anteckning] Resultatet är förkortat. Läs tillbaka vid behov. Upprepa aldrig en ändring för att få ett nytt kvitto.";
 /** Stands in for a cut call's arguments (valid JSON). */
-export const ARGS_CUT_NOTE = "Argumenten är bortklippta för att spara plats; anropet är redan utfört.";
+export const ARGS_CUT_NOTE = "Argumenten är förkortade. Kontrollera utfallet i verktygssvaret innan du fortsätter.";
 
 export interface Compactable {
   turns: ChatMessage[];
@@ -65,12 +65,14 @@ export function compactTurns(state: Compactable, opts: { force?: boolean; news?:
     const t = state.turns[i]!;
     if (t.role !== "tool") continue;
     if (early && (!indices.has(t.toolCallId) || t.content.length < 4000)) continue;
-    const long = t.content.length > KEEP_CHARS + TOOL_RESULT_CLOSE.length + CUT_NOTE.length + 2;
+    const long = t.content.length > KEEP_CHARS + TOOL_RESULT_CLOSE.length + CUT_NOTE.length + 2 &&
+      !(t.checkpoint && t.content.endsWith(CUT_NOTE));
     if (!long && !t.imageIds?.length) continue;
     const wrapped = t.content.trimEnd().endsWith(TOOL_RESULT_CLOSE);
-    const content = long ? `${t.content.slice(0, KEEP_CHARS)}\n${wrapped ? `${TOOL_RESULT_CLOSE}\n` : ""}${CUT_NOTE}` : t.content;
+    const note = t.checkpoint ? "[Hubbens anteckning] " + t.checkpoint + "\n" : "";
+    const content = long ? `${t.content.slice(0, KEEP_CHARS)}\n${wrapped || t.checkpoint ? `${TOOL_RESULT_CLOSE}\n` : ""}${note}${CUT_NOTE}` : t.content;
     // Screenshots of old pages go too.
-    state.turns[i] = { role: "tool", toolCallId: t.toolCallId, content };
+    state.turns[i] = { role: "tool", toolCallId: t.toolCallId, content, ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}) };
     cut = true;
   }
   if (early) {

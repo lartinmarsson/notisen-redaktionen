@@ -75,12 +75,12 @@ export const FAKE_USAGE = { prompt_tokens: 42, completion_tokens: 7 };
  * POST /v1/chat/completions (server-sent events, with a final usage chunk, as with
  * stream_options.include_usage). Requests without the right Bearer key get 401.
  */
-export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeCall[]; close(): Promise<void> }> {
+export async function startFakeOpenAI(holdChat?: Promise<void>): Promise<{ baseUrl: string; calls: FakeCall[]; close(): Promise<void> }> {
   const calls: FakeCall[] = [];
   const server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
-    req.on("end", () => {
+    req.on("end", async () => {
       const authorization = req.headers.authorization;
       const authorized = authorization === `Bearer ${FAKE_KEY}`;
       const json = (status: number, body: unknown) => {
@@ -106,6 +106,7 @@ export async function startFakeOpenAI(): Promise<{ baseUrl: string; calls: FakeC
         calls.push({ path: "/v1/chat/completions", authorization, model: body.model, stream: body.stream });
         if (!authorized) return json(401, { error: { message: "Incorrect API key provided" } });
         if (body.model === BROKEN_MODEL) return json(503, { error: { message: "The server is overloaded" } });
+        if (holdChat) await holdChat;
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         const chunk = (choices: unknown[], extra: Record<string, unknown> = {}) =>
           `data: ${JSON.stringify({ id: "chatcmpl-fejk", object: "chat.completion.chunk", model: body.model, choices, ...extra })}\n\n`;

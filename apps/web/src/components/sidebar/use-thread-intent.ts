@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
+import { botIdInPath } from "@/lib/bot-path";
 import { prefetchThread } from "@/lib/queries";
 
 /** A deliberate hover, keyboard focus or touch starts the route and data requests together. */
@@ -15,7 +16,8 @@ export function useThreadIntent(id: string | undefined, kind: "bot" | "group") {
   const prepare = useCallback(() => {
     cancel();
     if (!id) return;
-    router.prefetch(kind === "group" ? `/grupp/${id}` : `/bot/${id}`);
+    if (kind === "group") router.prefetch(`/grupp/${id}`);
+    else if (!botIdInPath(window.location.pathname)) router.prefetch(`/bot/${id}`);
     prefetchThread(qc, id, kind);
   }, [cancel, kind, id, router, qc]);
   const schedule = useCallback(() => {

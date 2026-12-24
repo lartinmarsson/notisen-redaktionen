@@ -20,6 +20,9 @@ import { type BotRow, type MessageRow, toApproval, toMessage, toRun, toToolCall 
 
 export const THUMBS_DOWN_FOLLOW_UP = "Tack för att du säger till. Vad blev fel? Berätta gärna, så gör jag bättre nästa gång.";
 
+/** A message that starts like this asks the bot to stop, not to do something more. */
+export const STOP_WORDS = /^\s*(stopp|stop|sluta|avbryt|stanna)(?![a-zåäö])/i;
+
 export interface NewMessage {
   reportDecision?: MessageRow["reportDecision"];
   threadId: string;

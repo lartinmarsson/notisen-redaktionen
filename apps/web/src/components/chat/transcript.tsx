@@ -2,6 +2,7 @@
 
 import type { Message } from "@redaktionen/shared";
 import { ArrowDown } from "lucide-react";
+import { MESSAGES_PAGE_SIZE } from "@/lib/api";
 import type { ThreadKey } from "@/lib/queries";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatDay, sameDay } from "@/lib/format";
@@ -28,6 +29,8 @@ export type TranscriptHandle = { scrollToMessage: (id: string) => boolean; scrol
 type Props = {
   /** The log's accessible name ("Samtal med Sälj"). */
   label: string;
+  /** Mount the tail of a DM first. Keep all pages in the query cache. */
+  limitInitialHistory?: boolean;
   /** Who wrote a bot message: the DM's bot, or a group member. */
   speakerFor: (m: Message) => Speaker;
   /** Shown when the thread is empty. */
@@ -63,6 +66,35 @@ type Props = {
 };
 
 const NEAR_BOTTOM_PX = 120;
+const INITIAL_ROWS = 24;
+
+/** Slice after grouping, never in the middle of a tool group. Open decisions,
+ * logins and streaming replies must be reachable even in a busy conversation. */
+function historyStart(rows: TimelineItem[], index: number): string | null {
+  const first = rows[index];
+  if (!first || index <= 0) return null;
+  if (first.kind === "tool") {
+    while (index > 0) {
+      const prev = rows[index - 1];
+      if (prev?.kind !== "tool" || prev.toolCall.runId !== first.toolCall.runId) break;
+      index--;
+    }
+  }
+  return index > 0 ? rows[index]!.id : null;
+}
+
+function initialStart(rows: TimelineItem[]): string | null {
+  const start = rows.length - INITIAL_ROWS;
+  for (let i = 0; i < start; i++) {
+    const row = rows[i]!;
+    if (row.kind === "login" || (row.kind === "approval" && row.approval.status === "pending")) return row.id;
+    if (row.kind === "message") {
+      const { status, reportDecision } = row.message;
+      if (status === "streaming" || (reportDecision && !reportDecision.selected)) return row.id;
+    }
+  }
+  return historyStart(rows, start);
+}
 
 /**
  * Scroll behaviour: stays pinned to the bottom while you are there (so a streaming reply
@@ -73,6 +105,7 @@ const NEAR_BOTTOM_PX = 120;
 export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcript(
   {
     label,
+    limitInitialHistory = false,
     speakerFor,
     empty,
     groupNames,
@@ -128,7 +161,7 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   // What a bot did on the way to an answer is not shown in the chat: it is kept per run, for the answer's
   // Visa info. Steps of a run that neither answered nor is at work (it failed before saying anything) stay,
   // and a card you decided stays until the answer is there, so the decision is seen to have taken.
-  const { items, stepsByRun } = useMemo(() => {
+  const { items: rows, stepsByRun } = useMemo(() => {
     const stepsByRun = new Map<string, StepItem[]>();
     if (!foldSteps || stepsInChat) return { items: allItems, stepsByRun };
     const answered = new Set<string>();
@@ -148,6 +181,18 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     }
     return { items: shown, stepsByRun };
   }, [allItems, foldSteps, stepsInChat, activeRunIds]);
+  // Keep the boundary tied to an item, not an array index. Incoming replies
+  // must never push a row off screen. The normal prepend anchor works for
+  // both cached rows and network pages, including when a search jumps back.
+  const [startId, setStartId] = useState(() => limitInitialHistory && !hasNewer ? initialStart(rows) : null);
+  const start = startId && !hasNewer ? Math.max(0, rows.findIndex(row => row.id === startId)) : 0;
+  const items = useMemo(() => start ? rows.slice(start) : rows, [rows, start]);
+  const olderStart = historyStart(rows, start - MESSAGES_PAGE_SIZE);
+  const showOlder = useCallback(() => {
+    if (start) setStartId(olderStart);
+    else onLoadOlder();
+  }, [start, olderStart, onLoadOlder]);
+  const canShowOlder = start > 0 || hasOlder;
   // The bot's own streaming message carries the typing bubble; before it has one, a row of its own does.
   // Not while a card of the run waits for a decision: then the bot is not writing, it waits for you.
   const typingRow =
@@ -173,15 +218,24 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     ref,
     () => ({
       scrollToMessage: (id: string) => {
-        const node = document.getElementById(`msg-${anchors.get(id) ?? id}`);
-        if (!node) return false;
+        const target = anchors.get(id) ?? id;
+        const node = document.getElementById(`msg-${target}`);
+        if (!node || !scroller.current?.contains(node)) {
+          // A cached search hit or reply can be outside the mounted tail.
+          // The caller retries after React has committed the extra rows.
+          if (start) {
+            const pos = rows.findIndex(row => row.kind === "message" && row.message.id === target);
+            if (pos >= 0 && pos < start) setStartId(historyStart(rows, pos - INITIAL_ROWS));
+          }
+          return false;
+        }
         atBottom.current = false;
         node.scrollIntoView({ block: "center" });
         return true;
       },
       scrollToBottom,
     }),
-    [scrollToBottom, anchors],
+    [scrollToBottom, anchors, rows, start],
   );
 
   // Before paint: keep position when older items were prepended, else follow the bottom.
@@ -219,16 +273,17 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
   useEffect(() => {
     const el = scroller.current;
     const sentinel = topSentinel.current;
-    if (!el || !sentinel || !hasOlder) return;
+    if (!el || !sentinel || !canShowOlder || loadingOlder) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !loadingOlder && el.scrollHeight > el.clientHeight) onLoadOlder();
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (start || (el.scrollHeight > el.clientHeight && (!limitInitialHistory || !atBottom.current))) showOlder();
       },
       { root: el, rootMargin: "300px 0px 0px 0px" },
     );
     io.observe(sentinel);
     return () => io.disconnect();
-  }, [hasOlder, loadingOlder, onLoadOlder]);
+  }, [canShowOlder, loadingOlder, showOlder, start, limitInitialHistory]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -274,11 +329,11 @@ export const Transcript = forwardRef<TranscriptHandle, Props>(function Transcrip
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-6 pb-8 sm:px-6">
         <div ref={topSentinel} />
-        {hasOlder && (
+        {canShowOlder && (
           <div className="flex justify-center">
             <button
               type="button"
-              onClick={onLoadOlder}
+              onClick={showOlder}
               disabled={loadingOlder}
               className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-text-3 hover:text-text-2"
             >

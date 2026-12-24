@@ -1,3 +1,4 @@
+import { searchPause } from "../gateway/tools/web-search.js";
 import {
   ActivityQuerySchema,
   type ActivityResponse,
@@ -47,7 +48,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     requireAdmin(req);
     reply.header("Cache-Control", "no-store");
     const quota = await readModelQuota(ctx.config.dataDir);
-    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}) };
+    const search = searchPause(ctx.config);
+    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}), ...(search ? { search } : {}) };
   });
 
   app.get("/admin/usage", async (req, reply) => {

@@ -16,13 +16,13 @@ import {
   type RunStatus,
   type UpdateRoutineRequest,
 } from "@redaktionen/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, notExists, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { reconcileCollect } from "./collect-sync.js";
 import { deskTick } from "./desk.js";
 import type { DbOrTx } from "../db/client.js";
-import { bots, type OnceSchedule, routineRuns, routines, runQueue, runs, type StoredRoutineSchedule, users } from "../db/schema.js";
+import { bots, messages, type OnceSchedule, routineRuns, routines, runQueue, runs, type StoredRoutineSchedule, toolCalls, users } from "../db/schema.js";
 import { costOf, isDemoModel, loadUsableModel, tierModelId } from "../engine/tiers.js";
 import { AppError, badRequest, notFound } from "../lib/errors.js";
 import { formatStockholm, iso, isoOrNull } from "../lib/time.js";
@@ -37,6 +37,7 @@ import { insertMessageRow, publishMessageCreated } from "../services/messages.js
 import type { BotRow, MessageRow, RunRow, UserRow } from "../services/serialize.js";
 import { parseRoutineText, ROUTINE_EXAMPLES, routineName } from "./parse.js";
 import { describeSchedule, nextOccurrence, nextRuns, normalizeSchedule } from "./schedule.js";
+import { type ModelDelay, modelDelayPlan, temporaryModelError } from "./routine-recovery.js";
 import { watchTarget } from "../slack/watch.js";
 
 export type RoutineRow = typeof routines.$inferSelect;
@@ -92,6 +93,8 @@ export interface AutomationRunEnd {
   status: Extract<RunStatus, "completed" | "failed" | "stopped">;
   /** Verified Rille review exhausted its allowed models with HTTP 429. Zero means no Retry-After. */
   socialRetryMs?: number;
+  /** An ordinary scheduled run stopped on a provider failure before any write. */
+  modelDelay?: ModelDelay;
   answer?: string | null;
   tainted?: boolean;
   /** M6 step B: the system line the run ended with (failed / stopped), for the Slack bridge. */
@@ -884,6 +887,29 @@ export class RoutineService {
     ].join("\n");
   }
 
+  /** A delay only affects future scheduled slots. Exclude manual work, one-offs,
+   * Slack windows, owner interventions and any action whose effect may need review. */
+  async modelDelay(run: RunRow, ownerId: string, error: unknown): Promise<ModelDelay | undefined> {
+    if (run.trigger !== "routine" || run.manual || !run.routineRunId || !run.routineId) return;
+    const delay = temporaryModelError(error);
+    if (!delay) return;
+    const { db } = this.app;
+    const [eligible] = await db.select({ id: routines.id }).from(routines)
+      .innerJoin(routineRuns, eq(routines.id, routineRuns.routineId))
+      .where(and(eq(routines.id, run.routineId), eq(routines.botId, run.botId), eq(routines.ownerId, ownerId),
+        eq(routines.status, "active"), isNotNull(routines.nextRunAt), NOT_FOLLOWUP,
+        isNull(routines.slackWatchId), isNull(routines.reportMandate), isNull(routineRuns.slackWindowIncomplete),
+        eq(routineRuns.id, run.routineRunId), eq(routineRuns.runId, run.id), eq(routineRuns.botId, run.botId),
+        eq(routineRuns.status, "running"), inArray(routineRuns.trigger, ["schedule", "catch_up"]),
+        lte(routines.updatedAt, routineRuns.createdAt),
+        notExists(db.select({ id: messages.id }).from(messages)
+          .where(and(eq(messages.runId, run.id), eq(messages.senderType, "user")))),
+        notExists(db.select({ id: toolCalls.id }).from(toolCalls).where(and(eq(toolCalls.runId, run.id),
+          or(ne(toolCalls.toolClass, "read"), ne(toolCalls.outcome, "ok"), isNotNull(toolCalls.approvalId),
+            isNotNull(toolCalls.exchangeId)))))));
+    return eligible && delay;
+  }
+
   /** History, delivery (R-03) and the failure count (R-05) when a routine's run ends. */
   async runEnded(run: RunRow, end: AutomationRunEnd): Promise<void> {
     if (!run.routineRunId) return;
@@ -935,6 +961,7 @@ export class RoutineService {
           rr.slackWindowIncomplete === false && rr.backgroundThreadId === run.threadId && !run.manual) {
         return this.deferSocialReview(tx, routine, rr, end.socialRetryMs);
       }
+      if (end.modelDelay) return this.deferRoutine(tx, routine, rr, end.modelDelay);
       return this.countFailure(tx, routine, run);
     });
     if (out) {
@@ -943,6 +970,14 @@ export class RoutineService {
         if (bot) publishMessageCreated(this.app, bot, out.message);
       }
       if (out.paused) await this.afterPause(out.routine, run);
+      if ("modelAlert" in out && typeof out.modelAlert === "string") {
+        await this.app.notifications.notify({
+          userId: out.routine.ownerId, botId: out.routine.botId, kind: "run_failed",
+          title: `Rutinen "${out.routine.name}" är fördröjd`,
+          body: out.modelAlert,
+          link: { type: "routine", id: out.routine.id },
+        }).catch(err => console.error("notify routine delay failed", err));
+      }
       if ("delayedAlert" in out && out.delayedAlert) {
         await this.app.notifications.notify({
           userId: out.routine.ownerId, botId: out.routine.botId, kind: "run_failed",
@@ -984,6 +1019,25 @@ export class RoutineService {
     } catch (err) {
       return { deliveryError: `Leveransen misslyckades: ${(err as Error).message}` };
     }
+  }
+
+  private async deferRoutine(tx: DbOrTx, routine: RoutineRow, rr: RoutineRunRow, delay: ModelDelay) {
+    if (isOnce(routine.schedule) || !routine.nextRunAt) return null;
+    // History controls pacing only. A pause, edit, resume or another tick wins
+    // over the finishing run. Never change the schedule, anchor or failure count.
+    const history = await tx.select({ statusLine: runs.statusLine, error: routineRuns.error }).from(routineRuns)
+      .leftJoin(runs, eq(runs.id, routineRuns.runId))
+      .where(and(eq(routineRuns.routineId, routine.id), lt(routineRuns.createdAt, rr.createdAt),
+        gte(routineRuns.createdAt, routine.updatedAt), ne(routineRuns.status, "skipped")))
+      .orderBy(desc(routineRuns.createdAt)).limit(4);
+    const plan = modelDelayPlan(routine.schedule, routine.anchorAt, rr.scheduledFor, this.now(), routine.nextRunAt, delay, history);
+    const [updated] = await tx.update(routines).set({ nextRunAt: plan.nextRunAt }).where(and(
+      eq(routines.id, routine.id), eq(routines.botId, rr.botId), eq(routines.ownerId, routine.ownerId),
+      eq(routines.status, "active"), eq(routines.nextRunAt, routine.nextRunAt), lte(routines.updatedAt, rr.createdAt),
+    )).returning();
+    if (!updated) return null;
+    await tx.update(routineRuns).set({ error: plan.note }).where(eq(routineRuns.id, rr.id));
+    return { routine: updated, paused: false, message: null, modelAlert: plan.alert ? plan.note : null };
   }
 
   // Keep the failed window out of Slack's cursor. Only nextRunAt moves. Changing

@@ -124,6 +124,8 @@ import type {
   OutboxResponse,
   ProviderResponse,
   ProvidersResponse,
+  QueuedMessageResponse,
+  QueuedMessagesResponse,
   RunDetailResponse,
   RunsResponse,
   SearchMessagesResponse,
@@ -287,11 +289,12 @@ function isErrorBody(value: unknown): value is ErrorBody {
   return typeof err === "object" && err !== null && "message" in err && "code" in err;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
+      signal,
       credentials: "same-origin",
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -320,7 +323,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
-const get = <T>(path: string) => request<T>("GET", path);
+const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal);
 const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
 const patch = <T>(path: string, body: unknown) => request<T>("PATCH", path, body);
 const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
@@ -386,6 +389,11 @@ export const api = {
     get<SearchMessagesResponse>(`/bots/${botId}/messages/search${qs({ q, limit: 30 })}`),
   sendMessage: (botId: string, body: SendMessageRequest) =>
     post<SendMessageResponse>(`/bots/${botId}/messages`, body),
+  queuedMessages: (botId: string, signal?: AbortSignal) => get<QueuedMessagesResponse>(`/bots/${botId}/queued-messages`, signal),
+  editQueuedMessage: (botId: string, id: string, text: string, expectedUpdatedAt: string) =>
+    patch<QueuedMessageResponse>(`/bots/${botId}/queued-messages/${id}`, { text, expectedUpdatedAt }),
+  cancelQueuedMessage: (botId: string, id: string, expectedUpdatedAt: string) =>
+    del<QueuedMessageResponse>(`/bots/${botId}/queued-messages/${id}${qs({ expectedUpdatedAt })}`),
   feedback: (messageId: string, body: FeedbackRequest) =>
     post<FeedbackResponse>(`/messages/${messageId}/feedback`, body),
   decideReport: (botId: string, messageId: string, choice: string, instruction?: string) =>
@@ -675,7 +683,8 @@ export const api = {
     deleteProvider: (id: string) => del<OkResponse>(`/admin/providers/${id}`),
     syncModels: (id: string, family?: "claude") => post<SyncModelsResponse>(`/admin/providers/${id}/sync-models${qs({ family })}`),
     models: () => get<ModelsResponse>("/admin/models"),
-    modelCooldowns: () => get<{ cooldowns: { modelId: string; until: string }[]; quota?: ModelQuota }>("/admin/model-cooldowns"),
+    modelCooldowns: () => get<{ cooldowns: { modelId: string; until: string }[]; quota?: ModelQuota;
+      search?: { until: string; checking: boolean } }>("/admin/model-cooldowns"),
     usage: (days: UsageDays) => get<{ days: number; since: string; bots: AdminBotUsage[] }>(`/admin/usage?days=${days}`),
     updateModel: (id: string, body: UpdateModelRequest) => patch<ModelResponse>(`/admin/models/${id}`, body),
     connectors: () => get<AdminConnectorsResponse>("/admin/connectors"),

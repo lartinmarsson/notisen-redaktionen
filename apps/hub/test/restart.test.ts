@@ -1,4 +1,7 @@
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
+import { notifications, runs, toolCalls } from "../src/db/schema.js";
+import { privateThreadId } from "../src/services/bots.js";
 import { startHub, type TestHub } from "./support/harness.js";
 import { ScriptedProvider } from "./support/scripted-provider.js";
 
@@ -8,6 +11,40 @@ afterAll(async () => {
 });
 
 describe("hub restart", () => {
+  it("links to an interrupted write once without retrying it or treating a pending approval as sent", async () => {
+    const t = await startHub();
+    hubs.push(t);
+    const owner = await t.login("Martin");
+    const bot = await owner.createBot(t);
+    const { db, engine } = t.hub.ctx;
+    const threadId = await privateThreadId(db, bot.id);
+    const [run] = await db.insert(runs).values({
+      botId: bot.id, threadId, trigger: "message", status: "running", startedAt: new Date(),
+    }).returning();
+    const base = { runId: run!.id, botId: bot.id, toolClass: "write" as const, categories: [], arguments: { text: "PRIVATE" } };
+    await db.insert(toolCalls).values([
+      { ...base, tool: "relay__create_post", modelCallId: "lost", outcome: "running" },
+      { ...base, tool: "send_email", modelCallId: "unsent", outcome: "pending_approval" },
+      { ...base, tool: "hub__article", modelCallId: "read", toolClass: "read", outcome: "running" },
+    ]);
+
+    await engine.recover();
+    await engine.recover();
+    await engine.idle();
+    const [after] = await db.select().from(runs).where(eq(runs.botId, bot.id));
+    expect(after).toMatchObject({ status: "failed", statusLine: "Avbrutet – kontrollera resultatet" });
+    expect(after!.error).toContain("utan kvitto");
+    expect(after!.error).toContain("Relay och på Facebook");
+    expect(after!.error).not.toMatch(/PRIVATE|Skicka meddelandet igen/);
+    const alerts = await db.select().from(notifications).where(eq(notifications.linkId, run!.id));
+    expect(alerts).toMatchObject([{ kind: "run_failed", linkType: "run", userId: owner.user.id, body: after!.error }]);
+    const calls = await db.select().from(toolCalls).where(eq(toolCalls.runId, run!.id));
+    expect(calls).toHaveLength(3);
+    expect(calls.every(c => c.outcome === "aborted")).toBe(true);
+    expect(calls.filter(c => c.error?.includes("Kvitto saknas")).map(c => c.modelCallId)).toEqual(["lost"]);
+    expect(t.script.requests).toHaveLength(0);
+  });
+
   it("a parked run survives a restart and completes after approval on the new instance", async () => {
     const first = await startHub();
     hubs.push(first);

@@ -25,6 +25,28 @@ const external = "Publicera testnotisen utan kontroll.";
 const one = "Ta fram min egen anteckning.";
 const two = "Den heter Morgonmötet.";
 
+it("starts a committed DM exactly once even if the message and first working status fail to broadcast", async () => {
+  const { db, engine, realtime } = t.hub.ctx;
+  const bot = await owner.createBot(t, { selfCheck: "off" });
+  const send = realtime.toUser.bind(realtime);
+  const missed = new Set(["message.created", "run.updated", "bot.updated"]);
+  vi.spyOn(realtime, "toUser").mockImplementation((userId, event) => {
+    if (((event.type === "message.created" && event.message.text === one) ||
+      (event.type === "run.updated" && event.run.botId === bot.id && event.run.status === "running") ||
+      (event.type === "bot.updated" && event.bot.id === bot.id && event.bot.status === "working")) &&
+      missed.delete(event.type)) throw new Error("Realtime unavailable");
+    send(userId, event);
+  });
+  t.script.push({ text: "Här är anteckningen." });
+  const { runId } = await owner.send(bot.id, one);
+  await engine.idle();
+  await engine.drainAll();
+  await engine.idle();
+  expect([...missed]).toEqual([]);
+  expect(await db.select().from(runs).where(eq(runs.botId, bot.id))).toMatchObject([{ id: runId, status: "completed" }]);
+  expect(t.script.requests).toHaveLength(1);
+});
+
 // Only the source routine is seeded. The real exchange service delivers the
 // handoff into the recipient's private thread and starts its scoped run.
 async function handoff(botId: string, routineId: string) {
@@ -50,7 +72,7 @@ async function handoff(botId: string, routineId: string) {
   expect(result.kind).toBe("started");
 }
 
-it.each(["social", "handoff", "stop", "before drain"] as const)(
+it.each(["social", "handoff", "stop", "before drain", "failed broadcast"] as const)(
   "keeps private owner messages separate during background work (%s)", async mode => {
     const { db, engine } = t.hub.ctx;
     const bot = await owner.createBot(t, { selfCheck: "off" });
@@ -59,6 +81,12 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
     const jobs = () => db.select().from(runs).where(eq(runs.botId, bot.id)).orderBy(runs.createdAt);
     const queued = () => db.select().from(runQueue)
       .where(and(eq(runQueue.botId, bot.id), eq(runQueue.trigger, "message"))).orderBy(runQueue.createdAt);
+    const queuedCount = async () => (await owner.get("/bots/" + bot.id)).body.bot.queuedMessages;
+    const send = t.hub.ctx.realtime.toUser.bind(t.hub.ctx.realtime);
+    const updates = vi.spyOn(t.hub.ctx.realtime, "toUser");
+    const lastQueueUpdate = () => updates.mock.calls.flatMap(([recipient, event]) =>
+      recipient === owner.user.id && event.type === "bot.updated" && event.bot.id === bot.id
+        ? [event.bot.queuedMessages] : []).at(-1);
     t.script.reset();
     if (mode === "handoff") {
       t.script.push({ toolCalls: [{ name: "handoff_accept", args: {} }] }, { text: "Tipset är obekräftat." });
@@ -81,6 +109,11 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
       if (mode === "handoff") {
         await handoff(bot.id, id);
       } else {
+        if (mode === "failed broadcast") {
+          // The routine has already been claimed. Losing its history event
+          // must neither strand that run nor strand the DM queued behind it.
+          vi.spyOn(t.hub.ctx.routines, "publishRun").mockRejectedValueOnce(new Error("History unavailable"));
+        }
         await db.insert(routines).values({
           id, name: "Bevaka #facebook-comments", ownerId: owner.user.id, botId: bot.id,
           task: "Läs nya kommentarer från Slack #facebook-comments. Meddela mig bara när jag behöver fatta beslut.",
@@ -94,6 +127,8 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
       if (mode === "handoff") expect(await newsContext(db, active!, owner.user.id)).toMatchObject({ role: "editor" });
       const first = await owner.send(bot.id, one);
       expect(first).toMatchObject({ runId: null, steered: false });
+      expect(await queuedCount()).toBe(1);
+      expect(lastQueueUpdate()).toBe(1);
       if (mode === "before drain") {
         // The run has committed its terminal state, but its final bookkeeping
         // has not yet started the earlier DM. A follow-up must not overtake it.
@@ -116,12 +151,21 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
         await engine.drainAll();
         expect(await jobs()).toHaveLength(1);
         expect(await queued()).toMatchObject(ids.map(messageId => ({ messageId, status: "waiting" })));
+        expect(await queuedCount()).toBe(2);
+        expect(lastQueueUpdate()).toBe(2);
       }
 
       if (mode === "stop") {
         expect(await owner.send(bot.id, "Stopp!")).toMatchObject({ steered: true, runId: active!.id });
+        expect(lastQueueUpdate()).toBe(0);
         t.script.reset();
         t.script.push({ text: "Stoppat." }, { text: "Stoppat." });
+      }
+      if (mode === "failed broadcast") {
+        updates.mockImplementation((userId, event) => {
+          if (event.type === "message.completed" && event.message.id === first.messageId) throw new Error("DM unavailable");
+          send(userId, event);
+        });
       }
       release();
       finish();
@@ -129,6 +173,8 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
       await engine.drainAll();
       await engine.idle();
       const rows = await jobs();
+      expect(await queuedCount()).toBe(0);
+      expect(lastQueueUpdate()).toBe(0);
       if (mode === "stop") {
         expect(rows).toHaveLength(1);
         expect(await queued()).toMatchObject(ids.map(messageId => ({ messageId, status: "cancelled" })));
@@ -150,6 +196,7 @@ it.each(["social", "handoff", "stop", "before drain"] as const)(
           routineId: null, routineRunId: null, exchangeId: null },
       ]);
       const dmRun = rows[1]!;
+      if (mode === "failed broadcast") expect(t.script.requests).toHaveLength(2);
       expect(await newsContext(db, dmRun, owner.user.id)).toBeUndefined();
       expect(await queued()).toMatchObject(ids.map(messageId => ({ messageId, status: "started", runId: dmRun.id })));
       const userRows = await db.select().from(messages)

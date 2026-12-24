@@ -21,6 +21,8 @@ export type ChatMessage =
       role: "tool";
       toolCallId: string;
       content: string;
+      /** Server-derived outcome for compaction. Not a permission or connector-supplied prose. */
+      checkpoint?: string;
       /** Screenshots (browser_screenshot) stored by id in the run's state; see `images`. */
       imageIds?: string[];
       /** Filled in by the engine just before the call, only for models that take images. */

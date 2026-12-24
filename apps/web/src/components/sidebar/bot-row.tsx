@@ -3,6 +3,7 @@
 import type { Bot, BotPublic } from "@redaktionen/shared";
 import { Pause, Star } from "lucide-react";
 import Link from "next/link";
+import { switchBotChat } from "@/lib/bot-path";
 import { BOT_STATUS_LABELS } from "@/lib/labels";
 import { useShell } from "../shell/shell-context";
 import { BotAvatar } from "../ui/avatar";
@@ -43,12 +44,14 @@ export function BotRow({ bot, active, movable, onNavigate }: { bot: Bot; active:
       >
         <Link
           {...intent}
+          prefetch={false}
           href={`/bot/${bot.id}`}
           onClick={onNavigate}
-          onNavigate={() => {
+          onNavigate={(event) => {
             // Next only calls this for an actual same-tab navigation. Don't
             // open the on-screen keyboard when closing the mobile drawer.
             focusComposerFor.current = !onNavigate && !active ? bot.id : null;
+            if (switchBotChat(bot.id)) event.preventDefault();
           }}
           draggable={movable ? false : undefined}
           data-drag-bot={movable ? bot.id : undefined}
