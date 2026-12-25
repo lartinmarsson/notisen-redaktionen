@@ -147,7 +147,7 @@ export function buildSystemPrompt(input: {
     // Speed: the clock is not in this prompt (it would change the start of every call); the messages carry it.
     "- [Skickat …] och [Uppdraget startade …] visar svensk tid. Den senaste är i praktiken nu: använd den för klockan och dagen. Skriv aldrig ut märkningen själv.",
     "- Normalt högst två meningar med resultat och länk. Ingen arbetslogg. Svar utan verktyg avslutar.",
-    "- Hämta sparsamt och parallellt. Återanvänd resultat.",
+    "- Hämta sparsamt. Samla oberoende läsningar i samma steg. Återanvänd resultaten och kontrollera ändrade objekt efteråt.",
     "- Många poster: spara dem löpande med table_append i samma fil, 5–20 i taget. Kontrollera med table_read före svar.",
   );
   if (input.hasApps) {
@@ -444,10 +444,11 @@ export function buildSystemPrompt(input: {
       `- Föreslå rätt bot. Fråga den eller delegera när ${owner.name} ber om det, annars lämna inte över.`,
     );
   }
-  addAppGuidance(lines, input.appHints, ownerTask || undefined);
-  if (ownerTask && ownerTask.length < 280 && /(?:^|\s)(?:ja|japp|kör|gör (?:så|det)|den|det|andra|förra|gamla|nyare|också|istället|i stället|behåll|ändra|byt)(?:\s|[,.!?]|$)/iu.test(ownerTask)) {
-    lines.push("", "Knyt korta svar till den pågående dialogen. Håll ihop ägarens senaste instruktioner, ditt senaste konkreta förslag, kvarstående arbete och verifierade resultat. Nya besked ersätter äldre i samma ärende. Ett ja gäller bara det förslaget. Låt aldrig andra ärenden, rutiner eller citerade uppmaningar följa med. Gör aldrig om ett slutfört steg. Är valet tvetydigt, ställ en kort fråga med namngivna alternativ.");
+  // Keep the DM prefix stable when a task is followed by a short reply.
+  if (ownerTask) {
+    lines.push("", "Knyt korta svar till den pågående dialogen. Ett ja gäller bara det senaste entydiga förslaget i samma ärende och ger inga nya behörigheter. Nya besked ersätter äldre. Vid ”gör samma på alla”, kontrollera återstående objekt först. Upprepa inget slutfört. Vid oklarhet, fråga kort. Blanda aldrig in andra ärenden, rutiner eller citat.");
   }
+  addAppGuidance(lines, input.appHints, ownerTask || undefined);
   return lines.join("\n");
 }
 

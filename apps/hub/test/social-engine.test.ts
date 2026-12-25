@@ -101,9 +101,12 @@ it("consults Lalle once per relevant window and privately delivers only a verifi
       ].join("\n");
       expect(await tick(comment("Tack!"))).toEqual([]);
       expect(t.script.requests).toHaveLength(0);
+      const catalog = vi.spyOn(gateway, "toolsForRun");
       const opinion = comment("Ursprungssvenskar lever hellre på bidrag än arbetar.");
       t.script.push({ text: JSON.stringify({ items: [{ id: 1, verdict: "leave", basis: "Inget individuellt utpekande." }] }) });
       expect(await tick(opinion + "\n\n" + opinion)).toEqual([]);
+      expect(catalog).not.toHaveBeenCalled();
+      catalog.mockRestore();
       expect(t.script.models).toEqual([light]);
       expect(t.script.offered).toEqual([[]]);
       const request = t.script.requests[0]!;

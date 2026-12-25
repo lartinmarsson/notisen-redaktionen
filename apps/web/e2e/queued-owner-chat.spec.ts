@@ -119,6 +119,69 @@ test("owner can queue an independent question with a tier and stop the handoff, 
   await expect(page.getByTestId("tier-choice")).toHaveCount(0);
 });
 
+test("a delayed send shows pending feedback, never a false receipt or an automatic retry", async ({ page }) => {
+  const { open, path } = await fixture(page);
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let posts = 0;
+  await page.route(path + "/messages", async route => {
+    posts++;
+    await hold;
+    await route.abort("connectionreset");
+  });
+  await open();
+  const input = page.getByTestId("composer-input");
+  const progress = page.getByTestId("send-progress");
+  const text = "Kontrollera läget för uppdraget.";
+  await input.fill(text);
+  await input.press("Enter");
+  try {
+    await expect(progress).toHaveText("Skickar …");
+    await expect(page.getByTestId("send-button")).toBeDisabled();
+    await input.press("Enter");
+    await expect(progress).toContainText("Väntar på bekräftelse");
+    await expect(page.getByTestId("user-message")).toHaveCount(0);
+    await expect(page.getByTestId("typing-bubble")).toHaveCount(0);
+    await expect(input).toHaveValue(text);
+  } finally { release(); }
+  await expect(page.getByText(/Kontrollera chatten och kön innan du skickar igen/)).toBeVisible();
+  await expect(progress).toHaveCount(0);
+  await expect(input).toHaveValue(text);
+  await expect(page.getByTestId("send-button")).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
+test("a direct task shows its current step early without log bubbles and yields to decisions", async ({ page }) => {
+  const { run, open, emit, history } = await fixture(page);
+  const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const task = { ...run, trigger: "message", statusLine: "Tänker …", startedAt: at(3_000), createdAt: at(3_000) };
+  history.runs.push(task);
+  await open();
+  const progress = page.getByTestId("run-progress");
+  const log = page.getByTestId("transcript");
+  await expect(progress).toContainText("Väntar på modellen");
+  await expect(progress).not.toContainText("Tid sedan start");
+  const call = {
+    id: crypto.randomUUID(), botId: task.botId, runId: task.id, createdAt: at(100), outcome: "running",
+    tool: "web_search", toolClass: "read", arguments: { query: "Internt underlag" }, categories: [], finishedAt: null,
+  };
+  emit({ type: "tool_call.started", toolCall: call });
+  await expect(progress).toContainText("Söker på webben");
+  await expect(progress).not.toContainText("Internt underlag");
+  await expect(log.getByTestId("typing-bubble")).toHaveCount(1);
+  await expect(log).not.toContainText("Söker på webben");
+  emit({ type: "tool_call.finished", toolCall: { ...call, outcome: "ok", finishedAt: at(1) } });
+  emit({ type: "tool_call.started", toolCall: { ...call, id: crypto.randomUUID(), tool: "read_file", createdAt: at(0) } });
+  await expect(progress).toContainText("Läser en fil");
+  await expect(progress).toContainText("1 steg");
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: process.env.SHOTS_DIR + "/chat-progress.png", animations: "disabled" });
+  emit({ type: "run.updated", run: { ...task, status: "waiting_approval",
+    statusLine: "Väntar på ditt godkännande", updatedAt: at(0) } });
+  await expect(page.getByTestId("status-line")).toContainText("godkännande");
+  await expect(progress).toHaveCount(0);
+  await expect(log.getByTestId("typing-bubble")).toHaveCount(0);
+});
+
 test("the queue and long-running task stay separate and the progress row opens the correct task", async ({ page }) => {
   const { run, history, open, emit, path, message } = await fixture(page);
   await page.route(path + "/queued-messages", route => route.fulfill({ json: {

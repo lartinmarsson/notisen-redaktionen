@@ -115,6 +115,17 @@ const NON_REPLAYABLE_TOOLS = new Set([
   "create_article", "update_article", "publish_article", "set_front_page", "create_draft",
 ]);
 
+/** The current reviewed definition and classification must agree that this is a read. */
+function verifiedRemoteRead(connector: ConnectorRow, row: ConnectorToolRow, toolClass: string,
+  operation: ReturnType<typeof editorialOperation>): boolean {
+  return connector.kind === "remote" && toolClass === "read" && !row.categories.length &&
+    row.reviewed && !!row.reviewedHash && row.contentHash === row.reviewedHash &&
+    row.annotations.destructiveHint !== true && row.annotations.readOnlyHint === true &&
+    !NON_REPLAYABLE_TOOLS.has(row.name.toLowerCase()) &&
+    row.annotations.idempotentHint !== false && suggestFromAnnotations(row.annotations, row.name).toolClass === "read" &&
+    (!operation || operation.endsWith(".inspect") || operation.endsWith(".read"));
+}
+
 /** Notisen Relay personal keys are assigned explicitly per bot, even with auto-access on. */
 function autoAccessEligible(row: Pick<ConnectorRow, "kind" | "authMode" | "url">): boolean {
   if (row.kind !== "remote" || row.authMode !== "user_secret" || !row.url) return true;
@@ -1785,6 +1796,8 @@ export class ConnectorService {
         name: connector.name,
         // Only the card's wording: the categories (send_external) and the rule are unchanged.
         internal: row.reviewed && row.annotations.openWorldHint === false,
+        parallelRead: row.annotations.destructiveHint === false && row.annotations.idempotentHint === true &&
+          !eff.categories.length && verifiedRemoteRead(connector, row, eff.toolClass, editorial),
         localDraft: row.name === "create_draft" && row.reviewed && row.contentHash === row.reviewedHash &&
           row.annotations.destructiveHint !== true && row.annotations.openWorldHint !== true &&
           eff.toolClass === "write" && eff.categories.length === 0,
@@ -1848,12 +1861,7 @@ export class ConnectorService {
       // Only replay a read when the admin's classification and the original
       // definition agree. The pinned search already has a verified read contract.
       // Don't replay even a misclassified known mutation.
-      const verifiedRead = connector.kind === "remote" && toolClass === "read" && !row.categories.length &&
-        row.reviewed && !!row.reviewedHash && row.contentHash === row.reviewedHash &&
-        row.annotations.destructiveHint !== true && row.annotations.readOnlyHint === true &&
-        !NON_REPLAYABLE_TOOLS.has(row.name.toLowerCase()) &&
-        row.annotations.idempotentHint !== false && suggestFromAnnotations(row.annotations, row.name).toolClass === "read" &&
-        (!operation || operation.endsWith(".inspect") || operation.endsWith(".read"));
+      const verifiedRead = verifiedRemoteRead(connector, row, toolClass, operation);
       const pinnedSearch = operation === "leif.search" && row.annotations.readOnlyHint !== false &&
         row.annotations.idempotentHint !== false;
       result = pinnedSearch || verifiedRead ? await this.pool.callTool(...params, {

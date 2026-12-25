@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.57",
+    "desktopVersion": "0.1.3",
+    "date": "2026-12-25",
+    "title": "Snabbare besked och bättre följdsvar",
+    "changes": [
+      "I chatten ser du tidigare vad boten arbetar med och om det dröjer att få en bekräftelse på ditt meddelande.",
+      "Korta svar som ”ja” och ”gör samma” får mer sammanhang från det senaste samtalet, även vid modellbyte.",
+      "Boten kan läsa flera poster samtidigt från samma granskade verktyg och undviker att upprepa resultatlösa webbanrop."
+    ]
+  },
+  {
     "version": "0.1.56",
     "desktopVersion": "0.1.3",
     "date": "2026-12-24",

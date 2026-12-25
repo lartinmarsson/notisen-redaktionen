@@ -23,6 +23,8 @@ beforeAll(async () => {
     extraTools: [
       { name: "slow_a", description: "Läser A långsamt.", params: [], readOnly: true, delayMs: DELAY },
       { name: "slow_b", description: "Läser B långsamt.", params: [], readOnly: true, delayMs: DELAY },
+      { name: "lookup", description: "Hämtar en post.", params: ["id"], readOnly: true,
+        idempotent: true, destructive: false, delayMs: 350 },
     ],
   });
 });
@@ -42,7 +44,7 @@ async function setup(config: Parameters<typeof startHub>[0] = {}) {
   for (let i = 0; i < 2; i++) {
     const c = await addConnector(martin, fake, { mode: "user_secret" });
     await enable(martin, bot.id, c.id, "read_write", "nyckel-martin");
-    for (const name of ["slow_a", "slow_b", "list_notes"]) await review(martin, c.id, name, { toolClass: "read", categories: [] });
+    for (const name of ["slow_a", "slow_b", "list_notes", "lookup"]) await review(martin, c.id, name, { toolClass: "read", categories: [] });
     await review(martin, c.id, "send_message", { toolClass: "write", categories: ["send_external"] });
     cons.push(c);
   }
@@ -93,7 +95,55 @@ describe("reads in one model turn run at the same time", () => {
     expect(row!.tainted).toBe(true);
   });
 
-  it("two reads on the same connector run one after the other (one session per person)", async () => {
+  it.each([false, true])("limits reviewed independent lookups on one remote session (parallelTools=%s)", async parallelTools => {
+    const { t, martin, bot, a } = await setup({ config: { parallelTools } });
+    const name = `${a.slug}__lookup`;
+    const turn = turnOf(...Array.from({ length: 6 }, (_, id): [string, { id: string }] => [name, { id: String(id) }]));
+    t.script.push(turn, { text: "Klart." });
+    fake.maxActive = 0;
+    const { run, runId, ms } = await timed(martin, bot.id, "Läs sex poster");
+    console.info("Six reads, parallelTools=%s, %d ms", parallelTools, ms);
+    expect(run.status).toBe("completed");
+    expect(fake.maxActive).toBe(parallelTools ? 3 : 1);
+    expect((await rows(t, runId)).filter(r => r.outcome === "ok")).toHaveLength(6);
+    expect(toolResults(t.script.requests.at(-1)!).map(r => r.toolCallId)).toEqual(turn.toolCalls.map(c => c.id));
+  });
+
+  it("rechecks the reviewed definition before using a concurrent slot", async () => {
+    const { t, martin, bot, a } = await setup();
+    const name = `${a.slug}__lookup`;
+    const gateway = t.hub.ctx.gateway;
+    const original = gateway.concurrency.bind(gateway);
+    const preflight = vi.spyOn(gateway, "concurrency").mockImplementation(async inv => {
+      const decision = await original(inv);
+      if (decision?.parallelRead) decision.parallelRead.hash = "stale";
+      return decision;
+    });
+    try {
+      t.script.push(turnOf([name, { id: "1" }], [name, { id: "2" }]), { text: "Verktyget har ändrats." });
+      fake.maxActive = 0;
+      const { runId } = await timed(martin, bot.id, "Läs båda");
+      expect(fake.maxActive).toBe(0);
+      expect((await rows(t, runId)).map(r => r.outcome)).toEqual(["refused", "refused"]);
+    } finally {
+      preflight.mockRestore();
+    }
+  });
+
+  it("keeps repeated lookups and mixed sessions serial", async () => {
+    const { t, martin, bot, a } = await setup();
+    const name = `${a.slug}__lookup`;
+    for (const turn of [turnOf([name, { id: "1" }], [name, { id: "1" }]),
+      turnOf([name, { id: "2" }], [`${a.slug}__slow_a`], [name, { id: "3" }])]) {
+      t.script.push(turn, { text: "Klart." });
+      fake.maxActive = 0;
+      const { run } = await timed(martin, bot.id, "Kontrollera posterna");
+      expect(run.status).toBe("completed");
+      expect(fake.maxActive).toBe(1);
+    }
+  });
+
+  it("two ordinary reads on the same connector run one after the other", async () => {
     const { t, martin, bot, a } = await setup();
     t.script.push(turnOf([`${a.slug}__slow_a`], [`${a.slug}__slow_b`]), { text: "Klart." });
     fake.maxActive = 0;

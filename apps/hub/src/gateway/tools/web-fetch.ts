@@ -16,6 +16,7 @@ import { defineTool, type ToolContext, ToolError, type ToolOutput, ToolRefusal }
 import { extractPdf, PDF_MAX_BYTES, PdfError, pagesText } from "../../files/pdf.js";
 import { contactLine, decodeBody, extractPage, factExcerpt, findContacts, isFactLookup, splitParts } from "./page-reader.js";
 import { HOUSING_SOURCE, housingEvidence, housingSelection } from "./scb-housing.js";
+import { searchUnavailable } from "./web-search.js";
 
 const MAX_BYTES = 1_000_000;
 /** R2: a long page comes in parts of about this size instead of being cut. */
@@ -178,6 +179,14 @@ export class MissingPage extends ToolError {
   }
 }
 
+/** Separate from 404/410: denial is not proof that the page is missing. */
+export class DeniedPage extends ToolError {
+  constructor(readonly reuse: boolean) {
+    super("Sidan svarade med HTTP 403. Åtkomst nekad. Lämna den här sidan och kontrollera uppgiften hos en annan tillgänglig originalkälla. " +
+      "Gissa inga adresser. Den här läsningen gav inget källstöd.");
+  }
+}
+
 export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: AbortSignal): Promise<FetchedPage> {
   let url: URL;
   try {
@@ -198,6 +207,7 @@ export async function fetchPage(rawUrl: string, policy: AddressPolicy, outer: Ab
         url = new URL(res.location, url);
         continue;
       }
+      if (res.status === 403) throw new DeniedPage(reuse);
       if (res.status === 404 || res.status === 410) throw new MissingPage(res.status, reuse);
       if (res.pageLimitMessage) throw new ToolError(res.pageLimitMessage);
       if (res.status >= 400) throw new ToolError(`Sidan svarade med HTTP ${res.status}.`);
@@ -286,8 +296,10 @@ export function formatPart(page: FetchedPage, part: number, note: string | null 
   const parts = splitParts(page.text, PART_CHARS);
   part = selectPart?.(page, parts) ?? part;
   const n = parts.length;
-  if (part > n) throw new ToolError(`Sidan har bara ${n} ${n === 1 ? "del" : "delar"}. Hämta del 1${n > 1 ? `–${n}` : ""}.`);
-  const partLine = n === 1 ? null : part < n ? `Del ${part} av ${n}. Hämta nästa med del: ${part + 1}.` : `Del ${part} av ${n} (sista delen).`;
+  if (part > n) throw new ToolError(`Sidan har bara ${n} ${n === 1 ? "del" : "delar"}. Begärd del ${part} finns inte. ` +
+    (n === 1 ? "Har du läst första delen är du klar med sidan." : `Läs bara de delar du saknar mellan 1 och ${n}.`));
+  const partLine = n === 1 ? "Enda tillgängliga delen. Ingen fortsättning."
+    : part < n ? `Del ${part} av ${n}. Hämta nästa med del: ${part + 1}.` : `Del ${part} av ${n} (sista delen).`;
   return [
     note,
     `Adress: ${page.url}`,
@@ -453,18 +465,21 @@ export function directContacts(question?: string): boolean {
 // Never pass an error page to the reader model or treat it as source evidence.
 // The web cache and all negative results are confined to this run. Explicit
 // refreshes and subsequent owner instructions can always recheck the address.
-export async function readSource(ctx: Pick<ToolContext, "webReads" | "newsDiscovery">, source: string,
+export async function readSource(ctx: Pick<ToolContext, "webReads" | "newsDiscovery"> & Partial<Pick<ToolContext, "app">>, source: string,
   refresh: boolean, read: () => Promise<FetchedPage>) {
   if (!ctx.newsDiscovery) return ctx.webReads?.pages.get(source, refresh, read) ?? read();
   const key = "news:" + source;
   let pending: Promise<FetchedPage> | undefined;
   try {
-    pending = ctx.webReads?.pages.get(key, refresh, read, error => error instanceof MissingPage && error.reuse);
+    pending = ctx.webReads?.pages.get(key, refresh, read, error =>
+      (error instanceof MissingPage || error instanceof DeniedPage) && error.reuse);
     return await (pending ?? read());
   } catch (error) {
     if (!(error instanceof MissingPage)) throw error;
-    throw new MissingPage(error.status, error.reuse, " Sök en gång på rubriken hos originalkällan. Följ en exakt träff, gissa inga adresser.",
-      pending && ctx.webReads?.pages.expiresAt(key, pending));
+    const hint = ctx.app && searchUnavailable(ctx.app.config)
+      ? " Webbsökning saknas just nu. Använd en annan känd länk till en originalkälla eller gå vidare. Gissa inga adresser."
+      : " Sök en gång på rubriken hos originalkällan. Följ en exakt träff, gissa inga adresser.";
+    throw new MissingPage(error.status, error.reuse, hint, pending && ctx.webReads?.pages.expiresAt(key, pending));
   }
 }
 
@@ -492,7 +507,7 @@ export const webFetchTool = defineTool({
     url: z.string().min(1).max(2000),
     fraga: z.string().trim().max(500).optional(),
     orgnr: z.string().trim().regex(/^\d{2}[2-9]\d{3}-?\d{4}$/).optional(),
-    del: z.number().int().min(1).max(999).optional(),
+    del: z.number().int().min(1).max(999).optional().describe("Börja på 1. Hämta fler delar bara när föregående svar anger att de finns."),
     uppdatera: z.boolean().optional().describe("Hämta på nytt inom 60 s"),
   }),
   toolClass: "read",

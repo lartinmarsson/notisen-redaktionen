@@ -193,6 +193,8 @@ export interface RegisteredTool extends BrowserHooks<Record<string, unknown>> {
     internal?: boolean;
     /** Content from inbox connectors cannot confer authority to act. */
     mailSource?: boolean;
+    /** Reviewed read with explicit idempotent and non-destructive annotations. */
+    parallelRead?: boolean;
     /** Reviewed create_draft with no external action category. */
     localDraft?: boolean;
     /** Only set for a pinned, reviewed operation on its canonical endpoint. */

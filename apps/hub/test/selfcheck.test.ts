@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { events as activityLog } from "../src/db/schema.js";
 import { parseReview } from "../src/engine/selfcheck.js";
 import { type Client, startHub, type TestHub } from "./support/harness.js";
@@ -139,6 +139,11 @@ describe("self-check before delivery (L-01, B-06)", () => {
     const routine = (
       await martin.post(`/bots/${scheduled.id}/routines`, { name: "Koll", task: "Kolla läget", schedule: { kind: "interval", minutes: 60 } })
     ).body.routine;
+    // Other scheduler tests advance the shared database clock by hours.
+    // A surviving routine would consume their scripted model responses.
+    onTestFinished(async () => {
+      await martin.del(`/routines/${routine.id}`);
+    });
     t.script.push({ text: "Läget är lugnt." }, { text: '{"ok": true}' });
     const started = await martin.post(`/routines/${routine.id}/run`);
     expect(started.status).toBe(202);

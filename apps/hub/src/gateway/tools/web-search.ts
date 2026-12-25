@@ -1,6 +1,8 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Config } from "../../config.js";
 import { defineTool, ToolError } from "../types.js";
+import type { WebReads } from "../web-reads.js";
 
 /**
  * Web search through Serper (Google's results as JSON). Two kinds: ordinary hits (title, address, excerpt)
@@ -15,20 +17,25 @@ const MAX_FIELD = 300;
 // configuration. Do not retain queries, results, or the API key here.
 const BALANCE_PAUSE = 30 * 60_000;
 const pauses = new WeakMap<Config, { until: number; checking: boolean }>();
+// Only sibling calls from the same run may briefly wait for its own probe.
+// The flag carries no query or search results across tool invocations.
+const recovering = new WeakMap<WebReads, Promise<boolean>>();
+export const probeDescription = "Saldot var slut vid förra sökningen. Gör bara en sökning nu. Fortsätt med flera först efter ett lyckat svar.";
 /** Show last observed credit exhaustion until a real search successfully probes
  * the account. The end of a pause alone is not proof of available credits. */
 export function searchPause(config: Config) {
   const state = pauses.get(config);
   return state && { until: new Date(state.until).toISOString(), checking: state.checking };
 }
-const noCredits = "Söktjänstens krediter är slut. Sökningen pausas i 30 minuter. Använd tillgängliga källor och verifierade länkar under tiden.";
+const alternatives = "Fortsätt med kända länkar till originalkällor. Saknas belägg, gå vidare utan att använda uppgiften.";
+const noCredits = "Söktjänstens krediter är slut. Sökningen pausas i 30 minuter. " + alternatives;
 export function searchUnavailable(config: Config): string | undefined {
   if (!config.searchApiKey) return "Sökning är inte inställd. En admin lägger in en söknyckel på servern.";
   const state = pauses.get(config);
-  if (state?.checking) return "Söktjänstens saldo kontrolleras. Fortsätt med tillgängliga källor.";
+  if (state?.checking) return "Söktjänstens saldo kontrolleras. " + alternatives;
   if (state && state.until > Date.now()) {
     const time = new Date(state.until).toLocaleTimeString("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    return `Söktjänstens krediter är slut. Nästa sökning kan göras tidigast kl. ${time} svensk tid. Använd tillgängliga källor under tiden.`;
+    return `Söktjänstens krediter är slut. Nästa sökning kan göras tidigast kl. ${time} svensk tid. ${alternatives}`;
   }
 }
 
@@ -83,7 +90,21 @@ export function formatPlaces(body: Json): string[] {
 
 class NoSearchCredits extends ToolError {}
 
-async function search(config: Config, path: "search" | "places" | "news", body: Json, outer: AbortSignal): Promise<Json> {
+async function search(config: Config, path: "search" | "places" | "news", body: Json, outer: AbortSignal, reads?: WebReads): Promise<Json> {
+  outer.throwIfAborted();
+  const sibling = reads && pauses.get(config)?.checking && recovering.get(reads);
+  if (sibling) {
+    // The model may already have issued several searches in one turn. Send
+    // each at most once, only if the probe confirms credit within one second.
+    const timer = new AbortController();
+    try {
+      const ready = await Promise.race([sibling, delay(1000, false, {
+        signal: AbortSignal.any([outer, timer.signal]), ref: false,
+      })]);
+      outer.throwIfAborted();
+      if (!ready) throw new ToolError(searchUnavailable(config) ?? "Söktjänsten kunde inte bekräfta saldot. " + alternatives);
+    } finally { timer.abort(); }
+  }
   const unavailable = searchUnavailable(config);
   if (unavailable) throw new ToolError(unavailable);
   // Only the first real query after the pause checks recovery. Do not retry
@@ -91,7 +112,9 @@ async function search(config: Config, path: "search" | "places" | "news", body: 
   const probe = pauses.get(config);
   if (probe) probe.checking = true;
   try {
-    const response = await requestSearch(config.searchApiUrl, config.searchApiKey!, path, body, outer);
+    const request = requestSearch(config.searchApiUrl, config.searchApiKey!, path, body, outer);
+    if (probe && reads) recovering.set(reads, request.then(() => true, () => false));
+    const response = await request;
     if (probe && pauses.get(config) === probe) pauses.delete(config);
     return response;
   } catch (error) {
@@ -99,6 +122,7 @@ async function search(config: Config, path: "search" | "places" | "news", body: 
     throw error;
   } finally {
     if (probe) probe.checking = false;
+    if (probe && reads) recovering.delete(reads);
   }
 }
 
@@ -166,7 +190,7 @@ export const webSearchTool = defineTool({
     const scope = [args.typ, recent ? `senaste ${recent}` : null, args.sajt ? `bara ${args.sajt}` : null, `sida ${args.sida}`];
     const head = `Sökning: ${args.query} (${scope.filter((x) => x !== null).join(", ")})`;
     const read = async () => {
-      const body = await search(ctx.app.config, path, req, ctx.signal);
+      const body = await search(ctx.app.config, path, req, ctx.signal, ctx.webReads);
       const hits = places ? formatPlaces(body) : path === "news" ? formatNews(body) : formatWebHits(body);
       return hits.length ? hits.join("\n\n") : `Inga träffar${args.sida > 1 ? " på den här sidan" : ""}.`;
     };

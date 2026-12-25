@@ -6,9 +6,12 @@ import { runReadMail } from "../db/mail-source.js";
 import { mergeSeen } from "../gateway/links.js";
 import { followupReason } from "../gateway/news-reasons.js";
 import { type ChatMessage, estimateTokens } from "../providers/types.js";
+import { isPrivateReply, type OwnerReply, REPLY_WINDOW_MS, replyContext } from "./owner-reply.js";
 import { stampPersonText } from "./stamps.js";
 
 export interface HistoryOptions {
+  /** Private owner chat only. Never used to infer approval or a tool target. */
+  ownerReply?: OwnerReply;
   /** Rows given to the model another way (a queued trigger row). */
   excludeId?: string | null;
   /** M6 step C: the bot whose earlier answers carry their tool trace (its own runs only). */
@@ -90,6 +93,28 @@ export async function buildHistory(
 ): Promise<History> {
   const opts: HistoryOptions = typeof excludeOrOpts === "object" && excludeOrOpts !== null ? excludeOrOpts : { excludeId: excludeOrOpts };
   const excludeId = opts.excludeId ?? null;
+  if (opts.ownerReply && opts.botId && !excludeId && isPrivateReply(opts.ownerReply, threadId)) {
+    // Keep a short reply adjacent to its actual conversation, even when a
+    // burst of automated deliveries moved the ordinary prompt cache anchor.
+    // Include unfinished owner rows as boundaries, never as instructions.
+    const recent = await db.select({
+      message: messages,
+      source: {
+        botId: runs.botId, threadId: runs.threadId, trigger: runs.trigger, triggerMessageId: runs.triggerMessageId,
+        status: runs.status, endedAt: runs.endedAt, tainted: runs.tainted, groupId: runs.groupId,
+        slackThreadId: runs.slackThreadId, exchangeId: runs.exchangeId, skillId: runs.skillId,
+      },
+      mailSource: runReadMail,
+    }).from(messages).leftJoin(runs, eq(runs.id, messages.runId))
+      .where(and(eq(messages.threadId, threadId), eq(messages.kind, "chat"),
+        lt(messages.createdAt, before), gte(messages.createdAt, new Date(+before - REPLY_WINDOW_MS)),
+        or(eq(messages.senderType, "user"), and(eq(messages.senderType, "bot"), eq(messages.superseded, false),
+          or(eq(runs.trigger, "message"), isNotNull(messages.reportDecision))))))
+      .orderBy(desc(messages.createdAt), desc(messages.id)).limit(16);
+    // A missing or ambiguous chain is not a reason to reopen a previous
+    // case. No raw tools, remembered addresses or hidden transcript replay.
+    return { ...replyContext(recent, opts.ownerReply, opts.botId, budgetTokens), seenUrls: [], replayedRunIds: [] };
+  }
   const [thread] = opts.anchor ? await db.select({ anchorAt: threads.historyAnchorAt }).from(threads).where(eq(threads.id, threadId)) : [];
   const anchorAt = thread?.anchorAt ?? null;
   const rows = await db

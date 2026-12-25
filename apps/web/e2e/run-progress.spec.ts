@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Bot, Message, Run, ToolCall } from "@redaktionen/shared";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { activityFor, progressTime } from "../src/components/chat/run-progress";
+import { activityFor, progressDelay, progressTime } from "../src/components/chat/run-progress";
 import { queueLabel } from "../src/components/chat/queued-messages";
 import type { TimelineItem } from "../src/components/chat/use-timeline";
 import { markBotRead, qk } from "../src/lib/queries";
@@ -18,6 +18,9 @@ function tool(fields: Partial<ToolCall>): TimelineItem {
 }
 
 test("short, terminal and user-approval runs stay quiet, exchange waits remain visible", () => {
+  expect(progressDelay({ ...run, trigger: "message" })).toBe(2_000);
+  expect(progressDelay({ ...run, trigger: "webhook" })).toBe(30_000);
+  expect(progressDelay({ ...run, trigger: "routine" })).toBe(30_000);
   expect(progressTime(now - 29_999, now)).toBeNull();
   expect(progressTime(now - 30_000, now)).toBe("30 s");
   expect(progressTime(now - 65_200, now)).toBe("1 min 5 s");
@@ -29,6 +32,21 @@ test("short, terminal and user-approval runs stay quiet, exchange waits remain v
   expect(activityFor({ ...run, status: "queued", startedAt: null }, [])?.text).toBe("Väntar på att starta");
 });
 
+test("progress counts observed steps and calls out blocked or uncertain writes without inventing success", () => {
+  const active = { ...run, trigger: "message" as const, steps: 27 };
+  const finished = tool({ outcome: "ok", finishedAt: ago(5) });
+  const refused = tool({ outcome: "refused", finishedAt: ago(4), error: "privat", toolClass: "write" });
+  const timeout = tool({ outcome: "error", finishedAt: ago(3), toolClass: "write", errorCode: "connector_timeout" });
+  const items = [finished, refused, tool({ tool: "web_search" }), tool({ outcome: "ok", finishedAt: ago(1), runId: "other" })];
+  expect(activityFor(active, items)).toEqual({
+    text: "Söker på webben", latest: Date.parse(ago(4)), steps: 2, warning: "1 spärrat steg",
+  });
+  expect(activityFor(active, [...items, timeout])).toMatchObject({ warning: "Obekräftad ändring", steps: 3 });
+  expect(activityFor(active, [tool({ outcome: "pending_approval" })])).toBeNull();
+  const approval = { kind: "approval", approval: { runId: run.id, status: "pending" } } as TimelineItem;
+  expect(activityFor(active, [...items, approval])).toBeNull();
+});
+
 test("current run only, safe activity descriptions and no invented inactivity during streaming", () => {
   const active = activityFor(run, [tool({ tool: "arkiv__get", toolClass: "read",
     connectorId: "archive", connectorName: "Mitt arkiv" }), tool({ runId: "old" })]);
@@ -38,7 +56,7 @@ test("current run only, safe activity descriptions and no invented inactivity du
   expect(activityFor(run, [tool({ tool: "arkiv__add", connectorId: "archive", toolClass: "write",
     connectorName: "https://example.test/?token=privat" })])?.text).toBe("Väntar på en koppling");
   expect(activityFor(run, [tool({ outcome: "ok", finishedAt: ago(1) })])).toEqual({
-    text: "Väntar på modellen", latest: Date.parse(ago(1)),
+    text: "Väntar på modellen", latest: Date.parse(ago(1)), steps: 1,
   });
   const safe = activityFor({ ...run, statusLine: "privat text" }, [tool({ tool: "privat__sök", connectorName: "privat" })]);
   expect(safe?.text).toBe("Väntar på ett verktyg");

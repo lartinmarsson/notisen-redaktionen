@@ -92,6 +92,8 @@ export interface FakeCatalogTool {
   /** Parameter names (all optional strings). */
   params: string[];
   readOnly: boolean;
+  idempotent?: boolean;
+  destructive?: boolean;
   /** openWorldHint in the annotations when given (false: the tool stays inside the app). */
   openWorld?: boolean;
   /** Speed tests: the tool answers after this many milliseconds (see FakeMcpServer.maxActive). */
@@ -462,6 +464,8 @@ export class FakeMcpServer {
             inputSchema: Object.fromEntries(t.params.map((p) => [p, z.string().optional()])),
             annotations: {
               ...(t.readOnly ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: false }),
+              ...(t.idempotent !== undefined ? { idempotentHint: t.idempotent } : {}),
+              ...(t.destructive !== undefined ? { destructiveHint: t.destructive } : {}),
               ...(t.openWorld !== undefined ? { openWorldHint: t.openWorld } : {}),
             },
           },

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { searchUnavailable } from "./tools/web-search.js";
+import { probeDescription, searchPause, searchUnavailable } from "./tools/web-search.js";
 import {
   APPROVAL_CATEGORIES,
   browsesFreely,
@@ -62,6 +62,8 @@ import { isMailSource, mailActionAllowed, ownerMailTransfer } from "./mail-autho
 import { prepareMemoryCall } from "./tools/memory.js";
 
 export interface Invocation {
+  /** Restriction only. Do not execute a changed tool in a concurrent read batch. */
+  parallelRead?: { connectorId: string; hash: string };
   /** Server-side report processor only. Never copied from tool args or persisted state. */
   reportTool?: "web" | { id: string; hash: string; write: boolean; url: string };
   /** An engine-initiated status lookup must stay a reviewed read of the pinned connection. */
@@ -757,7 +759,6 @@ export class ToolGateway {
       if (direction && (!opts.research || opts.researchPart || opts.exchange || opts.scan || opts.reflection)) continue;
       if (isForbidden(tool.categories)) continue;
       if (tool.needsImageModel && !imageModel) continue;
-      if (tool.needsSearch && searchUnavailable(this.app.config)) continue;
       if (tool.needsSlack && !slackOn) continue;
       if (tool.name === "gmail_get_attachments" && !bot?.gmail) continue;
       // task_submit / task_verify only while the bot has a task in that role.
@@ -792,7 +793,13 @@ export class ToolGateway {
         description: "Vid ett verkligt vägval eller uttrycklig begäran om knappar, ge ett kort råd i bakgrund och 2–4 konkreta svar. Rekommenderat först. Aldrig godkännande eller intern överlämning.",
       } : tool);
     }
-    return out;
+    // Recheck at the end: another run may have depleted the shared balance
+    // while the per-tool permissions were loading. Never mutate the registry.
+    return out.flatMap(tool => {
+      if (!tool.needsSearch) return [tool];
+      if (searchUnavailable(this.app.config)) return [];
+      return searchPause(this.app.config) ? [{ ...tool, description: probeDescription }] : [tool];
+    });
   }
 
   async statusLineFor(call: ModelToolCall): Promise<string> {
@@ -817,6 +824,12 @@ export class ToolGateway {
     if (isForbidden(tool.categories)) {
       await this.recordImmediate(inv, tool, rawArgs ?? {}, "refused", FORBIDDEN_RESULT, "forbidden");
       return result(tool.name, `Fel: ${FORBIDDEN_RESULT}`);
+    }
+    if (inv.parallelRead && (!tool.connector?.parallelRead || tool.connector.id !== inv.parallelRead.connectorId ||
+        tool.connector.reviewedHash !== inv.parallelRead.hash || isMailSource(tool))) {
+      const why = "Verktyget ändrades under hämtningen. Kontrollera aktuell verktygslista innan du fortsätter.";
+      await this.recordImmediate(inv, tool, {}, "refused", why, "refused");
+      return result(tool.name, "Fel: " + why);
     }
     if (inv.newsSelection && !inv.newsSelection.has(tool.name)) {
       const why = "Det verktyget ingår inte i nyhetsuppdraget.";
@@ -1215,7 +1228,9 @@ export class ToolGateway {
    * decides everything for the call itself. `lane`: calls on the same lane run one after the other
    * (one connector session per person). `taints`: the result may taint the run.
    */
-  async concurrency(inv: Invocation): Promise<{ lane: string; taints: boolean; untrustedMail?: boolean } | null> {
+  async concurrency(inv: Invocation): Promise<{
+    lane: string; taints: boolean; untrustedMail?: boolean; parallelRead?: Invocation["parallelRead"];
+  } | null> {
     const { call } = inv;
     const builtin = this.app.tools.get(call.name);
     if (builtin && !CONCURRENT_BUILTINS.has(builtin.name)) return null;
@@ -1252,7 +1267,8 @@ export class ToolGateway {
       return null;
     }
     return { lane: tool.connector ? `connector:${tool.connector.id}` : `call:${call.id}`, taints: tool.returnsExternalContent,
-      ...(isMailSource(tool) ? { untrustedMail: true } : {}) };
+      ...(isMailSource(tool) ? { untrustedMail: true } : tool.connector?.parallelRead && tool.connector.reviewedHash
+        ? { parallelRead: { connectorId: tool.connector.id, hash: tool.connector.reviewedHash } } : {}) };
   }
 
   /** Continues a parked call after the owner's decision. */

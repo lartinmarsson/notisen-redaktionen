@@ -467,23 +467,40 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               onClick={() => void submit()}
               disabled={(!text.trim() && ready.length === 0) || sending || uploading || dictating}
               aria-label={queueNext ? "Lägg meddelandet i kö" : steering ? "Skicka som styrning" : "Skicka"}
-              className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:opacity-35 ${working ? "" : "ml-auto sm:ml-0"}`}
+              aria-busy={sending}
+              className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover ${sending ? "" : "disabled:opacity-35"} ${working ? "" : "ml-auto sm:ml-0"}`}
               data-testid="send-button"
             >
-              {sending ? <Spinner className="size-4.5" label="Skickar …" /> : <ArrowUp className="size-4.5" aria-hidden />}
+              {sending ? <Spinner className="size-4.5" /> : <ArrowUp className="size-4.5" aria-hidden />}
             </button>
           </div>
         </div>
         {/* At most about 60 characters, and none on a phone; files are explained on the paperclip. */}
-        <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:[@media(min-height:521px)]:block" data-testid="composer-hint">
+        {sending ? <SendProgress /> : <p className="mt-1.5 hidden text-center text-[11px] text-text-3 sm:[@media(min-height:521px)]:block" data-testid="composer-hint">
           {independent && working ? "Enter köar ett eget uppdrag · Shift+Enter ny rad"
             : queueNext ? "Enter köar meddelandet tills uppdraget är klart · Shift+Enter ny rad"
             : steering ? "Enter styr det pågående uppdraget · Shift+Enter ny rad" : `Enter skickar · Shift+Enter ny rad${mentions ? " · @ nämner en bot" : ""}`}
-        </p>
+        </p>}
       </div>
     </div>
   );
 });
+
+// Until the POST returns, neither delivery nor a place in the queue is certain.
+// Reuse the hint line. On narrow screens the spinner suffices for short sends.
+function SendProgress() {
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setDelayed(true), 3_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <p role="status" data-testid="send-progress"
+      className={`mt-1.5 text-center text-[11px] text-text-2 ${delayed ? "" : "sr-only sm:[@media(min-height:521px)]:not-sr-only"}`}>
+      {delayed ? "Väntar på bekräftelse från Stringer …" : "Skickar …"}
+    </p>
+  );
+}
 
 /** "Viktigt": the next answer is reviewed by a model from another maker before it is delivered. */
 function ImportantToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {

@@ -4,7 +4,7 @@ import type { Bot, Message, ModelTier, Run } from "@redaktionen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { api, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage } from "@/lib/api";
 import { loadAroundMessage, qk, refresh, markBotRead, resetToLatest, upsertRun } from "@/lib/queries";
 import { upsertMessage } from "@/lib/realtime-cache";
 import { DetailsPanel } from "../details/details-panel";
@@ -136,7 +136,7 @@ function DmView({ bot }: { bot: Bot }) {
   // decision from you: then the card is what the chat shows.
   const activeRunId = activeRun?.id;
   const activeRunIds = useMemo(() => (activeRunId ? new Set([activeRunId]) : undefined), [activeRunId]);
-  const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || activeRun.waitingForExchangeId !== null);
+  const atWork = activeRun !== undefined && (activeRun.status !== "waiting_approval" || !!activeRun.waitingForExchangeId);
   // Keep the transcript quiet. Longer tasks can show a transient status by the composer.
   // Keep the open sheet mounted when the typing bubble becomes a real answer.
   const [inspecting, setInspecting] = useState<Run | null>(null);
@@ -196,7 +196,9 @@ function DmView({ bot }: { bot: Bot }) {
         void refresh(qc, { queryKey: qk.runs(bot.id) });
         return true;
       } catch (err) {
-        setSendError(errorMessage(err));
+        setSendError(err instanceof ApiError && (err.code === "network" || err.code === "unreachable")
+          ? "Stringer kunde inte bekräfta att meddelandet kom fram. Kontrollera chatten och kön innan du skickar igen."
+          : errorMessage(err));
         return false;
       }
     },
@@ -347,7 +349,7 @@ function DmView({ bot }: { bot: Bot }) {
           <RunInfoSheet run={activeRun?.id === inspecting.id ? activeRun : inspecting} botName={bot.name}
             open onOpenChange={(open) => { if (!open) setInspecting(null); }} />
         )}
-        {typing && activeRun && <RunProgress run={activeRun} items={items} onInfo={typing.onInfo} />}
+        {typing && activeRun && <RunProgress key={activeRun.id} run={activeRun} items={items} onInfo={typing.onInfo} />}
         <QueuedMessages key={`queue-${bot.id}`} botId={bot.id} count={bot.queuedMessages ?? 0}
           focusComposer={() => composer.current?.focus()} />
         <Composer
