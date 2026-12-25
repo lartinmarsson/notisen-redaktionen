@@ -75,6 +75,14 @@ export function isClaudeChatModel(name: string): boolean {
   return /^(?:anthropic\/)?claude-(?:(?:sonnet|haiku|opus|fable)-\d+(?:[.-]\d+)*|\d+(?:[.-]\d+)*-(?:sonnet|haiku|opus)(?:-\d+)?)(?:-latest)?$/i.test(name);
 }
 
+/** Local Swedish hours. A plan affects new work only, never persisted bot settings. */
+export const QUOTA_REVIEW_HOURS = [6, 11, 16, 21] as const;
+export interface ModelQuotaPlan {
+  reason: "normal" | "week" | "fiveHour" | "protect" | "reserve" | "unknown";
+  checkedAt: string;
+  nextCheckAt: string;
+}
+
 export function proxyChatFamily(model: Model | undefined): "GPT" | "Claude" | undefined {
   if (!model?.enabled || model.purpose !== "chat" || !isCliProxy(model.providerName)) return;
   const maker = model.vendor?.toLowerCase();
@@ -92,6 +100,12 @@ export function sharedProxyFallback(primary: Model | undefined, reserve: Model |
   const target = family === backup ? standard : reserve;
   const other = proxyChatFamily(target);
   if (target && other && other !== family && target.providerId === primary.providerId && target.id !== primary.id) return target;
+}
+
+/** Quota routing may only start on the bot's own equally capable Claude reserve. */
+export function quotaPairAllowed(from: Model | undefined, to: Model | undefined): boolean {
+  return !!from && !!to && proxyChatFamily(from) === "GPT" && sharedProxyFallback(from, to)?.id === to.id &&
+    (!from.supportsImages || to.supportsImages);
 }
 
 /** Preserve custom names and include the date when distinct snapshots are listed. */

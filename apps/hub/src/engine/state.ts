@@ -60,6 +60,8 @@ export interface SlackRunContext {
  */
 export interface RunState {
   version: 1;
+  /** Original pair for a planned Claude start, including after a parked run resumes. */
+  quotaPair?: { primary: string; reserve: string };
   /** Earlier thread messages (trimmed to the token budget) captured at run start. */
   history: ChatMessage[];
   /** The conversation inside this run: user messages, assistant turns, tool results. */

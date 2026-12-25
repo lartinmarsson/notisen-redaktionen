@@ -28,7 +28,7 @@ function useMarkGroupRead(group: Group) {
   const qc = useQueryClient();
   const id = group.id;
   const mark = useCallback(() => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible" || (window.stringerBadge && !document.hasFocus())) return;
     api
       .markGroupRead(id)
       .then((res) => upsertGroup(qc, res.group))
@@ -39,7 +39,11 @@ function useMarkGroupRead(group: Group) {
   useEffect(() => {
     mark();
     document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
+    if (window.stringerBadge) window.addEventListener("focus", mark);
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+      window.removeEventListener("focus", mark);
+    };
   }, [mark]);
   useEffect(() => {
     if (group.unreadCount > 0) mark();

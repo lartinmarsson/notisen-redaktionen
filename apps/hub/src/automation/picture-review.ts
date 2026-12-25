@@ -92,16 +92,32 @@ export async function pictureBytes(url: string, label: string, signal: AbortSign
   return { mediaType: file.contentType, data: file.body.toString("base64"), label };
 }
 
+// The library can return a plain Swedish no-hits response instead of [].
+// Never interpret other text (e.g. an auth error or truncation) as no matches.
+export function pictureSearchResult(text: string): unknown[] {
+  if (/^Inga träffar\.?$/iu.test(text.trim())) return [];
+  return z.array(z.unknown()).parse(JSON.parse(text));
+}
+
 export async function comparePictures(target: PostLink, post: Post, comment: string, read: Read, review: PhotoReview,
   signal: AbortSignal, load = pictureBytes) {
   const current = await load(post.image, "0. Bilden som visas nu", signal);
   const input = { text: post.content.slice(0, 1400), kommentar: too(comment) };
   const inquiry = z.object({ complaint: z.boolean(), search: z.array(words).max(3) }).parse(json(await review(context +
-    'Gäller kritiken ett möjligt bildfel i det här inlägget? Ge upp till tre korta sökord från nyhetens ämne för en rättvisande ersättningsbild. Inga personnamn eller citat. {"complaint":true,"search":["polis","polisbil"]}', JSON.stringify(input), [current])));
+    'Gäller kritiken ett möjligt bildfel i det här inlägget? Vid bildkritik, ge två till tre olika korta sökord för en rättvisande ersättningsbild. Ta med ett konkret motiv ur nyheten utöver eventuell ort. Inga personnamn eller citat. {"complaint":true,"search":["polis","polisbil"]}', JSON.stringify(input), [current])));
   if (!inquiry.complaint) return null;
   const alternatives: { picture: Picture; media: PhotoInput; url: string }[] = [];
   const seen = new Set([post.image.match(asset)![2]]);
-  for (const q of new Set(inquiry.search)) {
+  const queries = new Set(inquiry.search.map(q => q.toLocaleLowerCase("sv")));
+  const broaden = async () => {
+    const more = z.object({ search: z.array(words).min(1).max(2) }).parse(json(await review(context +
+      'Vi saknar användbara bilder. Föreslå två nya korta sökord efter konkreta motiv ur nyheten, utan ort, personnamn eller citat. {"search":["polisbil","blåljus"]}',
+      JSON.stringify({ text: input.text, redanPrövade: [...queries] }))));
+    for (const q of more.search) queries.add(q.toLocaleLowerCase("sv"));
+  };
+  if (!queries.size) await broaden();
+  let unreadable = false;
+  for (const q of queries) {
     const results = z.array(z.unknown()).parse(await read("bildhantering__search_images", { q, limit: 6, folder: "library" }));
     const before = alternatives.length;
     for (const result of results) {
@@ -112,10 +128,15 @@ export async function comparePictures(target: PostLink, post: Post, comment: str
       const media = await load(url, "Alternativ " + (alternatives.length + 1), signal).catch(() => null);
       signal.throwIfAborted();
       if (media) alternatives.push({ picture: item, media, url });
+      else unreadable = true;
       if (alternatives.length >= 4 || alternatives.length - before >= 2) break;
     }
     if (alternatives.length >= 4) break;
+    // Only one narrow search was requested. Extend this same bounded search
+    // before comparing instead of asking the owner to supply a keyword.
+    if (!alternatives.length && queries.size === 1 && inquiry.search.length) await broaden();
   }
+  if (!alternatives.length && unreadable) throw Error("Förhandsbilderna kunde inte läsas");
   const analysis = selection.parse(json(await review(context + "Håll varje motivering till en mening på högst 150 tecken och bildens namn till fyra ord. " +
     'Jämför originalet (0) med nyheten och klagomålet. Kontrollera motiv, plats, årstid och rubrik. Avgör själv om kritiken håller. En genrebild är inget bevis för platsen eller personerna. Ge som mest två tydligt bättre alternativ. Motivera varje bildval specifikt. Välj 0 om originalet är bäst. Föreslå aldrig en bild du inte sett eller som pekar ut fel person. Om inget är bättre, ge tom choices. {"reason":"Kort om nuvarande bild","recommend":1,"choices":[{"n":1,"label":"Polisbil","reason":"Varför just denna passar bättre"}]}',
     JSON.stringify({ ...input, alternativ: alternatives.map(({ picture }, i) => ({ n: i + 1, beskrivning: too(picture.alt ?? picture.caption ?? "") })) }),

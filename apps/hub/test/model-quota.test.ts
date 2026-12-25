@@ -96,7 +96,9 @@ it("returns only current sanitized quota to admins and always preserves cooldown
   let user: UserRow | null = null;
   app.decorateRequest("user", null);
   app.addHook("onRequest", async req => { req.user = user; });
-  registerAdminRoutes(app, { config: { dataDir: dir }, engine: { modelCooldowns: () => cooldowns } } as unknown as AppContext);
+  registerAdminRoutes(app, { config: { dataDir: dir }, engine: {
+    modelCooldowns: () => cooldowns, modelQuotaPlan: () => undefined,
+  } } as unknown as AppContext);
   try {
     await writeFile(file, JSON.stringify(fresh));
     expect((await app.inject({ url })).statusCode).toBe(401);

@@ -70,6 +70,23 @@ async function smoke() {
     await action.evaluate(button => button.click());
     await page.getByText("ABCD-EFGH").waitFor();
     await page.getByText("Testkonto").waitFor();
+    if (process.platform === "win32") {
+      await app.evaluate(({ app, BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const original = win.setOverlayIcon.bind(win);
+        app.testOverlays = [];
+        win.setOverlayIcon = (image, label) => {
+          original(image, label);
+          app.testOverlays.push([image?.getSize().width ?? 0, label]);
+        };
+      });
+      await page.evaluate(() => {
+        window.stringerBadge.setUnread(2);
+        window.stringerBadge.setUnread(0);
+      });
+      await app.evaluate(() => new Promise(resolve => setTimeout(resolve, 150)));
+      assert.deepEqual(await app.evaluate(({ app }) => app.testOverlays), [[16, "2 olästa meddelanden"], [0, ""]]);
+    }
     const events = await app.evaluate(({ app }) => app.testEvents);
     assert.equal(events.filter(x => x === "browser").length, 2);
     assert.equal(events.filter(x => x === "/api/auth/me").length, 4);

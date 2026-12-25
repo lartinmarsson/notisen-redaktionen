@@ -1,10 +1,12 @@
 "use client";
 
-import { modelDisplayName, type Model } from "@redaktionen/shared";
-import { useQuery } from "@tanstack/react-query";
+import { modelDisplayName, quotaPairAllowed, QUOTA_REVIEW_HOURS, type Model, type ModelQuotaPlan } from "@redaktionen/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type ModelQuota } from "@/lib/api";
+import { useBots } from "@/lib/queries";
+import { useShell } from "../shell/shell-context";
 import { Spinner } from "../ui/spinner";
 
 const cooldownTime = new Intl.DateTimeFormat("sv-SE", {
@@ -79,6 +81,64 @@ function QuotaSummary({ quota, now }: { quota: ModelQuota; now: number }) {
         </>
       )}
     </section>
+  );
+}
+
+const reviewTime = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" });
+const quotaText: Record<ModelQuotaPlan["reason"], string> = {
+  normal: "Ordinarie modellval gäller.",
+  week: "Valda botar kan ta nya bakgrundsjobb med Claude för att spara GPT:s veckokvot.",
+  protect: "Högst 10 % av GPT:s veckokvot återstår. Valda botar kan även använda Claude för frågor mellan botar.",
+  fiveHour: "Valda botar kan ta nya bakgrundsjobb med Claude tills GPT:s femtimmarskvot fylls på.",
+  reserve: "Claude har också lite utrymme. Ordinarie modellval gäller.",
+  unknown: "Aktuella kvoter saknas. Ordinarie modellval gäller.",
+};
+
+function QuotaPlan({ plan, now, models }: { plan?: ModelQuotaPlan; now: number; models: Model[] }) {
+  const { me } = useShell();
+  const bots = useBots();
+  const qc = useQueryClient();
+  const queryKey = ["admin", "quota-routing", me.id];
+  const routing = useQuery({ queryKey, queryFn: api.admin.quotaRouting, retry: false });
+  const toggle = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.admin.setQuotaRouting(id, enabled),
+    onSuccess: () => qc.invalidateQueries({ queryKey }),
+  });
+  const enabled = routing.data?.enabledBotIds ?? [];
+  const next = plan && Date.parse(plan.nextCheckAt);
+  const own = bots.data?.filter(b => !b.archived && b.ownerId === me.id) ?? [];
+  const model = (id: string | null) => models.find(m => m.id === id);
+  return (
+    <details className="mt-2 min-w-0 text-xs leading-5 text-text-2">
+      <summary className="cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-2">
+        <span className="font-medium text-text">Automatisk kvotstyrning per bot</span>
+        {routing.isSuccess && (enabled.length ? ` · ${enabled.length} valda` : " · Av")}
+        {plan && next && next > now && <> · Nästa kontroll kl. <time dateTime={plan.nextCheckAt}>{reviewTime.format(next)}</time></>}
+      </summary>
+      {plan && next && next > now && <p className="px-2 py-1">{quotaText[plan.reason]} Senast kontrollerat {cooldownTime.format(new Date(plan.checkedAt))}.</p>}
+      <p className="px-2 py-1">
+        Avstämning kl. {QUOTA_REVIEW_HOURS.map(h => String(h).padStart(2, "0")).join(", ")} svensk tid.
+        {" "}Välj vilka av dina botar som får börja nya bakgrundsjobb med sin egen Claude-reserv när GPT:s kvot är låg.
+        {" "}Direktchattar, viktiga uppdrag och låsta modeller behåller sina vanliga val. Reserven kan fortfarande ta över vid fel.
+      </p>
+      {routing.isError || bots.isError ? <p role="alert" className="px-2 text-attention">Kunde inte hämta dina val.</p>
+        : routing.isPending || bots.isPending ? <Spinner label="Hämtar botar" /> : own.map(bot => {
+          const checked = enabled.includes(bot.id);
+          const eligible = quotaPairAllowed(model(bot.modelId), model(bot.standardFallbackModelId)) ||
+            quotaPairAllowed(model(bot.lightModelId ?? bot.modelId), model(bot.lightFallbackModelId ?? bot.standardFallbackModelId));
+          const reason = bot.lockedModelId || bot.lockedTier ? "Modell eller nivå låst"
+            : !eligible ? "Kräver GPT och egen Claude-reserv hos samma CLIProxy" : null;
+          return (
+            <label key={bot.id} className="flex min-h-10 items-center gap-2 rounded-lg px-2 py-1 hover:bg-surface-2">
+              <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={checked}
+                disabled={toggle.isPending || (!!reason && !checked)}
+                onChange={event => toggle.mutate({ id: bot.id, enabled: event.target.checked })} />
+              <span>{bot.name}{reason && <span className="block text-text-3">{reason}</span>}</span>
+            </label>
+          );
+        })}
+      {toggle.isError && <p role="alert" className="px-2 text-attention">Kunde inte spara valet. Försök igen.</p>}
+    </details>
   );
 }
 
@@ -161,6 +221,7 @@ export function ModelStatus({ models, showQuota = false }: { models: Model[]; sh
       {showQuota && now !== null && (isPending ? <Spinner label="Hämtar kvoter" /> : quota ? (
         <QuotaSummary quota={quota} now={time} />
       ) : <p className="text-xs text-text-3">Inga kvotuppgifter från CLIProxy just nu.</p>)}
+      {showQuota && now !== null && <QuotaPlan plan={data?.plan} now={time} models={models} />}
     </>
   );
 }

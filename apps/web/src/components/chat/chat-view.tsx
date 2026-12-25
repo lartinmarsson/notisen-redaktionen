@@ -32,6 +32,8 @@ function useMarkRead({ id, unreadCount }: Bot, ready: boolean) {
       cancelAnimationFrame(frame);
       if (document.visibilityState !== "visible") return;
       frame = requestAnimationFrame(() => {
+        // A visible desktop window may be behind another application.
+        if (window.stringerBadge && !document.hasFocus()) return;
         void api.markRead(id).then(() => markBotRead(qc, id)).catch(() => {
           // Best effort; the count is corrected by the next bot.updated.
         });
@@ -39,9 +41,11 @@ function useMarkRead({ id, unreadCount }: Bot, ready: boolean) {
     };
     mark();
     document.addEventListener("visibilitychange", mark);
+    if (window.stringerBadge) window.addEventListener("focus", mark);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", mark);
+      window.removeEventListener("focus", mark);
     };
   }, [qc, id, unreadCount, ready]);
 }

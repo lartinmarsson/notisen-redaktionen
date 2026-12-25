@@ -1,4 +1,4 @@
-import type { MessageFile, ModelTier } from "@redaktionen/shared";
+import type { MessageFile, ModelQuotaPlan, ModelTier } from "@redaktionen/shared";
 import type { BotRow, MessageRow, UserRow } from "../services/serialize.js";
 import type { StopKind } from "./signals.js";
 import type { DbOrTx } from "../db/client.js";
@@ -32,6 +32,7 @@ export interface HandleMessageResult {
  */
 export interface AgentEngine {
   modelCooldowns(): { modelId: string; until: string }[];
+  modelQuotaPlan(): ModelQuotaPlan | undefined;
   /** Claim an owner decision atomically with a fresh private task, never steering another task. */
   handleUserMessage(user: UserRow, bot: BotRow, input: UserMessageInput,
     claimDecision?: (tx: DbOrTx, runId: string, queued: boolean) => Promise<void>): Promise<HandleMessageResult>;

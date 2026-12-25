@@ -1,5 +1,44 @@
 import { expect, test } from "@playwright/test";
 import { openSettings, signIn } from "./helpers";
+import { apiBot } from "./collab-helpers";
+
+test("Usage lets the owner opt in one eligible bot, persists the choice and keeps locked bots disabled", async ({ page }) => {
+  await signIn(page, "Martin");
+  const bot = await apiBot(page.request, "Kvotval");
+  const locked = await apiBot(page.request, "Modellås");
+  const { bots } = await (await page.request.get("/api/bots")).json();
+  for (const b of bots) {
+    if (b.id !== bot.id && b.id !== locked.id) continue;
+    b.modelId = "gpt";
+    b.standardFallbackModelId = "claude";
+    b.lockedModelId = b.id === locked.id ? "gpt" : null;
+    b.lockedTier = null;
+  }
+  const common = { enabled: true, purpose: "chat", providerName: "CLIProxy", providerId: "mock" };
+  const models = [
+    { ...common, id: "gpt", name: "gpt-5", displayName: "GPT", vendor: "OpenAI" },
+    { ...common, id: "claude", name: "claude-sonnet-4", displayName: "Claude", vendor: "Anthropic" },
+  ];
+  await page.route("**/api/bots", route => route.fulfill({ json: { bots } }));
+  await page.route("**/api/admin/models", route => route.fulfill({ json: { models } }));
+  const open = async () => {
+    await page.reload();
+    await page.getByTestId("account-menu").click();
+    await page.getByRole("menuitem", { name: "Usage", exact: true }).click();
+    const dialog = page.getByTestId("settings-dialog");
+    await dialog.getByText("Automatisk kvotstyrning per bot").click();
+    await expect(dialog.getByRole("checkbox", { name: new RegExp(locked.name) })).toBeDisabled();
+    return dialog.getByRole("checkbox", { name: bot.name, exact: true });
+  };
+  const checkbox = await open();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+  const saved = await open();
+  await expect(saved).toBeChecked();
+  await saved.click();
+  await expect(saved).not.toBeChecked();
+});
 
 test("admin shows only current model cooldowns and polls only in the foreground every 30 seconds", async ({ page }) => {
   await page.clock.install();

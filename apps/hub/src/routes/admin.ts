@@ -33,7 +33,7 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { paramId, parse } from "../lib/validate.js";
 import { type ActivityEntry, listActivity, logActivity } from "../services/activity.js";
 import { assertUsableModel, isUniqueViolation } from "../services/bots.js";
-import { readModelQuota } from "../services/model-quota.js";
+import { quotaRoutingIds, readModelQuota, setQuotaRouting } from "../services/model-quota.js";
 import { createModel, encryptKey, listModels, loadProvider, syncModels, updateModel } from "../services/providers.js";
 import { toActivityEvent, toProvider, type UserRow } from "../services/serialize.js";
 import { getSettings, settingsResponse, updateSettings } from "../services/settings.js";
@@ -49,7 +49,31 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     reply.header("Cache-Control", "no-store");
     const quota = await readModelQuota(ctx.config.dataDir);
     const search = searchPause(ctx.config);
-    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}), ...(search ? { search } : {}) };
+    return { cooldowns: ctx.engine.modelCooldowns(), ...(quota ? { quota } : {}), ...(search ? { search } : {}),
+      plan: ctx.engine.modelQuotaPlan() };
+  });
+
+  app.get("/admin/quota-routing", async (req, reply) => {
+    const user = requireAdmin(req);
+    reply.header("Cache-Control", "no-store");
+    const own = await db.select({ id: bots.id, ownerId: bots.ownerId }).from(bots)
+      .where(and(eq(bots.ownerId, user.id), eq(bots.archived, false)));
+    return { enabledBotIds: await quotaRoutingIds(db, own) };
+  });
+
+  app.patch("/admin/quota-routing/:id", async (req): Promise<OkResponse> => {
+    const user = requireAdmin(req);
+    const id = paramId(req.params, "Boten");
+    const { enabled } = parse(z.strictObject({ enabled: z.boolean() }), req.body);
+    await db.transaction(async tx => {
+      const [bot] = await tx.select({ id: bots.id, ownerId: bots.ownerId }).from(bots)
+        .where(and(eq(bots.id, id), eq(bots.ownerId, user.id), eq(bots.archived, false))).for("update");
+      if (!bot) throw notFound("Boten");
+      await setQuotaRouting(tx, bot, enabled);
+      await logActivity(tx, { actorType: "user", actorId: user.id, type: "settings.updated",
+        objectType: "bot", objectId: bot.id, botId: bot.id, ownerId: user.id, payload: { quotaRouting: enabled } });
+    });
+    return { ok: true };
   });
 
   app.get("/admin/usage", async (req, reply) => {

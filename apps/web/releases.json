@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.58",
+    "desktopVersion": "0.1.4",
+    "date": "2026-12-25",
+    "title": "Olästa meddelanden i Windows och bättre bildgranskning",
+    "changes": [
+      "I Windows-appen 0.1.4 visar ikonen i aktivitetsfältet antalet olästa meddelanden i chattar och grupper. Meddelanden förblir olästa när fönstret ligger i bakgrunden.",
+      "Vid bildklagomål kan boten bredda en sökning som inte gav träffar. Den kontrollerar också om bildgranskning redan ingår i bevakningen.",
+      "Under Usage kan du välja vilka botar som får spara GPT-kvot genom att använda sin reservmodell för bakgrundsarbete. Funktionen är avstängd från början."
+    ]
+  },
+  {
     "version": "0.1.57",
     "desktopVersion": "0.1.3",
     "date": "2026-12-25",
