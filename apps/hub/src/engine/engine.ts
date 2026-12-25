@@ -76,7 +76,7 @@ import { boardPostTurn, exchangeQuestionTurn, handoffTurn, taskTurn } from "./pr
 import { handoffFolder } from "../collab/handoff-files.js";
 import { wrapToolResult } from "../gateway/wrap.js";
 import { emptyRunState, type RunState } from "./state.js";
-import { stampPersonText, stampRunStart } from "./stamps.js";
+import { stampPersonText, stampRunStart, unstampMessages } from "./stamps.js";
 import { saveTranscript } from "./transcripts.js";
 import { interruptedRun, type Interruption } from "./interruption.js";
 import { backgroundRun, publishableResult } from "../automation/background.js";
@@ -2511,8 +2511,10 @@ export class RunEngine implements AgentEngine {
     const exchange = rc.state.exchange ?? null;
     const slack = rc.state.slack ?? null;
     const privateTask = researchApplies(rc.run, rc.state);
+    const lastOwner = privateTask && rc.state.turns.findLast(t => t.role === "user");
+    const latestOwnerText = lastOwner && unstampMessages([lastOwner])[0]?.content;
     const ownerTopic = privateTask
-      ? [rc.triggerText, rc.state.turns.findLast(t => t.role === "user")?.content].join(" ")
+      ? [...new Set([rc.triggerText, latestOwnerText].filter(Boolean))].join(" ")
       : undefined;
     // Keep the configuration schemas out of ordinary work. Look back one user turn
     // for follow-ups such as "Ja, byt till den". Authorisation is enforced separately.

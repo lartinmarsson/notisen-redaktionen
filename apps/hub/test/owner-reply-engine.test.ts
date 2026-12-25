@@ -29,6 +29,7 @@ it("keeps the owner's actual task and visible offer across a model change, autom
   const model = await t.scriptedModel("scripted-owner-reply");
   const { db } = t.hub.ctx;
   const first = await ask(bot.id, task, offer);
+  expect(first.request[0]?.content).not.toContain("Knyt korta svar");
   const [delivery] = await db.insert(runs).values({ botId: bot.id, threadId: bot.threadId, trigger: "routine",
     status: "completed", endedAt: new Date() }).returning();
   const background = await insertMessageRow(db, { threadId: bot.threadId, runId: delivery!.id, senderBotId: bot.id,
@@ -40,6 +41,7 @@ it("keeps the owner's actual task and visible offer across a model change, autom
   const second = await ask(bot.id, "Ja, gör det.", "Första sajten är kontrollerad.", model);
   expect(t.script.models).toEqual(["scripted", "scripted-owner-reply"]);
   const prompt = JSON.stringify(second.request);
+  expect(second.request[0]?.content).toContain("Knyt korta svar");
   expect(prompt).toContain(task);
   expect(prompt).toContain(offer);
   expect(prompt).not.toContain(background.text);
